@@ -7,6 +7,7 @@ using Grpc.Core;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -22,7 +23,7 @@ namespace ProfitFox.Tests.Integration.Exchange;
 ///     this machine that answers <c>UsersService.GetAccounts</c>, <c>GetInfo</c>, <c>GetMarginAttributes</c> and
 ///     <c>OperationsService.GetPositions</c> with the answers it is given, refuses with a given status, the number of the
 ///     broker in <c>Status.Detail</c> and its text in the trailer <c>message</c>, as T-Invest does, or keeps silent; and
-///     records every call with its headers. The package of T-Invest has the clients only, so the services are bound here by
+///     answers a page of HTML with an HTTP status in place of gRPC; and records every call with its headers. The package of T-Invest has the clients only, so the services are bound here by
 ///     the names of the contract. Its certificate is that of <see cref="TestCertificates.Server" /> unless another is given.
 /// </summary>
 public sealed class FakeTInvest : IAsyncDisposable
@@ -34,6 +35,7 @@ public sealed class FakeTInvest : IAsyncDisposable
 
     private readonly Lock _gate = new Lock();
     private readonly Dictionary<string, Func<IMessage, ServerCallContext, Task<IMessage>>> _answers = new Dictionary<string, Func<IMessage, ServerCallContext, Task<IMessage>>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _pages = new Dictionary<string, int>(StringComparer.Ordinal);
     private WebApplication? _host;
 
     private FakeTInvest()
@@ -81,6 +83,7 @@ public sealed class FakeTInvest : IAsyncDisposable
         builder.Services.AddGrpc();
         builder.Services.AddSingleton(fake);
         WebApplication host = builder.Build();
+        host.Use(fake.Page);
         host.MapGrpcService<FakeUsersService>();
         host.MapGrpcService<FakeOperationsService>();
         await host.StartAsync();
@@ -153,6 +156,20 @@ public sealed class FakeTInvest : IAsyncDisposable
     }
 
     /// <summary>
+    ///     The method is answered by a page of HTML with the HTTP status <paramref name="status" /> and no gRPC status, as a
+    ///     proxy, a CDN or a WAF in front of the broker answers.
+    /// </summary>
+    public FakeTInvest Html(string method, int status)
+    {
+        lock (_gate)
+        {
+            _pages[method] = status;
+        }
+
+        return this;
+    }
+
+    /// <summary>
     ///     The method answers nothing for <paramref name="silence" />, or until the call is given up.
     /// </summary>
     public FakeTInvest Silent(string method, TimeSpan silence)
@@ -168,6 +185,30 @@ public sealed class FakeTInvest : IAsyncDisposable
         }
 
         return this;
+    }
+
+    // A page of HTML in place of the answer of a method told by Html, before gRPC sees the call.
+    private async Task Page(HttpContext context, Func<Task> next)
+    {
+        string method = context.Request.Path.Value?.Split('/').LastOrDefault() ?? "";
+        int status;
+        lock (_gate)
+        {
+            if (!_pages.TryGetValue(method, out status))
+            {
+                status = 0;
+            }
+        }
+
+        if (status == 0)
+        {
+            await next();
+            return;
+        }
+
+        context.Response.StatusCode = status;
+        context.Response.ContentType = "text/html";
+        await context.Response.WriteAsync($"<html><body><h1>{status}</h1>{BrokerText}</body></html>");
     }
 
     internal async Task<TResponse> Handle<TResponse>(string method, IMessage request, ServerCallContext context)

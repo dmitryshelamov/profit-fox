@@ -106,6 +106,18 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(_log.Entries.Select(entry => entry.Message), Has.Some.Contains($"T-Invest refused GetAccounts: {status}"), "the refusal is in the journal");
     }
 
+    // Second round of the review, finding 3: a page of a proxy with 401 is not «Т-Инвест не принимает токен» at the token.
+    [Test]
+    public async Task A_page_of_HTML_with_401_is_an_unavailable_broker_not_a_refusal_at_the_token()
+    {
+        _broker.Html("GetAccounts", 401);
+
+        HttpResponseMessage answer = await Brokers(Token);
+
+        Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), await answer.Content.ReadAsStringAsync());
+        Assert.That(await Detail(answer), Is.EqualTo("Т-Инвест не отвечает: попробуйте ещё раз позже."));
+    }
+
     // Spec «Т-Инвест недоступен», «Т-Инвест молчит».
     [Test]
     public async Task A_broker_that_does_not_answer_or_keeps_silent_is_unavailable_and_the_request_does_not_hang()

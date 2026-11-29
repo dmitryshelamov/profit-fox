@@ -40,6 +40,9 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     /// </summary>
     public const string RootFileName = "Clients/TInvest/Certificates/russian_trusted_root_ca.cer";
 
+    // The code of a refusal without the number of the broker.
+    private const string NoCode = "—";
+
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly UsersService.UsersServiceClient _users = new UsersService.UsersServiceClient(channel.Channel);
     private readonly OperationsService.OperationsServiceClient _operations = new OperationsService.OperationsServiceClient(channel.Channel);
@@ -57,7 +60,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             await _users.GetMarginAttributesAsync(new GetMarginAttributesRequest { AccountId = brokerAccount }, Options(token, cancellationToken));
             return MarginTrading.Enabled;
         }
-        catch (RpcException exception) when (!Rejected(exception.StatusCode) && !Unavailable(exception.StatusCode))
+        catch (RpcException exception) when (!Rejected(exception.Status) && !NotOfTheBroker(exception.Status) && !Unavailable(exception.StatusCode))
         {
             string code = Code(exception.Status);
             if (code == MarginUnavailable)
@@ -155,6 +158,14 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest };
         }
 
+        if (NotOfTheBroker(exception.Status))
+        {
+            // A 401 or 403 without the number of the broker (second round of the review, finding 3) is not T-Invest refusing
+            // the token: a proxy, a CDN or a WAF answered in its place, and its page is not written down.
+            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status} without the number of the broker, not an answer of T-Invest", call, exception.StatusCode);
+            return new ExchangeUnavailableException($"T-Invest is unavailable: {exception.StatusCode} without the number of the broker") { Exchange = Exchange.TInvest };
+        }
+
         if (Unavailable(exception.StatusCode))
         {
             // The reason of a channel that did not answer — the connection — is the innermost exception of the channel, which
@@ -164,7 +175,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         }
 
         _logger.LogWarning("T-Invest refused {Call}: {Status}, code {Code}", call, exception.StatusCode, code);
-        return Rejected(exception.StatusCode)
+        return Rejected(exception.Status)
             ? new ExchangeKeyRejectedException($"Т-Инвест не принимает токен (код {code})") { Exchange = Exchange.TInvest }
             : new ExchangeException($"Т-Инвест отказал в {call}: {exception.StatusCode}, код {code}") { Exchange = Exchange.TInvest };
     }
@@ -195,9 +206,16 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         return $"{innermost.GetType().Name}: {innermost.Message}";
     }
 
-    private static bool Rejected(StatusCode status)
+    // A token T-Invest does not take: UNAUTHENTICATED or PERMISSION_DENIED with the number of the broker in Status.Detail.
+    private static bool Rejected(Status status)
     {
-        return status is StatusCode.Unauthenticated or StatusCode.PermissionDenied;
+        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && Code(status) != NoCode;
+    }
+
+    // The same statuses without the number: what the channel makes of an HTTP 401 or 403 that is no answer of gRPC.
+    private static bool NotOfTheBroker(Status status)
+    {
+        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && Code(status) == NoCode;
     }
 
     private static bool Unavailable(StatusCode status)
@@ -209,7 +227,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     // broker.
     private static string Code(Status status)
     {
-        return status.Detail is { Length: > 0 and <= 10 } detail && detail.All(char.IsAsciiDigit) ? detail : "—";
+        return status.Detail is { Length: > 0 and <= 10 } detail && detail.All(char.IsAsciiDigit) ? detail : NoCode;
     }
 
     // The roubles of a list of money of T-Invest; null when there is no line of roubles.

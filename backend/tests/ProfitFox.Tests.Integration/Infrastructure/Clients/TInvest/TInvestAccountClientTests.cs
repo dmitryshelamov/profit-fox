@@ -100,6 +100,30 @@ public sealed class TInvestAccountClientTests
         Assert.That(_log.Entries.Single().Message, Is.EqualTo($"T-Invest refused GetAccounts: {status}, code 40003"));
     }
 
+    // Second round of the review, finding 3: an HTTP 401 or 403 that is not an answer of gRPC — a page of a proxy, a CDN or a
+    // WAF — and a refusal without the number of the broker are not a token T-Invest rejects: the broker is unavailable.
+    [TestCase(401, StatusCode.Unauthenticated)]
+    [TestCase(403, StatusCode.PermissionDenied)]
+    public void A_page_of_HTML_with_401_or_403_is_unavailable_not_a_rejected_token(int http, StatusCode status)
+    {
+        _broker.Html("GetAccounts", http);
+
+        ExchangeException refused = Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.AccountsAsync(Token, CancellationToken.None))!;
+
+        Assert.That(refused.ToString(), Does.Not.Contain(Token).And.Not.Contain(FakeTInvest.BrokerText));
+        Assert.That(_log.Entries.Single().Message, Is.EqualTo($"T-Invest is unavailable for GetAccounts: {status} without the number of the broker, not an answer of T-Invest"));
+    }
+
+    [TestCase(StatusCode.Unauthenticated)]
+    [TestCase(StatusCode.PermissionDenied)]
+    public void A_refusal_of_the_token_without_the_number_of_the_broker_is_unavailable(StatusCode status)
+    {
+        _broker.Refuse("GetAccounts", status, FakeTInvest.BrokerText).Refuse("GetMarginAttributes", status, "");
+
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.AccountsAsync(Token, CancellationToken.None));
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.MarginAsync(Token, Account, CancellationToken.None));
+    }
+
     // Design.md, decision 5: the statuses of a broker that may answer later.
     [TestCase(StatusCode.Unavailable)]
     [TestCase(StatusCode.Internal)]
