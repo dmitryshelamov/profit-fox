@@ -332,3 +332,284 @@ describe('the section «Аккаунты»', () => {
     expect(first.getByText('10.00')).toBeInTheDocument();
   });
 });
+
+const stocks: Account = {
+  id: 't1',
+  name: 'Акции',
+  exchange: 'tinvest',
+  uid: null,
+  apiKey: null,
+  brokerAccount: '2000123456',
+  brokerAccountName: 'Брокерский счёт',
+  marginMode: 'MARGIN_ENABLED',
+  tariff: null,
+  createdAt: '2026-11-29T09:00:00Z',
+};
+
+const broker = {
+  id: '2000123456',
+  name: 'Брокерский счёт',
+  kind: 'broker',
+  status: 'open',
+  access: 'full',
+  suitable: true,
+  reason: null,
+};
+
+const iis = {
+  id: '2000654321',
+  name: 'ИИС',
+  kind: 'iis',
+  status: 'open',
+  access: 'full',
+  suitable: false,
+  reason: 'нужен брокерский счёт, это ИИС',
+};
+
+async function openTInvest() {
+  const dialog = await openDialog();
+  await userEvent.click(dialog.getByRole('radio', { name: 'Т-Инвест' }));
+  return dialog;
+}
+
+async function findAccounts(dialog: ReturnType<typeof within>, token = 't.token-value') {
+  await userEvent.type(dialog.getByRole('textbox', { name: 'Имя' }), 'Акции');
+  await userEvent.type(dialog.getByLabelText('Токен'), token);
+  await userEvent.click(dialog.getByRole('button', { name: 'Найти счета' }));
+}
+
+// Change add-tinvest-accounts, tasks 6.1 and 6.2: spec exchange-accounts «Раздел «Аккаунты»», «Аккаунт Т-Инвест в диалоге
+// добавления».
+describe('the accounts of T-Invest in «Аккаунты»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Строка аккаунта Т-Инвест».
+  it('shows the exchange first and the account at the broker in place of the UID and the key', async () => {
+    routes([main, stocks]);
+    renderApp('/accounts');
+
+    const row = within(await screen.findByRole('row', { name: 'Аккаунт Акции' }));
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(headers[0]).toBe('Биржа');
+    expect(row.getByText('Т-Инвест')).toBeInTheDocument();
+    expect(row.getByText('2000123456 · Брокерский счёт')).toBeInTheDocument();
+    expect(row.getByText('полный доступ')).toBeInTheDocument();
+    expect(row.getByText('включена')).toBeInTheDocument();
+    expect(
+      within(await screen.findByRole('row', { name: 'Аккаунт Основной' })).getByText('Bybit'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Свободно' })).toBeInTheDocument();
+  });
+
+  it('writes the margin trading off as «выключена» and an unknown one as «—»', async () => {
+    routes([
+      { ...stocks, marginMode: 'MARGIN_DISABLED' },
+      { ...stocks, id: 't2', name: 'Акции 2', brokerAccount: '2000777777', marginMode: null },
+    ]);
+    renderApp('/accounts');
+
+    expect(
+      within(await screen.findByRole('row', { name: 'Аккаунт Акции' })).getByText('выключена'),
+    ).toBeInTheDocument();
+    expect(
+      within(await screen.findByRole('row', { name: 'Аккаунт Акции 2' })).getByText('—'),
+    ).toBeInTheDocument();
+  });
+
+  // Scenario «Рубли в строке»; spec «Тариф рядом», «Токен отозван».
+  it('shows the free roubles with ₽ and the tariff by «Показать», and a refusal of T-Invest in red', async () => {
+    let answer = 0;
+    routes([main, stocks], {
+      'GET /api/accounts/t1/balance': () =>
+        ++answer === 1
+          ? json({
+              free: 150000.5,
+              marginMode: 'MARGIN_ENABLED',
+              currency: 'RUB',
+              tariff: 'trader',
+              tradable: true,
+            })
+          : json(
+              {
+                errors: [
+                  {
+                    code: 'TokenRejected',
+                    reason: 'Т-Инвест не принимает токен (код 40003)',
+                    field: 'token',
+                  },
+                ],
+              },
+              422,
+            ),
+      'GET /api/accounts/a1/balance': () =>
+        json({ free: 1250.4, marginMode: 'ISOLATED_MARGIN', currency: 'USDT', tradable: true }),
+    });
+    renderApp('/accounts');
+    const row = within(await screen.findByRole('row', { name: 'Аккаунт Акции' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Показать баланс Акции' }));
+    expect(await row.findByText('150 000.50 ₽')).toBeInTheDocument();
+    expect(row.getByText('полный доступ · trader')).toBeInTheDocument();
+    expect(row.getByRole('button', { name: 'Обновить баланс Акции' })).toBeInTheDocument();
+
+    const bybit = within(await screen.findByRole('row', { name: 'Аккаунт Основной' }));
+    await userEvent.click(bybit.getByRole('button', { name: 'Показать баланс Основной' }));
+    expect(await bybit.findByText('1 250.40 USDT')).toBeInTheDocument();
+
+    await userEvent.click(row.getByRole('button', { name: 'Обновить баланс Акции' }));
+    const refusal = await row.findByRole('alert');
+    expect(refusal).toHaveTextContent('Т-Инвест не принимает токен (код 40003)');
+    expect(refusal).not.toHaveTextContent('Bybit');
+    expect(refusal).toHaveClass('text-err');
+  });
+
+  // Spec «Доступ стал только чтением».
+  it('says in red that the token only reads when «Показать» told so', async () => {
+    routes([stocks], {
+      'GET /api/accounts/t1/balance': () =>
+        json({
+          free: 10,
+          marginMode: 'MARGIN_ENABLED',
+          currency: 'RUB',
+          tariff: null,
+          tradable: false,
+        }),
+    });
+    renderApp('/accounts');
+    const row = within(await screen.findByRole('row', { name: 'Аккаунт Акции' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Показать баланс Акции' }));
+
+    expect(await row.findByText('только чтение')).toHaveClass('text-err');
+    expect(row.getByText('10.00 ₽')).toBeInTheDocument();
+  });
+
+  // Scenario «Выбор счёта».
+  it('finds the accounts of the token: the broker one may be chosen, the iis is disabled with its reason', async () => {
+    const requests = routes([main], {
+      'POST /api/accounts/tinvest/brokers': () =>
+        json([broker, iis, { ...broker, id: '2000777777', name: 'Второй' }]),
+    });
+    renderApp('/accounts');
+    const dialog = await openTInvest();
+
+    expect(dialog.getByLabelText('Токен')).toHaveAttribute('type', 'password');
+    expect(dialog.queryByRole('textbox', { name: 'Ключ API' })).toBeNull();
+    await findAccounts(dialog);
+
+    const list = within(await dialog.findByRole('radiogroup', { name: 'Счета токена' }));
+    expect(list.getByRole('radio', { name: 'Счёт 2000123456' })).toBeEnabled();
+    expect(list.getByRole('radio', { name: 'Счёт 2000654321' })).toBeDisabled();
+    expect(list.getByText('нужен брокерский счёт, это ИИС')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+    await userEvent.click(list.getByRole('radio', { name: 'Счёт 2000123456' }));
+    expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
+    expect(await bodiesOf(requests, 'POST', '/api/accounts/tinvest/brokers')).toEqual([
+      { token: 't.token-value' },
+    ]);
+  });
+
+  // Scenario «Один годный счёт».
+  it('chooses the only suitable account at once and saves it with the name and the token', async () => {
+    const saved: Account[] = [];
+    const requests = fakeApi({
+      ...baseRoutes(),
+      'GET /api/accounts': () => json(saved),
+      'POST /api/accounts/tinvest/brokers': () => json([broker, iis]),
+      'POST /api/accounts/tinvest': () => {
+        saved.push(stocks);
+        return json(stocks, 201);
+      },
+    });
+    renderApp('/accounts');
+    const dialog = await openTInvest();
+    await findAccounts(dialog);
+
+    expect(await dialog.findByRole('radio', { name: 'Счёт 2000123456' })).toBeChecked();
+    await userEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Новый аккаунт' })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole('row', { name: 'Аккаунт Акции' })).toBeInTheDocument();
+    expect(await bodiesOf(requests, 'POST', '/api/accounts/tinvest')).toEqual([
+      { name: 'Акции', token: 't.token-value', brokerAccount: '2000123456' },
+    ]);
+  });
+
+  // Scenario «Токен изменили после поиска».
+  it('empties the list of accounts when the token is edited, and saving waits for a new search', async () => {
+    routes([], { 'POST /api/accounts/tinvest/brokers': () => json([broker]) });
+    renderApp('/accounts');
+    const dialog = await openTInvest();
+    await findAccounts(dialog);
+    expect(await dialog.findByRole('radiogroup', { name: 'Счета токена' })).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
+
+    await userEvent.type(dialog.getByLabelText('Токен'), 'x');
+
+    expect(dialog.queryByRole('radiogroup', { name: 'Счета токена' })).toBeNull();
+    expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+  });
+
+  // Scenario «Отказ в диалоге Т-Инвест».
+  it('keeps the dialog open with the reason under the list and the token emptied when the account is taken', async () => {
+    routes([stocks], {
+      'POST /api/accounts/tinvest/brokers': () => json([broker]),
+      'POST /api/accounts/tinvest': () =>
+        json(
+          {
+            errors: [
+              {
+                code: 'TakenAccount',
+                reason: 'этот счёт Т-Инвест уже добавлен под именем «Акции»',
+                field: 'brokerAccount',
+              },
+            ],
+          },
+          422,
+        ),
+    });
+    renderApp('/accounts');
+    const dialog = await openTInvest();
+    await findAccounts(dialog);
+    await dialog.findByRole('radiogroup', { name: 'Счета токена' });
+
+    await userEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
+
+    expect(
+      await dialog.findByText('этот счёт Т-Инвест уже добавлен под именем «Акции»'),
+    ).toBeInTheDocument();
+    expect(dialog.getByLabelText('Токен')).toHaveValue('');
+    expect(dialog.getByRole('radiogroup', { name: 'Счета токена' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Новый аккаунт' })).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+  });
+
+  // Spec «Токен не принят».
+  it('tells a token T-Invest rejects under the token', async () => {
+    routes([], {
+      'POST /api/accounts/tinvest/brokers': () =>
+        json(
+          {
+            errors: [
+              {
+                code: 'TokenRejected',
+                reason: 'Т-Инвест не принимает токен (код 40003)',
+                field: 'token',
+              },
+            ],
+          },
+          422,
+        ),
+    });
+    renderApp('/accounts');
+    const dialog = await openTInvest();
+
+    await findAccounts(dialog);
+
+    const token = dialog.getByLabelText('Токен');
+    await waitFor(() => expect(token).toHaveAttribute('aria-invalid', 'true'));
+    expect(token).toHaveAccessibleDescription('Т-Инвест не принимает токен (код 40003)');
+  });
+});

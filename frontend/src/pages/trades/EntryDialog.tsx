@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
-import { accountsKey, freeText, listAccounts } from '@/api/accounts';
+import { exchangeAccountsKey, freeText, listExchangeAccounts } from '@/api/accounts';
 import type { Idea } from '@/api/ideas';
 import { riskRefreshMs, riskStateKey } from '@/api/risk';
 import { scoreText } from '@/api/scoring';
@@ -254,7 +254,11 @@ export function EntryDialog({
   readonly onClose: () => void;
 }) {
   const client = useQueryClient();
-  const accounts = useQuery({ queryKey: accountsKey, queryFn: listAccounts });
+  // Only the accounts of Bybit: an idea of a pair of Bybit is entered by one of them (change add-tinvest-accounts).
+  const accounts = useQuery({
+    queryKey: exchangeAccountsKey('bybit'),
+    queryFn: () => listExchangeAccounts('bybit'),
+  });
   // Empty until the owner changes them: the server fills them from the settings of «Риск».
   const [accountId, setAccountId] = useState<string | null>(null);
   const [amountText, setAmountText] = useState<string | null>(null);

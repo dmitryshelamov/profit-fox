@@ -102,6 +102,18 @@ describe('the column «Сделка» of the ideas', () => {
     expect(button).toBeDisabled();
   });
 
+  // Change add-tinvest-accounts, task 6.3: spec exchange-accounts «Только аккаунт Т-Инвест».
+  it('disables «Войти» with a hint to add an account of Bybit when there is only an account of T-Invest', async () => {
+    routes({ 'GET /api/risk/state': () => json(riskState({ accounts: 1, bybitAccounts: 0 })) });
+    renderApp('/ideas');
+
+    const button = await enter();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'добавьте аккаунт Bybit в «Аккаунтах»'),
+    );
+    expect(button).toBeDisabled();
+  });
+
   // Scenario «Стоп-кран».
   it('disables «Войти» with the halt as the reason', async () => {
     routes({
@@ -532,6 +544,40 @@ describe('the block «Фиксация прибыли» of the entry dialog', ()
     expect(plan.getByRole('link', { name: /Настроить в «Риске»/ })).toHaveAttribute(
       'href',
       '/risk',
+    );
+  });
+
+  // Change add-tinvest-accounts, task 6.3: spec exchange-accounts «В диалоге только свои».
+  it('offers in the field of the account only the accounts of Bybit', async () => {
+    const stocks: Account = {
+      ...main,
+      id: 'a9',
+      name: 'Акции',
+      exchange: 'tinvest',
+      uid: null,
+      apiKey: null,
+      brokerAccount: '2000123456',
+      brokerAccountName: 'Брокерский счёт',
+    };
+    const requests = routes({
+      'GET /api/accounts': (request) => {
+        const exchange = new URL(request.url).searchParams.get('exchange');
+        return json([main, stocks].filter((account) => !exchange || account.exchange === exchange));
+      },
+    });
+    renderApp('/ideas');
+
+    const dialog = await openDialog();
+
+    await waitFor(() => expect(dialog.getByLabelText('Аккаунт')).toHaveValue('a1'));
+    const options = within(dialog.getByLabelText('Аккаунт'))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(options).toContain('Основной');
+    expect(options).not.toContain('Акции');
+    const asked = requests.filter((request) => new URL(request.url).pathname === '/api/accounts');
+    expect(asked.map((request) => new URL(request.url).searchParams.get('exchange'))).toEqual(
+      asked.map(() => 'bybit'),
     );
   });
 });

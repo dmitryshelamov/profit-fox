@@ -84,6 +84,40 @@ describe('the section «Риск»', () => {
     }
   });
 
+  // Change add-tinvest-accounts, task 6.3: the default account of the trades by ideas is one of Bybit.
+  it('offers as the default account only the accounts of Bybit', async () => {
+    const stocks: Account = {
+      ...main,
+      id: 'a9',
+      name: 'Акции',
+      exchange: 'tinvest',
+      uid: null,
+      apiKey: null,
+      brokerAccount: '2000123456',
+      brokerAccountName: 'Брокерский счёт',
+    };
+    const requests = routes({
+      'GET /api/accounts': (request) => {
+        const exchange = new URL(request.url).searchParams.get('exchange');
+        return json([main, stocks].filter((account) => !exchange || account.exchange === exchange));
+      },
+    });
+    renderApp('/risk');
+
+    const choice = await screen.findByLabelText('Аккаунт по умолчанию');
+    await waitFor(() => expect(choice).toHaveValue('a1'));
+    const options = within(choice)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(options).toContain('Основной');
+    expect(options).not.toContain('Акции');
+    expect(
+      requests
+        .filter((request) => new URL(request.url).pathname === '/api/accounts')
+        .map((request) => new URL(request.url).searchParams.get('exchange')),
+    ).toContain('bybit');
+  });
+
   // Scenario «Параметры по группам».
   it('puts the parameters in five groups', async () => {
     routes();
