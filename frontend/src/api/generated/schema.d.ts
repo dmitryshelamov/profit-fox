@@ -2648,6 +2648,7 @@ export interface operations {
                 label?: string;
                 positive?: boolean;
                 withStop?: boolean;
+                hideHeld?: boolean;
                 exitReason?: string;
                 period?: number | string;
                 filter?: string;
@@ -2787,6 +2788,7 @@ export interface operations {
                 label?: string;
                 positive?: boolean;
                 withStop?: boolean;
+                hideHeld?: boolean;
                 exitReason?: string;
                 period?: number | string;
                 filter?: string;

@@ -14,14 +14,14 @@
 
 ## 2. Фронтенд: галочка «Скрыть пары в сделке»
 
-- [ ] 2.1 Пересобрать `frontend/src/api/generated/schema.d.ts` из OpenAPI (тем же скриптом, что прежде); `hideHeld` в
+- [x] 2.1 Пересобрать `frontend/src/api/generated/schema.d.ts` из OpenAPI (тем же скриптом, что прежде); `hideHeld` в
   `IdeaChoices` (`api/ideas.ts`) с комментарием. Проверка: `npm run typecheck` (или `tsc`) проходит.
-- [ ] 2.2 Тесты первыми в `frontend/src/pages/ideas/ideas.test.tsx` по образцу «Только со стопом», сценарии spec
+- [x] 2.2 Тесты первыми в `frontend/src/pages/ideas/ideas.test.tsx` по образцу «Только со стопом», сценарии spec
   strategy-ideas «Галочка „Скрыть пары в сделке“»: галочка во вкладке
   «Открытые» отправляет `hideHeld=true` и показывает первую страницу; снятая — параметра нет; значение помнится
   (`storedIdeaChoices` берёт `hideHeld`); в «Журнале» и в таблице страницы пары галочки нет. Проверка: тесты падают до
   2.3.
-- [ ] 2.3 `Check` «Скрыть пары в сделке» в `IdeaChoiceRow` рядом с «Только со стопом» (только `kind === 'open'`),
+- [x] 2.3 `Check` «Скрыть пары в сделке» в `IdeaChoiceRow` рядом с «Только со стопом» (только `kind === 'open'`),
   `hideHeld` в `flagChoices`; обновить комментарий `IdeaChoiceRow`. Проверка: тесты 2.2 зелёные, `npm test`, `npm run
   lint` и сборка фронта проходят.
 
