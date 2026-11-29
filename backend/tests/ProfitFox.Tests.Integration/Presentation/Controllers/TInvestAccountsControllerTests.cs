@@ -106,6 +106,20 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(_log.Entries.Select(entry => entry.Message), Has.Some.Contains($"T-Invest refused GetAccounts: {status}"), "the refusal is in the journal");
     }
 
+    // Third round of the review, finding 1 (spec «Отказ без числа брокера»): a refusal of the token whose detail is a text,
+    // not the number of the broker, is still a refusal at the token — not «Т-Инвест не отвечает» for ever.
+    [Test]
+    public async Task A_token_T_Invest_rejects_with_a_text_in_place_of_the_number_is_refused_at_the_token_too()
+    {
+        _broker.Refuse("GetAccounts", StatusCode.Unauthenticated, "Authentication token is missing or invalid");
+
+        HttpResponseMessage answer = await Brokers(Token);
+
+        RequestError error = (await Errors(answer)).Single();
+        Assert.That((error.Code, error.Field, error.Reason), Is.EqualTo(("TokenRejected", (string?)"token", "Т-Инвест не принимает токен (код —)")));
+        Assert.That(_log.Entries.Select(entry => entry.Message), Has.Some.Contains("T-Invest refused GetAccounts: Unauthenticated, code —").And.None.Contains("Authentication token is missing"));
+    }
+
     // Second round of the review, finding 3: a page of a proxy with 401 is not «Т-Инвест не принимает токен» at the token.
     [Test]
     public async Task A_page_of_HTML_with_401_is_an_unavailable_broker_not_a_refusal_at_the_token()

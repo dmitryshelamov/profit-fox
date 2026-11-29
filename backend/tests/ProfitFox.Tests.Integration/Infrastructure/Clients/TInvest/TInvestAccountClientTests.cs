@@ -120,8 +120,9 @@ public sealed class TInvestAccountClientTests
         Assert.That(_log.Entries.Single().Message, Is.EqualTo($"T-Invest refused GetAccounts: {status}, code 40003"));
     }
 
-    // Second round of the review, finding 3: an HTTP 401 or 403 that is not an answer of gRPC — a page of a proxy, a CDN or a
-    // WAF — and a refusal without the number of the broker are not a token T-Invest rejects: the broker is unavailable.
+    // Second round of the review, finding 3, as the third round tells it (finding 1): an HTTP 401 or 403 that is not an answer
+    // of gRPC — a page of a proxy, a CDN or a WAF — is not a token T-Invest rejects: the broker is unavailable. It is told by
+    // the detail Grpc.Net.Client itself writes for such an answer, not by a number missing in it.
     [TestCase(401, StatusCode.Unauthenticated)]
     [TestCase(403, StatusCode.PermissionDenied)]
     public void A_page_of_HTML_with_401_or_403_is_unavailable_not_a_rejected_token(int http, StatusCode status)
@@ -131,17 +132,47 @@ public sealed class TInvestAccountClientTests
         ExchangeException refused = Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.AccountsAsync(Token, CancellationToken.None))!;
 
         Assert.That(refused.ToString(), Does.Not.Contain(Token).And.Not.Contain(FakeTInvest.BrokerText));
-        Assert.That(_log.Entries.Single().Message, Is.EqualTo($"T-Invest is unavailable for GetAccounts: {status} without the number of the broker, not an answer of T-Invest"));
+        Assert.That(_log.Entries.Single().Message, Is.EqualTo($"T-Invest is unavailable for GetAccounts: {status}, an HTTP {http} answer that is not gRPC, not an answer of T-Invest"));
     }
 
-    [TestCase(StatusCode.Unauthenticated)]
-    [TestCase(StatusCode.PermissionDenied)]
-    public void A_refusal_of_the_token_without_the_number_of_the_broker_is_unavailable(StatusCode status)
+    // What the rule above stands on: the detail of the status Grpc.Net.Client of this repository makes of a real HTTP 401 or
+    // 403 page. Should another version of the package word it otherwise, this test tells before the owner does.
+    [TestCase(401, StatusCode.Unauthenticated)]
+    [TestCase(403, StatusCode.PermissionDenied)]
+    public void The_channel_writes_its_own_detail_for_an_HTTP_answer_that_is_not_gRPC(int http, StatusCode status)
     {
-        _broker.Refuse("GetAccounts", status, FakeTInvest.BrokerText).Refuse("GetMarginAttributes", status, "");
+        _broker.Html("GetAccounts", http);
+        var users = new UsersService.UsersServiceClient(_channel.Channel);
 
-        Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.AccountsAsync(Token, CancellationToken.None));
-        Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.MarginAsync(Token, Account, CancellationToken.None));
+        RpcException refused = Assert.ThrowsAsync<RpcException>(async () => await users.GetAccountsAsync(new GetAccountsRequest(), deadline: DateTime.UtcNow.AddSeconds(5)))!;
+
+        Assert.That(refused.StatusCode, Is.EqualTo(status));
+        Assert.That(refused.Status.Detail, Is.EqualTo($"Bad gRPC response. HTTP status code: {http}"));
+        Assert.That(refused.Status.Detail, Does.StartWith(TInvestAccountClient.NotGrpc));
+    }
+
+    // Third round of the review, finding 1: whether T-Invest always puts a number into the detail is not known (task 7.2). A
+    // refusal of the token whose detail is a text, or empty, is still T-Invest refusing the token — «код —» —, not a broker
+    // that does not answer; the text of the detail goes neither to the journal nor to the exception.
+    [TestCase(StatusCode.Unauthenticated, "Authentication token is missing or invalid")]
+    [TestCase(StatusCode.PermissionDenied, "Authentication token is missing or invalid")]
+    [TestCase(StatusCode.Unauthenticated, FakeTInvest.BrokerText)]
+    [TestCase(StatusCode.PermissionDenied, "")]
+    [TestCase(StatusCode.Unauthenticated, "Bad token. HTTP status code: 401")]
+    public void A_refusal_of_the_token_without_the_number_of_the_broker_is_a_rejected_token_without_a_code(StatusCode status, string detail)
+    {
+        _broker.Refuse("GetAccounts", status, detail).Refuse("GetMarginAttributes", status, detail);
+
+        ExchangeKeyRejectedException accounts = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.AccountsAsync(Token, CancellationToken.None))!;
+        ExchangeKeyRejectedException margin = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.MarginAsync(Token, Account, CancellationToken.None))!;
+
+        Assert.That(accounts.Message, Is.EqualTo("Т-Инвест не принимает токен (код —)"));
+        Assert.That(margin.Message, Is.EqualTo("Т-Инвест не принимает токен (код —)"));
+        Assert.That(_log.Entries.Select(entry => entry.Message), Is.EqualTo(new[] { $"T-Invest refused GetAccounts: {status}, code —", $"T-Invest refused GetMarginAttributes: {status}, code —" }));
+        if (detail.Length > 0)
+        {
+            Assert.That(_log.Entries.Select(entry => entry.Message).Append(accounts.ToString()).Append(margin.ToString()), Has.None.Contains(detail));
+        }
     }
 
     // Design.md, decision 5: the statuses of a broker that may answer later.

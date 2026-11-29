@@ -24,9 +24,9 @@ namespace ProfitFox.Infrastructure.Clients.TInvest;
 ///     the client. One attempt per call: the owner waits for the answer.
 /// </summary>
 /// <remarks>
-///     A refusal is told by its gRPC status and the number of the broker in <c>Status.Detail</c>; the text of the broker comes
-///     in the trailers and goes neither to the journal nor to an exception. Neither an exception of the client nor a record of
-///     its journal carries the token.
+///     A refusal is told by its gRPC status and the number of the broker in <c>Status.Detail</c>; the text of the broker —
+///     in the trailers, or in the detail when that is no number — goes neither to the journal nor to an exception. Neither an
+///     exception of the client nor a record of its journal carries the token.
 /// </remarks>
 internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettings settings, ILogger<TInvestAccountClient>? logger = null) : ITInvestAccountReader
 {
@@ -40,6 +40,12 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     ///     The name of the root file the journal points to when the certificate of the server is not trusted.
     /// </summary>
     public const string RootFileName = "Clients/TInvest/Certificates/russian_trusted_root_ca.cer";
+
+    /// <summary>
+    ///     How the detail of a status begins when Grpc.Net.Client itself made the status of an HTTP answer that is not gRPC — a
+    ///     page of a proxy, a CDN or a WAF — and no broker wrote it (third round of the review, finding 1).
+    /// </summary>
+    public const string NotGrpc = "Bad gRPC response. HTTP status code:";
 
     // The code of a refusal without the number of the broker.
     private const string NoCode = "—";
@@ -168,10 +174,12 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
 
         if (NotOfTheBroker(exception.Status))
         {
-            // A 401 or 403 without the number of the broker (second round of the review, finding 3) is not T-Invest refusing
-            // the token: a proxy, a CDN or a WAF answered in its place, and its page is not written down.
-            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status} without the number of the broker, not an answer of T-Invest", call, exception.StatusCode);
-            return new ExchangeUnavailableException($"T-Invest is unavailable: {exception.StatusCode} without the number of the broker") { Exchange = Exchange.TInvest };
+            // An HTTP 401 or 403 that is no answer of gRPC (second round of the review, finding 3) is not T-Invest refusing the
+            // token: a proxy, a CDN or a WAF answered in its place, and its page is not written down. The HTTP status is the
+            // rest of the detail the channel itself wrote.
+            string http = exception.Status.Detail[NotGrpc.Length..].Trim();
+            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status}, an HTTP {Http} answer that is not gRPC, not an answer of T-Invest", call, exception.StatusCode, http);
+            return new ExchangeUnavailableException($"T-Invest is unavailable: {exception.StatusCode}, an HTTP {http} answer that is not gRPC") { Exchange = Exchange.TInvest };
         }
 
         if (Unavailable(exception.StatusCode))
@@ -216,16 +224,19 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         return $"{innermost.GetType().Name}: {text}";
     }
 
-    // A token T-Invest does not take: UNAUTHENTICATED or PERMISSION_DENIED with the number of the broker in Status.Detail.
+    // A token T-Invest does not take: UNAUTHENTICATED or PERMISSION_DENIED the broker answered, whatever its detail — its
+    // number, a text or nothing (third round of the review, finding 1): whether the detail is always a number is not known
+    // before task 7.2, and a revoked token must not read as a broker that does not answer.
     private static bool Rejected(Status status)
     {
-        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && Code(status) != NoCode;
+        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && !NotOfTheBroker(status);
     }
 
-    // The same statuses without the number: what the channel makes of an HTTP 401 or 403 that is no answer of gRPC.
+    // The same statuses the channel itself made of an HTTP 401 or 403 that is no answer of gRPC: told by the detail
+    // Grpc.Net.Client writes for it, which no broker writes.
     private static bool NotOfTheBroker(Status status)
     {
-        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && Code(status) == NoCode;
+        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && status.Detail.StartsWith(NotGrpc, StringComparison.Ordinal);
     }
 
     private static bool Unavailable(StatusCode status)
