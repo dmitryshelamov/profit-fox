@@ -24,7 +24,8 @@ public interface IRecentHistory
     ///     spec market-history «Число свечей акции»): the window is counted back by <paramref name="calendar" /> in
     ///     <paramref name="limit" /> windows of the main session, not in wall time, and the candles are assembled from those
     ///     of the service (<see cref="Services.MarketData.ShareCandles" />). A shorter history gives what it holds and tells
-    ///     how many are <see cref="RecentRead{T}.Missing" />.
+    ///     how many are <see cref="RecentRead{T}.Missing" /> at its start; a window the service does not cover after a covered
+    ///     one — the fresh edge, a hole — has no candle and is not missing.
     /// </summary>
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
     Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation);

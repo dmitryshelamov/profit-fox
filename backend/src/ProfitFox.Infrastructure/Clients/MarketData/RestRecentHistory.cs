@@ -90,7 +90,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     ///     The last <paramref name="limit" /> candles of a share (design.md, decision 11): the window starts where the calendar
     ///     counts <paramref name="limit" /> windows back from <paramref name="before" />, the candles of the service of each
     ///     run of days are read in windows of at most <see cref="MaxLimit" />, and the last <paramref name="limit" /> assembled
-    ///     ones are given.
+    ///     ones are given. <see cref="RecentRead{T}.Missing" /> counts the windows short at the start of the page only.
     /// </summary>
     public async Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
     {
@@ -124,10 +124,18 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         HistoryCandle[] candles = [.. read.Items.TakeLast(wanted)];
         // Second round, finding 9: what is missing is the windows the history of the service or the
         // calendar does not reach, not the windows without trades of a quiet share — those are covered and give no candle.
-        // Without the coverage in an answer, the candles short of the limit are missing.
-        int missing = told
-            ? wanted - Math.Min(wanted, calendar.Windows(from, before, interval).Count(window => window.Until <= before && read.Coverage.Any(range => range.Contains(window.From, window.Until))))
-            : wanted - candles.Length;
+        // Third round, finding N1: and only at the start of the page — the windows the calendar does not have before it and
+        // the earliest windows nothing covers. A window not covered yet at the fresh edge, or in a hole in the middle, has
+        // no candle and is not missing: there is history before it. Without the coverage in an answer, the candles short
+        // of the limit are missing.
+        int missing = wanted - candles.Length;
+        if (told)
+        {
+            IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange> windows = [.. calendar.Windows(from, before, interval).Where(window => window.Until <= before)];
+            int uncovered = windows.TakeWhile(window => !read.Coverage.Any(range => range.Contains(window.From, window.Until))).Count();
+            missing = wanted - Math.Min(wanted, windows.Count) + uncovered;
+        }
+
         return new RecentRead<HistoryCandle>(Loading: false, candles) { Missing = missing };
     }
 

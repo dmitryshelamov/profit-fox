@@ -213,6 +213,40 @@ public sealed class MarketShareApiTests
         Assert.That(oldest.HistoryEnd, Is.True, "the service covers the share from 2024-11-04");
     }
 
+    // Third round, finding N1: an uncovered window at the fresh edge or in the middle of a page does not end the history —
+    // only the earliest windows of a page left uncovered do.
+    [Test]
+    public async Task The_chart_of_SBER_opened_at_14_00_30_before_the_service_covered_the_last_hour_is_not_the_end_of_its_history()
+    {
+        _market.Data.CoveredLags["sber"] = TimeSpan.FromMinutes(1);
+        await using BenchTestApplication api = Api(Msk(Monday, 14).AddSeconds(30));
+
+        PairChartResponse first = await Chart(api, "SBER", "4h", before: null);
+        PairChartResponse second = await Chart(api, "SBER", "4h", before: first.Candles[0].OpenTime);
+        _market.Data.CoveredLags.Clear();
+        PairChartResponse again = await Chart(api, "SBER", "4h", before: null);
+
+        Assert.That(first.Candles[^1].OpenTime, Is.EqualTo(Msk(Monday.AddDays(-3), 18).ToUnixTimeMilliseconds()), "the window 10:00–14:00 has no candle yet");
+        Assert.That(first.HistoryEnd, Is.False, "the earlier history is still loaded on a scroll back");
+        Assert.That((second.Candles.Count, second.HistoryEnd), Is.EqualTo((500, false)));
+        Assert.That(again.Candles[^1].OpenTime, Is.EqualTo(Msk(Monday, 10).ToUnixTimeMilliseconds()), "the candle appears on the next read");
+    }
+
+    [Test]
+    public async Task The_chart_of_a_share_with_a_hole_in_its_history_has_a_gap_and_still_loads_what_is_before_the_hole()
+    {
+        _market.Data.Holes["sber"] = [(Msk(2026, 11, 2, 0), Msk(2026, 11, 3, 0))];
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairChartResponse first = await Chart(api, "SBER", "4h", before: null);
+        PairChartResponse second = await Chart(api, "SBER", "4h", before: first.Candles[0].OpenTime);
+
+        Assert.That(first.Candles, Has.Count.EqualTo(497));
+        Assert.That(first.Candles.Select(candle => candle.OpenTime), Has.None.InRange(Msk(2026, 11, 2, 0).ToUnixTimeMilliseconds(), Msk(2026, 11, 3, 0).ToUnixTimeMilliseconds()), "a gap, not a candle");
+        Assert.That(first.HistoryEnd, Is.False);
+        Assert.That((second.Candles.Count, second.HistoryEnd), Is.EqualTo((500, false)));
+    }
+
     [Test]
     public async Task A_page_of_a_pair_is_the_end_of_its_history_when_it_is_shorter_than_500()
     {

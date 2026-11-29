@@ -68,6 +68,84 @@ public sealed class RestRecentHistoryShareTests
         Assert.That(read.Missing, Is.EqualTo(500 - (10 * 9)), "nine windows of 1h a day in the ten days covered");
     }
 
+    // Third round, finding N1: only the earliest windows of the page left uncovered end the history. A window at the fresh
+    // edge the service has not covered yet gives no candle now and misses nothing.
+    [Test]
+    public async Task A_window_at_the_fresh_edge_the_service_has_not_covered_yet_gives_no_candle_and_misses_nothing()
+    {
+        DateTimeOffset now = Msk(Monday, 14).AddSeconds(30);
+        await using MarketDataServer server = await Server(now);
+        server.Data.CoveredLags["sber"] = TimeSpan.FromMinutes(1);
+
+        RecentRead<HistoryCandle> lagging = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, now, 500, CancellationToken.None);
+        server.Data.CoveredLags.Clear();
+        RecentRead<HistoryCandle> covered = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, now, 500, CancellationToken.None);
+
+        Assert.That(lagging.Items, Has.Count.EqualTo(499), "the hour 13:00–14:00 is not covered yet, so the window 10:00–14:00 has no candle");
+        Assert.That(lagging.Items[^1].OpenTime, Is.EqualTo(Msk(Monday.AddDays(-3), 18)), "Friday 18:00");
+        Assert.That(lagging.Missing, Is.Zero, "the history before the page is there");
+        Assert.That(covered.Items[^1].OpenTime, Is.EqualTo(Msk(Monday, 10)), "the candle appears on the next read");
+        Assert.That(covered.Missing, Is.Zero);
+    }
+
+    [Test]
+    public async Task A_hole_in_the_middle_of_the_history_is_a_gap_and_misses_nothing()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly holed = TradingDaysTo(Monday)[^20];
+        server.Data.Holes["sber"] = [(Msk(holed, 0), Msk(holed.AddDays(1), 0))];
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, Msk(Monday, 20), 500, CancellationToken.None);
+
+        Assert.That(read.Items, Has.Count.EqualTo(497), "the three windows of the day of the hole have no candle");
+        Assert.That(read.Items.Select(candle => TradingCalendar.DayOf(candle.OpenTime)), Has.None.EqualTo(holed));
+        Assert.That(TradingCalendar.DayOf(read.Items[0].OpenTime), Is.EqualTo(TradingDaysTo(Monday)[^167]), "the page starts where it did");
+        Assert.That(read.Missing, Is.Zero, "everything before the hole is still reached");
+    }
+
+    [Test]
+    public async Task Only_the_earliest_uncovered_windows_are_missing_with_a_hole_and_a_lagging_edge_after_them()
+    {
+        DateTimeOffset now = Msk(Monday, 14).AddSeconds(30);
+        await using MarketDataServer server = await Server(now);
+        DateOnly[] trading = TradingDaysTo(Monday);
+        server.Data.CoveredFroms["sber"] = Msk(trading[^100], 0);
+        server.Data.Holes["sber"] = [(Msk(trading[^20], 0), Msk(trading[^20].AddDays(1), 0))];
+        server.Data.CoveredLags["sber"] = TimeSpan.FromMinutes(1);
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, now, 500, CancellationToken.None);
+
+        // 99 whole days and the window 10:00–14:00 of Monday are counted back: 298 windows, of them the hole takes three and
+        // the lagging edge one.
+        Assert.That(read.Items, Has.Count.EqualTo((99 * 3) - 3));
+        Assert.That(read.Missing, Is.EqualTo(500 - ((99 * 3) + 1)), "the windows before the start of the history only");
+    }
+
+    [Test]
+    public async Task A_page_the_history_does_not_cover_at_all_misses_every_window()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly[] trading = TradingDaysTo(Monday);
+        server.Data.CoveredFroms["sber"] = Msk(trading[^10], 0);
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, Msk(trading[^10], 0), 500, CancellationToken.None);
+
+        Assert.That(read.Items, Is.Empty);
+        Assert.That(read.Missing, Is.EqualTo(500));
+    }
+
+    [Test]
+    public async Task A_page_the_calendar_ends_in_misses_the_windows_before_the_calendar()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly third = TradingDaysTo(Monday)[2];
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, Msk(third, 20), 500, CancellationToken.None);
+
+        Assert.That(read.Items, Has.Count.EqualTo(9), "three days of three windows are all the calendar has");
+        Assert.That(read.Missing, Is.EqualTo(491));
+    }
+
     [Test]
     public void The_former_subtraction_of_wall_time_would_give_about_180_candles_of_4h()
     {

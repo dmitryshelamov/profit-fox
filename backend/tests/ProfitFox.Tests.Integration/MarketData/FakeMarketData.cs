@@ -150,6 +150,19 @@ public sealed class FakeMarketData
     /// </summary>
     public Func<string, DateTimeOffset, bool>? QuietAt { get; set; }
 
+    /// <summary>
+    ///     How far the REST candles of an instrument, by its id, lag behind the clock (third round of add-moex-shares, finding
+    ///     N1): the service covers and gives its candles only up to the boundary of the interval not later than the clock less
+    ///     the lag, as the real service does while the freshest minutes of a share are not synced yet.
+    /// </summary>
+    public Dictionary<string, TimeSpan> CoveredLags { get; } = [];
+
+    /// <summary>
+    ///     The holes in the REST candles of an instrument, by its id (third round, finding N1): the service neither covers a
+    ///     candle that touches a hole nor gives it.
+    /// </summary>
+    public Dictionary<string, List<(DateTimeOffset From, DateTimeOffset Until)>> Holes { get; } = [];
+
     private int _drops;
 
     /// <summary>

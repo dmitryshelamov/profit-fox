@@ -91,7 +91,9 @@ internal sealed class GetPairChartQueryHandler(
     }
 
     // The chart of a share (change add-moex-shares, spec market-overview «График акции»): the page of 500 candles of the main
-    // session counted back by the calendar, the current day included; a share has no funding to read.
+    // session counted back by the calendar, the current day included; a share has no funding to read. The history ends
+    // when the earliest windows of the page are missing (third round, finding N1): a window the service has not covered
+    // yet at the fresh edge has no candle until a later read, a hole in the middle is a gap, and neither ends the history.
     private async Task<PairChartInternal> Share(Instrument share, TimeSpan timeframe, GetPairChartQuery request, CancellationToken cancellationToken)
     {
         if (calendars is null)
