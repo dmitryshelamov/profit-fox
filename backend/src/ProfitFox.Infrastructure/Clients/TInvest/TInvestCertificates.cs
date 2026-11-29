@@ -1,4 +1,5 @@
 using System.Net.Security;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -96,5 +97,22 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
 
         using X509Certificate2 loaded = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
         return custom.Build(loaded);
+    }
+}
+
+/// <summary>
+///     The validation of the bench did not take the certificate of the server of T-Invest (third round of the review, finding
+///     2): thrown by the validation callback of the channel, so only a handshake that failed on the certificate carries it —
+///     not one that failed on the version of TLS or on an alert from the way. The message names what was wrong with the
+///     certificate and its chain; nothing of a call is in it.
+/// </summary>
+internal sealed class TInvestCertificateRejectedException(SslPolicyErrors errors, X509Chain? chain) : AuthenticationException(Describe(errors, chain))
+{
+    private static string Describe(SslPolicyErrors errors, X509Chain? chain)
+    {
+        string[] statuses = chain is null ? [] : [.. chain.ChainStatus.Select(status => status.Status.ToString()).Distinct()];
+        return statuses.Length > 0
+            ? $"the certificate of the server is not taken: {errors} ({string.Join(", ", statuses)})"
+            : $"the certificate of the server is not taken: {errors}";
     }
 }

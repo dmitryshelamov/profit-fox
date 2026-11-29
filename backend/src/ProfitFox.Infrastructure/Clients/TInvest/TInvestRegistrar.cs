@@ -107,6 +107,12 @@ internal sealed class TInvestSettingsValidator(TInvestEndpointPolicy policy) : I
 ///     <see cref="TInvestCertificates" />. A call the bench itself cancels is an <see cref="OperationCanceledException" />, not a
 ///     refusal of the broker. The channel has no journal: its records could carry the headers of a call.
 /// </summary>
+/// <remarks>
+///     A certificate <see cref="TInvestCertificates.Accepts" /> does not take ends the handshake with
+///     <see cref="TInvestCertificateRejectedException" />, thrown by the validation itself: the mark travels within the failure
+///     of that very connection to the call that waited for it, so calls that go at once share nothing. A field of the channel
+///     would be one for all its calls, and the connection is opened outside the context of the call that asked for it.
+/// </remarks>
 internal sealed class TInvestChannel(GrpcChannel channel) : IDisposable
 {
     public GrpcChannel Channel { get; } = channel;
@@ -118,7 +124,11 @@ internal sealed class TInvestChannel(GrpcChannel channel) : IDisposable
             EnableMultipleHttp2Connections = true,
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5),
             ConnectTimeout = settings.CallTimeout,
-            SslOptions = { RemoteCertificateValidationCallback = (_, certificate, chain, errors) => certificates.Accepts(certificate, chain, errors) }
+            SslOptions =
+            {
+                RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                    certificates.Accepts(certificate, chain, errors) ? true : throw new TInvestCertificateRejectedException(errors, chain)
+            }
         };
         return new TInvestChannel(GrpcChannel.ForAddress(
             settings.Endpoint,

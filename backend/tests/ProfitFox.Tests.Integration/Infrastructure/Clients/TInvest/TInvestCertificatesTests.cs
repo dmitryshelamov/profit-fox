@@ -31,7 +31,8 @@ public sealed class TInvestCertificatesTests
     }
 
     // Second round of the review, finding 2: a certificate the channel does not trust is its own outcome, not «не отвечает»,
-    // and the journal names the cause of the certificate — the type and the text of the inner exception —, never the token.
+    // and the journal names the cause of the certificate — what the validation of the bench found wrong with it and its
+    // chain —, never the token.
     [Test]
     public async Task A_self_signed_certificate_is_not_taken_and_the_cause_of_the_certificate_is_in_the_journal()
     {
@@ -44,8 +45,9 @@ public sealed class TInvestCertificatesTests
         Assert.That(broker.Calls, Is.Empty, "no call went over the channel");
         Assert.That(refused.Exchange, Is.EqualTo(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest));
         string record = log.Entries.Single().Message;
-        Assert.That(record, Does.StartWith("T-Invest is not trusted for GetAccounts: the TLS connection failed on the certificate of the server"));
-        Assert.That(record, Does.Contain("AuthenticationException").And.Contain("RemoteCertificateValidationCallback").And.Contain("russian_trusted_root_ca.cer"));
+        Assert.That(record, Does.StartWith("T-Invest is not trusted for GetAccounts: the certificate of the server is not taken: RemoteCertificateChainErrors ("));
+        Assert.That(record, Does.Contain("UntrustedRoot").And.EndWith("the channel trusts the system store and the root file Clients/TInvest/Certificates/russian_trusted_root_ca.cer"));
+        Assert.That(refused.InnerException, Is.InstanceOf<TInvestCertificateRejectedException>());
         Assert.That(record, Does.Not.Contain("see inner exception"));
         Assert.That(record + refused, Does.Not.Contain("t.token-value"));
     }
@@ -75,6 +77,69 @@ public sealed class TInvestCertificatesTests
 
         Assert.That(refused, Is.Not.InstanceOf<ExchangeUntrustedException>());
         Assert.That(log.Entries.Single().Message, Does.StartWith("T-Invest is unavailable for GetAccounts: Unavailable").And.Contain("SocketException"));
+    }
+
+    // Third round of the review, finding 2: a handshake that fails on anything but the certificate — another TLS version,
+    // an alert of a middlebox — is a broker that is unavailable, not a certificate the bench does not trust: the root file
+    // may be in its place. The journal names the inner cause, never the token.
+    [Test]
+    public async Task A_handshake_that_fails_on_anything_but_the_certificate_is_unavailable_not_untrusted()
+    {
+        await using var server = TlsAlertServer.Start();
+        var settings = new TInvestSettings { Endpoint = server.Endpoint };
+        var log = new ListLogger();
+        using var channel = TInvestChannel.Open(settings, new TInvestCertificates([Certificates.Root]));
+        var client = new TInvestAccountClient(channel, settings, new ListLogger<TInvestAccountClient>(log));
+
+        ExchangeUnavailableException refused = Assert.ThrowsAsync<ExchangeUnavailableException>(() => client.AccountsAsync("t.token-value", CancellationToken.None))!;
+
+        Assert.That(server.Handshakes, Is.GreaterThan(0), "the handshake reached the server and was refused there");
+        Assert.That(refused, Is.Not.InstanceOf<ExchangeUntrustedException>());
+        string record = log.Entries.Single().Message;
+        Assert.That(record, Does.StartWith("T-Invest is unavailable for GetAccounts: ").And.Contain("Exception: "), "the type and the text of the inner exception");
+        Assert.That(record, Does.Not.Contain("is not trusted").And.Not.Contain("russian_trusted_root_ca.cer").And.Not.Contain("see inner exception"));
+        Assert.That(record + refused, Does.Not.Contain("t.token-value"));
+    }
+
+    // The outcome «not trusted» belongs to the call whose connection the validation of the bench refused: calls that go at
+    // once over one channel are each told so, and a call over another channel at the same time is not.
+    [Test]
+    public async Task Calls_at_once_are_each_told_what_their_own_connection_failed_on()
+    {
+        await using FakeTInvest untrusted = await FakeTInvest.Start(Certificates.SelfSigned);
+        await using var alert = TlsAlertServer.Start();
+        var certificates = new TInvestCertificates([Certificates.Root]);
+        var untrustedSettings = new TInvestSettings { Endpoint = untrusted.Endpoint };
+        var alertSettings = new TInvestSettings { Endpoint = alert.Endpoint };
+        using var untrustedChannel = TInvestChannel.Open(untrustedSettings, certificates);
+        using var alertChannel = TInvestChannel.Open(alertSettings, certificates);
+        var toUntrusted = new TInvestAccountClient(untrustedChannel, untrustedSettings);
+        var toAlert = new TInvestAccountClient(alertChannel, alertSettings);
+
+        Task<Exception?>[] calls =
+        [
+            .. Enumerable.Range(0, 16).Select(index => Outcome(index % 2 == 0 ? toUntrusted : toAlert))
+        ];
+        Exception?[] outcomes = await Task.WhenAll(calls);
+
+        for (int index = 0; index < outcomes.Length; index++)
+        {
+            Assert.That(outcomes[index], index % 2 == 0 ? Is.InstanceOf<ExchangeUntrustedException>() : Is.InstanceOf<ExchangeUnavailableException>().And.Not.InstanceOf<ExchangeUntrustedException>(), $"call {index}");
+        }
+
+        static async Task<Exception?> Outcome(TInvestAccountClient client)
+        {
+            try
+            {
+                await Task.Yield();
+                await client.AccountsAsync("t.token-value", CancellationToken.None);
+                return null;
+            }
+            catch (ExchangeException exception)
+            {
+                return exception;
+            }
+        }
     }
 
     [Test]

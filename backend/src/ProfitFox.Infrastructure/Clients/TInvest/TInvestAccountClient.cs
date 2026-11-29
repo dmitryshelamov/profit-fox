@@ -1,5 +1,3 @@
-using System.Security.Authentication;
-
 using Grpc.Core;
 
 using Microsoft.Extensions.Logging;
@@ -162,12 +160,13 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         string code = Code(exception.Status);
         if (Untrusted(exception.Status.DebugException) is { } certificate)
         {
-            // A chain or a name the channel does not take (second round of the review, finding 2): not a broker that does not
-            // answer, and a repeat does not help until the root is trusted.
+            // A chain or a name the validation of the bench did not take (second round of the review, finding 2): not a broker
+            // that does not answer, and a repeat does not help until the root is trusted. Any other failure of the handshake
+            // — the version of TLS, an alert from the way — is a broker that is unavailable, below (third round, finding 2).
             _logger.LogWarning(
-                "T-Invest is not trusted for {Call}: the TLS connection failed on the certificate of the server, {Cause}; the channel trusts the system store and the root file {RootFile}",
+                "T-Invest is not trusted for {Call}: {Cause}; the channel trusts the system store and the root file {RootFile}",
                 call,
-                Cause(certificate, token),
+                certificate.Message,
                 RootFileName);
             return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest };
         }
@@ -196,12 +195,13 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             : new ExchangeException($"Т-Инвест отказал в {call}: {exception.StatusCode}, код {code}") { Exchange = Exchange.TInvest };
     }
 
-    // The failure of the handshake on the certificate of the server, somewhere within the exception of the channel.
-    private static AuthenticationException? Untrusted(Exception? exception)
+    // The certificate the validation of the bench itself refused, somewhere within the exception of the channel: the mark
+    // the validation callback throws. Another AuthenticationException — a handshake that failed on anything else — is not it.
+    private static TInvestCertificateRejectedException? Untrusted(Exception? exception)
     {
         for (Exception? inner = exception; inner is not null; inner = inner.InnerException)
         {
-            if (inner is AuthenticationException certificate)
+            if (inner is TInvestCertificateRejectedException certificate)
             {
                 return certificate;
             }
