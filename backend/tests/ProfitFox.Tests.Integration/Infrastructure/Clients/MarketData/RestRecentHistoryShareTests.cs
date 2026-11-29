@@ -121,6 +121,55 @@ public sealed class RestRecentHistoryShareTests
         Assert.That(read.Missing, Is.EqualTo(500 - ((99 * 3) + 1)), "the windows before the start of the history only");
     }
 
+    // Fourth round, finding N6: the earliest windows of a page left uncovered end the history only when the page before them
+    // has no coverage either; a hole that crosses the early edge of a page is a gap, and the candles before it are given.
+    // The first page of 4h before Monday 20:00 starts at 14:00 of the 167th trading day back, the second one at 18:00 of the
+    // 334th.
+    [Test]
+    public async Task A_hole_across_the_early_edge_of_the_second_page_is_a_gap_and_the_paging_goes_on()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly[] trading = TradingDaysTo(Monday);
+        server.Data.Holes["sber"] = [(Msk(trading[^337], 0), Msk(trading[^332], 0))];
+        var history = new RestRecentHistory(server.Http);
+        RecentRead<HistoryCandle> first = await history.ShareCandles("sber", Calendar, FourHours, Msk(Monday, 20), 500, CancellationToken.None);
+
+        RecentRead<HistoryCandle> second = await history.ShareCandles("sber", Calendar, FourHours, first.Items[0].OpenTime, 500, CancellationToken.None);
+
+        Assert.That(first.Items[0].OpenTime, Is.EqualTo(Msk(trading[^167], 14)));
+        Assert.That(second.Missing, Is.Zero, "there is history before the hole");
+        Assert.That(second.Items, Has.Count.EqualTo(500), "the candles before the hole fill the page");
+        Assert.That(second.Items.Select(candle => TradingCalendar.DayOf(candle.OpenTime)), Has.None.InRange(trading[^337], trading[^333]));
+        Assert.That(TradingCalendar.DayOf(second.Items[0].OpenTime), Is.LessThan(trading[^337]));
+    }
+
+    [Test]
+    public async Task A_page_inside_a_hole_gives_the_candles_before_the_hole_and_the_paging_goes_on()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly[] trading = TradingDaysTo(Monday);
+        server.Data.Holes["sber"] = [(Msk(trading[^340], 0), Msk(trading[^166], 0))];
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, Msk(trading[^167], 14), 500, CancellationToken.None);
+
+        Assert.That(read.Missing, Is.Zero);
+        Assert.That(read.Items, Is.Not.Empty, "the next page starts before the hole, not at the same moment again");
+        Assert.That(TradingCalendar.DayOf(read.Items[^1].OpenTime), Is.EqualTo(trading[^341]));
+    }
+
+    [Test]
+    public async Task The_real_start_of_the_history_on_the_second_page_ends_the_paging()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        DateOnly[] trading = TradingDaysTo(Monday);
+        server.Data.CoveredFroms["sber"] = Msk(trading[^300], 0);
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, FourHours, Msk(trading[^167], 14), 500, CancellationToken.None);
+
+        Assert.That(TradingCalendar.DayOf(read.Items[0].OpenTime), Is.EqualTo(trading[^300]));
+        Assert.That(read.Missing, Is.EqualTo(500 - read.Items.Count).And.GreaterThan(0), "nothing is covered before the start either");
+    }
+
     [Test]
     public async Task A_page_the_history_does_not_cover_at_all_misses_every_window()
     {

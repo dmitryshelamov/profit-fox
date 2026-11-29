@@ -90,7 +90,9 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     ///     The last <paramref name="limit" /> candles of a share (design.md, decision 11): the window starts where the calendar
     ///     counts <paramref name="limit" /> windows back from <paramref name="before" />, the candles of the service of each
     ///     run of days are read in windows of at most <see cref="MaxLimit" />, and the last <paramref name="limit" /> assembled
-    ///     ones are given. <see cref="RecentRead{T}.Missing" /> counts the windows short at the start of the page only.
+    ///     ones are given. <see cref="RecentRead{T}.Missing" /> counts the windows short at the start of the page only: those
+    ///     before the start of the calendar, and the earliest windows nothing covers when the page before them is not covered
+    ///     either (fourth round, finding N6).
     /// </summary>
     public async Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
     {
@@ -98,24 +100,30 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         DateTimeOffset from = calendar.Back(before, interval, wanted);
         bool loading = false;
         bool told = true;
-        HistoryRead<HistoryCandle> read = await Application.Services.MarketData.ShareCandles.Read(
-            calendar,
-            interval,
-            from,
-            before,
-            async (source, start, end, token) =>
-            {
-                if (loading)
-                {
-                    return new HistoryRead<HistoryCandle>([], []);
-                }
 
-                (RecentRead<HistoryCandle> part, IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? covered) = await Window(instrumentId, source, start, end, token);
-                loading |= part.Loading;
-                told &= covered is not null;
-                return new HistoryRead<HistoryCandle>(covered ?? [new Domain.ValueObjects.MarketData.TimeRange(start, end)], part.Items);
-            },
-            cancellation);
+        async Task<HistoryRead<HistoryCandle>> Page(DateTimeOffset start, DateTimeOffset end)
+        {
+            return await Application.Services.MarketData.ShareCandles.Read(
+                calendar,
+                interval,
+                start,
+                end,
+                async (source, windowStart, windowEnd, token) =>
+                {
+                    if (loading)
+                    {
+                        return new HistoryRead<HistoryCandle>([], []);
+                    }
+
+                    (RecentRead<HistoryCandle> part, IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? covered) = await Window(instrumentId, source, windowStart, windowEnd, token);
+                    loading |= part.Loading;
+                    told &= covered is not null;
+                    return new HistoryRead<HistoryCandle>(covered ?? [new Domain.ValueObjects.MarketData.TimeRange(windowStart, windowEnd)], part.Items);
+                },
+                cancellation);
+        }
+
+        HistoryRead<HistoryCandle> read = await Page(from, before);
         if (loading)
         {
             return RecentRead<HistoryCandle>.StillLoading;
@@ -133,7 +141,28 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         {
             IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange> windows = [.. calendar.Windows(from, before, interval).Where(window => window.Until <= before)];
             int uncovered = windows.TakeWhile(window => !read.Coverage.Any(range => range.Contains(window.From, window.Until))).Count();
-            missing = wanted - Math.Min(wanted, windows.Count) + uncovered;
+            int beforeCalendar = wanted - Math.Min(wanted, windows.Count);
+            DateTimeOffset earlier = calendar.Back(from, interval, wanted);
+            if (uncovered > 0 && beforeCalendar == 0 && earlier < from)
+            {
+                // Fourth round, finding N6: the earliest windows nothing covers may be a hole that starts before the page, not
+                // the start of the history. The page before them tells: anything covered there is history before a hole, and
+                // its candles fill the page, so the next page starts before the hole; nothing covered — the start. A hole
+                // longer than this page and the one before still looks like the start.
+                HistoryRead<HistoryCandle> previous = await Page(earlier, from);
+                if (loading)
+                {
+                    return RecentRead<HistoryCandle>.StillLoading;
+                }
+
+                if (told && calendar.Windows(earlier, from, interval).Any(window => previous.Coverage.Any(range => range.Contains(window.From, window.Until))))
+                {
+                    uncovered = 0;
+                    candles = [.. previous.Items.Concat(read.Items).TakeLast(wanted)];
+                }
+            }
+
+            missing = beforeCalendar + uncovered;
         }
 
         return new RecentRead<HistoryCandle>(Loading: false, candles) { Missing = missing };
