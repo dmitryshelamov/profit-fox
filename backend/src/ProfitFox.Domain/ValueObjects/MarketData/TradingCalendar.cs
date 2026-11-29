@@ -367,6 +367,23 @@ public sealed class TradingCalendar
         }
     }
 
+    /// <summary>
+    ///     The last main session whose closing auction ended by <paramref name="moment" />: in a session, the session of the
+    ///     trading day before. Null when the schedule knows none, and for <see cref="Always" />, which has no sessions.
+    /// </summary>
+    public MainSession? LastSessionBy(DateTimeOffset moment)
+    {
+        for (int index = Days.Count - 1; index >= 0; index--)
+        {
+            if (Days[index].Session is { } session && session.ClosingAuctionEnd <= moment)
+            {
+                return session;
+            }
+        }
+
+        return null;
+    }
+
     private static DateTimeOffset Floor(DateTimeOffset moment, TimeSpan interval)
     {
         return new DateTimeOffset(moment.UtcTicks - (moment.UtcTicks % interval.Ticks), TimeSpan.Zero);

@@ -206,6 +206,95 @@ public sealed class MarketBookShareTests
         Assert.That(book.CoveredFrom, Is.EqualTo(Msk(Monday, 11, 50)));
     }
 
+    // Third round, finding N5: the close of the session before, read from history after a restart the feed brings no minute
+    // of that session for.
+    [Test]
+    public void A_close_read_from_history_is_the_price_of_a_share_without_a_minute_and_makes_up_no_change_and_no_turnover()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday.AddDays(-1), 13));
+
+        book.Seed("SBER", Msk(friday, 18, 59), 300m);
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+        Assert.That(snapshot.Price, Is.EqualTo(300m));
+        Assert.That((snapshot.Change1h, snapshot.Change4h, snapshot.Change24h, snapshot.Turnover24h), Is.EqualTo(((decimal?)null, (decimal?)null, (decimal?)null, (decimal?)null)));
+        Assert.That(book.Candle("SBER", TimeSpan.FromHours(1), Msk(friday, 18)), Is.Null, "the close read is no minute with trades");
+        Assert.That(book.LastMinute, Is.Null, "and moves no clock of the pairs");
+    }
+
+    [Test]
+    public void After_a_restart_on_Sunday_the_changes_of_Monday_10_00_are_against_the_close_of_Friday_read_from_history()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 10, 1));
+        book.Seed("SBER", Msk(friday, 18, 59), 300m);
+
+        book.Apply(Minute(Msk(Monday, 10), 296.95m, volume: 20));
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+        Assert.That((snapshot.Change1h, snapshot.Change4h, snapshot.Change24h), Is.EqualTo(((decimal?)(297m / 300m - 1), (decimal?)(297m / 300m - 1), (decimal?)(297m / 300m - 1))));
+        Assert.That(snapshot.Turnover24h, Is.EqualTo(Minute(Msk(Monday, 10), 296.95m, volume: 20).Turnover));
+    }
+
+    [Test]
+    public void A_close_read_after_the_minutes_of_Monday_came_is_still_the_close_of_Friday()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 12, 1));
+        book.Apply(Minute(Msk(Monday, 10), 298.95m));
+        book.Apply(Minute(Msk(Monday, 12), 296.95m));
+
+        book.Seed("SBER", Msk(friday, 18, 59), 300m);
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+        Assert.That(snapshot.Price, Is.EqualTo(297m), "the last minute of the feed is the price");
+        Assert.That((snapshot.Change4h, snapshot.Change24h), Is.EqualTo(((decimal?)(297m / 300m - 1), (decimal?)(297m / 300m - 1))));
+        Assert.That(snapshot.Change1h, Is.EqualTo(297m / 299m - 1), "an hour ago the feed has its own minute");
+    }
+
+    [Test]
+    public void A_close_read_from_history_does_not_replace_a_minute_the_feed_told()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 10, 1));
+        book.Apply(Minute(Msk(friday, 18, 59), 299.95m));
+        book.Apply(Minute(Msk(Monday, 10), 296.95m));
+
+        book.Seed("SBER", Msk(friday, 18, 59), 250m);
+        book.Seed("SBER", Msk(friday, 18, 30), 250m);
+
+        Assert.That(book.Snapshot("SBER")!.Change24h, Is.EqualTo(297m / 300m - 1));
+    }
+
+    [Test]
+    public void The_book_tells_whether_it_holds_a_minute_of_a_session()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 10, 1));
+        bool empty = book.HoldsMinute("SBER", Msk(friday, 10), Msk(friday, 19));
+        book.Apply(Minute(Msk(friday, 14), 299.95m));
+        book.Apply(Minute(Msk(Monday, 10), 296.95m));
+
+        Assert.That(empty, Is.False);
+        Assert.That(book.HoldsMinute("SBER", Msk(friday, 10), Msk(friday, 19)), Is.True, "older than the 25 hours of the minutes, kept as the last minute of its day");
+        Assert.That(book.HoldsMinute("SBER", Msk(friday.AddDays(-1), 10), Msk(friday.AddDays(-1), 19)), Is.False);
+        Assert.That(book.HoldsMinute("SBER", Msk(Monday, 10), Msk(Monday, 19)), Is.True);
+        Assert.That(book.HoldsMinute("GAZP", Msk(Monday, 10), Msk(Monday, 19)), Is.False);
+    }
+
+    [Test]
+    public void A_close_of_a_symbol_that_is_no_share_is_not_taken()
+    {
+        MarketBook book = Book(Msk(Monday, 10, 1));
+
+        book.Seed("BTCUSDT", Msk(Monday, 9), 100m);
+        book.Seed("NOSUCH", Msk(Monday, 9), 100m);
+
+        Assert.That(book.Snapshot("BTCUSDT"), Is.Null);
+        Assert.That(book.Symbols, Is.Empty);
+    }
+
     private static MarketBook Book(DateTimeOffset now)
     {
         var book = new MarketBook(new FakeTimeProvider(now), TimeSpan.FromSeconds(15));

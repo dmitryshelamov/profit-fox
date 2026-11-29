@@ -236,6 +236,20 @@ public sealed class TradingCalendarTests
         Assert.That(calendar.NextOpen(Msk(Monday, 20)), Is.Null);
     }
 
+    // Third round of add-moex-shares, finding N5: the session whose close a restart reads from history.
+    [Test]
+    public void The_last_session_ended_by_a_moment_is_that_of_the_trading_day_before()
+    {
+        var friday = new DateOnly(2026, 12, 4);
+        MainSession fridays = Calendar.SessionOf(friday)!;
+
+        Assert.That(Calendar.LastSessionBy(Msk(friday.AddDays(2), 13)), Is.EqualTo(fridays), "on Sunday");
+        Assert.That(Calendar.LastSessionBy(Msk(friday.AddDays(3), 12)), Is.EqualTo(fridays), "on Monday in the session: the session of Monday has not ended");
+        Assert.That(Calendar.LastSessionBy(Msk(friday.AddDays(3), 19)), Is.EqualTo(Calendar.SessionOf(friday.AddDays(3))), "once the auction of Monday ended");
+        Assert.That(Calendar.LastSessionBy(Msk(Monday, 9)), Is.Null, "the calendar has no session before its first");
+        Assert.That(TradingCalendar.Always.LastSessionBy(Msk(Monday, 12)), Is.Null);
+    }
+
     [Test]
     public void Bybit_counts_the_wall_time_round_the_clock()
     {

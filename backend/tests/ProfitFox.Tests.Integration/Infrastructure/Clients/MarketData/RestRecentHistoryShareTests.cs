@@ -214,6 +214,22 @@ public sealed class RestRecentHistoryShareTests
         Assert.That(read.Items.Single().OpenTime, Is.EqualTo(Msk(Monday.AddDays(-3), 18, 59)), "Friday 18:59, not 09:59");
     }
 
+    // Third round, finding N5: the close of the session before, as the scanner reads it after a restart at the weekend — the
+    // day candle of Friday from one request of its hourly candles.
+    [Test]
+    public async Task The_day_candle_of_the_session_before_is_one_request_of_its_hours()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        await using MarketDataServer server = await Server(Msk(Monday.AddDays(-1), 13));
+        server.Data.Closes["sber"] = "300";
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, TimeSpan.FromDays(1), Calendar.LastSessionBy(Msk(Monday.AddDays(-1), 13))!.ClosingAuctionEnd, 1, CancellationToken.None);
+
+        Assert.That(read.Items.Select(candle => (candle.OpenTime, candle.CloseTime, candle.Close)), Is.EqualTo(new[] { (Msk(friday, 10), (DateTimeOffset?)Msk(friday, 19), "300") }));
+        Assert.That(server.Data.RestRequests, Is.EqualTo(new[] { "candles sber 1h" }), "one bounded read");
+        Assert.That(server.Data.RestQueries.Single(), Does.Contain(Uri.EscapeDataString(Msk(friday, 10).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture))).Or.Contain(Msk(friday, 10).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)), "the hours of Friday alone");
+    }
+
     [Test]
     public async Task A_share_the_service_still_loads_is_loading()
     {
