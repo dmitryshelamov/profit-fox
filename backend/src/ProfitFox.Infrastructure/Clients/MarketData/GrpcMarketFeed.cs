@@ -30,10 +30,26 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///     <see cref="MarketFeedSettings.FeedSilence" /> while the feed waits for it is broken off with a warning and subscribed
 ///     again as after a break (task 24.1). A new subscription of minutes after a break is told before the first minute it
 ///     replays as a <see cref="FeedResubscribed" /> (task 26.2).
+///     <para>
+///         With the shares on (change add-moex-shares, design.md, decision 8), a second subscription of minutes of
+///         <c>EXCHANGE_TINVEST</c>, with its own watchdog, keeps the shares of the set of shares: only the minutes of the main
+///         session of the trading calendar pass, their turnover is the estimate of the market-data service — volume × (high +
+///         low + close) / 3 — and its silence counts only inside the main session. Its holes and its new subscriptions are told
+///         under <see cref="FeedNames.ShareMinutes" />; the set of shares comes with the pairs in <see cref="MarketPairs" />.
+///     </para>
 /// </summary>
-public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catalog, TimeProvider time, MarketFeedSettings settings, ILogger? logger = null) : IMarketFeed
+public sealed class GrpcMarketFeed(
+    GrpcChannel channel,
+    IInstrumentCatalog catalog,
+    TimeProvider time,
+    MarketFeedSettings settings,
+    ILogger? logger = null,
+    ITradingCalendarProvider? calendars = null,
+    bool shares = false) : IMarketFeed
 {
-    public const string Minutes = "minutes";
+    public const string Minutes = FeedNames.Minutes;
+
+    public const string ShareMinutes = FeedNames.ShareMinutes;
     public const string Payments = "funding-payments";
     public const string Rates = "funding-rates";
     public const string OpenInterest = "open-interest";
@@ -53,10 +69,12 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var pairs = new PairsView();
-        await RefreshPairs(pairs, queue.Writer, stop.Token);
+        var shareView = new PairsView();
+        var calendar = new CalendarView();
+        await RefreshPairs(pairs, shareView, calendar, queue.Writer, stop.Token);
         List<Task> feeds =
         [
-            Pairs(pairs, queue.Writer, stop.Token),
+            Pairs(pairs, shareView, calendar, queue.Writer, stop.Token),
             Feed(
                 Minutes,
                 subscription,
@@ -71,6 +89,24 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
                 queue.Writer,
                 stop.Token)
         ];
+        if (shares && calendars is not null)
+        {
+            // The minutes of the shares (change add-moex-shares): a subscription of their own, watched only in the session.
+            feeds.Add(Feed(
+                ShareMinutes,
+                subscription,
+                settings.Overlap,
+                settings.FeedSilence > TimeSpan.Zero ? settings.FeedSilence : null,
+                tellResubscription: true,
+                (since, token) => _candles.Subscribe(
+                    new SubscribeRequest { Exchanges = { Exchange.Tinvest }, Since = Stamp(since), Forming = subscription.Forming },
+                    cancellationToken: token),
+                candle => candle.Closed ? candle.OpenTime.ToDateTimeOffset() : null,
+                candle => ShareMinute(shareView, calendar.Current, candle),
+                queue.Writer,
+                stop.Token,
+                watched: moment => calendar.Current.Contains(moment) ? calendar.Current.SessionOf(TradingCalendar.DayOf(moment))!.Start : null));
+        }
         if (!subscription.MinutesOnly)
         {
             feeds.Add(Feed(
@@ -148,7 +184,8 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         Func<T, DateTimeOffset?> timeOf,
         Func<T, MarketEvent?> map,
         ChannelWriter<MarketEvent> queue,
-        CancellationToken cancellation)
+        CancellationToken cancellation,
+        Func<DateTimeOffset, DateTimeOffset?>? watched = null)
     {
         DateTimeOffset? start = subscription.Since;
         DateTimeOffset? last = null;
@@ -179,7 +216,7 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
 
             bool tell = tellResubscription && subscribed;
             subscribed = true;
-            using Watchdog? watchdog = silence is { } most ? new Watchdog(time, most, cancellation) : null;
+            using Watchdog? watchdog = silence is { } most ? new Watchdog(time, most, cancellation, watched) : null;
             try
             {
                 CancellationToken token = watchdog?.Token ?? cancellation;
@@ -297,14 +334,14 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
     }
 
     // The catalog read again every hour; a change is told.
-    private async Task Pairs(PairsView pairs, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    private async Task Pairs(PairsView pairs, PairsView shareView, CalendarView calendar, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
         while (!cancellation.IsCancellationRequested)
         {
             await Task.Delay(settings.CatalogRefresh, time, cancellation);
             try
             {
-                await RefreshPairs(pairs, queue, cancellation);
+                await RefreshPairs(pairs, shareView, calendar, queue, cancellation);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -313,13 +350,64 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         }
     }
 
-    private async Task RefreshPairs(PairsView pairs, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    private async Task RefreshPairs(PairsView pairs, PairsView shareView, CalendarView calendar, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
         IReadOnlyList<Instrument> listed = await catalog.LinearUsdtPerpetuals(cancellation);
-        if (pairs.Set(listed) is { } kept)
+        IReadOnlyList<Instrument>? keptShares = null;
+        if (shares && calendars is not null)
         {
-            await queue.WriteAsync(new MarketPairs(kept), cancellation);
+            // The shares and their calendar fail apart from the pairs: the pairs go on when they do not answer.
+            try
+            {
+                calendar.Current = await calendars.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellation);
+                keptShares = shareView.Set(await catalog.Shares(cancellation));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger?.LogWarning(exception, "The set of shares or their trading schedule was not read; the shares stay as they were.");
+            }
         }
+
+        IReadOnlyList<Instrument>? kept = pairs.Set(listed);
+        if (kept is not null || keptShares is not null)
+        {
+            await queue.WriteAsync(new MarketPairs(pairs.Kept) { Shares = shareView.Kept }, cancellation);
+        }
+    }
+
+    // A minute of a share (change add-moex-shares): only one opened in the main session of a day the calendar knows, with the
+    // turnover the market-data service estimates when the feed does not tell one.
+    private static LiveMinute? ShareMinute(PairsView shareView, TradingCalendar calendar, CandleUpdate candle)
+    {
+        if (candle.Exchange != Exchange.Tinvest || shareView.Symbol(candle.InstrumentId) is not { } ticker || !calendar.Contains(candle.OpenTime.ToDateTimeOffset()))
+        {
+            return null;
+        }
+
+        decimal high = Parse(candle.High);
+        decimal low = Parse(candle.Low);
+        decimal close = Parse(candle.Close);
+        decimal volume = Parse(candle.Volume);
+        return new LiveMinute(
+            ticker,
+            candle.OpenTime.ToDateTimeOffset(),
+            Parse(candle.Open),
+            high,
+            low,
+            close,
+            volume,
+            candle.HasTurnover ? Parse(candle.Turnover) : ShareTurnover(volume, high, low, close),
+            candle.Closed,
+            candle.HasBuyVolume ? Parse(candle.BuyVolume) : null);
+    }
+
+    /// <summary>
+    ///     The turnover of a minute of a share as the market-data service estimates it (design.md, decision 8): the volume
+    ///     times the typical price (high + low + close) / 3.
+    /// </summary>
+    public static decimal ShareTurnover(decimal volume, decimal high, decimal low, decimal close)
+    {
+        return volume * (high + low + close) / 3;
     }
 
     private static LiveMinute? Minute(PairsView pairs, CandleUpdate candle)
@@ -368,13 +456,17 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         private readonly TimeSpan _limit;
         private readonly CancellationTokenSource _stop;
         private readonly ITimer _timer;
+        private readonly Func<DateTimeOffset, DateTimeOffset?>? _watched;
         private long _since = NotWaiting;
         private long _silent = -1;
 
-        public Watchdog(TimeProvider time, TimeSpan limit, CancellationToken cancellation)
+        // With watched, only the time it tells is watched: the start of the watched part of time a moment is in, null when
+        // the moment is not watched (the minutes of shares outside the main session, change add-moex-shares).
+        public Watchdog(TimeProvider time, TimeSpan limit, CancellationToken cancellation, Func<DateTimeOffset, DateTimeOffset?>? watched = null)
         {
             _time = time;
             _limit = limit;
+            _watched = watched;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             _timer = time.CreateTimer(_ => Check(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
@@ -411,7 +503,20 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
                 return;
             }
 
-            TimeSpan waited = _time.GetUtcNow() - new DateTimeOffset(since, TimeSpan.Zero);
+            DateTimeOffset now = _time.GetUtcNow();
+            var from = new DateTimeOffset(since, TimeSpan.Zero);
+            if (_watched is not null)
+            {
+                if (_watched(now) is not { } watchedFrom)
+                {
+                    _timer.Change(_limit, Timeout.InfiniteTimeSpan);
+                    return;
+                }
+
+                from = watchedFrom > from ? watchedFrom : from;
+            }
+
+            TimeSpan waited = now - from;
             if (waited < _limit)
             {
                 _timer.Change(_limit - waited, Timeout.InfiniteTimeSpan);
@@ -430,6 +535,18 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         }
     }
 
+    // The trading calendar of the shares the feed of their minutes reads, replaced when the set of shares is read again.
+    private sealed class CalendarView
+    {
+        private volatile TradingCalendar _current = new TradingCalendar([]);
+
+        public TradingCalendar Current
+        {
+            get => _current;
+            set => _current = value;
+        }
+    }
+
     // The pairs by the id of the catalog, read by the feeds while the catalog task replaces them. A pair left out of one
     // answer of the catalog is kept; it is dropped when the next answer leaves it out too (task 18.8): one answer without a
     // pair does not exclude its open ideas.
@@ -439,6 +556,8 @@ public sealed class GrpcMarketFeed(GrpcChannel channel, IInstrumentCatalog catal
         private List<Instrument> _kept = [];
         private HashSet<string> _missedOnce = new HashSet<string>(StringComparer.Ordinal);
         private bool _read;
+
+        public IReadOnlyList<Instrument> Kept => _kept;
 
         public string? Symbol(string instrument)
         {

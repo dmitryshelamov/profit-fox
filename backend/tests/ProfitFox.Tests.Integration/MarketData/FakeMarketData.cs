@@ -32,6 +32,11 @@ public sealed class FakeMarketData
     /// </summary>
     public FakeLiveFeed<CandleUpdate> Minutes { get; } = new FakeLiveFeed<CandleUpdate>(candle => candle.OpenTime.ToDateTimeOffset());
 
+    /// <summary>
+    ///     The live minutes of the shares of T-Invest (change add-moex-shares): the subscription of <c>EXCHANGE_TINVEST</c>.
+    /// </summary>
+    public FakeLiveFeed<CandleUpdate> ShareMinutes { get; } = new FakeLiveFeed<CandleUpdate>(candle => candle.OpenTime.ToDateTimeOffset());
+
     public FakeLiveFeed<FundingPaymentUpdate> Payments { get; } = new FakeLiveFeed<FundingPaymentUpdate>(payment => payment.Time.ToDateTimeOffset());
 
     public FakeLiveFeed<FundingRateUpdate> Rates { get; } = new FakeLiveFeed<FundingRateUpdate>(rate => rate.Time.ToDateTimeOffset());
@@ -100,6 +105,7 @@ public sealed class FakeMarketData
         set
         {
             Minutes.Time = value;
+            ShareMinutes.Time = value;
             Payments.Time = value;
             Rates.Time = value;
             OpenInterest.Time = value;

@@ -1,0 +1,229 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+
+using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.MarketData;
+using ProfitFox.Infrastructure.Clients.MarketData;
+using ProfitFox.Infrastructure.Clients.MarketData.Protos;
+using ProfitFox.Tests.Integration.MarketData;
+using ProfitFox.Tests.Integration.Worker;
+using ProfitFox.Tests.Shared.Logging;
+
+using static ProfitFox.Tests.Shared.Calendars.MoexDays;
+
+namespace ProfitFox.Tests.Integration.Infrastructure.Clients.MarketData;
+
+/// <summary>
+///     Change add-moex-shares, task 7.1: spec market-live-feed «Живая лента акций» and «Молчание ленты акций» over the
+///     <c>Subscribe</c> of the fake market-data service — the minutes of the shares by a subscription of their own, only those
+///     of the main session, watched only in the session.
+/// </summary>
+public sealed class GrpcMarketFeedShareTests
+{
+    private static readonly DateOnly Monday = new DateOnly(2026, 11, 30);
+
+    private static readonly TInvestSettings Shares = new TInvestSettings(Enabled: true, HistoryStart: new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
+
+    [Test]
+    public async Task A_minute_of_SBER_at_12_00_comes_and_one_at_20_30_does_not()
+    {
+        await using MarketDataServer server = await Server();
+        await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12, 5)));
+
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 8, 15)));
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 20, 30)));
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 12)));
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 18, 59)));
+
+        await reader.Until<LiveMinute>(minute => minute.OpenTime == Msk(Monday, 18, 59));
+        Assert.That(reader.Minutes.Select(minute => (minute.Symbol, minute.OpenTime)), Is.EqualTo(new[] { ("SBER", Msk(Monday, 12)), ("SBER", Msk(Monday, 18, 59)) }));
+    }
+
+    [Test]
+    public async Task The_set_of_shares_comes_with_the_pairs_and_a_share_is_no_pair()
+    {
+        await using MarketDataServer server = await Server();
+        await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12)));
+
+        MarketPairs listed = await reader.Until<MarketPairs>(_ => true);
+
+        Assert.That(listed.Shares.Select(share => share.Symbol), Is.EqualTo(new[] { "GAZP", "SBER" }));
+        Assert.That(listed.Pairs.Select(pair => pair.Symbol), Has.None.EqualTo("SBER"));
+    }
+
+    [Test]
+    public async Task The_turnover_of_a_minute_of_a_share_is_the_estimate_of_the_service()
+    {
+        await using MarketDataServer server = await Server();
+        await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12, 5)));
+        CandleUpdate minute = Minute("sber", Msk(Monday, 12));
+        (minute.Volume, minute.High, minute.Low, minute.Close) = ("1000", "303", "297", "303");
+
+        server.Data.ShareMinutes.Push(minute);
+
+        LiveMinute told = await reader.Until<LiveMinute>(_ => true);
+        Assert.That(told.Turnover, Is.EqualTo(301_000m), "not 303 000");
+    }
+
+    [Test]
+    public async Task A_break_of_the_feed_of_shares_is_caught_up_and_the_feed_of_pairs_goes_on()
+    {
+        await using MarketDataServer server = await Server();
+        var time = new FakeTimeProvider(Msk(Monday, 12, 30));
+        await using ShareReader reader = await ShareReader.Start(server, time);
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 12, 20)));
+        await reader.Until<LiveMinute>(minute => minute.OpenTime == Msk(Monday, 12, 20));
+
+        server.Data.ShareMinutes.Drop();
+        // Ten minutes the subscription did not hear: the service keeps them, and the new subscription replays them.
+        for (int minute = 21; minute <= 30; minute++)
+        {
+            server.Data.ShareMinutes.Store(Minute("sber", Msk(Monday, 12, minute)));
+        }
+
+        await Poll.Until("the second subscription of shares", () => Task.FromResult(server.Data.ShareMinutes.Subscriptions.Count >= 2 && server.Data.ShareMinutes.Readers == 1));
+        await reader.Until<LiveMinute>(minute => minute.OpenTime == Msk(Monday, 12, 30));
+
+        Assert.That(reader.Minutes.Select(minute => minute.OpenTime).Distinct().Count(), Is.EqualTo(11));
+        Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1), "the feed of pairs was never broken");
+        Assert.That(reader.Events.OfType<FeedResubscribed>().Select(told => told.Feed), Is.EqualTo(new[] { FeedNames.ShareMinutes }));
+    }
+
+    [Test]
+    public async Task A_new_share_of_the_catalog_is_told_within_an_hour()
+    {
+        await using MarketDataServer server = await Server();
+        var time = new FakeTimeProvider(Msk(Monday, 12));
+        await using ShareReader reader = await ShareReader.Start(server, time, silence: TimeSpan.Zero);
+        await reader.Until<MarketPairs>(_ => true);
+
+        server.Data.SharesCatalog = server.Data.SharesCatalog.Replace("\"ticker\": \"GAZP\"", "\"ticker\": \"LKOH\"", StringComparison.Ordinal);
+        time.Advance(TimeSpan.FromHours(1));
+
+        MarketPairs listed = await reader.Until<MarketPairs>(pairs => pairs.Shares.Any(share => share.Symbol == "LKOH"));
+        Assert.That(listed.Shares.Select(share => share.Symbol), Does.Contain("LKOH"));
+    }
+
+    [Test]
+    public async Task Three_minutes_of_silence_at_12_30_break_the_feed_of_shares_with_a_warning()
+    {
+        await using MarketDataServer server = await Server();
+        var time = new FakeTimeProvider(Msk(Monday, 12, 30));
+        var log = new ListLogger();
+        await using ShareReader reader = await ShareReader.Start(server, time, logger: log);
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 12, 29)));
+        await reader.Until<LiveMinute>(_ => true);
+
+        // The pairs tell a minute every minute; the shares tell nothing.
+        for (int minute = 0; minute < 3; minute++)
+        {
+            server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 30 + minute)));
+            await Poll.Until("the minute of the pair", () => Task.FromResult(reader.Events.OfType<LiveMinute>().Any(told => told.Symbol == "BTCUSDT" && told.OpenTime == Msk(Monday, 12, 30 + minute))));
+            time.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        }
+
+        await Poll.Until("the feed of shares subscribed again", () => Task.FromResult(server.Data.ShareMinutes.Subscriptions.Count >= 2));
+        Assert.That(server.Data.ShareMinutes.Subscriptions[^1], Is.EqualTo(Msk(Monday, 12, 24)), "from a little before the last minute");
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains(FeedNames.ShareMinutes));
+        Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1), "the silence of the shares does not break the pairs");
+    }
+
+    [Test]
+    public async Task Four_hours_of_silence_at_night_do_not_break_the_feed_of_shares()
+    {
+        await using MarketDataServer server = await Server();
+        var time = new FakeTimeProvider(Msk(Monday.AddDays(1), 3));
+        await using ShareReader reader = await ShareReader.Start(server, time);
+        await Poll.Until("the subscription of shares", () => Task.FromResult(server.Data.ShareMinutes.Readers == 1));
+
+        for (int step = 0; step < 16; step++)
+        {
+            time.Advance(TimeSpan.FromMinutes(15));
+            await Task.Delay(20);
+        }
+
+        Assert.That(server.Data.ShareMinutes.Subscriptions, Has.Count.EqualTo(1));
+    }
+
+    private static CandleUpdate Minute(string instrument, DateTimeOffset open)
+    {
+        return FakeLiveFeedTests.Minute(instrument, open, exchange: ProfitFox.Infrastructure.Clients.MarketData.Protos.Exchange.Tinvest);
+    }
+
+    private static async Task<MarketDataServer> Server()
+    {
+        MarketDataServer server = await MarketDataServer.Start();
+        server.Data.Schedule.AddRange(Weekdays(new DateOnly(2026, 11, 1), Monday.AddDays(7)).Select(day => new FakeScheduleDay(day)));
+        return server;
+    }
+
+    // The events of a feed with the shares on, read in the background.
+    private sealed class ShareReader : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+        private readonly List<MarketEvent> _events = [];
+        private Task _reading = Task.CompletedTask;
+
+        public IReadOnlyList<MarketEvent> Events
+        {
+            get
+            {
+                lock (_events)
+                {
+                    return [.. _events];
+                }
+            }
+        }
+
+        public IReadOnlyList<LiveMinute> Minutes => [.. Events.OfType<LiveMinute>()];
+
+        public static async Task<ShareReader> Start(MarketDataServer server, FakeTimeProvider time, TimeSpan? silence = null, ILogger? logger = null)
+        {
+            server.Data.FeedTime = time;
+            var settings = new MarketFeedSettings { RetryDelay = TimeSpan.Zero, FeedSilence = silence ?? TimeSpan.FromMinutes(3) };
+            var calendars = new TradingScheduleClient(server.Http, Shares, time);
+            var feed = new GrpcMarketFeed(server.Channel, new InstrumentCatalog(server.Http, Shares), time, settings, logger, calendars, shares: true);
+            var reader = new ShareReader();
+            reader._reading = Task.Run(async () =>
+            {
+                await foreach (MarketEvent item in feed.Subscribe(new MarketSubscription(Since: null, MinutesOnly: true), reader._stop.Token))
+                {
+                    lock (reader._events)
+                    {
+                        reader._events.Add(item);
+                    }
+                }
+            });
+            await reader.Until<MarketPairs>(_ => true);
+            await Poll.Until("both subscriptions of minutes", () => Task.FromResult(server.Data.Minutes.Readers == 1 && server.Data.ShareMinutes.Readers == 1));
+            return reader;
+        }
+
+        public async Task<T> Until<T>(Func<T, bool> match)
+            where T : MarketEvent
+        {
+            T? found = null;
+            await Poll.Until(typeof(T).Name, () =>
+            {
+                found = Events.OfType<T>().FirstOrDefault(match);
+                return Task.FromResult(found is not null);
+            });
+            return found!;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            try
+            {
+                await _reading;
+            }
+            catch (OperationCanceledException)
+            {
+                // The reading ends with the token.
+            }
+
+            _stop.Dispose();
+        }
+    }
+}

@@ -34,6 +34,10 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // The kind of each pair of the last set of pairs (change add-instrument-kind-filter, decision 3).
     private Dictionary<string, InstrumentKind> _kinds = new Dictionary<string, InstrumentKind>(StringComparer.Ordinal);
 
+    // The shares of the last set of shares by ticker (change add-moex-shares): their minutes are kept as those of a pair, but
+    // they move no clock of the feed of pairs, and a hole of their feed is no hole of the pairs.
+    private Dictionary<string, Instrument> _shares = new Dictionary<string, Instrument>(StringComparer.Ordinal);
+
     /// <summary>
     ///     The open time of the newest closed minute the feed told of any pair; null before the first.
     /// </summary>
@@ -59,10 +63,15 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     {
         switch (item)
         {
+            case LiveMinute { Closed: true } minute when _shares.ContainsKey(minute.Symbol):
+                PairOf(minute.Symbol).Put(minute);
+                break;
             case LiveMinute { Closed: true } minute:
                 PairOf(minute.Symbol).Put(minute);
                 LastMinute = LastMinute is { } last && last >= minute.OpenTime ? last : minute.OpenTime;
                 CoveredFrom = CoveredFrom is { } covered && covered <= minute.OpenTime ? covered : minute.OpenTime;
+                break;
+            case FeedGap { Feed: FeedNames.ShareMinutes }:
                 break;
             case FeedGap gap:
                 CoveredFrom = CoveredFrom is { } since && since >= gap.Until ? since : gap.Until;
@@ -78,8 +87,9 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
                 PairOf(point.Symbol).Pay(new FundingPayment(point.Time, point.Value));
                 break;
             case MarketPairs listed:
-                var keep = new HashSet<string>(listed.Pairs.Select(pair => pair.Symbol), StringComparer.Ordinal);
+                var keep = new HashSet<string>(listed.Pairs.Concat(listed.Shares).Select(pair => pair.Symbol), StringComparer.Ordinal);
                 _kinds = listed.Pairs.DistinctBy(pair => pair.Symbol, StringComparer.Ordinal).ToDictionary(pair => pair.Symbol, pair => pair.Kind, StringComparer.Ordinal);
+                _shares = listed.Shares.DistinctBy(share => share.Symbol, StringComparer.Ordinal).ToDictionary(share => share.Symbol, StringComparer.Ordinal);
                 foreach (string symbol in _pairs.Keys.Where(symbol => !keep.Contains(symbol)).ToList())
                 {
                     _pairs.Remove(symbol);
@@ -152,6 +162,38 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     }
 
     /// <summary>
+    ///     The candle of a share in a window of its trading calendar (change add-moex-shares, spec market-live-feed «Свеча
+    ///     таймфрейма акции»): built from the closed minutes of the window by the rules of <see cref="Candle(string, TimeSpan, DateTimeOffset)" />,
+    ///     closed at the end of the window, which may be shorter than the timeframe. Null without a minute with trades.
+    /// </summary>
+    public ClosedCandle? Candle(string symbol, TimeRange window)
+    {
+        return Candle(symbol, window.Until - window.From, window.From);
+    }
+
+    /// <summary>
+    ///     The sum of the turnover of the closed minutes with trades of a pair opened in [<paramref name="from" />,
+    ///     <paramref name="to" />): for a share the estimate of the market-data service, as the candles of its history sum it.
+    /// </summary>
+    public decimal Turnover(string symbol, DateTimeOffset from, DateTimeOffset to)
+    {
+        return Minutes(symbol, from, to).Sum(minute => minute.Turnover);
+    }
+
+    /// <summary>
+    ///     Whether the symbol is a share of the last set of shares (change add-moex-shares).
+    /// </summary>
+    public bool IsShare(string symbol)
+    {
+        return _shares.ContainsKey(symbol);
+    }
+
+    /// <summary>
+    ///     The tickers of the shares of the last set of shares.
+    /// </summary>
+    public IReadOnlyList<string> Shares => [.. _shares.Keys.Order(StringComparer.Ordinal)];
+
+    /// <summary>
     ///     The closed minutes with trades of a pair opened in [<paramref name="from" />, <paramref name="to" />), oldest first:
     ///     an open idea walks the minutes the minute path of a backtest has, and a minute with a volume of 0 is not one of them.
     /// </summary>
@@ -217,6 +259,18 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
         }
 
         decimal? day = Change(TimeSpan.FromHours(24));
+        if (_shares.TryGetValue(symbol, out Instrument? share))
+        {
+            // A share (change add-moex-shares, spec market-overview «Снимок акции»): its last price in roubles, the changes by
+            // the wall hours, the turnover of 24 hours, no open interest and no funding; out of the session the last values.
+            decimal? sum = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Where(Traded).Sum(minute => minute.Turnover);
+            return new MarketPair(symbol, last.Close, Change(TimeSpan.FromHours(1)), Change(TimeSpan.FromHours(4)), day, sum, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
+            {
+                Exchange = Exchange.TInvest,
+                Share = share.Share
+            };
+        }
+
         decimal? turnover = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Sum(minute => minute.Turnover);
         IReadOnlyList<FundingPayment> payments = pair.Payments;
         DateTimeOffset? next = payments.Count >= 2 ? payments[^1].Time + (payments[^1].Time - payments[^2].Time) : null;

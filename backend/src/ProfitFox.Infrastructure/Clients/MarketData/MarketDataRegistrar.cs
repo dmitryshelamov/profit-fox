@@ -67,7 +67,9 @@ internal static class MarketDataRegistrar
             provider.GetRequiredService<IInstrumentCatalog>(),
             provider.GetService<TimeProvider>() ?? TimeProvider.System,
             provider.GetRequiredService<MarketFeedSettings>(),
-            provider.GetService<ILoggerFactory>()?.CreateLogger<GrpcMarketFeed>()));
+            provider.GetService<ILoggerFactory>()?.CreateLogger<GrpcMarketFeed>(),
+            provider.GetRequiredService<ITradingCalendarProvider>(),
+            provider.GetRequiredService<TInvestSettings>().Enabled));
     }
 
     /// <summary>

@@ -16,9 +16,14 @@ public sealed class FakeCandleFeed(FakeMarketData data) : CandleFeed.CandleFeedB
     ///     The live minutes (change add-ideas-and-market, task 5.2): every exchange's, from <c>since</c>, with the forming ones
     ///     when asked.
     /// </summary>
+    /// <remarks>
+    ///     A subscription of the shares of T-Invest alone (change add-moex-shares) is served by the feed of minutes of shares,
+    ///     <see cref="FakeMarketData.ShareMinutes" />, so a test breaks it off apart from that of the pairs.
+    /// </remarks>
     public override Task Subscribe(SubscribeRequest request, IServerStreamWriter<CandleUpdate> responseStream, ServerCallContext context)
     {
-        return data.Minutes.Serve(request.Since?.ToDateTimeOffset(), request.Forming, responseStream, context);
+        FakeLiveFeed<CandleUpdate> feed = request.Exchanges is [ProfitFox.Infrastructure.Clients.MarketData.Protos.Exchange.Tinvest] ? data.ShareMinutes : data.Minutes;
+        return feed.Serve(request.Since?.ToDateTimeOffset(), request.Forming, responseStream, context);
     }
 
     public override async Task History(CandleHistoryRequest request, IServerStreamWriter<CandleHistoryItem> responseStream, ServerCallContext context)

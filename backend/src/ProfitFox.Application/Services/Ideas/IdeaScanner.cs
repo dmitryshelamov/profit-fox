@@ -244,6 +244,10 @@ public sealed class IdeaScanner
                 }
 
                 break;
+            case FeedResubscribed { Feed: FeedNames.ShareMinutes }:
+            case FeedGap { Feed: FeedNames.ShareMinutes }:
+                // The feed of the shares (change add-moex-shares) says nothing of the pairs: the scanner computes no share.
+                break;
             case FeedResubscribed:
                 // A new subscription after a break (task 26.2) replays the minutes from a little before the last one, by minute
                 // and within a minute by pair: a catch-up, until the feed goes quiet again. A break shorter than the limit of
@@ -1184,7 +1188,8 @@ public sealed class IdeaScanner
             return;
         }
 
-        MarketPair[] pairs = [.. _pairs.Keys.Select(symbol => Book.Snapshot(symbol)).OfType<MarketPair>()];
+        // The shares of the set of shares are in the snapshot of the market with their terms (change add-moex-shares).
+        MarketPair[] pairs = [.. _pairs.Keys.Concat(Book.Shares).Select(symbol => Book.Snapshot(symbol)).OfType<MarketPair>()];
         await _market.ReplaceAsync(pairs, cancellationToken);
         _snapshotMinute = last;
     }
