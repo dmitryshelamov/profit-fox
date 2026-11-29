@@ -17,7 +17,8 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///     by days, each <c>{ date, mainSession: { start, end, closingAuctionEnd } | null, source }</c> with moments of UTC; a day
 ///     the service does not know is not in the answer, and the calendar does not know it either. The days are read from the
 ///     start of the history of shares to two weeks after today in windows of at most 366 days, kept in the memory of the
-///     process and read again once an hour; a read that fails keeps the calendar read before and writes a warning. Bybit
+///     process and read again once an hour — after a minute while it does not know today — ; a read that fails keeps the
+///     calendar read before, writes a warning once and is tried again after a minute (second round, finding 6). Bybit
 ///     trades round the clock and asks nothing; with the shares off the calendar of T-Invest knows no day and the service is
 ///     not asked.
 /// </summary>
@@ -33,6 +34,12 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
     /// </summary>
     public static readonly TimeSpan Refresh = TimeSpan.FromHours(1);
 
+    /// <summary>
+    ///     How soon a calendar is read again when the read failed or the calendar does not know today (second round,
+    ///     finding 6): the minutes of today wait for it.
+    /// </summary>
+    public static readonly TimeSpan Retry = TimeSpan.FromMinutes(1);
+
     // How far after today the days are asked: the service knows about a week ahead and leaves out what it does not know.
     private static readonly TimeSpan Ahead = TimeSpan.FromDays(14);
 
@@ -41,6 +48,8 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
     private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
     private TradingCalendar? _calendar;
     private DateTimeOffset _readAt;
+    private DateTimeOffset _freshUntil;
+    private bool _failing;
 
     public async ValueTask<TradingCalendar> Get(Exchange exchange, CancellationToken cancellation)
     {
@@ -55,7 +64,7 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
         }
 
         DateTimeOffset now = time.GetUtcNow();
-        if (_calendar is { } fresh && now - _readAt < Refresh)
+        if (_calendar is { } fresh && now < _freshUntil)
         {
             return fresh;
         }
@@ -63,7 +72,7 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
         await _gate.WaitAsync(cancellation);
         try
         {
-            if (_calendar is { } read && now - _readAt < Refresh)
+            if (_calendar is { } read && now < _freshUntil)
             {
                 return read;
             }
@@ -71,14 +80,24 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
             try
             {
                 _calendar = await Read(now, cancellation);
+                _readAt = now;
+                _failing = false;
+                // A calendar that does not know today is read again soon: the service may not know today before its first
+                // read of the day.
+                _freshUntil = now + (_calendar.Knows(TradingCalendar.DayOf(now)) ? Refresh : Retry);
             }
             catch (HistoryUnavailableException exception) when (_calendar is not null)
             {
-                logger?.LogWarning(exception, "The trading schedule of tinvest was not read again: {Reason}. The calendar read at {ReadAt:O} is kept.", exception.Reason, _readAt);
+                if (!_failing)
+                {
+                    logger?.LogWarning(exception, "The trading schedule of tinvest was not read again: {Reason}. The calendar read at {ReadAt:O} is kept.", exception.Reason, _readAt);
+                }
+
+                // The calendar before still counts; the read is tried again soon, and written once until it succeeds.
+                _failing = true;
+                _freshUntil = now + Retry;
             }
 
-            // A failed read is asked again in an hour too: the calendar before it still counts.
-            _readAt = now;
             return _calendar!;
         }
         finally

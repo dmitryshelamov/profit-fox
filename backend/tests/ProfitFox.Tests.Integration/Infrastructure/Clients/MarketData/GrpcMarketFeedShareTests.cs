@@ -184,6 +184,51 @@ public sealed class GrpcMarketFeedShareTests
         await reader.Until<MarketPairs>(listed => listed.Shares.Count > 0);
     }
 
+    // Second round, finding 6: a calendar not read at the start is read again a minute later, and nothing is lost.
+    [Test]
+    public async Task A_schedule_that_fails_at_the_start_is_read_again_a_minute_later_and_its_minutes_come()
+    {
+        await using MarketDataServer server = await Server();
+        server.Data.ScheduleFailure = 503;
+        var time = new FakeTimeProvider(Msk(Monday, 12, 5));
+        await using ShareReader reader = await ShareReader.Start(server, time, both: false);
+        await reader.Until<MarketPairs>(listed => listed.Pairs.Count > 0);
+        await Poll.Until("a read of the schedule", () => Task.FromResult(server.Data.ScheduleQueries.Count > 0));
+        server.Data.ShareMinutes.Store(Minute("sber", Msk(Monday, 12, 5)));
+
+        int sharesBefore = server.Data.ShareMinutes.Readers;
+        server.Data.ScheduleFailure = null;
+        await Step(time, TimeSpan.FromSeconds(20), () => server.Data.ShareMinutes.Readers == 1, most: 9);
+
+        Assert.That(sharesBefore, Is.Zero, "no subscription of shares without their calendar");
+        await reader.Until<MarketPairs>(listed => listed.Shares.Count > 0);
+        LiveMinute minute = await reader.Until<LiveMinute>(told => told.Symbol == "SBER");
+        Assert.That(minute.OpenTime, Is.EqualTo(Msk(Monday, 12, 5)), "the minute told while the calendar was not known");
+        Assert.That(server.Data.ShareMinutes.Subscriptions[0], Is.EqualTo(Msk(Monday, 12, 5)), "from the start of the subscription, not from now");
+    }
+
+    [Test]
+    public async Task A_minute_of_a_day_the_schedule_did_not_know_is_told_once_the_schedule_knows_it()
+    {
+        await using MarketDataServer server = await Server();
+        server.Data.Schedule.RemoveAll(day => day.Day.Date == Monday);
+        var time = new FakeTimeProvider(Msk(Monday, 12, 5));
+        await using ShareReader reader = await ShareReader.Start(server, time);
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 12)));
+        server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 1)));
+        await reader.Until<LiveMinute>(minute => minute.Symbol == "BTCUSDT");
+        bool toldUnknown = reader.Minutes.Any(minute => minute.Symbol == "SBER");
+
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday)));
+        await Step(time, TimeSpan.FromSeconds(20), () => reader.Minutes.Any(minute => minute.Symbol == "SBER"), most: 9);
+
+        LiveMinute told = await reader.Until<LiveMinute>(minute => minute.Symbol == "SBER");
+        Assert.That(toldUnknown, Is.False, "a minute of a day the calendar does not know is not told");
+        Assert.That(told.OpenTime, Is.EqualTo(Msk(Monday, 12)));
+        Assert.That(server.Data.ShareMinutes.Subscriptions[^1], Is.LessThanOrEqualTo(Msk(Monday, 12)), "subscribed again from the minute it could not tell");
+        Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1));
+    }
+
     // The clock moved by steps until the feed did what is awaited: a timer of the feed set after a single move would wait for
     // the next one.
     private static async Task Step(FakeTimeProvider time, TimeSpan step, Func<bool> done, int most)

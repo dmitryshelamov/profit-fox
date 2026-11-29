@@ -38,9 +38,12 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///         under <see cref="FeedNames.ShareMinutes" />; the set of shares comes with the pairs in <see cref="MarketPairs" />.
 ///     </para>
 ///     <para>
-///         Second round of add-moex-shares, finding 4: the pairs never wait for the shares. The set of shares and the calendar
-///         are read by a task of their own once the feeds of pairs run; until both are read the shares are not subscribed,
-///         and the reads are tried again every <see cref="MarketFeedSettings.ShareRetry" />.
+///         Second round of add-moex-shares, findings 4, 6 and 7: the pairs never wait for the shares. The set of shares and
+///         the calendar are read by a task of their own once the feeds of pairs run; until both are read the shares are not
+///         subscribed, and the reads are tried again every <see cref="MarketFeedSettings.ShareRetry" />. A subscription that
+///         starts late starts from the moment the feed was asked for. A closed minute of a day the calendar does not know is not
+///         told and does not move the feed on: once the calendar, read again every
+///         <see cref="MarketFeedSettings.ShareRetry" />, knows that day, the shares subscribe again from the first such minute.
 ///     </para>
 /// </summary>
 public sealed class GrpcMarketFeed(
@@ -179,7 +182,8 @@ public sealed class GrpcMarketFeed(
         Func<T, MarketEvent?> map,
         ChannelWriter<MarketEvent> queue,
         CancellationToken cancellation,
-        Func<DateTimeOffset, DateTimeOffset?>? watched = null)
+        Func<DateTimeOffset, DateTimeOffset?>? watched = null,
+        Rewind? rewind = null)
     {
         DateTimeOffset? start = subscription.Since;
         DateTimeOffset? last = null;
@@ -211,9 +215,10 @@ public sealed class GrpcMarketFeed(
             bool tell = tellResubscription && subscribed;
             subscribed = true;
             using Watchdog? watchdog = silence is { } most ? new Watchdog(time, most, cancellation, watched) : null;
+            using CancellationTokenSource? rewound = rewind is null ? null : CancellationTokenSource.CreateLinkedTokenSource(watchdog?.Token ?? cancellation, rewind.Token);
             try
             {
-                CancellationToken token = watchdog?.Token ?? cancellation;
+                CancellationToken token = rewound?.Token ?? watchdog?.Token ?? cancellation;
                 using AsyncServerStreamingCall<T> call = open(asked, token);
                 while (await Next(call.ResponseStream, watchdog, token))
                 {
@@ -246,6 +251,23 @@ public sealed class GrpcMarketFeed(
                     name,
                     silent.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
                     again?.ToString("O", CultureInfo.InvariantCulture) ?? "now");
+            }
+            catch (Exception) when (rewind is { Fired: true } && !cancellation.IsCancellationRequested)
+            {
+                // The calendar now knows the day of minutes the feed could not tell (second round, finding 6): subscribed
+                // again at once from the first of them, or from a little before the last minute told, whichever is earlier.
+                DateTimeOffset? again = last is { } newest ? newest - overlap : asked;
+                if (rewind.Rearm() is { } missed && (again is null || missed < again))
+                {
+                    again = missed;
+                }
+
+                logger?.LogInformation(
+                    "The feed {Feed} subscribes again from {Since}: the trading calendar now knows the day of minutes it could not tell.",
+                    name,
+                    again?.ToString("O", CultureInfo.InvariantCulture) ?? "now");
+                start = again;
+                continue;
             }
             catch (RpcException exception) when (exception.StatusCode == StatusCode.InvalidArgument && asked is not null && !cancellation.IsCancellationRequested)
             {
@@ -367,42 +389,53 @@ public sealed class GrpcMarketFeed(
         }
     }
 
-    // The shares (second round, finding 4): their set and calendar are read until both are, then their minutes are
-    // subscribed, while the calendar is read again every retry (the client keeps it an hour) and the set every refresh of
-    // the catalog. Whatever fails here is the shares' own: the pairs neither wait for it nor break.
+    // The shares (second round, findings 4 and 6): their set and calendar are read until both are, then their minutes are
+    // subscribed — from the moment the feed was asked for when that took a retry — while the calendar is read again every
+    // retry (the client keeps it an hour once it knows today) and the set every refresh of the catalog. Whatever fails here
+    // is the shares' own: the pairs neither wait for it nor break.
     private async Task Shares(MarketSubscription subscription, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
+        DateTimeOffset begun = time.GetUtcNow();
         var calendar = new CalendarView();
         var state = new ShareReads();
+        var rewind = new Rewind();
+        bool late = false;
         while (!await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation))
         {
+            late = true;
             await Task.Delay(settings.ShareRetry, time, cancellation);
         }
 
+        MarketSubscription from = late && subscription.Since is null && !subscription.WholeDay ? subscription with { Since = begun } : subscription;
         Task minutes = Feed(
             ShareMinutes,
-            subscription,
+            from,
             settings.Overlap,
             settings.FeedSilence > TimeSpan.Zero ? settings.FeedSilence : null,
             tellResubscription: true,
             (since, token) => _candles.Subscribe(
                 new SubscribeRequest { Exchanges = { Exchange.Tinvest }, Since = Stamp(since), Forming = subscription.Forming },
                 cancellationToken: token),
-            candle => candle.Closed ? candle.OpenTime.ToDateTimeOffset() : null,
-            candle => ShareMinute(shareView, calendar.Current, candle),
+            candle => candle.Closed && calendar.Current.Knows(TradingCalendar.DayOf(candle.OpenTime.ToDateTimeOffset())) ? candle.OpenTime.ToDateTimeOffset() : null,
+            candle => ShareMinute(shareView, calendar.Current, rewind, candle),
             queue,
             cancellation,
-            watched: moment => calendar.Current.Contains(moment) ? calendar.Current.SessionOf(TradingCalendar.DayOf(moment))!.Start : null);
-        Task reads = KeepShares(state, calendar, pairs, shareView, told, queue, cancellation);
+            watched: moment => calendar.Current.Contains(moment) ? calendar.Current.SessionOf(TradingCalendar.DayOf(moment))!.Start : null,
+            rewind: rewind);
+        Task reads = KeepShares(state, calendar, rewind, pairs, shareView, told, queue, cancellation);
         await Task.WhenAll(minutes, reads);
     }
 
-    private async Task KeepShares(ShareReads state, CalendarView calendar, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    private async Task KeepShares(ShareReads state, CalendarView calendar, Rewind rewind, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
         while (!cancellation.IsCancellationRequested)
         {
             await Task.Delay(settings.ShareRetry, time, cancellation);
             await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation);
+            if (rewind.Pending is { } missed && calendar.Current.Knows(TradingCalendar.DayOf(missed)))
+            {
+                rewind.Fire();
+            }
         }
     }
 
@@ -452,9 +485,27 @@ public sealed class GrpcMarketFeed(
 
     // A minute of a share (change add-moex-shares): only one opened in the main session of a day the calendar knows, with the
     // turnover the market-data service estimates when the feed does not tell one.
-    private static LiveMinute? ShareMinute(PairsView shareView, TradingCalendar calendar, CandleUpdate candle)
+    private static LiveMinute? ShareMinute(PairsView shareView, TradingCalendar calendar, Rewind rewind, CandleUpdate candle)
     {
-        if (candle.Exchange != Exchange.Tinvest || shareView.Symbol(candle.InstrumentId) is not { } ticker || !calendar.Contains(candle.OpenTime.ToDateTimeOffset()))
+        if (candle.Exchange != Exchange.Tinvest || shareView.Symbol(candle.InstrumentId) is not { } ticker)
+        {
+            return null;
+        }
+
+        var open = candle.OpenTime.ToDateTimeOffset();
+        if (!calendar.Knows(TradingCalendar.DayOf(open)))
+        {
+            // A day the calendar does not know yet: the minute is not told now, and the shares subscribe again from it once
+            // the calendar knows the day (second round, finding 6).
+            if (candle.Closed)
+            {
+                rewind.Missed(open);
+            }
+
+            return null;
+        }
+
+        if (!calendar.Contains(open))
         {
             return null;
         }
@@ -621,6 +672,85 @@ public sealed class GrpcMarketFeed(
         public DateTimeOffset? CatalogAt { get; set; }
 
         public bool CatalogFails { get; set; }
+    }
+
+    // The minutes the feed of shares could not tell for a day the calendar did not know (second round, finding 6): the first
+    // of them is kept, and once the calendar knows its day the call is cancelled to subscribe again from it.
+    private sealed class Rewind
+    {
+        private readonly Lock _gate = new();
+        private CancellationTokenSource _call = new CancellationTokenSource();
+        private DateTimeOffset? _pending;
+
+        // The token of the next call: cancelled when the feed should subscribe again.
+        public CancellationToken Token
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _call.Token;
+                }
+            }
+        }
+
+        public bool Fired
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _call.IsCancellationRequested;
+                }
+            }
+        }
+
+        public DateTimeOffset? Pending
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _pending;
+                }
+            }
+        }
+
+        public void Missed(DateTimeOffset minute)
+        {
+            lock (_gate)
+            {
+                _pending = _pending is { } first && first <= minute ? first : minute;
+            }
+        }
+
+        public void Fire()
+        {
+            lock (_gate)
+            {
+                if (_pending is not null && !_call.IsCancellationRequested)
+                {
+                    _call.Cancel();
+                }
+            }
+        }
+
+        // The first minute missed, cleared, with a new token for the next call.
+        public DateTimeOffset? Rearm()
+        {
+            lock (_gate)
+            {
+                DateTimeOffset? missed = _pending;
+                _pending = null;
+                if (_call.IsCancellationRequested)
+                {
+                    _call.Dispose();
+                    _call = new CancellationTokenSource();
+                }
+
+                return missed;
+            }
+        }
     }
 
     // The trading calendar of the shares the feed of their minutes reads, replaced when it is read again.

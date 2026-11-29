@@ -185,6 +185,50 @@ public sealed class TradingScheduleClientTests
         Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("trading schedule"));
     }
 
+    // Second round, finding 6: the minutes of today wait for a calendar that knows today.
+    [Test]
+    public async Task A_calendar_that_does_not_know_today_is_read_again_a_minute_later()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday.AddDays(-3))));
+        var time = new FakeTimeProvider(Msk(Monday, 12));
+        TradingScheduleClient client = Client(server, time: time);
+        TradingCalendar before = await client.Get(MarketExchange.TInvest, CancellationToken.None);
+
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday)));
+        time.Advance(TimeSpan.FromSeconds(59));
+        TradingCalendar within = await client.Get(MarketExchange.TInvest, CancellationToken.None);
+        time.Advance(TimeSpan.FromSeconds(2));
+        TradingCalendar after = await client.Get(MarketExchange.TInvest, CancellationToken.None);
+
+        Assert.That((before.Knows(Monday), within.Knows(Monday), after.Knows(Monday)), Is.EqualTo((false, false, true)));
+        Assert.That(server.Data.ScheduleQueries, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public async Task A_failed_read_is_tried_again_a_minute_later_and_written_once()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday)));
+        var time = new FakeTimeProvider(Msk(Monday, 12));
+        var log = new ListLogger();
+        TradingScheduleClient client = Client(server, time: time, logger: log);
+        await client.Get(MarketExchange.TInvest, CancellationToken.None);
+        server.Data.ScheduleFailure = 503;
+        time.Advance(TimeSpan.FromHours(1));
+        await client.Get(MarketExchange.TInvest, CancellationToken.None);
+        time.Advance(TimeSpan.FromMinutes(1));
+        await client.Get(MarketExchange.TInvest, CancellationToken.None);
+
+        server.Data.ScheduleFailure = null;
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday.AddDays(1))));
+        time.Advance(TimeSpan.FromMinutes(1));
+        TradingCalendar again = await client.Get(MarketExchange.TInvest, CancellationToken.None);
+
+        Assert.That(again.Knows(Monday.AddDays(1)), Is.True, "read again a minute after the failure, not an hour");
+        Assert.That(log.Entries.Count(entry => entry.Level == LogLevel.Warning), Is.EqualTo(1));
+    }
+
     [Test]
     public async Task A_first_read_that_fails_is_an_error()
     {
