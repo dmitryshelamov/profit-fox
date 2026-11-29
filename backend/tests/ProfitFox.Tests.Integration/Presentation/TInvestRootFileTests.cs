@@ -117,6 +117,54 @@ public sealed class TInvestRootFileTests
         Assert.That(told[0].Message, Does.StartWith($"The root certificate of T-Invest {file} does not read").And.Contain("The Worker goes on without T-Invest"));
     }
 
+    // Fourth round, item 3: a root file that read when the API started and does not read before the first call of T-Invest —
+    // the reader not built yet — is T-Invest unavailable with the file named, not a 500; one error in the journal, also after
+    // more calls, and Bybit goes on.
+    [Test]
+    public async Task A_root_file_that_stops_reading_after_the_start_of_the_API_leaves_T_Invest_unavailable_with_the_file_named()
+    {
+        string file = Root(TestCertificates.Instance.Root.Export(X509ContentType.Cert));
+        var log = new ListLogger();
+        FakeKeyInspector bybit = new FakeKeyInspector().Free("key-main", 1250.40m);
+        await using var api = new BenchTestApplication(
+            _market,
+            exchange: bybit,
+            // No call may leave this machine: the address is one nobody listens to.
+            settings: new Dictionary<string, string?> { ["TInvest:Endpoint"] = "https://127.0.0.1:1" },
+            log: log,
+            overrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file)));
+                services.Replace(ServiceDescriptor.Singleton(new TInvestEndpointPolicy(Development: true)));
+                // The reader of the application in place of the one of the test hosts that reaches nothing.
+                services.AddSingleton(TInvestRegistrar.Reader);
+            });
+        Assert.That((await api.Http.GetAsync("/health")).StatusCode, Is.EqualTo(HttpStatusCode.OK), "the API started with a file that reads");
+        await File.WriteAllBytesAsync(file, [0x6e, 0x6f, 0x74]);
+
+        HttpResponseMessage first = await api.Http.PostAsJsonAsync("/api/accounts/tinvest/brokers", new TInvestBrokersRequest("t.token-value"), Json);
+        HttpResponseMessage second = await api.Http.PostAsJsonAsync("/api/accounts/tinvest/brokers", new TInvestBrokersRequest("t.token-value"), Json);
+        HttpResponseMessage added = await api.Http.PostAsJsonAsync("/api/accounts", new AddAccountRequest("Основной", "key-main", "s3cr3t-value"), Json);
+        AccountResponse account = (await added.Content.ReadFromJsonAsync<AccountResponse>(Json))!;
+        HttpResponseMessage balance = await api.Http.GetAsync($"/api/accounts/{account.Id}/balance");
+
+        foreach (HttpResponseMessage answer in new[] { first, second })
+        {
+            string body = await answer.Content.ReadAsStringAsync();
+            Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), body);
+            Assert.That(JsonDocument.Parse(body).RootElement.GetProperty("detail").GetString(), Is.EqualTo($"Т-Инвест недоступен: файл корневого сертификата {file} не читается. Положите туда корень «Russian Trusted Root CA» в формате .cer или уберите файл и перезапустите стенд."));
+            Assert.That(body, Does.Not.Contain("t.token-value"));
+        }
+
+        Assert.That(balance.StatusCode, Is.EqualTo(HttpStatusCode.OK), await balance.Content.ReadAsStringAsync());
+        Assert.That((await balance.Content.ReadFromJsonAsync<AccountBalanceResponse>(Json))!.Free, Is.EqualTo(1250.40m));
+        (LogLevel Level, string Message)[] told = [.. log.Entries.Where(entry => entry.Level >= LogLevel.Warning && entry.Message.Contains("T-Invest", StringComparison.Ordinal))];
+        Assert.That(told, Has.Length.EqualTo(1), "one record about T-Invest, also after the second call");
+        Assert.That(told[0].Level, Is.EqualTo(LogLevel.Error));
+        Assert.That(told[0].Message, Does.StartWith($"The root certificate of T-Invest {file} does not read").And.Not.Contain("t.token-value"));
+        Assert.That(log.Entries.Select(entry => entry.Message), Has.None.Contains("t.token-value"));
+    }
+
     [Test]
     public async Task Without_the_root_file_the_API_and_the_Worker_start_with_one_warning_each()
     {

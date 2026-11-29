@@ -31,6 +31,7 @@ internal static class TInvestRegistrar
         services.AddSingleton<IValidateOptions<TInvestSettings>, TInvestSettingsValidator>();
         services.TryAddSingleton(new TInvestRootFile(TInvestCertificates.RootFile));
         services.TryAddSingleton(new TInvestRootPolicy(UnreadableStopsStart: true));
+        services.TryAddSingleton<TInvestRootReport>();
         services.AddSingleton(provider => TInvestCertificates.FromFile(provider.GetRequiredService<TInvestRootFile>().Path));
         services.AddSingleton(provider => TInvestChannel.Open(
             provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
@@ -40,11 +41,12 @@ internal static class TInvestRegistrar
     }
 
     /// <summary>
-    ///     The reader of T-Invest of the process: the client over the channel. In a host that starts with a root file that
-    ///     does not read (<see cref="TInvestRootPolicy" /> — the Worker) there is no channel, and the reader answers every
-    ///     call as a broker that is unavailable.
+    ///     The reader of T-Invest of the process: the client over the channel. When the root file does not read as the reader
+    ///     is built — in a host that started with such a file (<see cref="TInvestRootPolicy" /> — the Worker), or in any host
+    ///     whose file read at its start and does not read at the first call of T-Invest (fourth round) — there is no channel,
+    ///     and the reader answers every call as a broker that is unavailable, naming the file. The journal gets one error
+    ///     about it: the one of the start, or else one here.
     /// </summary>
-    /// <exception cref="TInvestRootUnreadableException">The root file does not read, and the host is one it stops.</exception>
     public static ITInvestAccountReader Reader(IServiceProvider provider)
     {
         try
@@ -54,8 +56,16 @@ internal static class TInvestRegistrar
                 provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
                 provider.GetService<ILogger<TInvestAccountClient>>());
         }
-        catch (TInvestRootUnreadableException exception) when (!provider.GetRequiredService<TInvestRootPolicy>().UnreadableStopsStart)
+        catch (TInvestRootUnreadableException exception)
         {
+            if (!provider.GetRequiredService<TInvestRootReport>().Unreadable)
+            {
+                // The text of the exception names the file and what to do with it.
+                provider.GetService<ILogger<TInvestRootCheck>>()?.LogError(
+                    "{Problem} T-Invest is unavailable: every call of T-Invest is answered as unavailable until the file reads and the host is started anew",
+                    exception.Message);
+            }
+
             return new TInvestWithoutRoot(exception.File);
         }
     }
@@ -91,13 +101,22 @@ internal sealed record TInvestRootFile(string Path);
 internal sealed record TInvestRootPolicy(bool UnreadableStopsStart);
 
 /// <summary>
+///     Whether the start of the host already told the journal that the root file does not read (fourth round), so that the
+///     reader built later does not tell it again.
+/// </summary>
+internal sealed class TInvestRootReport
+{
+    public bool Unreadable { get; set; }
+}
+
+/// <summary>
 ///     The root file of T-Invest when the host starts (second round of the review, finding 1): read, its root is what the
 ///     channel trusts besides the system store; there and unreadable — empty, of another format, not allowed to read —, the
 ///     host does not start, and the message names the file — or, in a host <see cref="TInvestRootPolicy" /> lets go on, the
 ///     journal gets one error that names the file, and T-Invest is unavailable there; absent, the host starts with one
 ///     warning, as T-Invest is then reachable only if the system store trusts its chain.
 /// </summary>
-internal sealed class TInvestRootCheck(TInvestRootFile root, TInvestRootPolicy policy, ILogger<TInvestRootCheck> logger) : IHostedService
+internal sealed class TInvestRootCheck(TInvestRootFile root, TInvestRootPolicy policy, TInvestRootReport report, ILogger<TInvestRootCheck> logger) : IHostedService
 {
     /// <exception cref="TInvestRootUnreadableException">The root file is there and does not read, and the host is one it stops.</exception>
     public Task StartAsync(CancellationToken cancellationToken)
@@ -117,6 +136,7 @@ internal sealed class TInvestRootCheck(TInvestRootFile root, TInvestRootPolicy p
         {
             // The text of the exception names the file and what to do with it.
             logger.LogError("{Problem} The Worker goes on without T-Invest: every call of T-Invest is answered as unavailable until the file reads and the Worker is started anew", exception.Message);
+            report.Unreadable = true;
         }
 
         return Task.CompletedTask;
@@ -129,9 +149,10 @@ internal sealed class TInvestRootCheck(TInvestRootFile root, TInvestRootPolicy p
 }
 
 /// <summary>
-///     The reader of T-Invest of a host that started with a root file that does not read (third round of the review, finding
-///     3): there is no channel, and every call is answered as a broker that is unavailable, naming the file. It writes
-///     nothing to the journal: the start of the host told the file once.
+///     The reader of T-Invest of a host whose root file did not read when the reader was built (third round of the review,
+///     finding 3; fourth round): there is no channel, and every call is answered as a broker that is unavailable, naming the
+///     file — the API tells the owner the file in its answer. It writes nothing to the journal: the file was told once, at
+///     the start of the host or when the reader was built.
 /// </summary>
 internal sealed class TInvestWithoutRoot(string file) : ITInvestAccountReader
 {
@@ -157,7 +178,11 @@ internal sealed class TInvestWithoutRoot(string file) : ITInvestAccountReader
 
     private ExchangeUnavailableException Unavailable()
     {
-        return new ExchangeUnavailableException($"T-Invest is unavailable: the root certificate {file} does not read") { Exchange = Exchange.TInvest };
+        return new ExchangeUnavailableException($"T-Invest is unavailable: the root certificate {file} does not read")
+        {
+            Exchange = Exchange.TInvest,
+            Detail = $"Т-Инвест недоступен: файл корневого сертификата {file} не читается. Положите туда корень «Russian Trusted Root CA» в формате .cer или уберите файл и перезапустите стенд."
+        };
     }
 }
 
@@ -202,7 +227,7 @@ internal sealed class TInvestChannel(GrpcChannel channel) : IDisposable
             SslOptions =
             {
                 RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
-                    certificates.Accepts(certificate, chain, errors) ? true : throw new TInvestCertificateRejectedException(errors, chain)
+                    certificates.Rejection(certificate, chain, errors) is { } rejected ? throw rejected : true
             }
         };
         return new TInvestChannel(GrpcChannel.ForAddress(

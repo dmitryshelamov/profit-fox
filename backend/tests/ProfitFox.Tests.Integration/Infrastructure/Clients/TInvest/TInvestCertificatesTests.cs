@@ -52,6 +52,33 @@ public sealed class TInvestCertificatesTests
         Assert.That(record + refused, Does.Not.Contain("t.token-value"));
     }
 
+    // Fourth round, item 2: what was wrong is sorted for the answer — a root the file can cure, a wrong name, a date — and
+    // the journal keeps the full reason, never the token.
+    [TestCase("self-signed", CertificateProblem.UntrustedRoot, "UntrustedRoot")]
+    [TestCase("no-root", CertificateProblem.UntrustedRoot, "RemoteCertificateChainErrors")]
+    [TestCase("other-name", CertificateProblem.NameMismatch, "RemoteCertificateNameMismatch")]
+    [TestCase("expired", CertificateProblem.Dates, "NotTimeValid")]
+    public async Task A_certificate_that_is_not_taken_tells_what_was_wrong_with_it(string kind, CertificateProblem problem, string reason)
+    {
+        await using FakeTInvest broker = kind switch
+        {
+            "self-signed" => await FakeTInvest.Start(Certificates.SelfSigned),
+            "other-name" => await FakeTInvest.Start(Certificates.OtherName, [Certificates.Intermediate]),
+            "expired" => await FakeTInvest.Start(Certificates.Expired, [Certificates.Intermediate]),
+            _ => await FakeTInvest.Start()
+        };
+        TInvestCertificates trusted = kind == "no-root" ? new TInvestCertificates([]) : new TInvestCertificates([Certificates.Root]);
+        var log = new ListLogger();
+
+        ExchangeUntrustedException refused = Assert.ThrowsAsync<ExchangeUntrustedException>(
+            () => Client(broker, trusted, log).AccountsAsync("t.token-value", CancellationToken.None))!;
+
+        Assert.That(refused.Problem, Is.EqualTo(problem));
+        Assert.That(log.Entries.Single().Message, Does.StartWith("T-Invest is not trusted for GetAccounts: the certificate of the server is not taken: ").And.Contain(reason));
+        Assert.That(log.Entries.Single().Message + refused, Does.Not.Contain("t.token-value"));
+        Assert.That(broker.Calls, Is.Empty);
+    }
+
     [Test]
     public async Task Without_the_root_of_the_file_the_chain_of_the_test_is_not_trusted()
     {

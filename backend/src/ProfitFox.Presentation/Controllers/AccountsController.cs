@@ -216,16 +216,22 @@ public class AccountsController(ISender sender) : ControllerBase
         {
             return UnprocessableEntity(new ErrorResponse([new RequestError("KeyRejected", exception.Message) { Field = "apiKey" }]));
         }
-        catch (ExchangeUntrustedException)
+        catch (ExchangeUntrustedException exception)
         {
-            return Problem(
-                "Стенд не доверяет сертификату Т-Инвест: положите корневой сертификат russian_trusted_root_ca.cer в Clients/TInvest/Certificates рядом с приложением.",
-                statusCode: StatusCodes.Status502BadGateway);
+            // The advice of the root file only where the root file cures it (fourth round); the journal has the full reason.
+            string detail = exception.Problem switch
+            {
+                CertificateProblem.UntrustedRoot => "Стенд не доверяет сертификату Т-Инвест: положите корневой сертификат russian_trusted_root_ca.cer в Clients/TInvest/Certificates рядом с приложением.",
+                CertificateProblem.NameMismatch => "Стенд не доверяет сертификату Т-Инвест: имя в сертификате сервера не совпадает с адресом TInvest:Endpoint. Корневой сертификат тут не поможет.",
+                CertificateProblem.Dates => "Стенд не доверяет сертификату Т-Инвест: сертификат сервера или его цепочки просрочен или ещё не действует. Проверьте часы этой машины; корневой сертификат тут не поможет.",
+                _ => "Стенд не доверяет сертификату Т-Инвест: сертификат сервера не прошёл проверку, причина — в журнале. Корневой сертификат тут не поможет."
+            };
+            return Problem(detail, statusCode: StatusCodes.Status502BadGateway);
         }
         catch (ExchangeUnavailableException exception)
         {
             string exchange = exception.Exchange == Exchange.TInvest ? "Т-Инвест" : "Bybit";
-            return Problem($"{exchange} не отвечает: попробуйте ещё раз позже.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Problem(exception.Detail ?? $"{exchange} не отвечает: попробуйте ещё раз позже.", statusCode: StatusCodes.Status503ServiceUnavailable);
         }
         catch (ExchangeException exception)
         {

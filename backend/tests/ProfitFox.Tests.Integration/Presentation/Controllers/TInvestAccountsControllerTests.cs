@@ -166,6 +166,28 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(untrusted.Calls, Is.Empty);
     }
 
+    // Fourth round, item 2: a certificate the root file cannot cure — another name, a date past its end — is told as what it
+    // is, without the advice about the root file; the journal names the full reason, never the token.
+    [TestCase("other-name", "Стенд не доверяет сертификату Т-Инвест: имя в сертификате сервера не совпадает с адресом TInvest:Endpoint. Корневой сертификат тут не поможет.", "RemoteCertificateNameMismatch")]
+    [TestCase("expired", "Стенд не доверяет сертификату Т-Инвест: сертификат сервера или его цепочки просрочен или ещё не действует. Проверьте часы этой машины; корневой сертификат тут не поможет.", "NotTimeValid")]
+    public async Task A_certificate_the_root_file_cannot_cure_is_told_without_the_advice_about_the_root_file(string kind, string detail, string reason)
+    {
+        TestCertificates certificates = TestCertificates.Instance;
+        await using FakeTInvest untrusted = await FakeTInvest.Start(kind == "expired" ? certificates.Expired : certificates.OtherName, [certificates.Intermediate]);
+        var log = new ListLogger();
+        await using var api = new BenchTestApplication(_market, tinvest: untrusted, log: log);
+
+        HttpResponseMessage answer = await api.Http.PostAsJsonAsync("/api/accounts/tinvest/brokers", new TInvestBrokersRequest(Token), Json);
+
+        Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway), await answer.Content.ReadAsStringAsync());
+        Assert.That(await Detail(answer), Is.EqualTo(detail));
+        Assert.That(await Detail(answer), Does.Not.Contain("russian_trusted_root_ca.cer"));
+        string record = log.Entries.Select(entry => entry.Message).Single(message => message.Contains("T-Invest is not trusted for GetAccounts", StringComparison.Ordinal));
+        Assert.That(record, Does.Contain(reason), "the full reason is in the journal");
+        Assert.That(log.Entries.Select(entry => entry.Message), Has.None.Contains(Token));
+        Assert.That(untrusted.Calls, Is.Empty);
+    }
+
     // Second round of the review, finding 7: a token with a space, a line break or a letter beyond ASCII is 422 at the token
     // for both «Найти счета» and «Сохранить», before any call, and is in no record of the journal.
     [TestCase("t.token value-of-the-test")]

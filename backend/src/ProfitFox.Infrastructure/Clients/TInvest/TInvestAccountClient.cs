@@ -168,7 +168,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
                 call,
                 certificate.Message,
                 RootFileName);
-            return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest };
+            return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest, Problem = certificate.Problem };
         }
 
         if (NotOfTheBroker(exception.Status))

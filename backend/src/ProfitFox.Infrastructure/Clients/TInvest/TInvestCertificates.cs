@@ -3,6 +3,8 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
+using ProfitFox.Application.Exceptions;
+
 namespace ProfitFox.Infrastructure.Clients.TInvest;
 
 /// <summary>
@@ -67,14 +69,24 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
     /// </summary>
     public bool Accepts(X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
     {
+        return Rejection(certificate, chain, errors) is null;
+    }
+
+    /// <summary>
+    ///     Why the certificate of the server is not taken, with the statuses of the system chain and — when it was built — of
+    ///     the chain to the roots of the file; null when it is taken (<see cref="Accepts" />).
+    /// </summary>
+    public TInvestCertificateRejectedException? Rejection(X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    {
         if (errors == SslPolicyErrors.None)
         {
-            return true;
+            return null;
         }
 
+        X509ChainStatusFlags[] system = Statuses(chain);
         if (errors != SslPolicyErrors.RemoteCertificateChainErrors || certificate is null || Roots.Count == 0)
         {
-            return false;
+            return new TInvestCertificateRejectedException(errors, system);
         }
 
         using var custom = new X509Chain();
@@ -91,13 +103,23 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
             }
         }
 
+        bool built;
         if (certificate is X509Certificate2 typed)
         {
-            return custom.Build(typed);
+            built = custom.Build(typed);
+        }
+        else
+        {
+            using X509Certificate2 loaded = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+            built = custom.Build(loaded);
         }
 
-        using X509Certificate2 loaded = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-        return custom.Build(loaded);
+        return built ? null : new TInvestCertificateRejectedException(errors, [.. system, .. Statuses(custom)]);
+    }
+
+    private static X509ChainStatusFlags[] Statuses(X509Chain? chain)
+    {
+        return chain is null ? [] : [.. chain.ChainStatus.Select(status => status.Status)];
     }
 }
 
@@ -105,15 +127,42 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
 ///     The validation of the bench did not take the certificate of the server of T-Invest (third round of the review, finding
 ///     2): thrown by the validation callback of the channel, so only a handshake that failed on the certificate carries it —
 ///     not one that failed on the version of TLS or on an alert from the way. The message names what was wrong with the
-///     certificate and its chain; nothing of a call is in it.
+///     certificate and its chains; nothing of a call is in it. <see cref="Problem" /> sorts it for the owner (fourth round): a
+///     wrong name first, then a date, then a root or a chain the root file can cure.
 /// </summary>
-internal sealed class TInvestCertificateRejectedException(SslPolicyErrors errors, X509Chain? chain) : AuthenticationException(Describe(errors, chain))
+internal sealed class TInvestCertificateRejectedException(SslPolicyErrors errors, IReadOnlyCollection<X509ChainStatusFlags> statuses) : AuthenticationException(Describe(errors, statuses))
 {
-    private static string Describe(SslPolicyErrors errors, X509Chain? chain)
+    private const X509ChainStatusFlags DateFlags = X509ChainStatusFlags.NotTimeValid | X509ChainStatusFlags.NotTimeNested;
+    private const X509ChainStatusFlags RootFlags = X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
+
+    public CertificateProblem Problem { get; } = Sort(errors, statuses);
+
+    private static CertificateProblem Sort(SslPolicyErrors errors, IReadOnlyCollection<X509ChainStatusFlags> statuses)
     {
-        string[] statuses = chain is null ? [] : [.. chain.ChainStatus.Select(status => status.Status.ToString()).Distinct()];
-        return statuses.Length > 0
-            ? $"the certificate of the server is not taken: {errors} ({string.Join(", ", statuses)})"
+        if (errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch))
+        {
+            return CertificateProblem.NameMismatch;
+        }
+
+        if (errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable))
+        {
+            return CertificateProblem.Other;
+        }
+
+        if (statuses.Any(status => (status & DateFlags) != 0))
+        {
+            return CertificateProblem.Dates;
+        }
+
+        // A failed chain with no status told is taken as the root: the advice of the file is then the likely one.
+        return statuses.Count == 0 || statuses.Any(status => (status & RootFlags) != 0) ? CertificateProblem.UntrustedRoot : CertificateProblem.Other;
+    }
+
+    private static string Describe(SslPolicyErrors errors, IReadOnlyCollection<X509ChainStatusFlags> statuses)
+    {
+        string[] told = [.. statuses.Select(status => status.ToString()).Distinct()];
+        return told.Length > 0
+            ? $"the certificate of the server is not taken: {errors} ({string.Join(", ", told)})"
             : $"the certificate of the server is not taken: {errors}";
     }
 }
