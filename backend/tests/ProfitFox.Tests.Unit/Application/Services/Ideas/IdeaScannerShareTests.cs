@@ -209,6 +209,157 @@ public sealed class IdeaScannerShareTests
         Assert.That(rig.Scanner.Book.Snapshot("SBER")!.Price, Is.EqualTo(300m));
     }
 
+    // Fourth round, finding N5: a pass never waits for the calendar of the shares. Before the fix, the pass awaited it, so a
+    // calendar that does not answer stood every pass, and the candles of the pairs did not close.
+    private static readonly TimeSpan PassLimit = TimeSpan.FromSeconds(10);
+
+    [Test]
+    public async Task A_calendar_that_never_answers_holds_back_no_candle_of_the_pairs()
+    {
+        var rig = new ScannerRig(calendar: Calendar);
+        await rig.Enable("close-up", "8h");
+        rig.Calendars!.Hold = new TaskCompletionSource<TradingCalendar>();
+        await rig.Scanner.StartAsync(CancellationToken.None);
+        await rig.Scanner.ApplyAsync(new MarketPairs(rig.Instruments) { Shares = [Sber] }, CancellationToken.None);
+        await rig.Warm().WaitAsync(PassLimit);
+
+        await rig.Minutes("BTCUSDT", Ten, 60, close: 101);
+        await rig.At(Ten.AddHours(1).AddSeconds(15)).WaitAsync(PassLimit);
+        await rig.At(Ten.AddHours(1).AddSeconds(30)).WaitAsync(PassLimit);
+
+        Assert.That(rig.Scanner.Progress, Is.EqualTo((3, 3)), "the pairs are warm");
+        Assert.That(rig.Ideas.Ideas.Select(idea => idea.Symbol), Is.EqualTo(new[] { "BTCUSDT" }), "the candle of 10:00 closed on time and gave its idea");
+        Assert.That(rig.Calendars.Reads, Is.EqualTo(1), "one read under way, not one a pass");
+        Assert.That(Reads(rig), Is.Zero, "the share waits for the calendar");
+    }
+
+    [Test]
+    public async Task A_calendar_that_answers_late_lets_the_pairs_go_on_and_the_share_catches_up_when_it_comes()
+    {
+        var rig = new ScannerRig(calendar: Calendar);
+        await rig.Enable("close-up", "8h");
+        rig.History.Candles["sber"] = (interval, _) => interval == TimeSpan.FromDays(1) ? [Day(Friday, close: "300")] : [];
+        var late = new TaskCompletionSource<TradingCalendar>();
+        rig.Calendars!.Hold = late;
+        await rig.Scanner.StartAsync(CancellationToken.None);
+        await rig.Scanner.ApplyAsync(new MarketPairs(rig.Instruments) { Shares = [Sber] }, CancellationToken.None);
+        await rig.Warm().WaitAsync(PassLimit);
+        await rig.Minutes("BTCUSDT", Ten, 60, close: 101);
+        await rig.At(Ten.AddHours(1).AddSeconds(15)).WaitAsync(PassLimit);
+        int ideasBefore = rig.Ideas.Ideas.Count;
+        decimal? priceBefore = rig.Scanner.Book.Snapshot("SBER")?.Price;
+
+        rig.Calendars.Hold = null;
+        late.SetResult(Calendar);
+        await rig.At(Ten.AddHours(1).AddSeconds(20)).WaitAsync(PassLimit);
+        await rig.Scanner.WarmupsReadAsync();
+        await rig.At(Ten.AddHours(1).AddSeconds(25)).WaitAsync(PassLimit);
+
+        Assert.That((ideasBefore, priceBefore), Is.EqualTo((1, (decimal?)null)), "the pairs went on while the share waited");
+        Assert.That(rig.Scanner.Book.Snapshot("SBER")!.Price, Is.EqualTo(300m), "the close of Friday once the calendar came");
+        Assert.That(Reads(rig), Is.EqualTo(1));
+        Assert.That(rig.Calendars.Reads, Is.EqualTo(1), "the late answer is taken, not asked again");
+    }
+
+    [Test]
+    public async Task A_calendar_that_fails_late_puts_the_closes_off_without_asking_again_at_once()
+    {
+        var rig = new ScannerRig(calendar: Calendar);
+        rig.History.Candles["sber"] = (interval, _) => interval == TimeSpan.FromDays(1) ? [Day(Friday, close: "300")] : [];
+        var late = new TaskCompletionSource<TradingCalendar>();
+        rig.Calendars!.Hold = late;
+        await rig.Scanner.StartAsync(CancellationToken.None);
+        await rig.Scanner.ApplyAsync(new MarketPairs(rig.Instruments) { Shares = [Sber] }, CancellationToken.None);
+        await rig.Warm().WaitAsync(PassLimit);
+
+        rig.Calendars.Hold = null;
+        late.SetException(new ProfitFox.Application.Exceptions.HistoryUnavailableException("the schedule did not answer"));
+        await rig.At(Ten.AddSeconds(30)).WaitAsync(PassLimit);
+        await rig.At(Ten.AddSeconds(40)).WaitAsync(PassLimit);
+        int beforeTheRetry = rig.Calendars.Reads;
+        await rig.At(Ten.AddSeconds(95)).WaitAsync(PassLimit);
+        await rig.Scanner.WarmupsReadAsync();
+        await rig.At(Ten.AddSeconds(96)).WaitAsync(PassLimit);
+
+        Assert.That(beforeTheRetry, Is.EqualTo(1), "the failure puts the shares off for the retry of a warm-up");
+        Assert.That(rig.Log.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("calendar", StringComparison.Ordinal)), Is.EqualTo(1));
+        Assert.That(rig.Calendars.Reads, Is.EqualTo(2));
+        Assert.That(rig.Scanner.Book.Snapshot("SBER")!.Price, Is.EqualTo(300m));
+    }
+
+    // Fourth round, finding N7: a close the service never gives is asked after a growing pause, given up after a set
+    // number of failures with one warning, and asked again when the set of shares changes.
+    [Test]
+    public async Task A_close_that_always_fails_is_asked_after_growing_pauses_and_given_up_until_the_set_of_shares_changes()
+    {
+        var rig = new ScannerRig(calendar: Calendar);
+        rig.History.Refusing["sber"] = new ProfitFox.Application.Exceptions.HistoryUnavailableException(
+            "The market-data service answered 404 to the candles of sber",
+            reason: "The market-data service answered 404 to the candles");
+        await rig.Scanner.StartAsync(CancellationToken.None);
+        await rig.Scanner.ApplyAsync(new MarketPairs(rig.Instruments) { Shares = [Sber] }, CancellationToken.None);
+        List<int> askedAt = [];
+        for (int minute = 0; minute <= 120; minute++)
+        {
+            rig.Time.SetUtcNow(Ten.AddSeconds(5).AddMinutes(minute));
+            int before = Reads(rig);
+            await rig.Warm();
+            if (Reads(rig) > before)
+            {
+                askedAt.Add(minute);
+            }
+        }
+
+        string[] givenUp = [.. rig.Log.Entries.Where(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("until the set of shares changes", StringComparison.Ordinal)).Select(entry => entry.Message)];
+        var gazp = Instrument.ShareOf("gazp", "GAZP", Sber.Share!);
+        await rig.Scanner.ApplyAsync(new MarketPairs(rig.Instruments) { Shares = [Sber, gazp] }, CancellationToken.None);
+        await rig.Warm();
+
+        Assert.That(askedAt, Is.EqualTo(new[] { 0, 1, 3, 7, 15 }), "pauses of 1, 2, 4 and 8 minutes, then five failures give the share up");
+        Assert.That(givenUp, Has.Length.EqualTo(1));
+        Assert.That(givenUp[0], Does.Contain("SBER").And.Contain("404"));
+        Assert.That(Reads(rig), Is.EqualTo(6), "a new set of shares asks the share again");
+    }
+
+    [Test]
+    public void The_pause_of_a_close_grows_to_its_ceiling()
+    {
+        var settings = new ScannerSettings { WarmupRetry = TimeSpan.FromMinutes(1), ShareCloseRetryLimit = TimeSpan.FromMinutes(10) };
+
+        TimeSpan[] pauses = [.. Enumerable.Range(1, 8).Select(attempt => IdeaScanner.ClosePause(settings, attempt))];
+
+        Assert.That(pauses.Select(pause => pause.TotalMinutes), Is.EqualTo(new double[] { 1, 2, 4, 8, 10, 10, 10, 10 }));
+    }
+
+    [Test]
+    public async Task The_reasons_of_the_shares_do_not_push_the_reasons_of_the_pairs_out_of_the_journal()
+    {
+        Instrument[] one = ScannerRig.Many(1);
+        Instrument[] two = ScannerRig.Many(2);
+        var rig = new ScannerRig(pairs: one, calendar: Calendar);
+        await rig.Enable("close-up", "8h");
+        foreach (Instrument pair in two)
+        {
+            rig.History.Refusing[pair.Id] = new ProfitFox.Application.Exceptions.HistoryUnavailableException($"refused {pair.Id}", reason: "The market-data service answered 503 to the candles");
+        }
+
+        Instrument[] shares = [.. Enumerable.Range(1, 70).Select(index => Instrument.ShareOf($"s{index}", $"SH{index}", Sber.Share!))];
+        foreach (Instrument share in shares)
+        {
+            rig.History.Refusing[share.Id] = new ProfitFox.Application.Exceptions.HistoryUnavailableException($"refused {share.Id}", reason: $"reason {share.Id}");
+        }
+
+        await rig.Scanner.StartAsync(CancellationToken.None);
+        await rig.Scanner.ApplyAsync(new MarketPairs(one) { Shares = shares }, CancellationToken.None);
+        await rig.Warm();
+        rig.Time.Advance(TimeSpan.FromSeconds(20));
+        await rig.Scanner.ApplyAsync(new MarketPairs(two) { Shares = shares }, CancellationToken.None);
+        await rig.Warm();
+
+        Assert.That(rig.History.Asked.Count(asked => asked.StartsWith("share-candles", StringComparison.Ordinal)), Is.EqualTo(70), "every share failed once");
+        Assert.That(rig.Log.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Message.StartsWith("The warm-up of", StringComparison.Ordinal)), Is.EqualTo(1), "the second pair failed alike within the minute");
+    }
+
     [Test]
     public async Task Without_shares_in_the_set_the_calendar_is_not_asked()
     {

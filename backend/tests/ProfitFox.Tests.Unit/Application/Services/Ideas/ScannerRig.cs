@@ -63,17 +63,28 @@ internal sealed class ScannerRig
     public RigCalendars? Calendars { get; }
 
     /// <summary>
-    ///     The calendar of the shares of a rig: the one given, or a failure while <see cref="Failing" />.
+    ///     The calendar of the shares of a rig: the one given, a failure while <see cref="Failing" />, or, while
+    ///     <see cref="Hold" /> is set, an answer that comes only when the test gives it (fourth round, finding N5).
     /// </summary>
     public sealed class RigCalendars(TradingCalendar calendar) : ProfitFox.Application.Ports.MarketData.ITradingCalendarProvider
     {
         public bool Failing { get; set; }
+
+        /// <summary>
+        ///     While set, every read answers when this source does: never, if the test never sets it.
+        /// </summary>
+        public TaskCompletionSource<TradingCalendar>? Hold { get; set; }
 
         public int Reads { get; private set; }
 
         public ValueTask<TradingCalendar> Get(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange exchange, CancellationToken cancellation)
         {
             Reads++;
+            if (Hold is { } hold)
+            {
+                return new ValueTask<TradingCalendar>(hold.Task);
+            }
+
             return Failing
                 ? throw new ProfitFox.Application.Exceptions.HistoryUnavailableException("the schedule did not answer")
                 : ValueTask.FromResult(exchange == ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest ? calendar : TradingCalendar.Always);

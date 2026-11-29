@@ -36,6 +36,13 @@ namespace ProfitFox.Application.Services.Ideas;
 ///         are counted against. The reads go under the limit of the warm-ups, behind them, and one that is still loading or
 ///         fails is asked again after <see cref="ScannerSettings.WarmupRetry" />; the pairs wait for none of it.
 ///     </para>
+///     <para>
+///         Fourth round, findings N5 and N7: a pass awaits nothing of the shares — the calendar is asked in the background and
+///         its answer comes through a queue, as the closes do. The pause before a close is asked again doubles up to
+///         <see cref="ScannerSettings.ShareCloseRetryLimit" />, a share whose read failed
+///         <see cref="ScannerSettings.ShareCloseFailures" /> times is given up until the set of shares changes, and the reasons
+///         of the shares are remembered apart from those of the warm-ups of the pairs.
+///     </para>
 /// </summary>
 public sealed class IdeaScanner
 {
@@ -51,7 +58,8 @@ public sealed class IdeaScanner
     // up (task 19.9): a catch-up told in batches by pair is far past the moment before the minutes of the pair come.
     private static readonly TimeSpan PairWait = TimeSpan.FromMinutes(2);
 
-    // How many reasons of failed warm-ups the scanner remembers having told within the minute (task 19.4).
+    // How many reasons of failed warm-ups the scanner remembers having told within the minute (task 19.4); the reasons of
+    // the shares have a memory of the same size of their own.
     private const int LoggedReasons = 64;
 
     private readonly IRecentHistory _history;
@@ -89,10 +97,22 @@ public sealed class IdeaScanner
     private readonly Dictionary<string, ShareClose> _closes = new Dictionary<string, ShareClose>(StringComparer.Ordinal);
     private readonly ConcurrentQueue<CloseRead> _closesRead = new ConcurrentQueue<CloseRead>();
 
+    // The calendar of the shares (fourth round, finding N5): the read under way, the answers that came, the last calendar
+    // taken and when. The pass looks only at what came.
+    private readonly ConcurrentQueue<CalendarRead> _calendarsRead = new ConcurrentQueue<CalendarRead>();
+    private Task? _calendarReading;
+    private TradingCalendar? _calendar;
+    private DateTimeOffset _calendarAt;
+
     private readonly ILogger? _logger;
     private readonly Dictionary<string, DateTimeOffset> _logged = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+
+    // The reasons of the shares told within the minute (fourth round, finding N7): a memory of their own, so they do not push
+    // the reasons of the warm-ups of the pairs out and make those warnings more frequent.
+    private readonly Dictionary<string, DateTimeOffset> _shareLogged = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
     private string? _lastFailure;
     private Dictionary<string, string> _pairs = new Dictionary<string, string>(StringComparer.Ordinal);
+    private IReadOnlyList<Instrument> _shares = [];
     private List<Idea> _open = [];
     private DateTimeOffset _started;
     private DateTimeOffset? _reconciled;
@@ -265,6 +285,19 @@ public sealed class IdeaScanner
                     _closes.Remove(gone);
                 }
 
+                // A change of the set of shares (fourth round, finding N7) asks the shares given up again, from the first pause.
+                if (!listed.Shares.SequenceEqual(_shares))
+                {
+                    _shares = [.. listed.Shares];
+                    foreach (ShareClose close in _closes.Values.Where(close => close.State == CloseState.GivenUp))
+                    {
+                        close.State = CloseState.Waiting;
+                        close.Attempts = 0;
+                        close.Failures = 0;
+                        close.RetryAt = DateTimeOffset.MinValue;
+                    }
+                }
+
                 foreach (Instrument share in listed.Shares)
                 {
                     _closes.TryAdd(share.Symbol, new ShareClose(share.Id));
@@ -316,7 +349,7 @@ public sealed class IdeaScanner
 
         WarmUp(now, cancellationToken);
         ApplyWarmups(now);
-        await ReadClosesAsync(now, cancellationToken);
+        ReadCloses(now, cancellationToken);
         ApplyCloses(now);
         Walk(now);
         Release();
@@ -665,34 +698,35 @@ public sealed class IdeaScanner
     private void Failed(string symbol, string reason, string failure, DateTimeOffset now)
     {
         _lastFailure = failure;
-        if (!ToldWithinTheMinute(reason, now))
+        if (!ToldWithinTheMinute(_logged, reason, now))
         {
             _logger?.LogWarning("The warm-up of {Symbol} failed and is read again in {Retry}: {Failure}", symbol, _settings.WarmupRetry, failure);
         }
     }
 
-    // Whether the journal was told this reason within the last minute; when not, it is remembered as told now.
-    private bool ToldWithinTheMinute(string reason, DateTimeOffset now)
+    // Whether the journal was told this reason within the last minute; when not, it is remembered as told now in the
+    // memory given, which keeps no more than LoggedReasons of them.
+    private static bool ToldWithinTheMinute(Dictionary<string, DateTimeOffset> memory, string reason, DateTimeOffset now)
     {
-        if (_logged.TryGetValue(reason, out DateTimeOffset logged) && now - logged < OneMinute)
+        if (memory.TryGetValue(reason, out DateTimeOffset logged) && now - logged < OneMinute)
         {
             return true;
         }
 
-        if (_logged.Count >= LoggedReasons)
+        if (memory.Count >= LoggedReasons)
         {
-            foreach (string told in _logged.Where(item => now - item.Value >= OneMinute).Select(item => item.Key).ToList())
+            foreach (string told in memory.Where(item => now - item.Value >= OneMinute).Select(item => item.Key).ToList())
             {
-                _logged.Remove(told);
+                memory.Remove(told);
             }
 
-            if (_logged.Count >= LoggedReasons)
+            if (memory.Count >= LoggedReasons)
             {
-                _logged.Clear();
+                memory.Clear();
             }
         }
 
-        _logged[reason] = now;
+        memory[reason] = now;
         return false;
     }
 
@@ -701,26 +735,31 @@ public sealed class IdeaScanner
     // session for needs none. While the feed may still bring those minutes — the session ended within the 24 hours it
     // catches up, and it is not live yet — the share waits; otherwise the day candle of that session is read, under the
     // limit of the warm-ups. A calendar that does not answer puts every share off for the retry of a warm-up.
-    private async Task ReadClosesAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    // Fourth round, finding N5: the pass never waits for the calendar. It is asked in the background, as the closes are
+    // read, and its answer comes through a queue; until one came, the shares wait and the pairs go on.
+    private void ReadCloses(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (_calendars is null || !_closes.Values.Any(close => close.State == CloseState.Waiting && close.RetryAt <= now))
+        if (_calendars is null || !AnyCloseDue(now))
         {
             return;
         }
 
-        TradingCalendar calendar;
-        try
+        TakeCalendars(now);
+        if (!AnyCloseDue(now))
         {
-            calendar = await _calendars.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellationToken);
+            // A failure that came put the shares off.
+            return;
         }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            PutOff(now);
-            if (!ToldWithinTheMinute("the calendar of the shares", now))
-            {
-                _logger?.LogWarning(exception, "The trading calendar of the shares was not read; the closes of the session before of the shares are read in {Retry}.", _settings.WarmupRetry);
-            }
 
+        if ((_calendar is null || now - _calendarAt >= OneMinute) && _calendarReading is not { IsCompleted: false })
+        {
+            AskCalendar(cancellationToken);
+            TakeCalendars(now);
+        }
+
+        if (_calendar is not { } calendar)
+        {
+            // No calendar has come yet: the shares wait for it, and nothing else does.
             return;
         }
 
@@ -757,6 +796,97 @@ public sealed class IdeaScanner
                 _fetching.Add(read);
             }
         }
+    }
+
+    private bool AnyCloseDue(DateTimeOffset now)
+    {
+        return _closes.Values.Any(close => close.State == CloseState.Waiting && close.RetryAt <= now);
+    }
+
+    // The answers of the calendar that came: the newest calendar is taken; a failure while none came puts the shares off.
+    private void TakeCalendars(DateTimeOffset now)
+    {
+        while (_calendarsRead.TryDequeue(out CalendarRead? read))
+        {
+            if (read.Calendar is { } arrived)
+            {
+                _calendar = arrived;
+                _calendarAt = now;
+            }
+            else if (_calendar is null)
+            {
+                PutOff(now);
+                if (!ToldWithinTheMinute(_shareLogged, "the calendar of the shares", now))
+                {
+                    _logger?.LogWarning(read.Failure, "The trading calendar of the shares was not read; the closes of the session before of the shares are read in {Retry}.", _settings.WarmupRetry);
+                }
+            }
+        }
+    }
+
+    // Asks the calendar of the shares without waiting for it (fourth round, finding N5): an answer at hand — the provider
+    // keeps the calendar it read — is queued at once, one still to come is queued when it comes. A provider that never
+    // answers keeps one read under way and no more.
+    private void AskCalendar(CancellationToken cancellationToken)
+    {
+        ValueTask<TradingCalendar> asked;
+        try
+        {
+            asked = _calendars!.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _calendarsRead.Enqueue(new CalendarRead(null, exception));
+            return;
+        }
+
+        if (!asked.IsCompleted)
+        {
+            _calendarReading = AwaitCalendarAsync(asked.AsTask(), cancellationToken);
+            return;
+        }
+
+        try
+        {
+            _calendarsRead.Enqueue(new CalendarRead(asked.Result, null));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _calendarsRead.Enqueue(new CalendarRead(null, exception));
+        }
+    }
+
+    private async Task AwaitCalendarAsync(Task<TradingCalendar> asked, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _calendarsRead.Enqueue(new CalendarRead(await asked, null));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _calendarsRead.Enqueue(new CalendarRead(null, exception));
+        }
+        catch (OperationCanceledException)
+        {
+            // The scanner stops.
+        }
+    }
+
+    /// <summary>
+    ///     The pause before the close of a share is asked again after its <paramref name="attempt" />-th read that is still
+    ///     loading or failed (fourth round, finding N7): <see cref="ScannerSettings.WarmupRetry" />, doubled after every
+    ///     such read, no longer than <see cref="ScannerSettings.ShareCloseRetryLimit" />.
+    /// </summary>
+    internal static TimeSpan ClosePause(ScannerSettings settings, int attempt)
+    {
+        TimeSpan ceiling = settings.ShareCloseRetryLimit > TimeSpan.Zero ? settings.ShareCloseRetryLimit : settings.WarmupRetry;
+        TimeSpan pause = settings.WarmupRetry;
+        for (int doubled = 1; doubled < attempt && pause < ceiling; doubled++)
+        {
+            pause += pause;
+        }
+
+        return pause < ceiling ? pause : ceiling;
     }
 
     private void PutOff(DateTimeOffset now)
@@ -802,11 +932,30 @@ public sealed class IdeaScanner
 
             if (read.Loading)
             {
-                close.State = CloseState.Waiting;
-                close.RetryAt = now + _settings.WarmupRetry;
-                if (read.Failure is { } failure && !ToldWithinTheMinute($"the close of a share: {(failure as HistoryUnavailableException)?.Reason ?? failure.GetType().Name}", now))
+                // Fourth round, finding N7: every read still loading or failed doubles the pause, up to its ceiling, and a share
+                // that failed ShareCloseFailures times is given up until the set of shares changes, with one warning.
+                close.Attempts++;
+                if (read.Failure is { } failure)
                 {
-                    _logger?.LogWarning("The close of the session before of {Symbol} was not read and is read again in {Retry}: {Failure}", read.Symbol, _settings.WarmupRetry, failure.Message);
+                    close.Failures++;
+                    if (close.Failures >= Math.Max(1, _settings.ShareCloseFailures))
+                    {
+                        close.State = CloseState.GivenUp;
+                        _logger?.LogWarning(
+                            "The close of the session before of {Symbol} failed {Failures} times and is not read any more until the set of shares changes: {Failure}",
+                            read.Symbol,
+                            close.Failures,
+                            failure.Message);
+                        continue;
+                    }
+                }
+
+                TimeSpan pause = ClosePause(_settings, close.Attempts);
+                close.State = CloseState.Waiting;
+                close.RetryAt = now + pause;
+                if (read.Failure is { } refused && !ToldWithinTheMinute(_shareLogged, $"the close of a share: {(refused as HistoryUnavailableException)?.Reason ?? refused.GetType().Name}", now))
+                {
+                    _logger?.LogWarning("The close of the session before of {Symbol} was not read and is read again in {Retry}: {Failure}", read.Symbol, pause, refused.Message);
                 }
 
                 continue;
@@ -1390,7 +1539,10 @@ public sealed class IdeaScanner
     {
         Waiting,
         Reading,
-        Settled
+        Settled,
+
+        // Failed too often (fourth round, finding N7): not read again until the set of shares changes.
+        GivenUp
     }
 
     // The close of the session before of a share of the set: whether it is still to be read, and when it may be asked.
@@ -1401,10 +1553,18 @@ public sealed class IdeaScanner
         public CloseState State { get; set; } = CloseState.Waiting;
 
         public DateTimeOffset RetryAt { get; set; } = DateTimeOffset.MinValue;
+
+        // The reads still loading or failed since the share was last asked from the first pause, and those that failed.
+        public int Attempts { get; set; }
+
+        public int Failures { get; set; }
     }
 
     // A read of the close of a session of a share: still loading or failed, or the close of its day candle, if it has one.
     private sealed record CloseRead(string Symbol, string Instrument, MainSession Session, bool Loading, decimal? Close, Exception? Failure);
+
+    // An answer of the calendar of the shares: the calendar, or why there is none.
+    private sealed record CalendarRead(TradingCalendar? Calendar, Exception? Failure);
 
     private enum WarmState
     {
