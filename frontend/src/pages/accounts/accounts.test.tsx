@@ -485,6 +485,57 @@ describe('the accounts of T-Invest in «Аккаунты»', () => {
     expect(row.getByText('10.00 ₽')).toBeInTheDocument();
   });
 
+  // Spec «Счёт пропал у токена» (third round of the review, finding 4): nothing was read, so no «0 ₽» that looks like a
+  // balance — «—» with the reason, and the token is not said to «only read» an account it does not see.
+  it('shows «—» with the reason instead of «0 ₽» when the token no longer sees the account', async () => {
+    routes([stocks], {
+      'GET /api/accounts/t1/balance': () =>
+        json({
+          free: 0,
+          marginMode: 'MARGIN_ENABLED',
+          currency: 'RUB',
+          tariff: 'trader',
+          tradable: false,
+          read: false,
+          notRead: 'Токен больше не видит счёт 2000123456',
+        }),
+    });
+    renderApp('/accounts');
+    const row = within(await screen.findByRole('row', { name: 'Аккаунт Акции' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Показать баланс Акции' }));
+
+    expect(await row.findByTestId('free-t1')).toHaveTextContent(/^—$/);
+    expect(row.getByRole('alert')).toHaveTextContent('Токен больше не видит счёт 2000123456');
+    expect(row.getByRole('alert')).toHaveClass('text-err');
+    expect(row.queryByText(/₽/)).not.toBeInTheDocument();
+    expect(row.getByText('нет доступа к счёту')).toHaveClass('text-err');
+    expect(row.queryByText('только чтение')).not.toBeInTheDocument();
+    expect(row.getByRole('button', { name: 'Обновить баланс Акции' })).toBeInTheDocument();
+  });
+
+  it('shows a nought that was read as «0.00 ₽»', async () => {
+    routes([stocks], {
+      'GET /api/accounts/t1/balance': () =>
+        json({
+          free: 0,
+          marginMode: 'MARGIN_ENABLED',
+          currency: 'RUB',
+          tariff: 'trader',
+          tradable: true,
+          read: true,
+        }),
+    });
+    renderApp('/accounts');
+    const row = within(await screen.findByRole('row', { name: 'Аккаунт Акции' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Показать баланс Акции' }));
+
+    expect(await row.findByText('0.00 ₽')).toBeInTheDocument();
+    expect(row.queryByRole('alert')).not.toBeInTheDocument();
+    expect(row.getByText('полный доступ · trader')).toBeInTheDocument();
+  });
+
   // Scenario «Выбор счёта».
   it('finds the accounts of the token: the broker one may be chosen, the iis is disabled with its reason', async () => {
     const requests = routes([main], {

@@ -24,9 +24,9 @@ public sealed record GetAccountBalanceQuery(Guid Id) : IRequest<AccountBalanceIn
 ///     read again with the balance and kept in place of the one before: it can be changed at Bybit at any moment (design.md,
 ///     decision 11). For T-Invest (change add-tinvest-accounts, design.md, decision 3) the accounts of the token are read first
 ///     — the access may have changed —, then the free roubles, the margin trading and the tariff; the last two are kept. An
-///     account the token no longer sees is answered at once: nought, not tradable, with the margin trading and the tariff kept
-///     before. The
-///     reader of T-Invest is built only for an account of T-Invest: a reader that cannot be built breaks no account of Bybit.
+///     account the token no longer sees is answered at once: not read, with the reason, and not tradable — its nought is no
+///     balance —, with the margin trading and the tariff kept before. The reader of T-Invest is built only for an account of
+///     T-Invest: a reader that cannot be built breaks no account of Bybit.
 /// </summary>
 internal sealed class GetAccountBalanceQueryHandler(
     IExchangeAccountRepository accounts,
@@ -76,8 +76,9 @@ internal sealed class GetAccountBalanceQueryHandler(
         if (broker is null)
         {
             // The token no longer sees the account (spec «Счёт пропал у токена»): the broker would refuse every call about it,
-            // so none is made; nothing is free to trade with this token, and what is kept stays as it was.
-            return new AccountBalanceInternal(0m, account.MarginMode, AccountBalanceInternal.Rub, account.Tariff, false);
+            // so none is made; nothing is free to trade with this token, and what is kept stays as it was. The balance was
+            // not read, and the answer says so: its nought must not be shown as roubles (third round of the review, finding 4).
+            return new AccountBalanceInternal(0m, account.MarginMode, AccountBalanceInternal.Rub, account.Tariff, false, $"Токен больше не видит счёт {number}");
         }
 
         bool tradable = TInvestAccountRules.Check(broker) is null;

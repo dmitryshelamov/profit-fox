@@ -274,9 +274,10 @@ public sealed class TInvestAccountsControllerTests
     }
 
     // Spec «Счёт пропал у токена» (second round of the review, finding 4): the balance answers at once, without asking the
-    // broker about an account the token does not see.
+    // broker about an account the token does not see; and it says (third round, finding 4) that the balance was not read
+    // and why, so that its nought is not shown as a balance.
     [Test]
-    public async Task The_balance_of_an_account_the_token_no_longer_sees_is_answered_at_once_as_not_tradable()
+    public async Task The_balance_of_an_account_the_token_no_longer_sees_is_answered_at_once_as_not_read_and_not_tradable()
     {
         AccountResponse account = (await (await AddTInvest("Акции", Token, "2000123456")).Content.ReadFromJsonAsync<AccountResponse>(Json))!;
         _broker.Accounts(FakeTInvest.Broker("2000777777", "Другой счёт"));
@@ -286,8 +287,32 @@ public sealed class TInvestAccountsControllerTests
 
         string body = await shown.Content.ReadAsStringAsync();
         Assert.That(shown.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
-        Assert.That(JsonSerializer.Deserialize<AccountBalanceResponse>(body, Json), Is.EqualTo(new AccountBalanceResponse(0m, account.MarginMode, "RUB", account.Tariff, false)));
+        Assert.That(JsonSerializer.Deserialize<AccountBalanceResponse>(body, Json), Is.EqualTo(new AccountBalanceResponse(0m, account.MarginMode, "RUB", account.Tariff, false, false, "Токен больше не видит счёт 2000123456")));
+        using (var json = JsonDocument.Parse(body))
+        {
+            Assert.That(json.RootElement.GetProperty("read").GetBoolean(), Is.False);
+            Assert.That(json.RootElement.GetProperty("notRead").GetString(), Is.EqualTo("Токен больше не видит счёт 2000123456"));
+            Assert.That(json.RootElement.GetProperty("free").GetDecimal(), Is.Zero, "free stays a number, as the contract of Bybit has it");
+        }
+
         Assert.That(_broker.Calls.Skip(calls).Select(call => call.Method), Is.EqualTo(new[] { "GetAccounts" }));
+    }
+
+    // Third round of the review, finding 4: a balance that was read says so — of T-Invest and of Bybit —, and names no reason.
+    [Test]
+    public async Task A_balance_that_was_read_says_so_and_names_no_reason()
+    {
+        AccountResponse stocks = (await (await AddTInvest("Акции", Token, "2000123456")).Content.ReadFromJsonAsync<AccountResponse>(Json))!;
+        _broker.Positions(10m);
+        _bybit.Free("key-main", 1250.40m);
+        AccountResponse main = (await (await _api.Http.PostAsJsonAsync("/api/accounts", new AddAccountRequest("Основной", "key-main", "s3cr3t-value"), Json)).Content.ReadFromJsonAsync<AccountResponse>(Json))!;
+
+        foreach (AccountResponse account in new[] { stocks, main })
+        {
+            using var json = JsonDocument.Parse(await _api.Http.GetStringAsync($"/api/accounts/{account.Id}/balance"));
+            Assert.That(json.RootElement.GetProperty("read").GetBoolean(), Is.True, account.Name);
+            Assert.That(json.RootElement.TryGetProperty("notRead", out _), Is.False, account.Name);
+        }
     }
 
     // Spec «Переименование биржу не меняет»; the removal of an account of T-Invest.

@@ -833,6 +833,9 @@ export interface components {
             tariff?: null | string;
             /** @default true */
             tradable: boolean;
+            /** @default true */
+            read: boolean;
+            notRead?: null | string;
         };
         AccountResponse: {
             /** Format: uuid */

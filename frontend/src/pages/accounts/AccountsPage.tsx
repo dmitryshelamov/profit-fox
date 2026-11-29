@@ -208,7 +208,8 @@ export function AccountsPage() {
 
 /**
  * The permissions of a row: those of a key of Bybit, or for T-Invest «полный доступ» with the tariff — «только чтение» in
- * red once a «Показать» told that the token may no longer trade (spec exchange-accounts «Доступ стал только чтением»).
+ * red once a «Показать» told that the token may no longer trade (spec exchange-accounts «Доступ стал только чтением»), and
+ * «нет доступа к счёту» once it told that the token no longer sees the account («Счёт пропал у токена»).
  */
 function Rights({
   account,
@@ -221,6 +222,10 @@ function Rights({
     return <>{permissions}</>;
   }
 
+  if (balance !== undefined && balance !== 'loading' && balance.ok && !balance.read) {
+    return <span className="text-err">нет доступа к счёту</span>;
+  }
+
   if (balance !== undefined && balance !== 'loading' && balance.ok && !balance.tradable) {
     return <span className="text-err">только чтение</span>;
   }
@@ -231,7 +236,8 @@ function Rights({
 /**
  * The free money of a row (spec exchange-accounts «Баланс в строке», «Рубли в строке»): «Показать» until it is asked, then
  * the number — roubles with ₽, USDT named when the table has both — with a button that reads it again, or the refusal in
- * red.
+ * red. An answer that says the money was not read («Счёт пропал у токена») shows «—» with its reason in red, never a
+ * nought that looks like a balance.
  */
 function BalanceCell({
   account,
@@ -259,7 +265,16 @@ function BalanceCell({
 
   return (
     <span className="flex items-center gap-2">
-      {balance.ok ? (
+      {balance.ok && !balance.read ? (
+        <>
+          <span className="font-mono" data-testid={`free-${account.id}`}>
+            —
+          </span>
+          <span role="alert" className="text-xs text-err">
+            {balance.notRead ?? `${exchange} не прочитал баланс`}
+          </span>
+        </>
+      ) : balance.ok ? (
         <span className="whitespace-nowrap font-mono" data-testid={`free-${account.id}`}>
           {balance.currency === 'RUB'
             ? rublesText(balance.free)

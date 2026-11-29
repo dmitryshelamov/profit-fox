@@ -129,7 +129,9 @@ public class AccountsController(ISender sender) : ControllerBase
     }
 
     /// <summary>
-    ///     The free money of the account, read at its exchange now; nothing is kept.
+    ///     The free money of the account, read at its exchange now; nothing is kept. An account of T-Invest whose token no
+    ///     longer sees it at the broker answers 200 with <c>read: false</c> and the reason in <c>notRead</c>: its
+    ///     <c>free</c> is nought that is no balance.
     /// </summary>
     [HttpGet("{id:guid}/balance", Name = "GetAccountBalance")]
     [ProducesResponseType<AccountBalanceResponse>(StatusCodes.Status200OK)]
@@ -143,7 +145,7 @@ public class AccountsController(ISender sender) : ControllerBase
         return await Answer<AccountBalanceResponse>(async () =>
         {
             AccountBalanceInternal balance = await sender.Send(new GetAccountBalanceQuery(id), cancellation);
-            return new AccountBalanceResponse(balance.Free, balance.MarginMode, balance.Currency, balance.Tariff, balance.Tradable);
+            return new AccountBalanceResponse(balance.Free, balance.MarginMode, balance.Currency, balance.Tariff, balance.Tradable, balance.Read, balance.NotRead);
         });
     }
 

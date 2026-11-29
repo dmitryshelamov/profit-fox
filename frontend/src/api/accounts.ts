@@ -85,7 +85,11 @@ export async function deleteAccount(id: string): Promise<void> {
   }
 }
 
-/** The free money of an account read at its exchange now, or why the exchange or the bench could not tell it. */
+/**
+ * The free money of an account read at its exchange now, or why the exchange or the bench could not tell it. An answer may
+ * also say that the money was not read (`read: false`, with `notRead` as the reason): the token of T-Invest no longer sees
+ * the account at the broker, and `free` is then a nought that is no balance.
+ */
 export type Balance =
   | {
       readonly ok: true;
@@ -94,6 +98,8 @@ export type Balance =
       readonly currency: string;
       readonly tariff: string | null;
       readonly tradable: boolean;
+      readonly read: boolean;
+      readonly notRead: string | null;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -113,6 +119,8 @@ export async function accountBalance(id: string): Promise<Balance> {
       currency: result.data.currency ?? 'USDT',
       tariff: result.data.tariff ?? null,
       tradable: result.data.tradable ?? true,
+      read: result.data.read ?? true,
+      notRead: result.data.notRead ?? null,
     };
   }
 

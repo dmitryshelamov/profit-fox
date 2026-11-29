@@ -51,6 +51,7 @@ public sealed class GetTInvestBalanceQueryHandlerTests
         AccountBalanceInternal balance = await Balance(_stocks.Id);
 
         Assert.That(balance, Is.EqualTo(new AccountBalanceInternal(150000.50m, ExchangeAccount.MarginDisabled, "RUB", "investor", true)));
+        Assert.That((balance.Read, balance.NotRead), Is.EqualTo((true, (string?)null)));
         Assert.That(_tinvest.Calls, Is.EqualTo(new[] { ("accounts", Token, (string?)null), ("free", Token, "2000123456"), ("margin", Token, "2000123456"), ("tariff", Token, null) }));
         Assert.That(_bybit.Calls, Is.Empty);
         Assert.That(_accounts.Writes, Is.EqualTo(4), "the two additions, the margin trading and the tariff, no balance");
@@ -107,19 +108,21 @@ public sealed class GetTInvestBalanceQueryHandlerTests
     {
         _tinvest.Accounts(Token, FakeTInvestReader.Broker(access: BrokerAccess.ReadOnly)).Free(new TInvestFree(10m));
         AccountBalanceInternal balance = await Balance(_stocks.Id);
-        Assert.That((balance.Free, balance.Tradable), Is.EqualTo((10m, false)));
+        Assert.That((balance.Free, balance.Tradable, balance.Read), Is.EqualTo((10m, false, true)), "the roubles were read: the token only may not trade");
 
     }
 
     // Spec «Счёт пропал у токена» (second round of the review, finding 4): no call about an account the token does not see.
+    // Third round, finding 4: the answer says that the balance was not read and why — its nought is no balance.
     [Test]
-    public async Task An_account_the_token_no_longer_sees_is_answered_at_once_as_not_tradable_with_what_is_kept()
+    public async Task An_account_the_token_no_longer_sees_is_answered_at_once_as_not_read_and_not_tradable_with_what_is_kept()
     {
         _tinvest.Accounts(Token, FakeTInvestReader.Broker("2000777777")).Free(new TInvestFree(10m)).Margin(MarginTrading.Enabled).Tariff("trader");
 
         AccountBalanceInternal balance = await Balance(_stocks.Id);
 
-        Assert.That(balance, Is.EqualTo(new AccountBalanceInternal(0m, ExchangeAccount.MarginDisabled, "RUB", "investor", false)));
+        Assert.That(balance, Is.EqualTo(new AccountBalanceInternal(0m, ExchangeAccount.MarginDisabled, "RUB", "investor", false, "Токен больше не видит счёт 2000123456")));
+        Assert.That(balance.Read, Is.False);
         Assert.That(_tinvest.Calls, Is.EqualTo(new[] { ("accounts", Token, (string?)null) }));
         Assert.That(_accounts.Writes, Is.EqualTo(2), "the two additions: nothing is kept anew");
     }
@@ -143,6 +146,7 @@ public sealed class GetTInvestBalanceQueryHandlerTests
         AccountBalanceInternal balance = await Balance(_main.Id);
 
         Assert.That((balance.Free, balance.Currency, balance.Tradable, balance.Tariff), Is.EqualTo((1250.40m, "USDT", true, (string?)null)));
+        Assert.That((balance.Read, balance.NotRead), Is.EqualTo((true, (string?)null)), "the balance of Bybit is always read");
         Assert.That(_tinvest.Calls, Is.Empty);
     }
 

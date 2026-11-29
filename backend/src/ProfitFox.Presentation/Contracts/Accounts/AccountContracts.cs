@@ -52,6 +52,9 @@ public sealed record RenameAccountRequest(string? Name);
 /// <summary>
 ///     The money of the account free for a new position, read at its exchange now (design.md, decisions 7 and 11): for Bybit
 ///     USDT of the unified account and its margin mode; for T-Invest (change add-tinvest-accounts) roubles, the margin trading,
-///     the tariff and whether the token may still trade.
+///     the tariff and whether the token may still trade. <paramref name="Read" /> tells whether <paramref name="Free" /> was
+///     read at the exchange: when it was not — the token of T-Invest no longer sees the account at the broker —,
+///     <paramref name="Free" /> is nought that is no balance, and <paramref name="NotRead" /> is why (third round of the
+///     review, finding 4). For Bybit the balance is always read.
 /// </summary>
-public sealed record AccountBalanceResponse(decimal Free, string? MarginMode, string Currency = "USDT", string? Tariff = null, bool Tradable = true);
+public sealed record AccountBalanceResponse(decimal Free, string? MarginMode, string Currency = "USDT", string? Tariff = null, bool Tradable = true, bool Read = true, string? NotRead = null);
