@@ -20,6 +20,17 @@ public static class TradeSettingsRules
     public const int MinStopAttempts = 1;
     public const int MaxStopAttempts = 10;
 
+    // The bounds of the plan of the protection of the profit, in percent (change add-profit-protection, proposal.md).
+    public const decimal MinBreakevenTrigger = 0.2m;
+    public const decimal MaxBreakevenTrigger = 20m;
+    public const int MaxLevels = 5;
+    public const decimal MinLevelTrigger = 0.1m;
+    public const decimal MaxLevelTrigger = 50m;
+    public const decimal MinTrailingTrigger = 0.1m;
+    public const decimal MaxTrailingTrigger = 50m;
+    public const decimal MinTrailingDistance = 0.1m;
+    public const decimal MaxTrailingDistance = 20m;
+
     /// <summary>
     ///     Every problem of the settings; empty when they can be saved. A limit may be left empty: the entry then is refused,
     ///     not the save.
@@ -89,6 +100,69 @@ public static class TradeSettingsRules
         if (settings.StopAttempts is < MinStopAttempts or > MaxStopAttempts)
         {
             problems.Add(new SettingsProblem("stopAttempts", "Range", "попыток вернуть стоп — от 1 до 10"));
+        }
+
+        problems.AddRange(CheckProfit(settings.Profit));
+        return problems;
+    }
+
+    /// <summary>
+    ///     The problems of the plan of the protection of the profit (change add-profit-protection, spec trade-profit-protection
+    ///     «Параметры фиксации прибыли»), whether the switch is on or off: the trigger of the breakeven; the levels — at most
+    ///     five, each trigger in its bounds and none repeated, each share a whole percent, the shares at most 100 in all —, told
+    ///     once each at the field of the levels; and the trailing stop, both of its numbers or neither, each in its bounds.
+    /// </summary>
+    public static IReadOnlyList<SettingsProblem> CheckProfit(ProfitPlan plan)
+    {
+        var problems = new List<SettingsProblem>();
+        if (plan.BreakevenTrigger is { } breakeven && breakeven is < MinBreakevenTrigger or > MaxBreakevenTrigger)
+        {
+            problems.Add(new SettingsProblem("breakevenTrigger", "Range", "порог безубытка — от 0.2 до 20 %"));
+        }
+
+        IReadOnlyList<ProfitLevel> levels = plan.Levels;
+        if (levels.Count > MaxLevels)
+        {
+            problems.Add(new SettingsProblem("profitLevels", "TooMany", "рубежей не больше пяти"));
+        }
+
+        if (levels.Any(level => level.Trigger is < MinLevelTrigger or > MaxLevelTrigger))
+        {
+            problems.Add(new SettingsProblem("profitLevels", "Range", "порог рубежа — от 0.1 до 50 %"));
+        }
+
+        if (levels.GroupBy(level => level.Trigger).FirstOrDefault(group => group.Count() > 1) is { } repeated)
+        {
+            problems.Add(new SettingsProblem("profitLevels", "Repeat", $"пороги рубежей не повторяются: +{Number(repeated.Key)} %"));
+        }
+
+        if (levels.Any(level => level.Share < 1 || level.Share % 1 != 0))
+        {
+            problems.Add(new SettingsProblem("profitLevels", "Share", "доля рубежа — целое от 1 до 100 %"));
+        }
+
+        decimal total = levels.Sum(level => level.Share);
+        if (total > 100)
+        {
+            problems.Add(new SettingsProblem("profitLevels", "Total", $"сумма долей не больше 100 %: сейчас {Number(total)} %"));
+        }
+
+        if (plan.TrailingTrigger is null && plan.TrailingDistance is not null)
+        {
+            problems.Add(new SettingsProblem("trailingTrigger", "Half", "порог включения задаётся вместе с расстоянием"));
+        }
+        else if (plan.TrailingTrigger is { } trigger && trigger is < MinTrailingTrigger or > MaxTrailingTrigger)
+        {
+            problems.Add(new SettingsProblem("trailingTrigger", "Range", "включить после — от 0.1 до 50 %"));
+        }
+
+        if (plan.TrailingDistance is null && plan.TrailingTrigger is not null)
+        {
+            problems.Add(new SettingsProblem("trailingDistance", "Half", "расстояние задаётся вместе с порогом включения"));
+        }
+        else if (plan.TrailingDistance is { } distance && distance is < MinTrailingDistance or > MaxTrailingDistance)
+        {
+            problems.Add(new SettingsProblem("trailingDistance", "Range", "расстояние — от 0.1 до 20 %"));
         }
 
         return problems;

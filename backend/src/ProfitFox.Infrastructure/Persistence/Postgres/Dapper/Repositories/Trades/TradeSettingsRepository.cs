@@ -9,7 +9,8 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 
 /// <summary>
 ///     The settings of the risk module in the one row of <c>trade_settings</c> (change take-idea-trades, design.md, decision
-///     12). The times and the attempts not saved read as their defaults.
+///     12). The times and the attempts not saved read as their defaults; the plan of the protection of the profit and its switch
+///     (change add-profit-protection) read empty and off from a row saved before them.
 /// </summary>
 internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITradeSettingsRepository
 {
@@ -20,7 +21,9 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
             """
             SELECT default_account_id AS "DefaultAccountId", default_amount AS "DefaultAmount", leverage AS "Leverage", max_amount AS "MaxAmount",
                    max_open_trades AS "MaxOpenTrades", max_total_amount AS "MaxTotalAmount", max_loss_percent AS "MaxLossPercent", max_day_loss AS "MaxDayLoss",
-                   expiry_margin_minutes AS "ExpiryMarginMinutes", entry_wait_seconds AS "EntryWaitSeconds", stop_attempts AS "StopAttempts", saved_at AS "SavedAt"
+                   expiry_margin_minutes AS "ExpiryMarginMinutes", entry_wait_seconds AS "EntryWaitSeconds", stop_attempts AS "StopAttempts", saved_at AS "SavedAt",
+                   profit_protection AS "ProfitProtection", breakeven_trigger AS "BreakevenTrigger", profit_levels::text AS "ProfitLevels",
+                   trailing_trigger AS "TrailingTrigger", trailing_distance AS "TrailingDistance"
             FROM trade_settings WHERE id = 1
             """,
             cancellationToken: cancellationToken));
@@ -39,7 +42,9 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
                 ExpiryMargin = row.ExpiryMarginMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : TradeSettings.DefaultExpiryMargin,
                 EntryWait = row.EntryWaitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : TradeSettings.DefaultEntryWait,
                 StopAttempts = row.StopAttempts ?? TradeSettings.DefaultStopAttempts,
-                SavedAt = row.SavedAt
+                SavedAt = row.SavedAt,
+                ProfitProtection = row.ProfitProtection,
+                Profit = ProfitPlanColumns.Of(row.BreakevenTrigger, row.ProfitLevels, row.TrailingTrigger, row.TrailingDistance)
             };
     }
 
@@ -49,14 +54,18 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
         await connection.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO trade_settings (id, default_account_id, default_amount, leverage, max_amount, max_open_trades, max_total_amount, max_loss_percent, max_day_loss,
-                                        expiry_margin_minutes, entry_wait_seconds, stop_attempts, saved_at)
+                                        expiry_margin_minutes, entry_wait_seconds, stop_attempts, saved_at,
+                                        profit_protection, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
             VALUES (1, @DefaultAccountId, @DefaultAmount, @Leverage, @MaxAmount, @MaxOpenTrades, @MaxTotalAmount, @MaxLossPercent, @MaxDayLoss,
-                    @ExpiryMarginMinutes, @EntryWaitSeconds, @StopAttempts, @SavedAt)
+                    @ExpiryMarginMinutes, @EntryWaitSeconds, @StopAttempts, @SavedAt,
+                    @ProfitProtection, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
             ON CONFLICT (id) DO UPDATE SET
                 default_account_id = EXCLUDED.default_account_id, default_amount = EXCLUDED.default_amount, leverage = EXCLUDED.leverage,
                 max_amount = EXCLUDED.max_amount, max_open_trades = EXCLUDED.max_open_trades, max_total_amount = EXCLUDED.max_total_amount,
                 max_loss_percent = EXCLUDED.max_loss_percent, max_day_loss = EXCLUDED.max_day_loss, expiry_margin_minutes = EXCLUDED.expiry_margin_minutes,
-                entry_wait_seconds = EXCLUDED.entry_wait_seconds, stop_attempts = EXCLUDED.stop_attempts, saved_at = EXCLUDED.saved_at
+                entry_wait_seconds = EXCLUDED.entry_wait_seconds, stop_attempts = EXCLUDED.stop_attempts, saved_at = EXCLUDED.saved_at,
+                profit_protection = EXCLUDED.profit_protection, breakeven_trigger = EXCLUDED.breakeven_trigger, profit_levels = EXCLUDED.profit_levels,
+                trailing_trigger = EXCLUDED.trailing_trigger, trailing_distance = EXCLUDED.trailing_distance
             """,
             new
             {
@@ -71,7 +80,12 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
                 ExpiryMarginMinutes = (int)settings.ExpiryMargin.TotalMinutes,
                 EntryWaitSeconds = (int)settings.EntryWait.TotalSeconds,
                 settings.StopAttempts,
-                SavedAt = settings.SavedAt ?? DateTimeOffset.UtcNow
+                SavedAt = settings.SavedAt ?? DateTimeOffset.UtcNow,
+                settings.ProfitProtection,
+                settings.Profit.BreakevenTrigger,
+                ProfitLevels = ProfitPlanColumns.Levels(settings.Profit),
+                settings.Profit.TrailingTrigger,
+                settings.Profit.TrailingDistance
             },
             cancellationToken: cancellationToken));
     }
@@ -101,5 +115,15 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
         public int? StopAttempts { get; init; }
 
         public DateTimeOffset SavedAt { get; init; }
+
+        public bool ProfitProtection { get; init; }
+
+        public decimal? BreakevenTrigger { get; init; }
+
+        public string? ProfitLevels { get; init; }
+
+        public decimal? TrailingTrigger { get; init; }
+
+        public decimal? TrailingDistance { get; init; }
     }
 }

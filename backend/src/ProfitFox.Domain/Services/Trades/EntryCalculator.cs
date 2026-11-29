@@ -115,7 +115,30 @@ public static class EntryCalculator
             liquidation,
             needed,
             idea.Until,
-            checks);
+            checks,
+            Profit(settings, side, priced ? price : 0m, target, quantity, rules));
+    }
+
+    /// <summary>
+    ///     The plan of the protection of the profit the trade would get, in prices from the price now and the taker fee (change
+    ///     add-profit-protection, design.md, decision 3): off while the switch is off, empty when no part is set.
+    /// </summary>
+    private static EntryProfitPlan Profit(TradeSettings settings, TradeSide side, decimal price, decimal? target, decimal quantity, PairRules? rules)
+    {
+        if (!settings.ProfitProtection)
+        {
+            return new EntryProfitPlan(EntryProfitState.Off, settings.Profit, null);
+        }
+
+        if (settings.Profit.Empty)
+        {
+            return new EntryProfitPlan(EntryProfitState.Empty, settings.Profit, null);
+        }
+
+        ProfitPlanPricing? prices = price > 0 && rules is not null
+            ? ProfitPlanPrices.Of(settings.Profit, side, price, (decimal)TradeCosts.Default.TakerFee, target, quantity, rules)
+            : null;
+        return new EntryProfitPlan(EntryProfitState.Planned, settings.Profit, prices);
     }
 
     /// <summary>

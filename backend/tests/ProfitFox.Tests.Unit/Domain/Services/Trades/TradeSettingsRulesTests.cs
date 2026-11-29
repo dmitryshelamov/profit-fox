@@ -143,4 +143,136 @@ public sealed class TradeSettingsRulesTests
         IReadOnlyList<SettingsProblem> problems = TradeSettingsRules.Check(new TradeSettings { DefaultAmount = 0m, MaxAmount = 0m, MaxOpenTrades = 0, MaxTotalAmount = -1m, MaxLossPercent = 0m, MaxDayLoss = 0m });
         Assert.That(problems.Select(problem => problem.Field), Is.EqualTo(new[] { "defaultAmount", "maxAmount", "maxOpenTrades", "maxTotalAmount", "maxLossPercent", "maxDayLoss" }));
     }
+    // Change add-profit-protection, task 2.1 (design.md, decision 2; spec trade-profit-protection «Параметры фиксации прибыли»).
+    private static readonly ProfitPlan Plan = new ProfitPlan
+    {
+        BreakevenTrigger = 0.3m,
+        Levels = [new ProfitLevel(1m, 50m)],
+        TrailingTrigger = 1m,
+        TrailingDistance = 0.5m
+    };
+
+    [Test]
+    public void A_plan_within_its_bounds_is_allowed_on_and_off()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(TradeSettingsRules.Check(Full with { Profit = Plan, ProfitProtection = true }), Is.Empty);
+            Assert.That(TradeSettingsRules.Check(Full with { Profit = Plan }), Is.Empty);
+        });
+    }
+
+    // Spec «Порог безубытка слишком мал».
+    [Test]
+    public void A_breakeven_trigger_of_a_tenth_of_a_percent_is_refused_at_its_field()
+    {
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = Plan with { BreakevenTrigger = 0.1m } }),
+            Is.EqualTo(new[] { new SettingsProblem("breakevenTrigger", "Range", "порог безубытка — от 0.2 до 20 %") }));
+    }
+
+    [TestCase(0.19, false)]
+    [TestCase(0.2, true)]
+    [TestCase(20, true)]
+    [TestCase(20.01, false)]
+    public void The_breakeven_trigger_is_from_two_tenths_to_20_percent(decimal trigger, bool allowed)
+    {
+        Assert.That(TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { BreakevenTrigger = trigger } }).Any(problem => problem.Field == "breakevenTrigger"), Is.EqualTo(!allowed));
+    }
+
+    // Spec «Доли больше позиции».
+    [Test]
+    public void Shares_above_the_whole_position_are_refused_at_the_levels()
+    {
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { Levels = [new ProfitLevel(0.5m, 60m), new ProfitLevel(1m, 60m)] } }),
+            Is.EqualTo(new[] { new SettingsProblem("profitLevels", "Total", "сумма долей не больше 100 %: сейчас 120 %") }));
+    }
+
+    // Spec «Шестой рубеж».
+    [Test]
+    public void A_sixth_level_is_refused_at_the_levels()
+    {
+        ProfitLevel[] six = [.. Enumerable.Range(1, 6).Select(number => new ProfitLevel(number, 10m))];
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { Levels = six } }),
+            Is.EqualTo(new[] { new SettingsProblem("profitLevels", "TooMany", "рубежей не больше пяти") }));
+    }
+
+    [Test]
+    public void A_repeated_trigger_of_a_level_is_refused_at_the_levels()
+    {
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { Levels = [new ProfitLevel(1m, 30m), new ProfitLevel(1m, 20m)] } }),
+            Is.EqualTo(new[] { new SettingsProblem("profitLevels", "Repeat", "пороги рубежей не повторяются: +1 %") }));
+    }
+
+    [TestCase(0.05, 50, "Range")]
+    [TestCase(51, 50, "Range")]
+    [TestCase(1, 0, "Share")]
+    [TestCase(1, 101, "Total")]
+    [TestCase(1, 50.5, "Share")]
+    public void A_level_outside_its_bounds_is_refused_at_the_levels(decimal trigger, decimal share, string code)
+    {
+        Assert.That(TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { Levels = [new ProfitLevel(trigger, share)] } }).Select(problem => (problem.Field, problem.Code)), Does.Contain(("profitLevels", code)));
+    }
+
+    // Spec «Трейлинг задан наполовину».
+    [Test]
+    public void A_trailing_trigger_without_a_distance_is_refused_at_the_distance()
+    {
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { TrailingTrigger = 1m } }),
+            Is.EqualTo(new[] { new SettingsProblem("trailingDistance", "Half", "расстояние задаётся вместе с порогом включения") }));
+        Assert.That(
+            TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { TrailingDistance = 0.5m } }),
+            Is.EqualTo(new[] { new SettingsProblem("trailingTrigger", "Half", "порог включения задаётся вместе с расстоянием") }));
+    }
+
+    [TestCase(0.05, 0.5, "trailingTrigger")]
+    [TestCase(50.5, 0.5, "trailingTrigger")]
+    [TestCase(1, 0.05, "trailingDistance")]
+    [TestCase(1, 20.5, "trailingDistance")]
+    public void The_trailing_is_refused_outside_its_bounds_at_its_field(decimal trigger, decimal distance, string field)
+    {
+        Assert.That(TradeSettingsRules.Check(Full with { Profit = new ProfitPlan { TrailingTrigger = trigger, TrailingDistance = distance } }).Select(problem => problem.Field), Is.EqualTo(new[] { field }));
+    }
+
+    // Spec «Ничего не задано» and «Включена без параметров».
+    [Test]
+    public void Nothing_set_is_allowed_on_and_off_and_the_plan_is_empty()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(TradeSettingsRules.Check(Full with { ProfitProtection = true }), Is.Empty);
+            Assert.That(TradeSettingsRules.Check(Full), Is.Empty);
+            Assert.That(ProfitPlan.None.Empty, Is.True);
+            Assert.That(Plan.Empty, Is.False);
+        });
+    }
+
+    // The bounds hold with the switch off: the parameters are kept and edited while off (spec «Фиксация выключена»).
+    [Test]
+    public void The_bounds_are_checked_with_the_switch_off()
+    {
+        Assert.That(TradeSettingsRules.Check(Full with { ProfitProtection = false, Profit = Plan with { BreakevenTrigger = 25m } }).Single().Field, Is.EqualTo("breakevenTrigger"));
+    }
+
+    // Neither the plan nor the switch is among the limits an entry needs.
+    [Test]
+    public void Neither_the_plan_nor_the_switch_is_a_missing_limit()
+    {
+        Assert.That(TradeSettingsRules.Missing(Full with { ProfitProtection = true }), Is.Empty);
+        Assert.That(TradeSettingsRules.Missing(TradeSettings.Empty), Has.Count.EqualTo(6));
+        Assert.That(TradeSettings.Empty.ProfitProtection, Is.False);
+    }
+
+    // A plan is a value: two plans of the same numbers are equal, the order of the levels counts.
+    [Test]
+    public void Two_plans_of_the_same_numbers_are_equal()
+    {
+        Assert.That(Plan with { Levels = [new ProfitLevel(1m, 50m)] }, Is.EqualTo(Plan));
+        Assert.That((Plan with { Levels = [new ProfitLevel(1m, 50m)] }).GetHashCode(), Is.EqualTo(Plan.GetHashCode()));
+        Assert.That(Plan with { Levels = [new ProfitLevel(2m, 50m)] }, Is.Not.EqualTo(Plan));
+    }
 }
