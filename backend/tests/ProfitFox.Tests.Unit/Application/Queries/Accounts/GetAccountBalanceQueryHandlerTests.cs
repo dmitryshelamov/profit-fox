@@ -106,6 +106,6 @@ public sealed class GetAccountBalanceQueryHandlerTests
 
     private Task<AccountBalanceInternal> Balance(Guid id)
     {
-        return new GetAccountBalanceQueryHandler(_accounts, _bybit, _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
+        return new GetAccountBalanceQueryHandler(_accounts, _bybit, new FakeTInvestReader(), _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
     }
 }

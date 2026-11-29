@@ -12,9 +12,13 @@ import { preview, riskSettings, riskState, trade } from '@/test/trades';
 const main: Account = {
   id: 'a1',
   name: 'Основной',
+  exchange: 'bybit',
   uid: 1,
   apiKey: 'k',
+  brokerAccount: null,
+  brokerAccountName: null,
   marginMode: 'ISOLATED_MARGIN',
+  tariff: null,
   createdAt: '2026-11-27T11:20:00Z',
 };
 

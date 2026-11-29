@@ -9,18 +9,26 @@ import { baseRoutes } from '@/test/routes';
 const main: Account = {
   id: 'a1',
   name: 'Основной',
+  exchange: 'bybit',
   uid: 104857321,
   apiKey: 'k3VbQ9xT2mLpA7dRw1',
+  brokerAccount: null,
+  brokerAccountName: null,
   marginMode: 'ISOLATED_MARGIN',
+  tariff: null,
   createdAt: '2026-11-27T11:20:00Z',
 };
 
 const ideas: Account = {
   id: 'a2',
   name: 'Суб-счёт идей',
+  exchange: 'bybit',
   uid: 104857998,
   apiKey: 'Zt81HcNq0sYeU4oPj6',
+  brokerAccount: null,
+  brokerAccountName: null,
   marginMode: null,
+  tariff: null,
   createdAt: '2026-11-28T03:05:00Z',
 };
 
