@@ -24,7 +24,16 @@ import { pageSearch, useListSettings } from '@/shared/ui/useListSettings';
 import { useNow } from '@/shared/ui/useNow';
 import { useStoredState } from '@/shared/ui/useStoredState';
 
-import { amountText, changeText, clockText, priceWords, rateText, signTone } from './format';
+import {
+  amountIn,
+  amountText,
+  changeText,
+  clockText,
+  priceIn,
+  rateText,
+  signTone,
+  tradingText,
+} from './format';
 import { marketRefreshMs } from './MarketPage';
 import { PairChart } from './PairChart';
 import {
@@ -114,11 +123,16 @@ export function PairPage({
     );
   }
 
+  // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
+  const share = pair.data?.exchange === 'tinvest';
   return (
     <Page>
       <PairHeader symbol={symbol} pair={pair.data} problem={pair.error?.message ?? null} />
       <ChartSection
-        key={`${symbol}:${timeframe}`}
+        key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
+        known={pair.data !== undefined || pair.isError}
+        share={share}
+        tradingOpen={pair.data?.trading?.open !== false}
         symbol={symbol}
         timeframe={timeframe}
         idea={idea ?? null}
@@ -163,8 +177,13 @@ function PairHeader({
               {kindWords[pair.kind].one}
             </span>
           )}
-          <Badge tone="muted">бессрочный · Bybit</Badge>
+          <Badge tone="muted">{pair?.share ? 'акция · MOEX' : 'бессрочный · Bybit'}</Badge>
         </span>
+        {pair?.share?.name && (
+          <span aria-label="Название" className="text-[13px] text-muted">
+            {pair.share.name}
+          </span>
+        )}
       </div>
       {problem !== null && (
         <p role="alert" className="text-err">
@@ -176,18 +195,33 @@ function PairHeader({
           <div className="flex flex-col gap-1">
             <span className="text-[11px] font-semibold text-muted uppercase">Цена</span>
             <span className="font-mono text-[16px]" aria-label="Цена">
-              {priceWords(pair.price)}
+              {priceIn(pair.price, pair.currency)}
               <span className={`ml-2 text-[12px] ${signTone(pair.change24h)}`}>
                 {changeText(pair.change24h)} за 24 ч
               </span>
             </span>
           </div>
-          {figure('Оборот 24 ч', amountText(pair.turnover24h))}
-          {figure('OI', amountText(pair.openInterestUsdt))}
-          {figure('Фандинг', rateText(pair.fundingRate), 'text-warn')}
-          {figure(
-            'До выплаты',
-            untilPayment(pair.nextFunding == null ? null : Number(pair.nextFunding), now),
+          {figure('Оборот 24 ч', amountIn(pair.turnover24h, pair.currency))}
+          {pair.share ? (
+            // A share has no open interest and no funding (change add-moex-shares): its lot, its short and its trading.
+            <>
+              {figure('Лот', `${Number(pair.share.lot)} шт`)}
+              {figure('Шорт', pair.share.shortEnabled ? 'шорт разрешён' : 'шорт запрещён')}
+              {figure(
+                'Торги',
+                tradingText(pair.trading),
+                pair.trading?.open ? 'text-ok' : 'text-muted',
+              )}
+            </>
+          ) : (
+            <>
+              {figure('OI', amountText(pair.openInterestUsdt))}
+              {figure('Фандинг', rateText(pair.fundingRate), 'text-warn')}
+              {figure(
+                'До выплаты',
+                untilPayment(pair.nextFunding == null ? null : Number(pair.nextFunding), now),
+              )}
+            </>
           )}
         </div>
       )}
@@ -202,12 +236,22 @@ const chartIdeasMost = 200;
 const historyRetryMs = 5_000;
 
 function ChartSection({
+  known,
+  share,
+  tradingOpen,
   symbol,
   timeframe,
   idea,
   page,
   onSearch,
 }: {
+  /**
+   * Whether the page of the instrument answered: the chart and its open interest wait for it, since a share of MOEX (change
+   * add-moex-shares) has no open interest, no funding and «торги закрыты» out of its session.
+   */
+  readonly known: boolean;
+  readonly share: boolean;
+  readonly tradingOpen: boolean;
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea: string | null;
@@ -226,6 +270,7 @@ function ChartSection({
     queryKey: ['pair-chart-interest', symbol, timeframe],
     queryFn: () => getPairOpenInterest(symbol, timeframe),
     refetchInterval: (query) => (query.state.data?.loading === true ? historyRetryMs : false),
+    enabled: known && !share,
   });
   const [earlyInterestError, setEarlyInterestError] = useState<string | null>(null);
   const [earlier, setEarlier] = useState<{
@@ -339,6 +384,10 @@ function ChartSection({
   // One that answers «loading» is asked again by the timer of the candles (task 19.12); one that failed is asked again by
   // «Повторить» with the first page (task 20.6).
   const loadEarlierInterest = (before: number) => {
+    if (share) {
+      return;
+    }
+
     void getPairOpenInterest(symbol, timeframe, before)
       .then((answer) => {
         if (gone.current) {
@@ -508,6 +557,9 @@ function ChartSection({
   const fundingBars = useMemo(() => fundingOnCandles(funding, timeframe), [funding, timeframe]);
   const lastInterest = interest.at(-1);
   const lastPayment = funding.at(-1);
+  // A share out of its main session has no live candle (change add-moex-shares, spec «Живая свеча акции»): the page tells
+  // that the trading is closed, not that the update stopped; the last candle of the session stands closed.
+  const closed = share && (!tradingOpen || (live.candle?.closed ?? false));
 
   return (
     <>
@@ -520,13 +572,15 @@ function ChartSection({
           >
             <span
               aria-hidden="true"
-              className={`size-1.5 rounded-full ${live.state === 'live' ? 'bg-ok' : live.state === 'stopped' ? 'bg-err' : 'bg-faint'}`}
+              className={`size-1.5 rounded-full ${closed ? 'bg-faint' : live.state === 'live' ? 'bg-ok' : live.state === 'stopped' ? 'bg-err' : 'bg-faint'}`}
             />
-            {live.state === 'live' && live.candle
-              ? `Живая свеча · ${clockText(live.candle.updatedAt)}`
-              : live.state === 'stopped'
-                ? 'Обновление остановилось · подключаемся снова'
-                : 'Подключаемся к живой свече…'}
+            {closed
+              ? 'Торги закрыты'
+              : live.state === 'live' && live.candle
+                ? `Живая свеча · ${clockText(live.candle.updatedAt)}`
+                : live.state === 'stopped'
+                  ? 'Обновление остановилось · подключаемся снова'
+                  : 'Подключаемся к живой свече…'}
           </span>
           <Segmented
             label="Таймфрейм"
@@ -553,36 +607,45 @@ function ChartSection({
           </p>
         )}
         <div className="overflow-hidden rounded-[10px] border border-line">
-          <PairChart
-            candles={candles}
-            live={live.candle}
-            interest={interest}
-            funding={fundingBars}
-            marks={marks}
-            selected={idea}
-            lines={lines}
-            timeframe={timeframe}
-            onEdge={() => loadEarlier()}
-            // The mark of the chosen idea clicked again takes the choice off (task 2.3).
-            onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-8 font-mono text-[12px] text-muted">
-          <span aria-label="OI под графиком">
-            OI {lastInterest ? amountText(lastInterest.value) : '—'}
-          </span>
-          <span aria-label="Фандинг под графиком">
-            Фандинг {lastPayment ? rateText(lastPayment.value) : '—'}
-          </span>
-          {(firstInterest.isError || earlyInterestError !== null) && (
-            <span role="alert" aria-label="OI графика" className="flex items-center gap-2 text-err">
-              Стенд не отдал OI: {firstInterest.error?.message ?? earlyInterestError}
-              <Button variant="ghost" size="sm" onClick={retryInterest}>
-                Повторить
-              </Button>
-            </span>
+          {known && (
+            <PairChart
+              panels={!share}
+              candles={candles}
+              live={live.candle}
+              interest={interest}
+              funding={fundingBars}
+              marks={marks}
+              selected={idea}
+              lines={lines}
+              timeframe={timeframe}
+              onEdge={() => loadEarlier()}
+              // The mark of the chosen idea clicked again takes the choice off (task 2.3).
+              onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
+            />
           )}
         </div>
+        {!share && (
+          <div className="flex flex-wrap items-center gap-8 font-mono text-[12px] text-muted">
+            <span aria-label="OI под графиком">
+              OI {lastInterest ? amountText(lastInterest.value) : '—'}
+            </span>
+            <span aria-label="Фандинг под графиком">
+              Фандинг {lastPayment ? rateText(lastPayment.value) : '—'}
+            </span>
+            {(firstInterest.isError || earlyInterestError !== null) && (
+              <span
+                role="alert"
+                aria-label="OI графика"
+                className="flex items-center gap-2 text-err"
+              >
+                Стенд не отдал OI: {firstInterest.error?.message ?? earlyInterestError}
+                <Button variant="ghost" size="sm" onClick={retryInterest}>
+                  Повторить
+                </Button>
+              </span>
+            )}
+          </div>
+        )}
       </section>
       <section aria-label="Идеи пары" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-4">

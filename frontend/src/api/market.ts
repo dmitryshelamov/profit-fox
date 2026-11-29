@@ -10,8 +10,17 @@ export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
 export type LiveCandle = Schemas['LiveCandleResponse'];
 
-/** The kind of a pair as the API names it (change add-instrument-kind-filter): crypto, or a contract on a share. */
-export type InstrumentKind = 'crypto' | 'stock';
+/**
+ * The kind of a pair as the API names it (change add-instrument-kind-filter): crypto, or a contract of Bybit on a share;
+ * or a share of MOEX (change add-moex-shares).
+ */
+export type InstrumentKind = 'crypto' | 'stock' | 'moex';
+
+/** The terms of a share of MOEX (change add-moex-shares). */
+export type ShareTerms = Schemas['ShareTermsResponse'];
+
+/** Whether the main session of a share goes, and when the next one opens (change add-moex-shares). */
+export type TradingState = Schemas['TradingStateResponse'];
 
 /** The choices above the table of «Рынок». */
 export interface MarketChoices {

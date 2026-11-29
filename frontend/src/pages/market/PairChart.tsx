@@ -54,8 +54,9 @@ export const edgeBars = 10;
 interface Drawn {
   readonly chart: IChartApi;
   readonly candles: ISeriesApi<'Candlestick'>;
-  readonly interest: ISeriesApi<'Line'>;
-  readonly funding: ISeriesApi<'Histogram'>;
+  /** The panes of the open interest and of funding; none for a share of MOEX (change add-moex-shares). */
+  readonly interest: ISeriesApi<'Line'> | null;
+  readonly funding: ISeriesApi<'Histogram'> | null;
   /** The empty points of the time scale after the last candle up to the term of the open ideas (task 20.2). */
   readonly slots: ISeriesApi<'Line'>;
   readonly markers: ISeriesMarkersPluginApi<Time>;
@@ -109,9 +110,12 @@ function distanceOf(chart: IChartApi, laid: Laid): { distance: number; bars: num
  * The chart of a pair (spec market-overview «График пары», «Живая свеча», «Идеи на графике», «OI и фандинг под
  * графиком»): the candles with the live one updated in place, the marks of the ideas, the lines of the chosen open idea,
  * and under the candles the panes of the open interest in USDT and of the payments of funding on the same time scale.
- * Scrolled to its left edge it asks for the page before by `onEdge` and keeps the part in view when the page comes.
+ * Scrolled to its left edge it asks for the page before by `onEdge` and keeps the part in view when the page comes. A
+ * share of MOEX (change add-moex-shares) has no open interest and no funding: without `panels` the chart has only its
+ * candles, one after another without room for the nights and the weekends.
  */
 export function PairChart({
+  panels = true,
   candles,
   live,
   interest,
@@ -123,6 +127,8 @@ export function PairChart({
   onPick,
   timeframe,
 }: {
+  /** Whether the panes of the open interest and of funding are drawn; read when the chart is made. */
+  readonly panels?: boolean;
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly ChartPoint[];
@@ -175,20 +181,24 @@ export function PairChart({
       wickDownColor: chartColors.down,
       priceFormat: { type: 'custom', formatter: scalePrice, minMove: minMoveOf(undefined) },
     });
-    const interestSeries = chart.addSeries(
-      LineSeries,
-      {
-        color: interestColor,
-        lineWidth: 2,
-        priceFormat: { type: 'custom', formatter: scaleAmount },
-      },
-      1,
-    );
-    const fundingSeries = chart.addSeries(
-      HistogramSeries,
-      { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
-      2,
-    );
+    const interestSeries = panels
+      ? chart.addSeries(
+          LineSeries,
+          {
+            color: interestColor,
+            lineWidth: 2,
+            priceFormat: { type: 'custom', formatter: scaleAmount },
+          },
+          1,
+        )
+      : null;
+    const fundingSeries = panels
+      ? chart.addSeries(
+          HistogramSeries,
+          { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
+          2,
+        )
+      : null;
     // The panels about 90 pixels each, as in the mockup, their marks off the edges they share (task 19.14).
     chart
       .panes()
@@ -201,8 +211,8 @@ export function PairChart({
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    interestSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
-    fundingSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
+    interestSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
+    fundingSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
 
     const click = (param: { time?: Time }) => {
       const mark = latest.current.marks.find(
@@ -234,6 +244,7 @@ export function PairChart({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(scroll);
       chart.remove();
     };
+    // The panes are those of the chart when it is made: the page of a share and that of a pair are other charts.
   }, []);
 
   // Before this render gives the chart anything (task 23.1): a range in view moved since the library last showed one is
@@ -313,13 +324,13 @@ export function PairChart({
   }, [live, candles.length]);
 
   useEffect(() => {
-    drawn.current?.interest.setData(
+    drawn.current?.interest?.setData(
       interest.map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
     );
   }, [interest]);
 
   useEffect(() => {
-    drawn.current?.funding.setData(
+    drawn.current?.funding?.setData(
       funding.map((point) => {
         const rate = Number(point.value);
         return {

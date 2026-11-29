@@ -84,6 +84,16 @@ public sealed class LiveCandleHubShareTests
 
         Assert.That(after.IsCompleted, Is.False, "no live candle after the close of the session");
         await stop.CancelAsync();
+        // The move under way ends with the cancellation before the enumerator is disposed: an async iterator may not be
+        // disposed while it moves.
+        try
+        {
+            Assert.That(await after, Is.False, "the candles end with the page");
+        }
+        catch (OperationCanceledException)
+        {
+            // Or the move ends cancelled.
+        }
     }
 
     private static (LiveCandleHub Hub, Feed Feed, FakeTimeProvider Time) Hub(DateTimeOffset now, Func<TimeSpan, IReadOnlyList<HistoryCandle>> minutes, TradingCalendar? calendar = null)

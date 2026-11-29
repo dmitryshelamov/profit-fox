@@ -11,7 +11,18 @@ import { Page, SectionTitle } from '@/shared/ui/Page';
 import { RunStatusBadge } from '@/shared/ui/RunStatusBadge';
 import { VersionBadge } from '@/shared/ui/VersionBadge';
 
-import { fixed, historyWords, pollMs, runProgress, shortened, span, zonedMoment } from './labels';
+import {
+  currencyWords,
+  exchangeWords,
+  fixed,
+  historyWords,
+  ofShares,
+  pollMs,
+  runProgress,
+  shortened,
+  span,
+  zonedMoment,
+} from './labels';
 import { numberColumns } from './numbers';
 import { SetResult } from './SetPage';
 import { SortedTable } from './SortedTable';
@@ -100,6 +111,17 @@ function Details({ run }: { readonly run: Run }) {
         </p>
       )}
 
+      {ofShares(run) && (
+        // Change add-moex-shares, spec strategy-backtest «Прогон по акциям»: the flag of a short is that of today.
+        <p
+          aria-label="Признак шорта"
+          className="rounded-[10px] border border-warn/40 bg-warn-bg px-5 py-3 text-xs text-warn"
+        >
+          Признак «шорт разрешён» — сегодняшний: прогон применяет его ко всей истории. Суммы — в
+          рублях.
+        </p>
+      )}
+
       {run.warning !== '' && (
         <p
           aria-label="Предупреждение"
@@ -113,6 +135,7 @@ function Details({ run }: { readonly run: Run }) {
         <section aria-label="Настройки" className="rounded-[10px] border border-line bg-panel">
           <h2 className="px-5 pt-4 pb-3 text-base font-bold">Настройки</h2>
           <dl className="text-xs">
+            <Fact name="Биржа">{exchangeWords(run)}</Fact>
             <Fact name="Таймфреймы">{run.settings.timeframes.join(', ')}</Fact>
             {run.settings.values.map((parameter) => (
               <Fact key={parameter.name} name={parameter.name}>
@@ -122,12 +145,21 @@ function Details({ run }: { readonly run: Run }) {
             <Fact name="История">{historyWords(run)}</Fact>
             <Fact name="Пары" wrap>
               {run.settings.pairs === null || run.settings.pairs === undefined
-                ? 'все пары'
+                ? ofShares(run)
+                  ? 'все акции'
+                  : 'все пары'
                 : run.settings.pairs.join(', ')}
             </Fact>
-            <Fact name="Комиссии">
-              тейкер {String(run.settings.takerFee)} · мейкер {String(run.settings.makerFee)}
-            </Fact>
+            {ofShares(run) ? (
+              <Fact name="Ставки">
+                комиссия {String(run.settings.takerFee)} · ночь шорта{' '}
+                {String(run.settings.shortNightFee)}
+              </Fact>
+            ) : (
+              <Fact name="Комиссии">
+                тейкер {String(run.settings.takerFee)} · мейкер {String(run.settings.makerFee)}
+              </Fact>
+            )}
             <Fact name="Наборов">{String(run.setCount)}</Fact>
           </dl>
         </section>
@@ -195,7 +227,11 @@ function Details({ run }: { readonly run: Run }) {
                 value: (set) => set.timeframe,
                 cell: (set) => set.timeframe,
               },
-              ...numberColumns<RunSet>((set) => set.numbers, { pairs: true, difference: idea }),
+              ...numberColumns<RunSet>((set) => set.numbers, {
+                pairs: true,
+                difference: idea,
+                currency: currencyWords(run),
+              }),
             ]}
           />
           {run.sets.length === 1 && <SetResult run={run} number={Number(run.sets[0]!.number)} />}

@@ -23,7 +23,11 @@ function Signed({ value, text }: { readonly value: number | null; readonly text:
  */
 export function numberColumns<Row>(
   numbersOf: (row: Row) => SetNumbers | null | undefined,
-  { pairs, difference }: { readonly pairs: boolean; readonly difference: boolean },
+  {
+    pairs,
+    difference,
+    currency = 'USDT',
+  }: { readonly pairs: boolean; readonly difference: boolean; readonly currency?: string },
 ): SortedColumn<Row>[] {
   const of = (row: Row) => numbersOf(row) ?? null;
   return [
@@ -54,7 +58,7 @@ export function numberColumns<Row>(
     },
     {
       key: 'amount',
-      title: 'Сумма, USDT',
+      title: `Сумма, ${currency}`,
       numeric: true,
       value: (row) => number(of(row)?.amount),
       cell: (row) => <Signed value={number(of(row)?.amount)} text={signedUsdt(of(row)?.amount)} />,

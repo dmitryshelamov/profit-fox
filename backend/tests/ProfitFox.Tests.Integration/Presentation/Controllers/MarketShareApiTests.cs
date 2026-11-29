@@ -8,6 +8,7 @@ using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Presentation.Contracts.Filters;
+using ProfitFox.Presentation.Contracts.Instruments;
 using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Market;
 using ProfitFox.Tests.Integration.MarketData;
@@ -207,6 +208,33 @@ public sealed class MarketShareApiTests
 
         Assert.That(chart.Loading, Is.True);
         Assert.That(chart.Candles, Is.Empty);
+    }
+
+    [Test]
+    public async Task The_form_of_a_run_gets_the_shares_with_their_default_rates_and_none_while_they_are_off()
+    {
+        await using BenchTestApplication on = Api(Msk(Monday, 12));
+        await using var off = new BenchTestApplication(_market, time: new FixedTime(Msk(Monday, 12)));
+
+        SharesResponse shares = (await on.Http.GetFromJsonAsync<SharesResponse>("/api/instruments/shares", Json))!;
+        int reads = _market.Data.SharesCatalogReads;
+        SharesResponse none = (await off.Http.GetFromJsonAsync<SharesResponse>("/api/instruments/shares", Json))!;
+
+        Assert.That((shares.Enabled, shares.Fee, shares.ShortNightFee), Is.EqualTo((true, 0.0005, 0.0007)));
+        Assert.That(shares.Shares.Select(share => (share.Symbol, share.Name)), Is.EqualTo(new[] { ("GAZP", ""), ("SBER", "Сбер Банк") }));
+        Assert.That((none.Enabled, none.Shares.Count), Is.EqualTo((false, 0)));
+        Assert.That(_market.Data.SharesCatalogReads, Is.EqualTo(reads), "the shares off ask nothing");
+    }
+
+    [Test]
+    public async Task A_share_has_no_open_interest_to_read()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairOpenInterestResponse interest = (await api.Http.GetFromJsonAsync<PairOpenInterestResponse>("/api/market/pairs/SBER/chart/open-interest?timeframe=4h", Json))!;
+
+        Assert.That(interest.OpenInterest, Is.Empty);
+        Assert.That(_market.Data.RestRequests, Has.None.StartsWith("open-interest"));
     }
 
     private BenchTestApplication Api(DateTimeOffset now)
