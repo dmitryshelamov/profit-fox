@@ -96,6 +96,49 @@ public sealed class LiveCandleHubShareTests
         }
     }
 
+    // Change add-moex-shares, second round, finding 2: the minute 18:59 of the closing auction comes seconds after the clock
+    // closed the window 18:00–19:00; it opens no window again and no second closed candle of one minute goes.
+    [Test]
+    public async Task The_minute_18_59_after_19_00_sends_no_second_closed_candle()
+    {
+        (LiveCandleHub hub, Feed feed, FakeTimeProvider time) = Hub(At(Monday, 18, 59, 30), _ => [.. Enumerable.Range(0, 59).Select(minute => Candle(Msk(Monday, 18, minute), "300"))]);
+        using var stop = new CancellationTokenSource();
+        await using IAsyncEnumerator<LiveCandle> candles = hub.Listen("SBER", Hour, stop.Token).GetAsyncEnumerator(stop.Token);
+        Assert.That(await candles.MoveNextAsync(), Is.True);
+        await Until(() => feed.Active == 1);
+        Task<bool> next = candles.MoveNextAsync().AsTask();
+        for (int step = 0; step < 500 && !next.IsCompleted; step++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(next, Task.Delay(20));
+        }
+
+        Assert.That(await next, Is.True);
+        Assert.That((candles.Current.OpenTime, candles.Current.Closed, candles.Current.Volume), Is.EqualTo((Msk(Monday, 18), true, 590m)));
+
+        Task<bool> after = candles.MoveNextAsync().AsTask();
+        for (int update = 0; update < 3; update++)
+        {
+            feed.Push(new LiveMinute("SBER", Msk(Monday, 18, 59), 301, 301, 301, 301, 5 + update, 1505, Closed: true, null));
+            for (int step = 0; step < 10; step++)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Task.WhenAny(after, Task.Delay(10));
+            }
+        }
+
+        Assert.That(after.IsCompleted, Is.False, after.IsCompletedSuccessfully && after.Result ? $"a candle went: {candles.Current}" : "the candles ended");
+        await stop.CancelAsync();
+        try
+        {
+            Assert.That(await after, Is.False, "the candles end with the page");
+        }
+        catch (OperationCanceledException)
+        {
+            // Or the move ends cancelled.
+        }
+    }
+
     private static (LiveCandleHub Hub, Feed Feed, FakeTimeProvider Time) Hub(DateTimeOffset now, Func<TimeSpan, IReadOnlyList<HistoryCandle>> minutes, TradingCalendar? calendar = null)
     {
         var time = new FakeTimeProvider(now);
@@ -148,16 +191,22 @@ public sealed class LiveCandleHubShareTests
 
     private sealed class Feed : IMarketFeed
     {
+        private readonly Channel<MarketEvent> _channel = Channel.CreateUnbounded<MarketEvent>();
         private int _active;
 
         public int Active => Volatile.Read(ref _active);
+
+        public void Push(MarketEvent item)
+        {
+            _channel.Writer.TryWrite(item);
+        }
 
         public async IAsyncEnumerable<MarketEvent> Subscribe(MarketSubscription subscription, [EnumeratorCancellation] CancellationToken cancellation)
         {
             Interlocked.Increment(ref _active);
             try
             {
-                var channel = Channel.CreateUnbounded<MarketEvent>();
+                Channel<MarketEvent> channel = _channel;
                 await foreach (MarketEvent item in channel.Reader.ReadAllAsync(cancellation))
                 {
                     yield return item;

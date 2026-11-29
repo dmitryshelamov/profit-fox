@@ -217,6 +217,9 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
 
             DateTimeOffset sent = DateTimeOffset.MinValue;
             bool changed = false;
+            // The end of the last window whose closed candle went: a minute opened before it — the minute 18:59 of the closing
+            // auction that comes after the clock closed the window at 19:00 — opens no window again (second round, finding 2).
+            DateTimeOffset? closedUntil = null;
             Task<bool>? waiting = null;
             while (!cancellation.IsCancellationRequested)
             {
@@ -234,6 +237,11 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
 
                 while (minutes.Reader.TryRead(out LiveMinute? minute))
                 {
+                    if (closedUntil is { } closedAt && minute.OpenTime < closedAt)
+                    {
+                        continue;
+                    }
+
                     if (window is { } open && minute.OpenTime >= open.Until)
                     {
                         if (Candle(open.From, held, closed: true) is { } last)
@@ -241,12 +249,14 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                             yield return last;
                         }
 
+                        closedUntil = open.Until;
                         window = null;
                         held.Clear();
                     }
 
-                    // The feed gives the minutes of the session alone; a minute opens the window it is in.
-                    window ??= calendar.WindowOf(minute.OpenTime, timeframe);
+                    // The feed gives the minutes of the session alone; a minute opens the window it is in, unless the clock
+                    // has passed its end already.
+                    window ??= calendar.WindowOf(minute.OpenTime, timeframe) is { } of && of.Until > time.GetUtcNow() ? of : null;
                     if (window is { } into && minute.OpenTime >= into.From)
                     {
                         held[minute.OpenTime] = minute;
@@ -262,6 +272,7 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                         yield return last;
                     }
 
+                    closedUntil = ending.Until;
                     // After the close of the session no window opens until its first minute.
                     window = calendar.WindowOf(now, timeframe);
                     held.Clear();
