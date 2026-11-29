@@ -258,18 +258,29 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
         }
 
-        decimal? day = Change(TimeSpan.FromHours(24));
         if (_shares.TryGetValue(symbol, out Instrument? share))
         {
             // A share (change add-moex-shares, spec market-overview «Снимок акции»): its last price in roubles, the changes by
             // the wall hours, the turnover of 24 hours, no open interest and no funding; out of the session the last values.
-            decimal? sum = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Where(Traded).Sum(minute => minute.Turnover);
-            return new MarketPair(symbol, last.Close, Change(TimeSpan.FromHours(1)), Change(TimeSpan.FromHours(4)), day, sum, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
+            // Second round, finding 5: the minute a window ago is the last one not later than the moment — on Monday and after
+            // the holidays the close of the session before, older than the book keeps — and the turnover is the sum of the
+            // minutes of the last 24 hours whether a change was found or not.
+            decimal? ShareChange(TimeSpan window)
+            {
+                DateTimeOffset moment = last.OpenTime - window;
+                LiveMinute? before = pair.AtOrBefore(moment) ?? pair.CloseAtOrBefore(moment) ?? pair.FirstAfter(moment, BookStartGrace);
+                return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
+            }
+
+            decimal sum = pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Where(Traded).Sum(minute => minute.Turnover);
+            return new MarketPair(symbol, last.Close, ShareChange(TimeSpan.FromHours(1)), ShareChange(TimeSpan.FromHours(4)), ShareChange(TimeSpan.FromHours(24)), sum, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
             {
                 Exchange = Exchange.TInvest,
                 Share = share.Share
             };
         }
+
+        decimal? day = Change(TimeSpan.FromHours(24));
 
         decimal? turnover = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Sum(minute => minute.Turnover);
         IReadOnlyList<FundingPayment> payments = pair.Payments;
@@ -316,7 +327,15 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     private sealed class Pair
     {
         private static readonly int Size = (int)(Kept.Ticks / TimeSpan.TicksPerMinute);
+
+        // How many days of the last minute of a day are kept (second round, finding 5): enough for a long weekend.
+        private const int ClosesKept = 16;
+
         private readonly LiveMinute?[] _ring = new LiveMinute?[Size];
+
+        // The last minute of each day of UTC told, the newest days only: the close of a session before, which the ring of
+        // 25 hours no longer holds on Monday. Read for the snapshot of a share only.
+        private readonly SortedList<DateOnly, LiveMinute> _closes = [];
         private readonly List<FundingPayment> _payments = [];
         private readonly List<OpenInterestPoint> _interest = [];
 
@@ -340,6 +359,30 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             {
                 Last = minute;
             }
+
+            var day = DateOnly.FromDateTime(minute.OpenTime.UtcDateTime);
+            if (!_closes.TryGetValue(day, out LiveMinute? close) || close.OpenTime <= minute.OpenTime)
+            {
+                _closes[day] = minute;
+                while (_closes.Count > ClosesKept)
+                {
+                    _closes.RemoveAt(0);
+                }
+            }
+        }
+
+        // The last minute of a day at or before the moment, among the days kept; null when there is none.
+        public LiveMinute? CloseAtOrBefore(DateTimeOffset moment)
+        {
+            for (int index = _closes.Count - 1; index >= 0; index--)
+            {
+                if (_closes.Values[index].OpenTime <= moment)
+                {
+                    return _closes.Values[index];
+                }
+            }
+
+            return null;
         }
 
         public void Pay(FundingPayment payment)

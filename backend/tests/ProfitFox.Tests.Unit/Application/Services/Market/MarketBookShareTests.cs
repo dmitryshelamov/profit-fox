@@ -111,6 +111,69 @@ public sealed class MarketBookShareTests
         Assert.That(book.Snapshot("SBER")!.Change1h, Is.EqualTo(297m / 300m - 1));
     }
 
+    // Second round, finding 5: on Monday the minute a window ago is Friday's last one, older than the 25 hours of the book.
+    [Test]
+    public void On_Monday_at_10_05_the_changes_are_against_the_close_of_Friday_and_the_turnover_is_that_of_Monday()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 10, 6));
+        book.Apply(Minute(Msk(friday, 14), 289.95m));
+        book.Apply(Minute(Msk(friday, 18, 59), 299.95m));
+        book.Apply(Minute(Msk(Monday, 10), 297.95m, volume: 20));
+        book.Apply(Minute(Msk(Monday, 10, 5), 296.95m));
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+
+        Assert.That((snapshot.Change1h, snapshot.Change4h, snapshot.Change24h), Is.EqualTo(((decimal?)(297m / 300m - 1), (decimal?)(297m / 300m - 1), (decimal?)(297m / 300m - 1))));
+        Assert.That(snapshot.Turnover24h, Is.EqualTo(Minute(Msk(Monday, 10), 297.95m, volume: 20).Turnover + Minute(Msk(Monday, 10, 5), 296.95m).Turnover), "the minutes of the last 24 hours: Monday's");
+    }
+
+    [Test]
+    public void On_Monday_at_13_30_the_change_of_4_hours_is_against_the_close_of_Friday()
+    {
+        DateOnly friday = Monday.AddDays(-3);
+        MarketBook book = Book(Msk(Monday, 13, 31));
+        book.Apply(Minute(Msk(friday, 18, 59), 299.95m));
+        book.Apply(Minute(Msk(Monday, 10), 309.95m));
+        book.Apply(Minute(Msk(Monday, 13, 30), 329.95m));
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+
+        Assert.That(snapshot.Change4h, Is.EqualTo(330m / 300m - 1));
+        Assert.That(snapshot.Change1h, Is.EqualTo(330m / 310m - 1), "an hour ago is Monday's 10:00");
+    }
+
+    [Test]
+    public void On_the_first_day_after_the_holidays_the_change_of_24_hours_is_against_the_last_close_before_them()
+    {
+        // Thursday is the last day before the holidays; the trading comes back on Tuesday.
+        DateOnly thursday = Monday.AddDays(-4);
+        DateOnly tuesday = Monday.AddDays(1);
+        MarketBook book = Book(Msk(tuesday, 12, 1));
+        book.Apply(Minute(Msk(thursday, 17), 279.95m));
+        book.Apply(Minute(Msk(thursday, 18, 59), 299.95m));
+        book.Apply(Minute(Msk(tuesday, 12), 314.95m));
+
+        Assert.That(book.Snapshot("SBER")!.Change24h, Is.EqualTo(315m / 300m - 1));
+    }
+
+    [Test]
+    public void The_close_before_a_window_is_the_last_minute_not_later_than_the_moment()
+    {
+        // Monday's session has a minute only at 18:00; at 10:05 on Tuesday a day ago is Monday 10:05 — before it, Friday's close.
+        DateOnly friday = Monday.AddDays(-3);
+        DateOnly tuesday = Monday.AddDays(1);
+        MarketBook book = Book(Msk(tuesday, 10, 6));
+        book.Apply(Minute(Msk(friday, 18, 59), 299.95m));
+        book.Apply(Minute(Msk(Monday, 18), 319.95m));
+        book.Apply(Minute(Msk(tuesday, 10, 5), 329.95m));
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+
+        Assert.That(snapshot.Change24h, Is.EqualTo(330m / 300m - 1), "not Monday's 18:00, which is after the moment");
+        Assert.That(snapshot.Change1h, Is.EqualTo(330m / 320m - 1));
+    }
+
     [Test]
     public void At_02_00_the_price_is_the_close_of_the_last_minute_of_the_session_before()
     {
