@@ -201,9 +201,32 @@ public sealed class TradeRepositoryTests
             await connection.ExecuteAsync("UPDATE trades SET fees = 0.1, unrealised = -3 WHERE id = @Id", new { holding.Id });
         }
 
-        (int open, int closed, decimal result, decimal fees) = await _trades.CountsAsync(CancellationToken.None);
+        (int open, int closed, decimal result, decimal fees, _) = await _trades.CountsAsync(CancellationToken.None);
 
         Assert.That((open, closed, result, fees), Is.EqualTo((1, 2, 3.25m, 0.75m)));
+    }
+
+    [Test]
+    public async Task The_counts_sum_the_unrealised_results_of_the_open_trades_only()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade up = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "SOLUSDT", created: Now())))!;
+        Trade down = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "XRPUSDT", created: Now())))!;
+        Trade unmarked = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "ADAUSDT", created: Now())))!;
+        Trade closed = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "DOGEUSDT", created: Now())))!;
+        await using (NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync())
+        {
+            await connection.ExecuteAsync(
+                "UPDATE trades SET unrealised = @Unrealised WHERE id = @Id",
+                new[] { new { up.Id, Unrealised = (decimal?)4.5m }, new { down.Id, Unrealised = (decimal?)-1.25m }, new { unmarked.Id, Unrealised = (decimal?)null } });
+            await connection.ExecuteAsync(
+                "UPDATE trades SET state = 'closed', closed_at = now(), result = 1, fees = 0.1, unrealised = 7 WHERE id = @Id",
+                new { closed.Id });
+        }
+
+        (int open, _, _, _, decimal unrealised) = await _trades.CountsAsync(CancellationToken.None);
+
+        Assert.That((open, unrealised), Is.EqualTo((3, 3.25m)));
     }
 
     private Task<TradeBook?> Apply(Guid id, params TradeFill[] fills)

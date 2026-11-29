@@ -54,6 +54,7 @@ describe('the section «Риск»', () => {
     expect(strip).toHaveTextContent('работает');
     expect(strip).toHaveTextContent('Bybit: поток · 1 аккаунт');
     expect(within(strip).queryByTestId('closed-result')).toBeNull();
+    expect(within(strip).queryByTestId('open-unrealised')).toBeNull();
   });
 
   // Scenario «Пределы не заданы».

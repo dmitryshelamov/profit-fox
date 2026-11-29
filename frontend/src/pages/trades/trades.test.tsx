@@ -65,6 +65,20 @@ describe('the section «Сделки»', () => {
     expect(within(total).getByText('-12.50 USDT')).toHaveClass('text-err');
   });
 
+  // Scenario «Нереализованный PnL открытых сделок».
+  it('shows the sum of the results now of the open trades beside the closed ones', async () => {
+    routes({
+      'GET /api/trades': tradePage([trade(), trade({ id: 't2', symbol: 'XRPUSDT' })], {
+        openUnrealised: 3.25,
+      }),
+    });
+    renderApp('/trades');
+
+    const open = await screen.findByTestId('open-unrealised');
+    expect(open).toHaveTextContent('+3.25 USDT');
+    expect(open).toHaveClass('text-ok');
+  });
+
   it('shows a losing result red and the stop at the limit with its percent', async () => {
     routes({
       'GET /api/trades': tradePage([

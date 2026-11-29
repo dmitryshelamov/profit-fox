@@ -38,14 +38,17 @@ const share = (value: number, limit: number | string | null | undefined) =>
 /**
  * The state of the risk module (spec trade-risk «Состояние риска», «Полоса риска»): the loss of the day, the open trades
  * and the sum in trades, each beside its limit, and the trading Worker with the streams of Bybit. «Сделки» gives `closed`:
- * the net outcome of all the closed trades — fees taken off, funding in — with the fees in brackets, beside the loss.
+ * the net outcome of all the closed trades — fees taken off, funding in — with the fees in brackets, beside the loss;
+ * and `unrealised`: the sum of the results now of the open trades, as the column «Сейчас» shows them.
  */
 export function RiskStrip({
   state,
   closed,
+  unrealised,
 }: {
   readonly state: RiskState;
   readonly closed?: { readonly result: number | string; readonly fees: number | string };
+  readonly unrealised?: number | string;
 }) {
   const dayLoss = Number(state.dayLoss);
   const streamed = Number(state.streamed);
@@ -66,6 +69,13 @@ export function RiskStrip({
             <span className="text-sm font-normal text-muted">
               (комиссия {Number(closed.fees).toFixed(2)})
             </span>
+          </span>
+        </Cell>
+      )}
+      {unrealised !== undefined && (
+        <Cell title="Нереализованный PnL · открытые">
+          <span data-testid="open-unrealised" className={signTone(unrealised)}>
+            {signedUsdt(unrealised)} USDT
           </span>
         </Cell>
       )}

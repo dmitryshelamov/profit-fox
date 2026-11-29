@@ -84,7 +84,8 @@ public class TradesController(ISender sender) : ControllerBase
                 result.Open,
                 result.Closed,
                 decimal.Round(result.ClosedResult, 2),
-                decimal.Round(result.ClosedFees, 2));
+                decimal.Round(result.ClosedFees, 2),
+                decimal.Round(result.OpenUnrealised, 2));
         });
     }
 

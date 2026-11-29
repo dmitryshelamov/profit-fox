@@ -126,6 +126,7 @@ export function TradesPage({
                 ? undefined
                 : { result: counts.closedResult, fees: counts.closedFees }
             }
+            unrealised={counts?.openUnrealised}
           />
         ) : (
           <p
