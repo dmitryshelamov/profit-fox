@@ -144,6 +144,12 @@ public sealed class FakeMarketData
     /// </summary>
     public Func<string, DateTimeOffset, string?>? CloseAt { get; set; }
 
+    /// <summary>
+    ///     The candles of the REST of recent history without trades, by instrument and open time (second round, finding 9):
+    ///     the service covers them and gives no candle, as T-Invest gives none for a quiet window of a share.
+    /// </summary>
+    public Func<string, DateTimeOffset, bool>? QuietAt { get; set; }
+
     private int _drops;
 
     /// <summary>

@@ -198,6 +198,33 @@ public sealed class MarketShareApiTests
         Assert.That(_market.Data.RestRequests, Has.None.StartsWith("funding"), "a share has no funding to read");
     }
 
+    // Second round, finding 9: the end of the history comes from the backend, not from the length of the page.
+    [Test]
+    public async Task The_chart_of_a_quiet_share_is_shorter_than_500_and_not_the_end_of_its_history()
+    {
+        _market.Data.QuietAt = (id, open) => id == "sber" && open.Hour % 2 == 0;
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairChartResponse first = await Chart(api, "SBER", "1h", before: null);
+        PairChartResponse oldest = await Chart(api, "SBER", "1h", before: Msk(2024, 11, 6, 12).ToUnixTimeMilliseconds());
+
+        Assert.That(first.Candles, Has.Count.LessThan(500));
+        Assert.That(first.HistoryEnd, Is.False, "there is history before the page");
+        Assert.That(oldest.HistoryEnd, Is.True, "the service covers the share from 2024-11-04");
+    }
+
+    [Test]
+    public async Task A_page_of_a_pair_is_the_end_of_its_history_when_it_is_shorter_than_500()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairChartResponse first = await Chart(api, "BTCUSDT", "1h", before: null);
+        PairChartResponse oldest = await Chart(api, "BTCUSDT", "1h", before: FakeMarketData.CoveredFrom.AddDays(3).ToUnixTimeMilliseconds());
+
+        Assert.That((first.Candles.Count, first.HistoryEnd), Is.EqualTo((500, false)));
+        Assert.That(oldest.HistoryEnd, Is.True);
+    }
+
     [Test]
     public async Task The_chart_of_a_share_the_service_still_loads_says_it_loads()
     {

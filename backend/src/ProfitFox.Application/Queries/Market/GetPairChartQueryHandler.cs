@@ -87,7 +87,7 @@ internal sealed class GetPairChartQueryHandler(
         IReadOnlyList<HistoryPayment> payments = candles.Items.Count > 0 && funding.Items.Count > 0 && funding.Items[0].Time < candles.Items[0].OpenTime
             ? [.. funding.Items.Where(payment => payment.Time >= candles.Items[0].OpenTime)]
             : funding.Items;
-        return new PairChartInternal(timeframe, funding.Loading, candles.Items, payments);
+        return new PairChartInternal(timeframe, funding.Loading, candles.Items, payments) { HistoryEnd = candles.Items.Count(candle => candle.HasTrades) < Page };
     }
 
     // The chart of a share (change add-moex-shares, spec market-overview «График акции»): the page of 500 candles of the main
@@ -103,7 +103,9 @@ internal sealed class GetPairChartQueryHandler(
         DateTimeOffset before = request.Before ?? time.GetUtcNow();
         IReadSteps steps = (reads ?? new PageReads(time)).Of(request.Symbol);
         RecentRead<HistoryCandle> candles = await Within(steps, "candles", token => history.ShareCandles(share.Id, calendar, timeframe, before, Page, token), cancellationToken);
-        return candles.Loading ? new PairChartInternal(timeframe, Loading: true, [], []) : new PairChartInternal(timeframe, Loading: false, candles.Items, []);
+        return candles.Loading
+            ? new PairChartInternal(timeframe, Loading: true, [], [])
+            : new PairChartInternal(timeframe, Loading: false, candles.Items, []) { HistoryEnd = candles.Missing > 0 };
     }
 
     // A read under the limit of the page: out of time, it is still loading (task 23.2).

@@ -75,6 +75,11 @@ internal static class FakeRecentHistory
         DateTimeOffset coveredFrom = data.CoveredFroms.GetValueOrDefault(id, FakeMarketData.CoveredFrom);
         for (DateTimeOffset open = Max(from, coveredFrom); open < to && open + step <= now; open += step)
         {
+            if (data.QuietAt?.Invoke(id, open) == true)
+            {
+                continue;
+            }
+
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
             candles.Add(new
             {
@@ -89,7 +94,8 @@ internal static class FakeRecentHistory
             });
         }
 
-        object[] covered = candles.Count > 0 ? [new { from = Text(Max(from, coveredFrom)), to = Text(Min(to, Floor(now, step))) }] : [];
+        // The service covers what it has synced, whether a window had trades or not.
+        object[] covered = Max(from, coveredFrom) < Min(to, Floor(now, step)) ? [new { from = Text(Max(from, coveredFrom)), to = Text(Min(to, Floor(now, step))) }] : [];
         return Results.Json(new { loading = false, candles, covered });
     }
 

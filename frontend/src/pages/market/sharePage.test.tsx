@@ -33,7 +33,14 @@ function routes(sber: MarketPair, extra: Record<string, FakeRoute> = {}) {
     'GET /api/strategies': () => json([]),
     'GET /api/market/pairs/SBER': () => json(sber),
     'GET /api/market/pairs/SBER/chart': () =>
-      json({ symbol: 'SBER', timeframe: '4h', loading: false, candles: sessions, funding: [] }),
+      json({
+        symbol: 'SBER',
+        timeframe: '4h',
+        loading: false,
+        candles: sessions,
+        funding: [],
+        historyEnd: true,
+      }),
     'GET /api/market/pairs/SBER/ideas': () =>
       json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
     ...extra,

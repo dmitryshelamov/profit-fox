@@ -97,6 +97,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         int wanted = Math.Max(limit, 1);
         DateTimeOffset from = calendar.Back(before, interval, wanted);
         bool loading = false;
+        bool told = true;
         HistoryRead<HistoryCandle> read = await Application.Services.MarketData.ShareCandles.Read(
             calendar,
             interval,
@@ -109,9 +110,10 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
                     return new HistoryRead<HistoryCandle>([], []);
                 }
 
-                RecentRead<HistoryCandle> part = await Window(instrumentId, source, start, end, token);
+                (RecentRead<HistoryCandle> part, IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? covered) = await Window(instrumentId, source, start, end, token);
                 loading |= part.Loading;
-                return new HistoryRead<HistoryCandle>([new Domain.ValueObjects.MarketData.TimeRange(start, end)], part.Items);
+                told &= covered is not null;
+                return new HistoryRead<HistoryCandle>(covered ?? [new Domain.ValueObjects.MarketData.TimeRange(start, end)], part.Items);
             },
             cancellation);
         if (loading)
@@ -120,28 +122,46 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
 
         HistoryCandle[] candles = [.. read.Items.TakeLast(wanted)];
-        return new RecentRead<HistoryCandle>(Loading: false, candles) { Missing = wanted - candles.Length };
+        // Second round, finding 9: what is missing is the windows the history of the service or the
+        // calendar does not reach, not the windows without trades of a quiet share — those are covered and give no candle.
+        // Without the coverage in an answer, the candles short of the limit are missing.
+        int missing = told
+            ? wanted - Math.Min(wanted, calendar.Windows(from, before, interval).Count(window => window.Until <= before && read.Coverage.Any(range => range.Contains(window.From, window.Until))))
+            : wanted - candles.Length;
+        return new RecentRead<HistoryCandle>(Loading: false, candles) { Missing = missing };
     }
 
-    // The candles of [from, to) on the boundaries of the interval, in windows of at most MaxLimit; one that is still loading
-    // makes the whole read so.
-    private async Task<RecentRead<HistoryCandle>> Window(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    // The candles of [from, to) on the boundaries of the interval, in windows of at most MaxLimit, with what the service
+    // says it covers (its «covered»; null when an answer does not say); one that is still loading makes the whole read so.
+    private async Task<(RecentRead<HistoryCandle> Read, IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? Covered)> Window(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
     {
         string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/candles?interval={Interval(interval)}";
         List<HistoryCandle> candles = [];
+        List<Domain.ValueObjects.MarketData.TimeRange> covered = [];
+        bool told = true;
         for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
         {
             DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
-            RecentRead<HistoryCandle> read = await Read(path, "candles", start, end, Candle, cancellation);
+            RecentRead<HistoryCandle> read = await Read(path, "candles", start, end, Candle, cancellation, root =>
+            {
+                if (root.TryGetProperty("covered", out JsonElement ranges) && ranges.ValueKind == JsonValueKind.Array)
+                {
+                    covered.AddRange(ranges.EnumerateArray().Select(range => new Domain.ValueObjects.MarketData.TimeRange(Time(range, "from"), Time(range, "to"))).Where(range => range.Until > range.From));
+                }
+                else
+                {
+                    told = false;
+                }
+            });
             if (read.Loading)
             {
-                return RecentRead<HistoryCandle>.StillLoading;
+                return (RecentRead<HistoryCandle>.StillLoading, null);
             }
 
             candles.AddRange(read.Items);
         }
 
-        return new RecentRead<HistoryCandle>(Loading: false, candles);
+        return (new RecentRead<HistoryCandle>(Loading: false, candles), told ? covered : null);
     }
 
     private static HistoryCandle Candle(JsonElement item)
@@ -398,14 +418,14 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     }
 
     // The pages of the window, each from where the one before said to read on.
-    private async Task<RecentRead<T>> Read<T>(string path, string property, DateTimeOffset from, DateTimeOffset to, Func<JsonElement, T> item, CancellationToken cancellation)
+    private async Task<RecentRead<T>> Read<T>(string path, string property, DateTimeOffset from, DateTimeOffset to, Func<JsonElement, T> item, CancellationToken cancellation, Action<JsonElement>? answer = null)
     {
         List<T> items = [];
         DateTimeOffset start = from;
         while (true)
         {
             string request = $"{path}{(path.Contains('?') ? '&' : '?')}from={Stamp(start)}&to={Stamp(to)}";
-            (bool loading, DateTimeOffset? next) = await Page(request, property, items, item, cancellation);
+            (bool loading, DateTimeOffset? next) = await Page(request, property, items, item, cancellation, answer);
             if (loading)
             {
                 return RecentRead<T>.StillLoading;
@@ -420,7 +440,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
     }
 
-    private async Task<(bool Loading, DateTimeOffset? ContinueFrom)> Page<T>(string request, string property, List<T> items, Func<JsonElement, T> item, CancellationToken cancellation)
+    private async Task<(bool Loading, DateTimeOffset? ContinueFrom)> Page<T>(string request, string property, List<T> items, Func<JsonElement, T> item, CancellationToken cancellation, Action<JsonElement>? answer)
     {
         HttpResponseMessage response;
         try
@@ -456,6 +476,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             }
 
             items.AddRange(root.GetProperty(property).EnumerateArray().Select(item));
+            answer?.Invoke(root);
             return (false, root.TryGetProperty("continueFrom", out JsonElement next) && next.ValueKind == JsonValueKind.String ? Moment(next.GetString()!) : null);
         }
     }

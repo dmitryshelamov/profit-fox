@@ -68,7 +68,8 @@ public static class MarketResponses
                     (double)candle.Close,
                     (double)candle.Volume))
             ],
-            [.. chart.Funding.Select(payment => payment.ToFundingPayment()).Select(payment => new ChartPoint(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate))]);
+            [.. chart.Funding.Select(payment => payment.ToFundingPayment()).Select(payment => new ChartPoint(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate))],
+            chart.HistoryEnd);
     }
 
     public static PairOpenInterestResponse Of(string symbol, PairOpenInterestInternal interest)

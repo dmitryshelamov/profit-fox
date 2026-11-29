@@ -678,7 +678,14 @@ describe('the row of strategies in «Идеи»', () => {
       'GET /api/ideas/strategies': () => counts(three),
       'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT')),
       'GET /api/market/pairs/SOLUSDT/chart': () =>
-        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, candles: [], funding: [] }),
+        json({
+          symbol: 'SOLUSDT',
+          timeframe: '1h',
+          loading: false,
+          candles: [],
+          funding: [],
+          historyEnd: true,
+        }),
       'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
         json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, openInterest: [] }),
       'GET /api/market/pairs/SOLUSDT/ideas': () =>

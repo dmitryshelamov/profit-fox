@@ -42,6 +42,32 @@ public sealed class RestRecentHistoryShareTests
         Assert.That(read.Items[^1].CloseTime, Is.EqualTo(Msk(Monday, 19)));
     }
 
+    // Second round, finding 9: the windows without trades of a quiet share are covered and missing nothing.
+    [Test]
+    public async Task A_quiet_share_has_fewer_than_500_candles_of_1h_and_misses_nothing()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        server.Data.QuietAt = (id, open) => id == "sber" && open.Hour % 2 == 0;
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, Hour, Msk(Monday, 20), 500, CancellationToken.None);
+
+        Assert.That(read.Items, Has.Count.LessThan(300), "the hours opened at an even hour of UTC have no candle");
+        Assert.That(read.Missing, Is.Zero, "there is history before the page");
+    }
+
+    [Test]
+    public async Task A_quiet_share_at_the_start_of_its_history_misses_the_windows_before_it()
+    {
+        await using MarketDataServer server = await Server(Msk(Monday, 20));
+        server.Data.QuietAt = (id, open) => id == "sber" && open.Hour % 2 == 0;
+        IReadOnlyList<DateOnly> trading = TradingDaysTo(Monday);
+        server.Data.CoveredFroms["sber"] = Msk(trading[^10], 0);
+
+        RecentRead<HistoryCandle> read = await new RestRecentHistory(server.Http).ShareCandles("sber", Calendar, Hour, Msk(Monday, 20), 500, CancellationToken.None);
+
+        Assert.That(read.Missing, Is.EqualTo(500 - (10 * 9)), "nine windows of 1h a day in the ten days covered");
+    }
+
     [Test]
     public void The_former_subtraction_of_wall_time_would_give_about_180_candles_of_4h()
     {

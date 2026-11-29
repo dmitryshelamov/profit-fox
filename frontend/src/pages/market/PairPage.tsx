@@ -435,7 +435,9 @@ function ChartSection({
       earlier.done ||
       ((earlyError !== null || retry.current !== null) && !asked) ||
       oldest === undefined ||
-      (first.data?.candles.length ?? 0) < 500
+      // The backend tells the end of the history (second round of add-moex-shares, finding 9): a page of a quiet share is
+      // shorter than 500 candles and still has history before it.
+      first.data?.historyEnd !== false
     ) {
       return;
     }
@@ -467,7 +469,7 @@ function ChartSection({
           candles: joinPages(chart.candles, old.candles),
           interest: old.interest,
           funding: joinPoints(chart.funding, old.funding),
-          done: chart.candles.length < 500,
+          done: chart.historyEnd,
         }));
         loadEarlierInterest(Number(oldest.openTime));
       })

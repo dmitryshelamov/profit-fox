@@ -1320,6 +1320,7 @@ export interface components {
             loading: boolean;
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
+            historyEnd: boolean;
         };
         PairOpenInterestResponse: {
             symbol: string;
