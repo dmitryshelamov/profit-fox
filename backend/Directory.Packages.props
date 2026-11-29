@@ -48,6 +48,9 @@
         <PackageVersion Include="Grpc.Tools" Version="2.85.0"/>
         <!-- The fake market-data service of the integration tests. -->
         <PackageVersion Include="Grpc.AspNetCore" Version="2.85.0"/>
+        <!-- The broker T-Invest (change add-tinvest-accounts, design.md, decision 5): only its generated gRPC clients and
+             messages, without the facade of the SDK, as in profit-fox-market-data. -->
+        <PackageVersion Include="Tinkoff.InvestApi" Version="0.6.25"/>
     </ItemGroup>
 
     <ItemGroup Label="Testing">

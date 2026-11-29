@@ -15,10 +15,17 @@
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
         <PackageReference Include="Npgsql"/>
+        <PackageReference Include="Tinkoff.InvestApi"/>
     </ItemGroup>
 
     <ItemGroup>
         <InternalsVisibleTo Include="ProfitFox.Tests.Integration"/>
+    </ItemGroup>
+
+    <!-- The root «Russian Trusted Root CA» the channel to T-Invest trusts besides the system store (change
+         add-tinvest-accounts, design.md, decision 5); it goes next to the API and the Worker that reference this project. -->
+    <ItemGroup>
+        <None Include="Clients\TInvest\Certificates\*.cer" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 
     <ItemGroup>

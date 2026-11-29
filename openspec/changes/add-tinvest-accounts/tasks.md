@@ -13,7 +13,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База
 
-- [ ] 1.1 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json` и
+- [x] 1.1 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json` и
   `Fixtures/EngineVersions.json`. Проверить: числа и хэши записаны в разделе «База» этого файла.
 - [ ] 1.2 Подключить пакет `Tinkoff.InvestApi` 0.6.25 в `Directory.Packages.props` и в
   `ProfitFox.Infrastructure.csproj`; перенести из `profit-fox-market-data` файл `russian_trusted_root_ca.cer` в
@@ -106,3 +106,22 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   приведены к ним.
 - [ ] 7.3 Вручную на dev-стенде: добавить аккаунт Т-Инвест, «Показать», переименовать, удалить; открыть диалог входа по
   идее Bybit. Проверить: снимки экрана раздела и диалога в `screens/`, аккаунта Т-Инвест в диалоге входа нет.
+
+## База
+
+Снята в облачной сессии 2026-11-29 на `da662d8` (ветка `apply/add-tinvest-accounts` от
+`docs/propose-tinvest-integration`), до правок кода. .NET SDK 10.0.115 (пакет Ubuntu `dotnet-sdk-10.0`), Node 22.23.5,
+Postgres 17 в Docker (Testcontainers), OpenSpec CLI 2.2.0.
+
+- Сборка `dotnet build ProfitFox.slnx --configuration Release`: 0 предупреждений, 0 ошибок.
+- Тесты бэкенда: unit 1149, интеграционные 797, все зелёные.
+- Тесты фронтенда: 582 в 43 файлах, все зелёные; typecheck, lint, format, build — чисто.
+- SHA-256 `Tests.Integration/Fixtures/EngineVersions.json`:
+  `8531a12c149c44158e22d664c7feb4c7592ada433df3a5981c6274b8d72f8fe2`.
+- SHA-256 `/openapi/v1.json` (API этой ветки в `Development` на `http://localhost:5299`, своя база в Docker на
+  `127.0.0.1:5436`, адреса сервиса данных — `localhost`, которому никто не отвечает):
+  `06e5d19363f8ebb6f2a0f53826de161c314a36f44965d7fbfa4c51b3acaf7530`; `openapi-typescript` по нему даёт
+  `frontend/src/api/generated/schema.d.ts` без изменений (SHA-256
+  `1552c87631971188e22b9167256ee42bb56c75a435b4880dba62ec8b077b9ce6`).
+
+## Открыто после применения
