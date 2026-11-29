@@ -11,7 +11,8 @@ namespace ProfitFox.Tests.Integration.Infrastructure.Clients.TInvest;
 ///     <c>GetCopyToPublishDirectoryItems</c>, which take the items of Infrastructure through its project reference — over a
 ///     copy of the project files with the dummy <c>Fixtures/TInvest/dummy-root.cer</c> (not a certificate) in the folder of
 ///     the root; the source folder of the repository never holds the dummy. The real file inside the two images is checked
-///     by the owner after <c>docker build</c>.
+///     by the owner after <c>docker build</c>. The item states its <c>Link</c> (fourth round): the path in the output is then
+///     the same when the checkout is reached through a symbolic link, which the question asks too.
 /// </summary>
 /// <remarks>
 ///     The copy has the project files only — no sources — and the restore outputs (<c>obj/project.assets.json</c> and the
@@ -22,16 +23,25 @@ namespace ProfitFox.Tests.Integration.Infrastructure.Clients.TInvest;
 public sealed class TInvestRootOutputTests
 {
     private const string Dummy = "dummy-root.cer";
+
+    // The item of the project file of Infrastructure, with the path in the output it states (fourth round).
+    private const string Item = """<None Include="Clients\TInvest\Certificates\*.cer" Link="Clients\TInvest\Certificates\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>""";
+
     private static readonly string[] Certificates = ["Clients", "TInvest", "Certificates"];
     private static readonly string[] Hosts = ["ProfitFox.Presentation", "ProfitFox.Worker"];
     private string _copy = null!;
+    private string _link = null!;
 
     [SetUp]
     public void Copy()
     {
         string backend = Backend();
-        _copy = Path.Combine(Path.GetTempPath(), $"tinvest-output-{Guid.NewGuid():N}");
+        string temp = WithoutLinks(Path.GetTempPath());
+        string folderName = $"tinvest-output-{Guid.NewGuid():N}";
+        _copy = Path.Combine(temp, folderName);
+        _link = Path.Combine(temp, $"{folderName}-link");
         Directory.CreateDirectory(_copy);
+        Directory.CreateSymbolicLink(_link, _copy);
         foreach (string file in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
         {
             File.Copy(Path.Combine(backend, file), Path.Combine(_copy, file));
@@ -59,18 +69,25 @@ public sealed class TInvestRootOutputTests
     [TearDown]
     public void Remove()
     {
+        Directory.Delete(_link);
         Directory.Delete(_copy, recursive: true);
     }
 
-    [Test]
-    public async Task A_cer_file_of_the_folder_of_the_root_is_copied_to_the_build_and_publish_output_of_the_API_and_the_Worker()
+    // Fourth round: the target path is the one the item states, wherever the copy is reached from. Through a path with a
+    // symbolic link in it — /var of the temporary folder of macOS is one, a checkout under a linked folder is another — MSBuild
+    // compares the item, made full against the current directory the system gives without links, with the folder of the
+    // project, which keeps the link; they differ, and an item without Link lands in the root of the output.
+    [TestCase(false, TestName = "A cer file of the folder of the root is copied to the build and publish output of the API and the Worker")]
+    [TestCase(true, TestName = "A cer file of the folder of the root is copied to the same path when the project is reached through a symbolic link")]
+    public async Task A_cer_file_of_the_folder_of_the_root_is_copied_to_the_build_and_publish_output_of_the_API_and_the_Worker(bool throughLink)
     {
-        string source = Path.Combine([_copy, "src", "ProfitFox.Infrastructure", .. Certificates, Dummy]);
+        string root = throughLink ? _link : _copy;
+        string source = Path.Combine([root, "src", "ProfitFox.Infrastructure", .. Certificates, Dummy]);
         string target = string.Join('/', [.. Certificates, Dummy]);
 
         foreach (string host in Hosts)
         {
-            (IReadOnlyList<CopiedItem> built, IReadOnlyList<CopiedItem> published) = await Copied(host);
+            (IReadOnlyList<CopiedItem> built, IReadOnlyList<CopiedItem> published) = await Copied(root, host);
 
             CopiedItem toOutput = built.Single(item => item.FullPath == source);
             CopiedItem toPublish = published.Single(item => item.FullPath == source);
@@ -82,6 +99,23 @@ public sealed class TInvestRootOutputTests
         Assert.That(ProfitFox.Infrastructure.Clients.TInvest.TInvestCertificates.RootFile, Does.EndWith(Path.Combine([.. Certificates, "russian_trusted_root_ca.cer"])));
     }
 
+    // Why the item states its Link: without it, the same question through the symbolic link gets the dummy in the root of the
+    // output, where TInvestCertificates.RootFile never looks — the failure of this test on macOS before the fourth round.
+    [Test]
+    public async Task Without_the_Link_of_the_item_a_project_reached_through_a_symbolic_link_copies_the_file_to_the_root_of_the_output()
+    {
+        string project = Path.Combine(_copy, "src", "ProfitFox.Infrastructure", "ProfitFox.Infrastructure.csproj");
+        string text = await File.ReadAllTextAsync(project);
+        Assert.That(text, Does.Contain(Item), "the item of the project file of Infrastructure");
+        await File.WriteAllTextAsync(project, text.Replace(Item, """<None Include="Clients\TInvest\Certificates\*.cer" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>""", StringComparison.Ordinal));
+        string source = Path.Combine([_link, "src", "ProfitFox.Infrastructure", .. Certificates, Dummy]);
+
+        (IReadOnlyList<CopiedItem> built, IReadOnlyList<CopiedItem> published) = await Copied(_link, "ProfitFox.Worker");
+
+        Assert.That(built.Single(item => item.FullPath == source).TargetPath, Is.EqualTo(Dummy));
+        Assert.That(published.Single(item => item.FullPath == source).TargetPath, Is.EqualTo(Dummy));
+    }
+
     // That the question above can tell «no»: without the item of the project file of Infrastructure nothing of the folder of
     // the root is copied anywhere.
     [Test]
@@ -89,11 +123,10 @@ public sealed class TInvestRootOutputTests
     {
         string project = Path.Combine(_copy, "src", "ProfitFox.Infrastructure", "ProfitFox.Infrastructure.csproj");
         string text = await File.ReadAllTextAsync(project);
-        const string Item = """<None Include="Clients\TInvest\Certificates\*.cer" CopyToOutputDirectory="PreserveNewest"/>""";
         Assert.That(text, Does.Contain(Item), "the item of the project file of Infrastructure");
-        await File.WriteAllTextAsync(project, text.Replace(Item, """<None Include="Clients\TInvest\Certificates\*.cer"/>""", StringComparison.Ordinal));
+        await File.WriteAllTextAsync(project, text.Replace(Item, """<None Include="Clients\TInvest\Certificates\*.cer" Link="Clients\TInvest\Certificates\%(Filename)%(Extension)"/>""", StringComparison.Ordinal));
 
-        (IReadOnlyList<CopiedItem> built, IReadOnlyList<CopiedItem> published) = await Copied("ProfitFox.Worker");
+        (IReadOnlyList<CopiedItem> built, IReadOnlyList<CopiedItem> published) = await Copied(_copy, "ProfitFox.Worker");
 
         Assert.That(built.Concat(published).Select(item => item.FullPath), Has.None.EndsWith(".cer"));
         Assert.That(built, Is.Not.Empty, "the Worker still copies its own files");
@@ -128,10 +161,10 @@ public sealed class TInvestRootOutputTests
     }
 
     // The files MSBuild copies to the build output and to the publish output of a host, as its own targets tell them.
-    private async Task<(IReadOnlyList<CopiedItem> Built, IReadOnlyList<CopiedItem> Published)> Copied(string host)
+    private static async Task<(IReadOnlyList<CopiedItem> Built, IReadOnlyList<CopiedItem> Published)> Copied(string root, string host)
     {
         string answer = await MsBuild(
-            Path.Combine(_copy, "src", host, $"{host}.csproj"),
+            Path.Combine(root, "src", host, $"{host}.csproj"),
             "-p:Configuration=Release",
             "-p:StaticWebAssetsEnabled=false",
             "-t:GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems",
@@ -148,6 +181,24 @@ public sealed class TInvestRootOutputTests
                 item.TryGetProperty("TargetPath", out JsonElement target) ? target.GetString()! : "",
                 item.TryGetProperty(copy, out JsonElement mode) ? mode.GetString()! : ""))];
         }
+    }
+
+    // The path with every symbolic link of it followed, so that the copy itself is reached by a path without one — /var of
+    // macOS is /private/var.
+    private static string WithoutLinks(string path)
+    {
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        string resolved = Path.GetPathRoot(full)!;
+        foreach (string part in full[resolved.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            resolved = Path.Combine(resolved, part);
+            if (new DirectoryInfo(resolved).ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                resolved = target.FullName;
+            }
+        }
+
+        return resolved;
     }
 
     // The backend folder of the repository: the one with ProfitFox.slnx above the folder of the tests.
