@@ -20,11 +20,17 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `Infrastructure/Clients/TInvest/Certificates` с копированием в выходной каталог. Проверить: сборка Release без
   предупреждений; файл есть в `bin` API и Worker'а и в образах (`docker build` обоих Dockerfile).
 
-  Пакет подключён, файла нет (см. «Открыто после применения»). Без файла уже проверено: `TInvestRootOutputTests`
-  копирует исходники бэкенда во временную папку с пустышкой `Fixtures/TInvest/dummy-root.cer` в этой папке и
-  публикует API и Worker — файл доходит до `bin` и до вывода `dotnet publish` обоих по пути, который читает
-  `TInvestCertificates.RootFile`; `.dockerignore` (отбрасывает только `bin`, `obj` и прочее не из `src`) и оба Dockerfile
-  (`COPY backend/`, `dotnet publish`, `COPY --from=build /app .`) его не отбрасывают.
+  Пакет подключён, файла нет (см. «Открыто после применения»). Без файла уже проверено, без `dotnet publish` и без
+  сети (третий круг): `TInvestRootOutputTests` копирует во временную папку только файлы проектов с пустышкой
+  `Fixtures/TInvest/dummy-root.cer` в папке корня и спрашивает у MSBuild, что копируют API и Worker, — цели
+  `GetCopyToOutputDirectoryItems` и `GetCopyToPublishDirectoryItems` отдают файл обоим через ссылку на проект
+  Infrastructure, с `CopyToOutputDirectory` и `CopyToPublishDirectory` = `PreserveNewest` и путём
+  `Clients/TInvest/Certificates/…`, который читает `TInvestCertificates.RootFile`; без элемента в `.csproj` файл никуда
+  не копируется (тест на это есть). Второй, дешёвый тест сверяет каждый `*.cer` исходной папки корня с `bin` API,
+  Worker'а и самих тестов байт в байт — пока файла нет, сверять ему нечего. `.dockerignore` (отбрасывает только `bin`,
+  `obj` и прочее не из `src`) и оба Dockerfile (`COPY backend/`, `dotnet publish`, `COPY --from=build /app .`) файл не
+  отбрасывают, но сами образы тесты не собирают: **настоящий файл внутри обоих образов после `docker build` проверяет
+  владелец — шаг 4 ниже.**
 
   **Владельцу — с настоящим файлом:**
   1. Взять корень «Russian Trusted Root CA» Минцифры — тот же `russian_trusted_root_ca.cer`, что в
