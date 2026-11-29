@@ -78,6 +78,34 @@ public sealed class RiskControllerTests
             Is.EqualTo(new[] { ((string?)"maxLossPercent", "при плече 10× предел потери должен быть меньше 5 %") }));
     }
 
+    // Change add-profit-protection, task 7.1: spec trade-profit-protection «Параметры сохранены».
+    [Test]
+    public async Task The_switch_and_the_plan_are_saved_and_given_back()
+    {
+        var request = new TradeSettingsRequest(null, 100m, 3, 200m, 5, 1000m, 3m, 50m, null, null, null, true, 0.3m, [new ProfitLevelRequest(1m, 50m), new ProfitLevelRequest(2m, 25m)], 1m, 0.5m);
+
+        HttpResponseMessage saved = await _api.Http.PutAsJsonAsync("/api/risk/settings", request);
+
+        Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        TradeSettingsResponse read = (await _api.Http.GetFromJsonAsync<TradeSettingsResponse>("/api/risk/settings", Json))!;
+        Assert.That((read.ProfitProtection, read.BreakevenTrigger, read.TrailingTrigger, read.TrailingDistance), Is.EqualTo((true, (decimal?)0.3m, (decimal?)1m, (decimal?)0.5m)));
+        Assert.That(read.ProfitLevels, Is.EqualTo(new[] { new ProfitLevelResponse(1m, 50m), new ProfitLevelResponse(2m, 25m) }));
+    }
+
+    // Spec trade-risk «Отказ под рубежами»: the field of the levels is profitLevels.
+    [Test]
+    public async Task Shares_above_the_whole_position_are_422_at_the_levels()
+    {
+        var request = new TradeSettingsRequest(null, null, null, null, null, null, null, null, null, null, null, true, null, [new ProfitLevelRequest(0.5m, 60m), new ProfitLevelRequest(1m, 60m)]);
+
+        HttpResponseMessage refused = await _api.Http.PutAsJsonAsync("/api/risk/settings", request);
+
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        Assert.That(
+            (await refused.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Field, error.Code, error.Reason)),
+            Is.EqualTo(new[] { ((string?)"profitLevels", "Total", "сумма долей не больше 100 %: сейчас 120 %") }));
+    }
+
     // Spec «Состояние риска», «Аккаунт на опросе».
     [Test]
     public async Task The_state_names_the_loss_the_counters_against_the_limits_and_the_accounts_on_the_poll()

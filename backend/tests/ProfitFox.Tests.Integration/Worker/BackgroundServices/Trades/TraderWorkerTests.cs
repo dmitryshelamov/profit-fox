@@ -17,7 +17,7 @@ namespace ProfitFox.Tests.Integration.Worker.BackgroundServices.Trades;
 ///     no stream — on <see cref="Exchange.FakeBybit" />.
 /// </summary>
 [NonParallelizable]
-public sealed class TraderWorkerTests
+public sealed partial class TraderWorkerTests
 {
     private TraderBench _bench = null!;
 
@@ -157,6 +157,8 @@ public sealed class TraderWorkerTests
         await _bench.Until(trade.Id, TradeState.Closed);
 
         await Poll.Until("the stream is closed", () => Task.FromResult(_bench.Main.OpenStreams == 0));
+        // The Worker writes the feed of the account after it closed the stream: the test waits for it as for the stream.
+        await Poll.Until("the account has no feed", async () => await _bench.Feed() is null);
         Assert.That(await _bench.Feed(), Is.Null);
     }
 

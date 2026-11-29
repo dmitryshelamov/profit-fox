@@ -77,7 +77,7 @@ public class TradesController(ISender sender) : ControllerBase
         {
             TradeListResult result = await sender.Send(new GetTradesQuery(state != "closed", new ListRequest(sort, direction, page, pageSize)), cancellation);
             return new TradePageResponse(
-                [.. result.Page.Items.Select(item => TradeResponses.Of(item.Trade, item.IdeaResult))],
+                [.. result.Page.Items.Select(item => TradeResponses.Of(item.Trade, item.IdeaResult, item.Milestones))],
                 result.Page.Total,
                 result.Page.Page,
                 result.Page.PageSize,

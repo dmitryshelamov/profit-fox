@@ -34,6 +34,12 @@ public interface ITradeRepository
     /// </summary>
     Task<IReadOnlyList<TradeBook>> HoldingAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    ///     Every trade that is no longer led — ended, or in «Ошибка» — and still has orders of levels written or sent (change
+    ///     add-profit-protection, design.md, decision 7; review of the main session, finding 8), with those orders only.
+    /// </summary>
+    Task<IReadOnlyList<TradeBook>> UnsettledAsync(CancellationToken cancellationToken);
+
     Task<IReadOnlyList<TradeFill>> FillsAsync(Guid tradeId, CancellationToken cancellationToken);
 
     /// <summary>

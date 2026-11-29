@@ -15,7 +15,8 @@ namespace ProfitFox.Infrastructure.Clients.Bybit;
 ///     The private calls of Bybit v5 that trade, in the category <c>linear</c> (change take-idea-trades, design.md, decisions
 ///     3, 4 and 7): the reads <c>/v5/position/list</c>, <c>/v5/execution/list</c> from a moment, <c>/v5/order/realtime</c>
 ///     then <c>/v5/order/history</c>, <c>/v5/position/closed-pnl</c>; the writes <c>/v5/position/set-leverage</c>,
-///     <c>/v5/order/create</c> and <c>/v5/position/trading-stop</c>. The fills are read in windows of seven days from the moment
+///     <c>/v5/order/create</c> and <c>/v5/position/trading-stop</c>; and of the protection of the profit (change
+///     add-profit-protection, design.md, decisions 5, 6 and 7) the limit order, <c>/v5/order/cancel</c> and the trailing stop. The fills are read in windows of seven days from the moment
 ///     asked for up to now, each with its start and end. A client of <c>Bybit.Net</c> is built for each call with
 ///     the key of that call and dropped with it, so the secret stays in no cache. One attempt per call: the trading Worker
 ///     decides on the repeats.
@@ -25,6 +26,13 @@ internal sealed class BybitTradingClient(HttpClient http, BybitSettings settings
     private readonly TimeProvider time = clock ?? TimeProvider.System;
 
     private const int PageSize = 100;
+
+    // «Order not exists or too late to cancel»: the order is not at the exchange.
+    private const string NoOrderCode = "110001";
+
+    // «Not modified» of /v5/position/trading-stop: the position has that already (review of the main session, finding 5;
+    // the code is of the documentation of Bybit, not checked at the exchange).
+    private const string NotModifiedCode = "34040";
 
     /// <summary>
     ///     The widest window of <c>/v5/execution/list</c>: with a start alone Bybit gives the seven days after it, so a read from
@@ -131,8 +139,10 @@ internal sealed class BybitTradingClient(HttpClient http, BybitSettings settings
             Category.Linear,
             order.Symbol,
             BybitMessages.Side(order.Side),
-            NewOrderType.Market,
+            order.Price is null ? NewOrderType.Market : NewOrderType.Limit,
             order.Quantity,
+            price: order.Price,
+            timeInForce: order.Price is null ? null : TimeInForce.GoodTillCanceled,
             positionIdx: PositionIdx.OneWayMode,
             clientOrderId: order.LinkId,
             stopLoss: order.Stop,
@@ -158,5 +168,28 @@ internal sealed class BybitTradingClient(HttpClient http, BybitSettings settings
                 stopLossTrigger: TriggerType.LastPrice,
                 stopLossTakeProfitMode: StopLossTakeProfitMode.Full,
                 ct: cancellationToken));
+    }
+
+    public async Task<ExchangeAnswer> CancelOrderAsync(ExchangeCredentials credentials, string symbol, string linkId, CancellationToken cancellationToken)
+    {
+        using BybitRestClient client = _calls.Client(credentials);
+        ExchangeAnswer answer = _calls.Write("order-cancel", await client.V5Api.Trading.CancelOrderAsync(Category.Linear, symbol, clientOrderId: linkId, ct: cancellationToken));
+        return answer.Code == NoOrderCode ? ExchangeAnswer.Accepted : answer;
+    }
+
+    public async Task<ExchangeAnswer> SetTrailingAsync(ExchangeCredentials credentials, string symbol, decimal distance, decimal activePrice, CancellationToken cancellationToken)
+    {
+        using BybitRestClient client = _calls.Client(credentials);
+        ExchangeAnswer answer = _calls.Write(
+            "trading-stop",
+            await client.V5Api.Trading.SetTradingStopAsync(
+                Category.Linear,
+                symbol,
+                PositionIdx.OneWayMode,
+                trailingStop: distance,
+                activePrice: activePrice,
+                stopLossTakeProfitMode: StopLossTakeProfitMode.Full,
+                ct: cancellationToken));
+        return answer.Code == NotModifiedCode ? answer with { Kind = ExchangeAnswerKind.Unchanged } : answer;
     }
 }

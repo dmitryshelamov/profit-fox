@@ -28,7 +28,8 @@ public sealed record StopRequest(Guid TradeId, string Symbol, decimal Stop);
 ///     decisions 3, 5, 8 and 10). A repeat or a change of order makes no difference: a fill is written once by its id and
 ///     belongs to the trade that holds its pair — not to an order —, so a fill before its order opens the trade; an order only
 ///     goes forward; a snapshot of a position is compared with the quantity the fills of the trade hold. A trade in «Ошибка»
-///     is not led: its position and its stop are not touched.
+///     is not led: its position and its stop are not touched. The stop guarded is the one in force — the breakeven once moved
+///     (change add-profit-protection, design.md, decision 4).
 /// </summary>
 public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time, ILogger logger)
 {
@@ -59,7 +60,9 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
 
     /// <summary>
     ///     The answer of the exchange to the stop put back: on the place the failures start anew, a refusal adds one, and the last
-    ///     attempt writes the close «без стопа».
+    ///     attempt writes the close «без стопа». The stop of the breakeven not confirmed yet (change add-profit-protection,
+    ///     design.md, decision 4) is confirmed by the place; a refusal of it — the price went back — returns the trade to its
+    ///     first stop, which is on the exchange, and is not counted.
     /// </summary>
     public async Task StopAnsweredAsync(string worker, StopRequest request, bool placed, string? reason, CancellationToken cancellationToken)
     {
@@ -70,6 +73,23 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             if (trade.State is not (TradeState.Open or TradeState.Closing))
             {
                 return false;
+            }
+
+            if (trade.BreakevenStop == request.Stop && trade.BreakevenAt is null)
+            {
+                if (placed)
+                {
+                    trade.BreakevenAt = now;
+                    trade.StopFailures = 0;
+                    logger.LogInformation("Trade {Trade} on {Symbol}: the stop is at the breakeven {Stop}.", trade.Id, trade.Symbol, request.Stop);
+                }
+                else
+                {
+                    trade.BreakevenStop = null;
+                    logger.LogWarning("Bybit did not take the breakeven {Stop} of trade {Trade} on {Symbol}: {Reason}. The first stop stays; the move is tried again when the price passes the trigger.", request.Stop, trade.Id, trade.Symbol, reason);
+                }
+
+                return true;
             }
 
             if (placed)
@@ -257,7 +277,11 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
                 return true;
             }
 
-            if (position.Size > trade.Numbers.Held && trade.Numbers.Entered >= trade.Quantity)
+            // A snapshot older than the fill of a level of the plan (change add-profit-protection, review of the main session):
+            // the position the trade had before the sale, never above what entered, is not an increase. A real increase comes
+            // with its fill, which puts the trade in error anyway.
+            bool stale = position.Size <= trade.Numbers.Entered && book.Fills.Any(fill => fill.Reason == TradeCloseReason.Milestone);
+            if (position.Size > trade.Numbers.Held && trade.Numbers.Entered >= trade.Quantity && !stale)
             {
                 trade.Fail($"позиция на бирже больше сделки — {TradeTexts.Price(position.Size)} против {TradeTexts.Price(trade.Numbers.Held)}");
                 logger.LogWarning("Trade {Trade} on {Symbol} is in error ({Source}): {Reason}", trade.Id, trade.Symbol, source, trade.Reason);
@@ -267,10 +291,17 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             // The stop stays on the exchange while there is a position: in «Открыта» and in «Закрывается» alike.
             if (trade.State is TradeState.Open or TradeState.Closing)
             {
-                bool farther = position.Stop is not { } placed || (trade.Stop - placed) * (int)trade.Side > 0;
+                bool farther = position.Stop is not { } placed || (trade.ActiveStop - placed) * (int)trade.Side > 0;
                 if (farther)
                 {
-                    stop = new StopRequest(trade.Id, trade.Symbol, trade.Stop);
+                    stop = new StopRequest(trade.Id, trade.Symbol, trade.ActiveStop);
+                }
+                else if (trade is { BreakevenStop: not null, BreakevenAt: null })
+                {
+                    // The exchange holds the stop of the breakeven or a nearer one, and its answer was not written — the Worker
+                    // fell between them (review of the main session, finding 4): the move is done.
+                    trade.BreakevenAt = now;
+                    changed = true;
                 }
                 else if (trade.StopFailures > 0)
                 {

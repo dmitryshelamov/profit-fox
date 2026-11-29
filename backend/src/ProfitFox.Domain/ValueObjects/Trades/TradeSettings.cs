@@ -6,7 +6,7 @@ namespace ProfitFox.Domain.ValueObjects.Trades;
 ///     a trade, of the number of open trades and of the amount in all of them, the limit of the loss of a trade in percent
 ///     and that of the loss of a day in USDT; and the three numbers of time and attempts, which have defaults. A limit not
 ///     set is null: until the six limits of <see cref="Services.Trades.TradeSettingsRules.Missing" /> are set, no trade is
-///     entered. <see cref="SavedAt" /> is null until the settings were first saved.
+///     entered; the switch and the plan of the protection of the profit are not among them. <see cref="SavedAt" /> is null until the settings were first saved.
 /// </summary>
 public sealed record TradeSettings
 {
@@ -61,6 +61,17 @@ public sealed record TradeSettings
     ///     How many refusals in a row to put the stop of a trade back on the exchange end it: from 1 to 10.
     /// </summary>
     public int StopAttempts { get; init; } = DefaultStopAttempts;
+
+    /// <summary>
+    ///     Whether new trades get <see cref="Profit" /> (change add-profit-protection, design.md, decision 2): off on a fresh
+    ///     bench; while off the plan is kept and edited, and new trades get none.
+    /// </summary>
+    public bool ProfitProtection { get; init; }
+
+    /// <summary>
+    ///     The plan of the protection of the profit; checked by its bounds whether the switch is on or off.
+    /// </summary>
+    public ProfitPlan Profit { get; init; } = ProfitPlan.None;
 
     public DateTimeOffset? SavedAt { get; init; }
 }

@@ -1,4 +1,5 @@
 using Bybit.Net.Clients;
+using Bybit.Net.Objects.Models.V5;
 using Bybit.Net.Objects.Options;
 
 using CryptoExchange.Net.Objects;
@@ -14,10 +15,11 @@ using ProfitFox.Application.Ports.Exchange;
 namespace ProfitFox.Infrastructure.Clients.Bybit;
 
 /// <summary>
-///     The public stream of the mark prices on <c>BybitSocketClient</c> (change take-idea-trades, design.md, decision 3):
-///     <c>tickers.{pair}</c> of the linear category. One client for the process, so every pair of the Worker goes over the
-///     connections the package shares; a subscription closes only its pair. A message without the mark price — Bybit sends
-///     the changed fields only — passes nothing.
+///     The public stream of the prices on <c>BybitSocketClient</c> (change take-idea-trades, design.md, decision 3):
+///     <c>tickers.{pair}</c> of the linear category, the mark price and the last price (change add-profit-protection, design.md,
+///     decision 4). One client for the process, so every pair of the Worker goes over the connections the package shares; a
+///     subscription closes only its pair. Bybit sends the changed fields only: a price a message does not carry is null, and a
+///     message with neither passes nothing.
 /// </summary>
 internal sealed class BybitPriceStream(BybitSettings settings, ILogger<BybitPriceStream>? logger = null) : IExchangePriceStream, IDisposable
 {
@@ -26,15 +28,25 @@ internal sealed class BybitPriceStream(BybitSettings settings, ILogger<BybitPric
     private readonly Lazy<BybitSocketClient> _client = new Lazy<BybitSocketClient>(() =>
         new BybitSocketClient(Options.Create(new BybitSocketOptions { Environment = settings.Environment() }), NullLoggerFactory.Instance));
 
-    public async Task<IExchangeSubscription> OpenAsync(string symbol, Action<string, decimal> onMark, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)
+    /// <summary>
+    ///     The prices of a message of <c>tickers</c>; null when it carries neither.
+    /// </summary>
+    public static ExchangeTicker? Ticker(BybitLinearTickerUpdate update)
+    {
+        decimal? mark = update.MarkPrice is > 0 ? update.MarkPrice : null;
+        decimal? last = update.LastPrice is > 0 ? update.LastPrice : null;
+        return mark is null && last is null ? null : new ExchangeTicker(update.Symbol, mark, last);
+    }
+
+    public async Task<IExchangeSubscription> OpenAsync(string symbol, Action<ExchangeTicker> onTicker, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)
     {
         WebSocketResult<UpdateSubscription> result = await _client.Value.V5LinearApi.SubscribeToTickerUpdatesAsync(
             symbol,
             update =>
             {
-                if (update.Data.MarkPrice is > 0 and { } mark)
+                if (Ticker(update.Data) is { } ticker)
                 {
-                    onMark(update.Data.Symbol, mark);
+                    onTicker(ticker);
                 }
             },
             cancellationToken);

@@ -7,6 +7,8 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     An order of the bench (design.md, decision 4): written before it is sent, with the number that makes its link id at the
 ///     exchange, so a repeat of the send carries the same one; its purpose and, for a close, the reason; its quantity; where it
 ///     is; how many sends were tried and when the next may go; the id the exchange gave it; and why the exchange refused it.
+///     An order of a level of the plan (change add-profit-protection, design.md, decision 5) has its price — a limit order —
+///     and the number of its level; any other has neither: a market order.
 /// </summary>
 public sealed record TradeOrder(
     Guid TradeId,
@@ -19,7 +21,9 @@ public sealed record TradeOrder(
     DateTimeOffset NextAttemptAt,
     string? ExchangeOrderId,
     string? Refusal,
-    DateTimeOffset CreatedAt)
+    DateTimeOffset CreatedAt,
+    decimal? Price = null,
+    int? Level = null)
 {
     /// <summary>
     ///     The <c>orderLinkId</c> of the order at Bybit.

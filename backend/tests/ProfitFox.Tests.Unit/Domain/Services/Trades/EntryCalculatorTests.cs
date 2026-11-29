@@ -328,6 +328,60 @@ public sealed class EntryCalculatorTests
         return EntryCalculator.Count(input).Checks.Single(check => check.Code == code);
     }
 
+    // Change add-profit-protection, task 3.2: spec trade-profit-protection «План в диалоге».
+    private static readonly ProfitPlan Plan = new ProfitPlan
+    {
+        BreakevenTrigger = 0.3m,
+        Levels = [new ProfitLevel(1m, 50m)],
+        TrailingTrigger = 1m,
+        TrailingDistance = 0.5m
+    };
+
+    [Test]
+    public void The_plan_is_given_in_prices_from_the_price_now()
+    {
+        EntryCalculation count = EntryCalculator.Count(Input(idea: Idea(entry: 99.5, stop: 98, target: 103), settings: Settings with { ProfitProtection = true, Profit = Plan }, price: 100m, amount: 40m));
+        Assert.Multiple(() =>
+        {
+            Assert.That(count.Profit.State, Is.EqualTo(EntryProfitState.Planned));
+            Assert.That(count.Profit.Plan, Is.EqualTo(Plan));
+            Assert.That(count.Profit.Prices, Is.EqualTo(new ProfitPlanPricing(100.30m, 100.11m, [new ProfitLevelPrice(1, 1m, 50m, 101.00m, 0.2m, null)], 101.00m, 0.50m)));
+        });
+    }
+
+    // Spec «Рубеж не будет поставлен»: the entry stays possible.
+    [Test]
+    public void A_level_below_the_least_of_the_pair_is_told_and_the_entry_stays_possible()
+    {
+        EntryCalculation count = EntryCalculator.Count(Input(settings: Settings with { ProfitProtection = true, Profit = Plan with { Levels = [new ProfitLevel(1m, 10m)] } }));
+        Assert.That(count.Profit.Prices!.Levels.Single().Skip, Is.EqualTo("меньше минимума пары 0.1"));
+        Assert.That(count.Passed, Is.True, string.Join("; ", count.Checks.Where(check => !check.Passed).Select(check => check.Text)));
+    }
+
+    // Spec «Фиксация выключена»: no prices, and the plan adds no check.
+    [Test]
+    public void With_the_switch_off_the_plan_is_off_and_adds_no_check()
+    {
+        EntryCalculation count = EntryCalculator.Count(Input(settings: Settings with { Profit = Plan }));
+        Assert.That((count.Profit.State, count.Profit.Prices), Is.EqualTo((EntryProfitState.Off, (ProfitPlanPricing?)null)));
+        Assert.That(count.Checks.Select(check => check.Code), Is.EqualTo(EntryCalculator.Count(Input()).Checks.Select(check => check.Code)));
+    }
+
+    // Spec «Фиксация не задана».
+    [Test]
+    public void With_the_switch_on_and_no_part_set_the_plan_is_empty()
+    {
+        EntryCalculation count = EntryCalculator.Count(Input(settings: Settings with { ProfitProtection = true }));
+        Assert.That((count.Profit.State, count.Profit.Prices), Is.EqualTo((EntryProfitState.Empty, (ProfitPlanPricing?)null)));
+    }
+
+    [Test]
+    public void A_pair_without_a_price_or_rules_gives_the_plan_without_prices()
+    {
+        EntryCalculation count = EntryCalculator.Count(Input(settings: Settings with { ProfitProtection = true, Profit = Plan }, noRules: true));
+        Assert.That((count.Profit.State, count.Profit.Prices), Is.EqualTo((EntryProfitState.Planned, (ProfitPlanPricing?)null)));
+    }
+
     private static EntryAccount Account()
     {
         return new EntryAccount(Guid.NewGuid(), "Основной", null, "ISOLATED_MARGIN", [], 1250.40m);

@@ -2,6 +2,7 @@ using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
 namespace ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
@@ -28,7 +29,8 @@ public static class TradeGenerator
         DateTimeOffset? created = null,
         Guid? idea = null,
         int stopAttempts = 3,
-        TimeSpan? entryWait = null)
+        TimeSpan? entryWait = null,
+        ProfitPlan? plan = null)
     {
         DateTimeOffset at = created ?? Click;
         return new Trade
@@ -55,6 +57,7 @@ public static class TradeGenerator
             Target = target,
             EntryWait = entryWait ?? TimeSpan.FromSeconds(30),
             StopAttempts = stopAttempts,
+            Plan = plan ?? ProfitPlan.None,
             CreatedAt = at
         };
     }
@@ -96,5 +99,14 @@ public static class TradeGenerator
     public static TradeOrder Order(Trade trade, int number, TradeOrderPurpose purpose, TradeCloseReason? reason = null, TradeOrderStatus status = TradeOrderStatus.Pending)
     {
         return new TradeOrder(trade.Id, number, purpose, reason, trade.Quantity, status, 0, trade.CreatedAt, null, null, trade.CreatedAt);
+    }
+
+    /// <summary>
+    ///     The order of the level <paramref name="level" /> of the plan (change add-profit-protection): a limit order of the
+    ///     quantity at the price.
+    /// </summary>
+    public static TradeOrder Milestone(Trade trade, int number, int level, decimal price, decimal quantity, TradeOrderStatus status = TradeOrderStatus.Sent, string? refusal = null)
+    {
+        return new TradeOrder(trade.Id, number, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, quantity, status, 0, trade.CreatedAt, null, refusal, trade.CreatedAt, price, level);
     }
 }

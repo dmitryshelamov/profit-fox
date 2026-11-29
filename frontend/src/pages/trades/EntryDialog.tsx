@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { accountsKey, freeText, listAccounts } from '@/api/accounts';
@@ -163,8 +164,86 @@ function Count({ preview, idea }: { readonly preview: EntryPreview; readonly ide
 }
 
 /**
+ * The block «Фиксация прибыли» (change add-profit-protection, spec trade-profit-protection «План в расчёте входа»): the plan
+ * the trade would get from «Риск», in prices estimated from the price now — or that it is off or not set, with the way to
+ * «Риск». Nothing in it is edited.
+ */
+function ProfitPlanBlock({
+  preview,
+  coin,
+}: {
+  readonly preview: EntryPreview;
+  readonly coin: string;
+}) {
+  const plan = preview.profitPlan;
+  const levels = plan.levels;
+  const skipped = levels.some((level) => level.skip !== null && level.skip !== undefined);
+  return (
+    <section
+      aria-label="Фиксация прибыли"
+      className="flex flex-col gap-1 border-t border-line pt-3"
+    >
+      <div className="flex items-baseline justify-between">
+        <h3 className="text-[11px] font-semibold text-muted uppercase">Фиксация прибыли</h3>
+        {plan.state === 'planned' && (
+          <span className="text-[11px] text-faint">из настроек риска · оценка от текущей цены</span>
+        )}
+      </div>
+      {plan.state === 'planned' ? (
+        <dl className="flex flex-col">
+          {plan.breakevenTrigger !== null && plan.breakevenTrigger !== undefined && (
+            <Row label="Стоп в ноль">
+              {priceWords(plan.breakevenPrice)} после {priceWords(plan.breakevenTriggerPrice)} (+
+              {Number(plan.breakevenTrigger)} %)
+            </Row>
+          )}
+          {levels.map((level) => (
+            <Row
+              key={level.number}
+              label={`Рубеж ${String(level.number)} · +${String(Number(level.trigger))} %`}
+            >
+              {level.skip !== null && level.skip !== undefined ? (
+                <span className="text-warn">
+                  {level.skip}
+                  {level.skip.startsWith('меньше минимума') ? ` ${coin}` : ''}
+                </span>
+              ) : level.price === null || level.price === undefined ? (
+                `${String(Number(level.share))} % позиции`
+              ) : (
+                `${String(Number(level.quantity))} ${coin} по ${priceWords(level.price)} · ${String(Number(level.share))} %`
+              )}
+            </Row>
+          ))}
+          {plan.trailingTrigger !== null && plan.trailingTrigger !== undefined && (
+            <Row label="Трейлинг">
+              {plan.trailingDistancePrice === null || plan.trailingDistancePrice === undefined
+                ? `${String(Number(plan.trailingDistance))} % от лучшей цены после +${String(Number(plan.trailingTrigger))} %`
+                : `${String(Number(plan.trailingDistancePrice))} от лучшей цены после ${priceWords(plan.trailingActivePrice)}`}
+            </Row>
+          )}
+          {skipped && (
+            <p className="pt-1 text-xs text-muted">
+              Вход возможен: такие рубежи не ставятся, остальной план действует.
+            </p>
+          )}
+        </dl>
+      ) : (
+        <p className="text-xs text-muted">
+          {plan.state === 'off' ? 'Выключена' : 'Не задана'} в «Риске»: сделку закроют стоп, цель
+          или срок.{' '}
+          <Link to="/risk" className="text-accent hover:underline">
+            Настроить в «Риске» →
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
  * The entry dialog (change take-idea-trades, spec idea-trades «Диалог входа», «Расчёт перед входом»): the idea, its levels
- * against the price now, the account and the amount, the count read at Bybit every 5 s and at every change, and the checks.
+ * against the price now, the account and the amount, the count read at Bybit every 5 s and at every change, the plan of the
+ * protection of the profit (change add-profit-protection), and the checks.
  * The button names the action and the amount and waits for every check; the refusal of the server stays in the dialog.
  */
 export function EntryDialog({
@@ -307,6 +386,7 @@ export function EntryDialog({
           <span className="text-faint">из настроек</span>
         </label>
       </div>
+      {data && <ProfitPlanBlock preview={data} coin={idea.symbol.replace(/USDT$/, '')} />}
       {data && <Checks preview={data} />}
       {refusal.length > 0 && (
         <div

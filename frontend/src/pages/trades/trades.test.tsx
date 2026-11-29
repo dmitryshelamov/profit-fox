@@ -445,3 +445,131 @@ describe('the actions of a row in «Сделки»', () => {
     );
   });
 });
+
+// Change add-profit-protection, task 8.3: spec trade-profit-protection «Фиксация прибыли в „Сделках“».
+describe('the protection of the profit in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const levels = [
+    { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
+    { level: 2, price: 242.15, quantity: 0.2, status: 'sent', refusal: null },
+  ];
+
+  // Scenario «Стоп в ноль».
+  it('shows the stop moved to the breakeven at its price marked «в ноль»', async () => {
+    routes({ 'GET /api/trades': tradePage([trade({ activeStop: 237.67, breakeven: true })]) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[6]).toBe('237.67в ноль');
+    expect(within(row).getByText('в ноль')).toHaveClass('text-ok');
+  });
+
+  // Scenario «Рубеж исполнен».
+  it('shows the levels filled of those placed under the target and the share left under the amount', async () => {
+    routes({ 'GET /api/trades': tradePage([trade({ levels, heldShare: 0.5 })]) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('100 · 3×осталось 50 %');
+    expect(cells(row)[7]).toBe('245.54рубежи 1 из 2');
+  });
+
+  // Scenario «Сделка без плана».
+  it('shows a trade without a plan as before', async () => {
+    routes();
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row).slice(4, 8)).toEqual(['100 · 3×', '237.42', '231.38', '245.54']);
+    expect(within(row).queryByText(/в ноль|рубежи|осталось/)).toBeNull();
+    expect(screen.queryByText(/не поставлен/)).toBeNull();
+  });
+
+  it('tells a level and a trailing not placed by lines under the table with their reasons', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          levels: [
+            levels[0]!,
+            {
+              level: 2,
+              price: 242.15,
+              quantity: 0,
+              status: 'rejected',
+              refusal: 'меньше минимума пары 0.1',
+            },
+          ],
+        }),
+        trade({
+          id: 'trade-xrp',
+          symbol: 'XRPUSDT',
+          trailing: 'refused',
+          trailingRefusal:
+            'Bybit: TrailingStop set for Buy position should be lower than base_price',
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    await screen.findByRole('row', { name: /XRPUSDT/ });
+    const lines = screen.getAllByRole('alert').map((line) => line.textContent);
+    expect(lines).toContain('SOLUSDT · рубеж 2 не поставлен: меньше минимума пары 0.1 SOL');
+    expect(lines).toContain(
+      'XRPUSDT · трейлинг не поставлен: Bybit: TrailingStop set for Buy position should be lower than base_price. Стоп сделки стоит.',
+    );
+    expect(
+      within(await screen.findByRole('row', { name: /SOLUSDT/ })).getByText('рубежи 1 из 1'),
+    ).toBeInTheDocument();
+  });
+
+  // Review of the main session, finding 7: a close Bybit refused leaves the trade open with its levels cancelled; they
+  // are not counted as placed and a line says why they no longer stand.
+  it('tells the levels cancelled before a refused close by a line and does not count them', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          reason: 'Bybit: reduce-only order has same side with current position',
+          levels: [
+            { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
+            {
+              level: 2,
+              price: 242.15,
+              quantity: 0.1,
+              status: 'cancelled',
+              refusal: 'снят перед закрытием по рынку',
+            },
+          ],
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(within(row).getByText('рубежи 1 из 1')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert').map((line) => line.textContent)).toContain(
+      'SOLUSDT · рубеж 2 не стоит: снят перед закрытием по рынку',
+    );
+  });
+
+  // The new reasons of a close are told by their words.
+  it.each([
+    ['breakeven', 'в безубыток'],
+    ['trailing', 'по трейлингу'],
+    ['milestone', 'по рубежу'],
+  ])('names the close %s «%s» in «Закрытые»', async (closeReason, words) => {
+    routes({
+      'GET /api/trades': tradePage(
+        [trade({ state: 'closed', closeReason, result: 0.02, resultShare: 0.0002 })],
+        {
+          open: 0,
+          closed: 1,
+        },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const row = await screen.findByRole('row', { name: /SOLUSDT/ });
+    expect(within(row).getByText(words)).toBeInTheDocument();
+  });
+});

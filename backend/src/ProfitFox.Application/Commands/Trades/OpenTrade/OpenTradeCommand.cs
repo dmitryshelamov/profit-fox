@@ -15,7 +15,7 @@ namespace ProfitFox.Application.Commands.Trades.OpenTrade;
 ///     клику»): every check again on data read anew, and the trade written with its entry order in one transaction, the limits
 ///     counted anew under the lock of the entry. The order goes to Bybit from the trading Worker, not from here: the API only
 ///     reads Bybit. The trade gets the leverage, the wait for the entry and the attempts to put the stop back of the settings
-///     now, and keeps them.
+///     now, and keeps them; and the plan of the protection of the profit while it is switched on.
 /// </summary>
 public sealed record OpenTradeCommand(Guid IdeaId, Guid? AccountId, decimal? Amount) : IRequest<Trade>;
 
@@ -61,6 +61,9 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             Target = count.Target,
             EntryWait = settings.EntryWait,
             StopAttempts = settings.StopAttempts,
+            // The plan of the settings while the switch is on, and none while it is off (change add-profit-protection,
+            // design.md, decision 2): the trade keeps it whatever the settings become.
+            Plan = settings.ProfitProtection && !settings.Profit.Empty ? settings.Profit : ProfitPlan.None,
             CreatedAt = now
         };
         var entry = new TradeOrder(trade.Id, 1, TradeOrderPurpose.Entry, null, trade.Quantity, TradeOrderStatus.Pending, 0, now, null, null, now);

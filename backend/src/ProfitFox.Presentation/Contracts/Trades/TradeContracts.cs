@@ -12,12 +12,36 @@ public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount)
 public sealed record EntryCheckResponse(string Code, bool Passed, string Text);
 
 /// <summary>
+///     A level of the plan in the count of an entry (change add-profit-protection, spec trade-profit-protection «План в
+///     расчёте входа»): its number, trigger and share in percent, its price and quantity — empty when the pair has no price
+///     or rules —, and why it would not be placed.
+/// </summary>
+public sealed record ProfitLevelPriceResponse(int Number, decimal Trigger, decimal Share, decimal? Price, decimal? Quantity, string? Skip);
+
+/// <summary>
+///     The plan of the protection of the profit in the count of an entry: <c>off</c> while switched off, <c>empty</c> when no
+///     part is set, <c>planned</c>; the trigger of the breakeven in percent and in the price and the breakeven; the levels; the
+///     trigger and the distance of the trailing stop in percent, its start and its distance in the price. Prices are
+///     estimated from the price now.
+/// </summary>
+public sealed record EntryProfitPlanResponse(
+    string State,
+    decimal? BreakevenTrigger,
+    decimal? BreakevenTriggerPrice,
+    decimal? BreakevenPrice,
+    IReadOnlyList<ProfitLevelPriceResponse> Levels,
+    decimal? TrailingTrigger,
+    decimal? TrailingDistance,
+    decimal? TrailingActivePrice,
+    decimal? TrailingDistancePrice);
+
+/// <summary>
 ///     The count of an entry (spec idea-trades «Расчёт перед входом»): the side (<c>long</c>, <c>short</c>), the price now,
 ///     the amount, the leverage, the quantity, the value of the position and its margin; the entry, stop and target of the idea;
 ///     the stop of the trade, where it comes from (<c>idea</c>, <c>limit</c>) and the price at the limit, the target, their
 ///     distances from the price now as signed fractions; the loss at the stop and the profit at the target with fees; the
 ///     estimated liquidation, the free USDT needed, the end in milliseconds; the account and its free USDT; every check and
-///     whether all passed.
+///     whether all passed; and the plan of the protection of the profit (change add-profit-protection).
 /// </summary>
 public sealed record EntryPreviewResponse(
     string Side,
@@ -45,12 +69,20 @@ public sealed record EntryPreviewResponse(
     string? AccountName,
     decimal? Free,
     IReadOnlyList<EntryCheckResponse> Checks,
-    bool Passed);
+    bool Passed,
+    EntryProfitPlanResponse ProfitPlan);
 
 /// <summary>
 ///     The entry was refused: the checks that did not pass.
 /// </summary>
 public sealed record EntryRefusedResponse(IReadOnlyList<EntryCheckResponse> Checks);
+
+/// <summary>
+///     An order of a level of the plan of a trade (change add-profit-protection): the number of the level, its price and
+///     quantity, where it is (<c>pending</c>, <c>sent</c>, <c>filled</c>, <c>rejected</c>, <c>cancelled</c>) and why it was not
+///     placed or was refused.
+/// </summary>
+public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quantity, string Status, string? Refusal);
 
 /// <summary>
 ///     A trade by an idea (spec idea-trades «Раздел „Сделки“»): its idea as it was at the click, the account by id — empty once
@@ -60,7 +92,10 @@ public sealed record EntryRefusedResponse(IReadOnlyList<EntryCheckResponse> Chec
 ///     <c>manual</c>, <c>halt</c>, <c>no-stop</c>, <c>liquidation</c>, <c>adl</c>, <c>exchange</c>); the mean prices of the entry
 ///     and the exit, the fees, the funding, the outcome in USDT and as a fraction of the amount, the result now and when it was
 ///     counted; the moments of the click, the entry and the close; and the outcome of its idea as a fraction. Moments are in
-///     milliseconds.
+///     milliseconds. Of the protection of the profit (change add-profit-protection, design.md, decision 9): the stop in force,
+///     whether it is the breakeven, the orders of the levels — given by the list; empty for a trade without them —, the
+///     trailing stop (<c>placed</c>, <c>refused</c>, empty for none) with its refusal, and the share of the quantity at the
+///     entry still held. A reason of the close may also be <c>breakeven</c>, <c>trailing</c> or <c>milestone</c>.
 /// </summary>
 public sealed record TradeResponse(
     Guid Id,
@@ -97,7 +132,13 @@ public sealed record TradeResponse(
     long CreatedAt,
     long? OpenedAt,
     long? ClosedAt,
-    double? IdeaResult);
+    double? IdeaResult,
+    decimal ActiveStop,
+    bool Breakeven,
+    IReadOnlyList<TradeLevelResponse> Levels,
+    string? Trailing,
+    string? TrailingRefusal,
+    decimal? HeldShare);
 
 /// <summary>
 ///     A page of trades, the number of all of its tab, the page and its size, and the numbers of the open and of the closed.

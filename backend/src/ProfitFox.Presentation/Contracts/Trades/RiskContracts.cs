@@ -1,9 +1,22 @@
 namespace ProfitFox.Presentation.Contracts.Trades;
 
 /// <summary>
+///     A level of the plan of the protection of the profit (change add-profit-protection): the move of the price from the
+///     entry in percent, and the share of the position to sell there, a whole percent.
+/// </summary>
+public sealed record ProfitLevelRequest(decimal Trigger, decimal Share);
+
+/// <summary>
+///     A level of the plan as saved.
+/// </summary>
+public sealed record ProfitLevelResponse(decimal Trigger, decimal Share);
+
+/// <summary>
 ///     The settings of the risk module (spec trade-risk «Настройки риска», «Сроки и попытки»): the default account and amount,
 ///     the leverage, the limits — empty ones are not set —, and the three numbers of time and attempts; with the moment of the
-///     last save in milliseconds, empty before the first.
+///     last save in milliseconds, empty before the first. Then the protection of the profit (change add-profit-protection,
+///     design.md, decision 9): the switch, the trigger of the breakeven, the levels — empty when there are none —, the trigger
+///     and the distance of the trailing stop, in percent; an empty part is not set.
 /// </summary>
 public sealed record TradeSettingsResponse(
     Guid? DefaultAccountId,
@@ -17,10 +30,16 @@ public sealed record TradeSettingsResponse(
     int ExpiryMarginMinutes,
     int EntryWaitSeconds,
     int StopAttempts,
-    long? SavedAt);
+    long? SavedAt,
+    bool ProfitProtection = false,
+    decimal? BreakevenTrigger = null,
+    IReadOnlyList<ProfitLevelResponse>? ProfitLevels = null,
+    decimal? TrailingTrigger = null,
+    decimal? TrailingDistance = null);
 
 /// <summary>
-///     The settings to save; an empty time or number of attempts is its default.
+///     The settings to save; an empty time or number of attempts is its default, an empty switch is off, an empty part of the
+///     plan is not set. A refused level answers at the field <c>profitLevels</c>.
 /// </summary>
 public sealed record TradeSettingsRequest(
     Guid? DefaultAccountId,
@@ -33,7 +52,12 @@ public sealed record TradeSettingsRequest(
     decimal? MaxDayLoss,
     int? ExpiryMarginMinutes,
     int? EntryWaitSeconds,
-    int? StopAttempts);
+    int? StopAttempts,
+    bool? ProfitProtection = null,
+    decimal? BreakevenTrigger = null,
+    IReadOnlyList<ProfitLevelRequest>? ProfitLevels = null,
+    decimal? TrailingTrigger = null,
+    decimal? TrailingDistance = null);
 
 /// <summary>
 ///     The emergency stop: when it went off, the loss and the limit — empty while entries are allowed —, the pairs of the trades

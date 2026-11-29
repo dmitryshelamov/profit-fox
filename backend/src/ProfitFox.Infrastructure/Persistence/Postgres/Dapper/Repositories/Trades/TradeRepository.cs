@@ -93,6 +93,30 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return [.. trades.Select(trade => new TradeBook(trade, [.. orders[trade.Id]], [], new HashSet<string>()))];
     }
 
+    public async Task<IReadOnlyList<TradeBook>> UnsettledAsync(CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        List<TradeRows.OrderRow> orders = [.. await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+            $"""
+             SELECT {TradeRows.OrderColumns} FROM trade_orders o
+             WHERE o.purpose = 'milestone' AND o.status IN ('pending', 'sent')
+               AND EXISTS (SELECT 1 FROM trades t WHERE t.id = o.trade_id AND t.state NOT IN ('pending', 'open', 'closing'))
+             ORDER BY o.trade_id, o.number
+             """,
+            cancellationToken: cancellationToken))];
+        if (orders.Count == 0)
+        {
+            return [];
+        }
+
+        ILookup<Guid, TradeOrder> byTrade = orders.Select(row => row.ToDomain()).ToLookup(order => order.TradeId);
+        IEnumerable<TradeRows.TradeRow> trades = await connection.QueryAsync<TradeRows.TradeRow>(new CommandDefinition(
+            $"SELECT {TradeRows.TradeColumns} FROM trades t WHERE t.id = ANY(@Ids) ORDER BY t.created_at, t.id",
+            new { Ids = byTrade.Select(group => group.Key).ToArray() },
+            cancellationToken: cancellationToken));
+        return [.. trades.Select(row => row.ToDomain()).Select(trade => new TradeBook(trade, [.. byTrade[trade.Id]], [], new HashSet<string>()))];
+    }
+
     public async Task<IReadOnlyList<TradeFill>> FillsAsync(Guid tradeId, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
@@ -201,7 +225,15 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
              """,
             new { Limit = query.Order.PageSize, query.Order.Offset },
             cancellationToken: cancellationToken));
-        return new ListPage<TradeListItem>([.. rows.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult))], total, query.Order.Page, query.Order.PageSize);
+        List<TradeRows.TradeRow> page = [.. rows];
+        // The orders of the levels of the trades of the page (change add-profit-protection): a trade without a plan has none.
+        ILookup<Guid, TradeOrder> milestones = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND purpose = 'milestone' ORDER BY trade_id, number",
+                new { Ids = page.Select(row => row.Id).ToArray() },
+                cancellationToken: cancellationToken)))
+            .Select(row => row.ToDomain())
+            .ToLookup(order => order.TradeId);
+        return new ListPage<TradeListItem>([.. page.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult) { Milestones = [.. milestones[row.Id]] })], total, query.Order.Page, query.Order.PageSize);
     }
 
     public async Task<(int Open, int Closed)> CountsAsync(CancellationToken cancellationToken)

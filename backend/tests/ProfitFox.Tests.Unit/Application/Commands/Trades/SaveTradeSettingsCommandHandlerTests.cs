@@ -55,6 +55,48 @@ public sealed class SaveTradeSettingsCommandHandlerTests
         Assert.That((read.ExpiryMargin, read.EntryWait, read.StopAttempts, read.SavedAt), Is.EqualTo((TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(30), 3, (DateTimeOffset?)null)));
     }
 
+    // Change add-profit-protection, task 2.2: spec trade-profit-protection «Параметры сохранены».
+    [Test]
+    public async Task The_switch_and_the_plan_are_saved_and_given_at_the_next_read()
+    {
+        var settings = new TradeSettings
+        {
+            ProfitProtection = true,
+            Profit = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m)], TrailingTrigger = 1m, TrailingDistance = 0.5m }
+        };
+
+        TradeSettings saved = await new SaveTradeSettingsCommandHandler(_settings, _accounts, _time).Handle(new SaveTradeSettingsCommand(settings), CancellationToken.None);
+
+        TradeSettings read = await new GetTradeSettingsQueryHandler(_settings).Handle(new GetTradeSettingsQuery(), CancellationToken.None);
+        Assert.That(read, Is.EqualTo(saved));
+        Assert.That((read.ProfitProtection, read.Profit), Is.EqualTo((true, settings.Profit)));
+    }
+
+    // Spec «Свежий стенд».
+    [Test]
+    public async Task Before_any_save_the_protection_is_off()
+    {
+        TradeSettings read = await new GetTradeSettingsQueryHandler(_settings).Handle(new GetTradeSettingsQuery(), CancellationToken.None);
+        Assert.That((read.ProfitProtection, read.Profit.Empty), Is.EqualTo((false, true)));
+    }
+
+    // Spec «Параметры переживают выключение»: the plan is saved with the switch off, its bounds checked.
+    [Test]
+    public async Task The_plan_is_kept_with_the_switch_off_and_refused_outside_its_bounds()
+    {
+        var plan = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m)] };
+        var handler = new SaveTradeSettingsCommandHandler(_settings, _accounts, _time);
+        await handler.Handle(new SaveTradeSettingsCommand(new TradeSettings { ProfitProtection = true, Profit = plan }), CancellationToken.None);
+        await handler.Handle(new SaveTradeSettingsCommand(new TradeSettings { ProfitProtection = false, Profit = plan }), CancellationToken.None);
+        await handler.Handle(new SaveTradeSettingsCommand(new TradeSettings { ProfitProtection = true, Profit = plan }), CancellationToken.None);
+        Assert.That(_settings.Saved!.Profit, Is.EqualTo(plan));
+
+        TradeSettingsRequestException? refused = Assert.ThrowsAsync<TradeSettingsRequestException>(() =>
+            handler.Handle(new SaveTradeSettingsCommand(new TradeSettings { Profit = new ProfitPlan { Levels = [new ProfitLevel(0.5m, 60m), new ProfitLevel(1m, 60m)] } }), CancellationToken.None));
+        Assert.That(refused!.Problems.Select(problem => problem.Field), Is.EqualTo(new[] { "profitLevels" }));
+        Assert.That(_settings.Saved!.Profit, Is.EqualTo(plan));
+    }
+
     private sealed class MemoryTradeSettingsRepository : ITradeSettingsRepository
     {
         public TradeSettings? Saved { get; private set; }

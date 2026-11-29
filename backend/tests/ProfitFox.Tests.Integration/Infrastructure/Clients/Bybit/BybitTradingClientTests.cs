@@ -309,6 +309,97 @@ public sealed class BybitTradingClientTests
         Assert.That(Credentials.ToString(), Does.Not.Contain(Secret));
     }
 
+    // Change add-profit-protection, task 5.1 (design.md, decision 5): an order of a level is a limit order good till
+    // cancelled that only makes the position smaller.
+    [Test]
+    public async Task An_order_of_a_level_is_a_limit_order_good_till_cancelled_that_only_makes_the_position_smaller()
+    {
+        _bybit.Json(BybitSamples.Ok("""{"orderId":"5f1a9c2e-0003","orderLinkId":"l"}"""));
+
+        ExchangeAnswer answer = await Client().PlaceOrderAsync(Credentials, new ExchangeOrderRequest("SOLUSDT", TradeSide.Short, 0.2m, BybitSamples.LinkId, null, null, true, 239.77m), CancellationToken.None);
+
+        Assert.That(answer, Is.EqualTo(new ExchangeAnswer(ExchangeAnswerKind.Accepted, OrderId: "5f1a9c2e-0003")));
+        Assert.That(Body(), Is.EqualTo(new Dictionary<string, string>
+        {
+            ["category"] = "linear",
+            ["symbol"] = "SOLUSDT",
+            ["side"] = "Sell",
+            ["orderType"] = "Limit",
+            ["qty"] = "0.2",
+            ["price"] = "239.77",
+            ["timeInForce"] = "GTC",
+            ["positionIdx"] = "0",
+            ["orderLinkId"] = BybitSamples.LinkId,
+            ["reduceOnly"] = "true"
+        }));
+    }
+
+    // Design.md, decision 7: the cancel of an order by its link id.
+    [Test]
+    public async Task An_order_is_cancelled_by_its_link_id()
+    {
+        _bybit.Json(BybitSamples.Ok("""{"orderId":"5f1a9c2e-0003","orderLinkId":"l"}"""));
+
+        ExchangeAnswer answer = await Client().CancelOrderAsync(Credentials, "SOLUSDT", BybitSamples.LinkId, CancellationToken.None);
+
+        Assert.That(answer.Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        Assert.That(_bybit.Requests.Single().Uri.AbsolutePath, Is.EqualTo("/v5/order/cancel"));
+        Assert.That(Body(), Is.EqualTo(new Dictionary<string, string> { ["category"] = "linear", ["symbol"] = "SOLUSDT", ["orderLinkId"] = BybitSamples.LinkId }));
+    }
+
+    // «Такой заявки нет» is a success: the order is not at the exchange.
+    [Test]
+    public async Task The_cancel_of_an_order_the_exchange_does_not_have_is_a_success()
+    {
+        _bybit.Json(BybitSamples.Error(110001, "order not exists or too late to cancel")).Json(BybitSamples.Error(10001, "params error"));
+
+        Assert.That((await Client().CancelOrderAsync(Credentials, "SOLUSDT", BybitSamples.LinkId, CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        Assert.That((await Client().CancelOrderAsync(Credentials, "SOLUSDT", BybitSamples.LinkId, CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Refused));
+    }
+
+    // Design.md, decision 6: the trailing stop of the whole position without the stop and the target.
+    [Test]
+    public async Task The_trailing_stop_is_set_on_the_whole_position_with_its_distance_and_start_and_nothing_else()
+    {
+        _bybit.Json(BybitSamples.Ok("{}"));
+
+        ExchangeAnswer answer = await Client().SetTrailingAsync(Credentials, "SOLUSDT", 1.19m, 239.77m, CancellationToken.None);
+
+        Assert.That(answer.Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        Assert.That(_bybit.Requests.Single().Uri.AbsolutePath, Is.EqualTo("/v5/position/trading-stop"));
+        Assert.That(Body(), Is.EqualTo(new Dictionary<string, string>
+        {
+            ["category"] = "linear",
+            ["symbol"] = "SOLUSDT",
+            ["positionIdx"] = "0",
+            ["trailingStop"] = "1.19",
+            ["activePrice"] = "239.77",
+            ["tpslMode"] = "Full"
+        }));
+    }
+
+    // Review of the main session, finding 5: a trailing stop the position has already is «not modified», which is taken.
+    [Test]
+    public async Task A_trailing_not_modified_is_taken()
+    {
+        _bybit.Json(BybitSamples.Error(34040, "not modified"));
+
+        ExchangeAnswer answer = await Client().SetTrailingAsync(Credentials, "SOLUSDT", 1.19m, 239.77m, CancellationToken.None);
+
+        Assert.That((answer.Kind, answer.Taken), Is.EqualTo((ExchangeAnswerKind.Unchanged, true)));
+    }
+
+    // A fill of the trailing stop is told as such.
+    [Test]
+    public async Task A_fill_of_the_trailing_stop_is_read_as_the_trailing()
+    {
+        _bybit.Json(BybitSamples.List("linear", "", BybitSamples.TrailingFill));
+
+        IReadOnlyList<ExchangeFill> fills = await Client().FillsAsync(Credentials, Entered, CancellationToken.None);
+
+        Assert.That((fills.Single().StopType, fills.Single().Side, fills.Single().Price), Is.EqualTo((ExchangeStopType.Trailing, TradeSide.Short, 238.58m)));
+    }
+
     private Dictionary<string, string> Body(int index = 0)
     {
         using var document = JsonDocument.Parse(_bybit.Bodies[index].Body);
