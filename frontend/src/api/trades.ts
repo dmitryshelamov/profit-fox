@@ -99,6 +99,65 @@ export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
   );
 }
 
+/** The answer to «Сохранить стоп»: the trade, and whether the stop of the trade stands at the loss limit instead of the typed one. */
+export type StopChanged =
+  | { readonly ok: true; readonly trade: Trade; readonly atLimit: boolean }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decisions 4 and 9): the stop of the idea of an open trade
+ * becomes `ideaStop`, a price; the server refuses a trade not open with 409 and its text.
+ */
+export async function changeTradeIdeaStop(id: string, ideaStop: number): Promise<StopChanged> {
+  const result = await api.PUT('/api/trades/{id}/stop', {
+    params: { path: { id } },
+    body: { ideaStop },
+  });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data.trade, atLimit: result.data.atLimit };
+  }
+
+  return { ok: false, reason: reasonsOf(result.error, result.response).join('; ') };
+}
+
+/** The plan the window sends: the levels that should stand — not the filled ones — and the trailing stop, or none. */
+export interface TradePlan {
+  readonly levels: readonly { readonly trigger: number; readonly share: number }[];
+  readonly trailingTrigger: number | null;
+  readonly trailingDistance: number | null;
+}
+
+/** A refusal of one field of the plan: `levels[n]` (n is the index in the levels sent), `levels`, `trailingTrigger`, `trailingDistance`. */
+export interface PlanError {
+  readonly field: string | null;
+  readonly reason: string;
+}
+
+/** The answer to «Сохранить план»: the trade, or the reason and the errors of the rows (422). */
+export type PlanChanged =
+  | { readonly ok: true; readonly trade: Trade }
+  | { readonly ok: false; readonly reason: string; readonly errors: readonly PlanError[] };
+
+/**
+ * «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels and the trailing stop of an open
+ * trade. A state the plan cannot change in is a 409 with its text; the checks of the rows fail with 422 and their fields.
+ */
+export async function changeTradePlan(id: string, plan: TradePlan): Promise<PlanChanged> {
+  const result = await api.PUT('/api/trades/{id}/plan', {
+    params: { path: { id } },
+    body: { ...plan, levels: [...plan.levels] },
+  });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data };
+  }
+
+  const body = (result.error ?? {}) as { errors?: { field?: string | null; reason: string }[] };
+  const errors = Array.isArray(body.errors)
+    ? body.errors.map((one) => ({ field: one.field ?? null, reason: one.reason }))
+    : [];
+  return { ok: false, reason: reasonsOf(result.error, result.response).join('; '), errors };
+}
+
 /** «Закрыть по рынку»: the close order is written, and the trading Worker sends it. */
 export async function closeTrade(id: string): Promise<Acted> {
   return acted(await api.POST('/api/trades/{id}/close', { params: { path: { id } } }));

@@ -136,8 +136,24 @@ describe('the window of a trade', () => {
         activeStop: 237.67,
         heldShare: 0.5,
         levels: [
-          { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
-          { level: 2, price: 242.15, quantity: 0.2, status: 'sent', refusal: null },
+          {
+            level: 1,
+            price: 239.77,
+            quantity: 0.2,
+            status: 'filled',
+            refusal: null,
+            trigger: null,
+            share: null,
+          },
+          {
+            level: 2,
+            price: 242.15,
+            quantity: 0.2,
+            status: 'sent',
+            refusal: null,
+            trigger: null,
+            share: null,
+          },
         ],
       }),
     );
@@ -478,5 +494,548 @@ describe('the close from the window of a trade', () => {
       app.unmount();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+const stopField = (dialog: HTMLElement) =>
+  within(dialog).getByLabelText<HTMLInputElement>('Стоп идеи');
+const saveStop = (dialog: HTMLElement) =>
+  within(dialog).getByRole('button', { name: 'Сохранить стоп' });
+const savePlan = (dialog: HTMLElement) =>
+  within(dialog).getByRole('button', { name: 'Сохранить план' });
+
+/** The plan of the spec: breakeven after +1 % at 237.68, a level +2 % → 50 % standing, trailing after +3 % by 1 %. */
+const planned = (overrides: Partial<Trade> = {}) =>
+  trade({
+    breakevenTrigger: 1,
+    breakevenPrice: 237.68,
+    levels: [
+      {
+        level: 1,
+        price: 242.17,
+        quantity: 0.2,
+        status: 'sent',
+        refusal: null,
+        trigger: 2,
+        share: 50,
+      },
+    ],
+    trailing: 'placed',
+    trailingTrigger: 3,
+    trailingDistance: 1,
+    ...overrides,
+  });
+
+// Change edit-trade-stop-and-plan, task 7.2: spec idea-trades «Защита в окне сделки», the stop.
+describe('the stop in the protection of a trade', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // A stop of the idea saved beyond the limit: the trade tells its stop at the limit going to Bybit, not the warning again.
+  it('tells a saved stop beyond the limit as going to Bybit, not as a warning', async () => {
+    routes(
+      trade({
+        ideaStop: 228,
+        stop: 230.28,
+        stopSource: 'limit',
+        activeStop: 230.28,
+        stopMoved: true,
+      }),
+    );
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится на бирже');
+    expect(within(dialog).getByTestId('stop-state')).not.toHaveTextContent('дальше предела');
+  });
+
+  // Scenario «Открытая сделка с планом»: the stop.
+  it('shows the stop of the idea in its field and the stop in force with its source', async () => {
+    routes(trade());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    const block = within(dialog).getByTestId('trade-protection');
+    expect(within(block).getByRole('heading', { name: /Защита сделки/ })).toHaveTextContent(
+      'только эта сделка: идея и «Риск» не меняются',
+    );
+    expect(block).toHaveTextContent('Стоп сделки231.38 · стоп идеи');
+    expect(stopField(dialog).value).toBe('231.38');
+  });
+
+  it('names the stop at the limit and the stop in the breakeven by their sources', async () => {
+    routes(trade({ stop: 230.28, activeStop: 230.28, stopSource: 'limit' }));
+    renderApp('/trades?trade=trade-sol');
+    expect(within(await window_()).getByTestId('trade-protection')).toHaveTextContent(
+      'Стоп сделки230.28 · по пределу 3 %',
+    );
+  });
+
+  // Scenario «Стоп дальше предела».
+  it('warns before saving that a stop farther than the limit stands at the limit', async () => {
+    const requests = routes(trade());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(stopField(dialog), { target: { value: '228.00' } });
+
+    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent(
+      '228.00 дальше предела 3 % — стоп сделки встанет на 230.28',
+    );
+    expect(within(dialog).getByTestId('stop-state').firstChild).toHaveClass('text-warn');
+    expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+  });
+
+  it('does not warn about a stop nearer than the limit, and warns the other way for a short', async () => {
+    routes(trade({ side: 'short', clickPrice: 237.4, limitStop: 244.52, ideaStop: 243 }));
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(stopField(dialog), { target: { value: '244' } });
+    expect(within(dialog).getByTestId('stop-state')).toBeEmptyDOMElement();
+
+    fireEvent.change(stopField(dialog), { target: { value: '246' } });
+    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent(
+      '246.00 дальше предела 3 % — стоп сделки встанет на 244.52',
+    );
+  });
+
+  // Scenario «Сохранить стоп».
+  it('saves the stop, stays open and says the stop is being set at Bybit', async () => {
+    let current = trade();
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'PUT /api/trades/trade-sol/stop': async (request) => {
+        const body = (await request.clone().json()) as { ideaStop: number };
+        current = trade({
+          ideaStop: body.ideaStop,
+          stop: body.ideaStop,
+          activeStop: body.ideaStop,
+          stopMoved: true,
+        });
+        return json({ trade: current, atLimit: false });
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(stopField(dialog), { target: { value: '233.00' } });
+    await userEvent.click(saveStop(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([
+      { ideaStop: 233 },
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится на бирже'),
+    );
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'Стоп сделки233.00 · стоп идеи',
+    );
+    expect(saveStop(dialog)).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+  });
+
+  // Scenario «Стоп не меняли».
+  it('does not save a stop equal to the stop of the idea, an empty one or a word', async () => {
+    routes(trade());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(saveStop(dialog)).toBeDisabled();
+    fireEvent.change(stopField(dialog), { target: { value: '231.380' } });
+    expect(saveStop(dialog)).toBeDisabled();
+    fireEvent.change(stopField(dialog), { target: { value: '' } });
+    expect(saveStop(dialog)).toBeDisabled();
+    fireEvent.change(stopField(dialog), { target: { value: 'abc' } });
+    expect(saveStop(dialog)).toBeDisabled();
+    fireEvent.change(stopField(dialog), { target: { value: '232' } });
+    expect(saveStop(dialog)).toBeEnabled();
+  });
+
+  // Scenario «Идея без стопа».
+  it('leaves the field empty for an idea without a stop and takes the price typed as its stop', async () => {
+    const requests = routes(
+      trade({ ideaStop: null, stop: 230.28, activeStop: 230.28, stopSource: 'limit' }),
+      {
+        'PUT /api/trades/trade-sol/stop': () => json({ trade: trade(), atLimit: false }),
+      },
+    );
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(stopField(dialog).value).toBe('');
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'Стоп сделки230.28 · по пределу 3 %',
+    );
+    fireEvent.change(stopField(dialog), { target: { value: '232' } });
+    await userEvent.click(saveStop(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([
+      { ideaStop: 232 },
+    ]);
+  });
+
+  // Scenario «Биржа отказала»: the stop.
+  it('shows the refusal of Bybit under the field of the stop', async () => {
+    routes(trade({ stopRefusal: 'Bybit не принял стоп 233.00: на бирже прежний 231.38.' }));
+    renderApp('/trades?trade=trade-sol');
+
+    expect(within(await window_()).getByTestId('stop-state').firstChild).toHaveClass('text-err');
+    expect(within(await window_()).getByTestId('stop-state')).toHaveTextContent(
+      'Bybit не принял стоп 233.00: на бирже прежний 231.38.',
+    );
+  });
+
+  it('shows the refusal of the server to a stop as an alert and stays open', async () => {
+    routes(trade(), {
+      'PUT /api/trades/trade-sol/stop': () =>
+        json({ status: 409, detail: 'Сделка уже закрывается.' }, 409),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(stopField(dialog), { target: { value: '232' } });
+    await userEvent.click(saveStop(dialog));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Сделка уже закрывается.');
+    expect(stopField(dialog).value).toBe('232');
+  });
+
+  // Scenario «Сделка не открыта».
+  it('shows the protection as text without the buttons for a trade not open', async () => {
+    for (const state of ['pending', 'closing', 'error', 'closed', 'cancelled'] as const) {
+      routes(
+        planned({
+          state,
+          levels: [
+            {
+              level: 1,
+              price: 239.79,
+              quantity: 0.2,
+              status: 'filled',
+              refusal: null,
+              trigger: 1,
+              share: 50,
+            },
+            {
+              level: 2,
+              price: 244.54,
+              quantity: 0.12,
+              status: 'cancelled',
+              refusal: 'снят',
+              trigger: 3,
+              share: 30,
+            },
+          ],
+          trailingDistance: 0.7,
+          trailingTrigger: 1.5,
+        }),
+      );
+      const closed = state === 'closed' || state === 'cancelled';
+      const app = renderApp(`/trades?${closed ? 'tab=closed&' : ''}trade=trade-sol`);
+      const dialog = await window_();
+      const block = within(dialog).getByTestId('trade-protection');
+
+      expect(block, state).toHaveTextContent('Стоп идеи231.38');
+      expect(block, state).toHaveTextContent('Безубытокпосле +1 % → 237.68');
+      expect(block, state).toHaveTextContent('+1 % → 50 % исполнен · +3 % → 30 % снят');
+      expect(block, state).toHaveTextContent('после +1.5 %, расстояние 0.7 %');
+      expect(within(dialog).queryByRole('button', { name: 'Сохранить стоп' }), state).toBeNull();
+      expect(within(dialog).queryByRole('button', { name: 'Сохранить план' }), state).toBeNull();
+      expect(within(dialog).queryByLabelText('Стоп идеи'), state).toBeNull();
+      app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+// Change edit-trade-stop-and-plan, task 7.3: spec idea-trades «Защита в окне сделки», the breakeven, levels and trailing.
+describe('the plan in the protection of a trade', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // Scenario «Открытая сделка с планом».
+  it('shows the breakeven as text, the level with its price, quantity and state, and the trailing fields', async () => {
+    routes(planned());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    const block = within(dialog).getByTestId('trade-protection');
+    expect(block).toHaveTextContent('Безубытокпосле +1 % → 237.68');
+    const row = within(block).getByTestId('level-row');
+    expect(within(row).getByLabelText<HTMLInputElement>('Порог рубежа 1').value).toBe('2');
+    expect(within(row).getByLabelText<HTMLInputElement>('Доля рубежа 1').value).toBe('50');
+    expect(row).toHaveTextContent('242.17');
+    expect(row).toHaveTextContent('0.2 SOL');
+    expect(row).toHaveTextContent('стоит');
+    expect(within(block).getByLabelText<HTMLInputElement>('Включить после, %').value).toBe('3');
+    expect(within(block).getByLabelText<HTMLInputElement>('Расстояние, %').value).toBe('1');
+    expect(block).toHaveTextContent('→ 244.54');
+    expect(block).toHaveTextContent('= 2.37');
+  });
+
+  // Scenario «Исполненный рубеж».
+  it('shows a level filled as «исполнен» with its fields and its removal disabled', async () => {
+    routes(
+      planned({
+        levels: [
+          {
+            level: 1,
+            price: 239.79,
+            quantity: 0.2,
+            status: 'filled',
+            refusal: null,
+            trigger: 1,
+            share: 50,
+          },
+        ],
+      }),
+    );
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    const row = within(dialog).getByTestId('level-row');
+    expect(row).toHaveTextContent('исполнен');
+    expect(within(row).getByLabelText('Порог рубежа 1')).toBeDisabled();
+    expect(within(row).getByLabelText('Доля рубежа 1')).toBeDisabled();
+    expect(within(row).getByRole('button', { name: 'Убрать рубеж 1' })).toBeDisabled();
+  });
+
+  // Scenario «Добавить рубеж».
+  it('adds a level with its price and quantity counted here, sends only the levels not filled, and shows its state', async () => {
+    let current = trade({
+      levels: [
+        {
+          level: 1,
+          price: 239.79,
+          quantity: 0.2,
+          status: 'filled',
+          refusal: null,
+          trigger: 1,
+          share: 50,
+        },
+      ],
+    });
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'PUT /api/trades/trade-sol/plan': () => {
+        current = trade({
+          levels: [
+            ...current.levels,
+            {
+              level: 2,
+              price: 244.54,
+              quantity: 0.12,
+              status: 'pending',
+              refusal: null,
+              trigger: 3,
+              share: 30,
+            },
+          ],
+        });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    expect(savePlan(dialog)).toBeDisabled();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ рубеж' }));
+    fireEvent.change(within(dialog).getByLabelText('Порог рубежа 2'), { target: { value: '3' } });
+    fireEvent.change(within(dialog).getByLabelText('Доля рубежа 2'), { target: { value: '30' } });
+
+    const rows = within(dialog).getAllByTestId('level-row');
+    expect(rows[1]).toHaveTextContent('244.54');
+    expect(rows[1]).toHaveTextContent('0.12 SOL');
+    await userEvent.click(savePlan(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/plan')).toEqual([
+      { levels: [{ trigger: 3, share: 30 }], trailingTrigger: null, trailingDistance: null },
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getAllByTestId('level-row')[1]).toHaveTextContent('ставится на бирже'),
+    );
+    expect(savePlan(dialog)).toBeDisabled();
+  });
+
+  it('counts the price of a level of a short below the entry', async () => {
+    routes(trade({ side: 'short' }));
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ рубеж' }));
+    fireEvent.change(within(dialog).getByLabelText('Порог рубежа 1'), { target: { value: '2' } });
+
+    expect(within(dialog).getByTestId('level-row')).toHaveTextContent('232.67');
+  });
+
+  it('removes a level not filled and sends the plan without it', async () => {
+    const requests = routes(planned(), {
+      'PUT /api/trades/trade-sol/plan': () => json(trade()),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Убрать рубеж 1' }));
+    await userEvent.click(savePlan(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/plan')).toEqual([
+      { levels: [], trailingTrigger: 3, trailingDistance: 1 },
+    ]);
+  });
+
+  it('sends the trailing stop typed, and none when both fields are cleared', async () => {
+    const requests = routes(planned(), {
+      'PUT /api/trades/trade-sol/plan': () => json(trade()),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(within(dialog).getByLabelText('Включить после, %'), { target: { value: '' } });
+    fireEvent.change(within(dialog).getByLabelText('Расстояние, %'), { target: { value: '' } });
+    await userEvent.click(savePlan(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/plan')).toEqual([
+      { levels: [{ trigger: 2, share: 50 }], trailingTrigger: null, trailingDistance: null },
+    ]);
+  });
+
+  it('shows the state of the trailing stop: being cleared, refused', async () => {
+    routes(planned({ trailing: 'clearing' }));
+    const app = renderApp('/trades?trade=trade-sol');
+    expect(within(await window_()).getByTestId('trade-protection')).toHaveTextContent(
+      'снимается на бирже',
+    );
+    app.unmount();
+    vi.unstubAllGlobals();
+
+    routes(planned({ trailing: 'refused', trailingRefusal: 'Bybit отклонил трейлинг' }));
+    renderApp('/trades?trade=trade-sol');
+    expect(within(await window_()).getByText('Bybit отклонил трейлинг')).toHaveClass('text-err');
+  });
+
+  // Scenario «Сделка без плана».
+  it('says the breakeven is not set, the levels are none with «+ рубеж», and leaves the trailing fields empty', async () => {
+    routes(trade());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    const block = within(dialog).getByTestId('trade-protection');
+    expect(block).toHaveTextContent('Безубытокне задан');
+    expect(block).toHaveTextContent('рубежей нет');
+    expect(within(block).getByRole('button', { name: '+ рубеж' })).toBeInTheDocument();
+    expect(within(block).queryByTestId('level-row')).toBeNull();
+    expect(within(block).getByLabelText<HTMLInputElement>('Включить после, %').value).toBe('');
+    expect(within(block).getByLabelText<HTMLInputElement>('Расстояние, %').value).toBe('');
+  });
+
+  // Scenario «Отказ сервера».
+  it('shows the refusal at the row of the level, stays open and keeps the input', async () => {
+    routes(trade(), {
+      'PUT /api/trades/trade-sol/plan': () =>
+        json(
+          {
+            errors: [
+              { code: 'passed', reason: 'цена 241.00 уже прошла рубеж 239.79', field: 'levels[0]' },
+            ],
+          },
+          422,
+        ),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ рубеж' }));
+    fireEvent.change(within(dialog).getByLabelText('Порог рубежа 1'), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByLabelText('Доля рубежа 1'), { target: { value: '50' } });
+    await userEvent.click(savePlan(dialog));
+
+    expect(await within(dialog).findByText('цена 241.00 уже прошла рубеж 239.79')).toHaveClass(
+      'text-err',
+    );
+    expect(screen.getByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Порог рубежа 1').value).toBe('1');
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Доля рубежа 1').value).toBe('50');
+  });
+
+  it('shows the refusal of the state of a plan as an alert', async () => {
+    routes(trade(), {
+      'PUT /api/trades/trade-sol/plan': () =>
+        json({ status: 409, detail: 'Сделка уже закрывается.' }, 409),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(within(dialog).getByLabelText('Включить после, %'), {
+      target: { value: '2' },
+    });
+    await userEvent.click(savePlan(dialog));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Сделка уже закрывается.');
+  });
+
+  // Scenario «Биржа отказала»: the level.
+  it('shows the refusal of Bybit at the row of the level', async () => {
+    routes(
+      planned({
+        levels: [
+          {
+            level: 1,
+            price: 242.17,
+            quantity: 0.2,
+            status: 'rejected',
+            refusal: 'меньше минимума 0.1',
+            trigger: 2,
+            share: 50,
+          },
+        ],
+      }),
+    );
+    renderApp('/trades?trade=trade-sol');
+
+    expect(within(await window_()).getByText('меньше минимума 0.1')).toHaveClass('text-err');
+  });
+
+  // Scenario «Обновление не стирает ввод».
+  it('keeps the stop, the levels and the trailing not saved when the trade is read again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const requests = routes(planned());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    fireEvent.change(stopField(dialog), { target: { value: '232.5' } });
+    fireEvent.change(within(dialog).getByLabelText('Порог рубежа 1'), { target: { value: '4' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: '+ рубеж' }));
+    fireEvent.change(within(dialog).getByLabelText('Доля рубежа 2'), { target: { value: '10' } });
+    fireEvent.change(within(dialog).getByLabelText('Расстояние, %'), { target: { value: '2' } });
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+
+    expect(
+      requests.filter((request) => new URL(request.url).pathname === '/api/trades/trade-sol')
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(stopField(dialog).value).toBe('232.5');
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Порог рубежа 1').value).toBe('4');
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Доля рубежа 2').value).toBe('10');
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Расстояние, %').value).toBe('2');
+  });
+
+  // The body scrolls, the header and the footer stay.
+  it('scrolls the body of the window when it is taller than the screen, with the header and the footer pinned', async () => {
+    routes(planned());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(dialog).toHaveClass('max-h-[calc(100dvh-2rem)]', 'overflow-hidden');
+    const body = within(dialog).getByTestId('trade-body');
+    expect(body).toHaveClass('overflow-y-auto', 'min-h-0');
+    expect(body).toContainElement(within(dialog).getByTestId('trade-protection'));
+    expect(body).not.toContainElement(dialog.querySelector('header'));
+    expect(body).not.toContainElement(dialog.querySelector('footer'));
+    expect(dialog.querySelector('footer')).toHaveClass('shrink-0');
   });
 });

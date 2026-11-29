@@ -119,7 +119,8 @@ public static class TradeNames
     }
 
     /// <summary>
-    ///     The trailing stop of a trade (change add-profit-protection): null for none, <c>placed</c>, <c>refused</c>.
+    ///     The trailing stop of a trade (change add-profit-protection): null for none, <c>placed</c>, <c>refused</c>, and
+    ///     <c>clearing</c> while the exchange still holds one the owner took away (change edit-trade-stop-and-plan).
     /// </summary>
     public static string? Of(TrailingState state)
     {
@@ -127,6 +128,7 @@ public static class TradeNames
         {
             TrailingState.Placed => "placed",
             TrailingState.Refused => "refused",
+            TrailingState.Clearing => "clearing",
             _ => null
         };
     }
@@ -137,6 +139,7 @@ public static class TradeNames
         {
             "placed" => TrailingState.Placed,
             "refused" => TrailingState.Refused,
+            "clearing" => TrailingState.Clearing,
             _ => TrailingState.None
         };
     }

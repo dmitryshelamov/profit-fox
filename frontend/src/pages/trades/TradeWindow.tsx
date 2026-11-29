@@ -11,6 +11,7 @@ import { Dialog } from '@/shared/ui/Dialog';
 import { useNow } from '@/shared/ui/useNow';
 
 import { signedPercent, signedUsdt, spanText } from './format';
+import { Protection } from './Protection';
 import {
   amountText,
   exitReasonCell,
@@ -101,8 +102,12 @@ export function TradeWindow({
   }
 
   return (
-    <Dialog label={`Сделка ${trade.symbol}`} className="w-[560px]" onClose={onClose}>
-      <header className="flex items-start gap-3">
+    <Dialog
+      label={`Сделка ${trade.symbol}`}
+      className="max-h-[calc(100dvh-2rem)] w-[560px] overflow-hidden"
+      onClose={onClose}
+    >
+      <header className="flex shrink-0 items-start gap-3">
         <span className="flex flex-1 flex-col gap-1">
           <span className="flex items-center gap-2">
             <h2 className="font-mono text-base font-bold">{trade.symbol}</h2>
@@ -117,18 +122,25 @@ export function TradeWindow({
           ×
         </Button>
       </header>
-      <Summary trade={trade} />
-      {trade.state === 'error' && trade.reason && <p className="text-err">{trade.reason}</p>}
-      <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
-        <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>
-        {trade.state === 'open' ? (
-          <EndEditor trade={trade} onRefresh={onRefresh} />
-        ) : (
-          <Line label="Срок сделки">{momentText(trade.until)}</Line>
-        )}
-      </section>
-      <footer className="flex items-center gap-2 border-t border-line pt-4">
+      {/* The body scrolls when the window is taller than the screen; the header and the footer stay in view. */}
+      <div
+        data-testid="trade-body"
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1"
+      >
+        <Summary trade={trade} />
+        {trade.state === 'error' && trade.reason && <p className="text-err">{trade.reason}</p>}
+        <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
+          <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
+          <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>
+          {trade.state === 'open' ? (
+            <EndEditor trade={trade} onRefresh={onRefresh} />
+          ) : (
+            <Line label="Срок сделки">{momentText(trade.until)}</Line>
+          )}
+        </section>
+        <Protection trade={trade} onRefresh={onRefresh} />
+      </div>
+      <footer className="flex shrink-0 items-center gap-2 border-t border-line pt-4">
         <Link {...pairPlace(trade)} className={buttonLook('ghost')}>
           График пары →
         </Link>

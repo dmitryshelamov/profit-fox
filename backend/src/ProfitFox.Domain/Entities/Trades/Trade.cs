@@ -38,6 +38,8 @@ public sealed class Trade
     private decimal _stop;
     private StopSource _stopSource;
     private decimal? _lossLimit;
+    private decimal? _ideaStop;
+    private ProfitPlan _plan = ProfitPlan.None;
 
     public required Guid Id { get; init; }
 
@@ -113,7 +115,11 @@ public sealed class Trade
     ///     The stop of the idea at the click as <see cref="EntryCalculator.Levels" /> gave it, before the step of the price;
     ///     null when the idea had none or it is not known (change apply-loss-limit-to-open-trades, design.md, decision 1).
     /// </summary>
-    public decimal? IdeaStop { get; init; }
+    public decimal? IdeaStop
+    {
+        get => _ideaStop;
+        init => _ideaStop = value;
+    }
 
     /// <summary>
     ///     The limit of the loss of a trade, in percent, <see cref="Stop" /> was counted by; null when not known.
@@ -129,6 +135,12 @@ public sealed class Trade
     /// </summary>
     public bool StopMoved { get; set; }
 
+    /// <summary>
+    ///     Why the exchange refused the last stop sent anew (change edit-trade-stop-and-plan, design.md, decision 5); null once
+    ///     one is taken or the stop changes again.
+    /// </summary>
+    public string? StopRefusal { get; set; }
+
     public decimal? Target { get; init; }
 
     public required TimeSpan EntryWait { get; init; }
@@ -141,7 +153,11 @@ public sealed class Trade
     ///     The plan of the protection of the profit the trade got at the click and keeps: <see cref="ProfitPlan.None" /> for a
     ///     trade led without it (design.md, decision 2).
     /// </summary>
-    public ProfitPlan Plan { get; init; } = ProfitPlan.None;
+    public ProfitPlan Plan
+    {
+        get => _plan;
+        init => _plan = value;
+    }
 
     /// <summary>
     ///     The stop moved to the breakeven: written before it is sent, back to null when the exchange refused it while not yet
@@ -155,9 +171,15 @@ public sealed class Trade
     public DateTimeOffset? BreakevenAt { get; set; }
 
     /// <summary>
-    ///     The stop in force: the breakeven once moved, otherwise the stop of the click.
+    ///     The stop of the trade is in force rather than the breakeven (change edit-trade-stop-and-plan, design.md, decision 3):
+    ///     no breakeven was moved to, or the stop is nearer the price on the side of the profit than the breakeven.
     /// </summary>
-    public decimal ActiveStop => BreakevenStop ?? Stop;
+    public bool StopInForce => BreakevenStop is not { } breakeven || (Stop - breakeven) * (int)Side > 0;
+
+    /// <summary>
+    ///     The stop in force: the nearer to the price, on the side of the profit, of the stop of the trade and the breakeven.
+    /// </summary>
+    public decimal ActiveStop => StopInForce ? Stop : BreakevenStop!.Value;
 
     /// <summary>
     ///     The trailing stop of the plan and why the exchange refused it (design.md, decision 6).
@@ -250,9 +272,94 @@ public sealed class Trade
     /// </summary>
     public (decimal Stop, StopSource Source) StopBy(decimal percent, decimal tickSize)
     {
-        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
-        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Math.Min(percent, half), tickSize);
+        // A stop of the idea on the side of the profit from the price of the click is nearer than any limit (change
+        // edit-trade-stop-and-plan, design.md, decision 2): only the owner sets one, and it stands as it is.
+        if (IdeaStop is { } own && (ClickPrice - own) * (int)Side <= 0)
+        {
+            return (ProtectiveStop.ToStep(own, tickSize, MidpointRounding.AwayFromZero), StopSource.Idea);
+        }
+
+        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Capped(percent, tickSize), tickSize);
         return (price, source);
+    }
+
+    /// <summary>
+    ///     The price of the limit of the loss <paramref name="percent" /> from the price of the click, as <see cref="StopBy" />
+    ///     counts it (change edit-trade-stop-and-plan, design.md, decision 9): the window tells it before a stop of the idea is
+    ///     saved.
+    /// </summary>
+    public decimal LimitStop(decimal percent, decimal tickSize)
+    {
+        return ProtectiveStop.Of(Side, ClickPrice, null, Capped(percent, tickSize), tickSize).LimitPrice;
+    }
+
+    // The limit not beyond a step short of half the way to the liquidation at the leverage of the trade.
+    private decimal Capped(decimal percent, decimal tickSize)
+    {
+        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
+        return Math.Min(percent, half);
+    }
+
+    /// <summary>
+    ///     Sets the stop of the idea of this open trade only (change edit-trade-stop-and-plan, design.md, decision 2; spec
+    ///     trade-risk «Стоп идеи сделки»): the price on the step of the pair, and the stop of the trade counted anew by the rule
+    ///     of the entry — the nearer of the stop of the idea and the limit <paramref name="percent" /> from the price of the
+    ///     click —, or the stop of the idea itself without a limit. A stop that changed is marked to be sent and forgets the last
+    ///     refusal. Whether anything changed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open.</exception>
+    public bool ChangeIdeaStop(decimal ideaStop, decimal? percent, decimal tickSize)
+    {
+        if (State != TradeState.Open)
+        {
+            throw new InvalidOperationException($"The stop of the idea of a trade changes only while it is open, not {State}.");
+        }
+
+        decimal rounded = ProtectiveStop.ToStep(ideaStop, tickSize, MidpointRounding.AwayFromZero);
+        bool changed = _ideaStop != rounded;
+        _ideaStop = rounded;
+        (decimal price, StopSource source) = percent is { } limit ? StopBy(limit, tickSize) : (rounded, StopSource.Idea);
+        if (percent is not null && _lossLimit != percent)
+        {
+            _lossLimit = percent;
+            changed = true;
+        }
+
+        if (price == _stop && source == _stopSource)
+        {
+            return changed;
+        }
+
+        _stop = price;
+        _stopSource = source;
+        StopMoved = true;
+        StopRefusal = null;
+        return true;
+    }
+
+    /// <summary>
+    ///     Replaces the levels and the trailing stop of the plan of this open trade (change edit-trade-stop-and-plan, design.md,
+    ///     decision 6; spec trade-profit-protection «План сделки»): <paramref name="levels" /> are all of them, the filled ones
+    ///     first; the trigger of the breakeven stays. Numbers of the trailing stop that changed send it anew — or clear the one
+    ///     the exchange holds when there are none — and forget its refusal.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open.</exception>
+    public void ChangePlan(IReadOnlyList<ProfitLevel> levels, decimal? trailingTrigger, decimal? trailingDistance)
+    {
+        if (State != TradeState.Open)
+        {
+            throw new InvalidOperationException($"The plan of a trade changes only while it is open, not {State}.");
+        }
+
+        bool trailingChanged = _plan.TrailingTrigger != trailingTrigger || _plan.TrailingDistance != trailingDistance;
+        _plan = _plan with { Levels = [.. levels], TrailingTrigger = trailingTrigger, TrailingDistance = trailingDistance };
+        if (!trailingChanged)
+        {
+            return;
+        }
+
+        TrailingRefusal = null;
+        Trailing = _plan.Trailing || Trailing is TrailingState.None or TrailingState.Refused ? TrailingState.None : TrailingState.Clearing;
     }
 
     /// <summary>

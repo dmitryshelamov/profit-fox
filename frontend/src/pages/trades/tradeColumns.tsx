@@ -127,13 +127,17 @@ export function openAmountCell(trade: Trade) {
   );
 }
 
+/** The share of the click price a stop at the loss limit is away, `3`; null when the stop of the trade is not the limit's. */
+export function limitPercent(trade: Trade): string | null {
+  const reference = Number(trade.clickPrice);
+  return !trade.breakeven && trade.stopSource === 'limit' && reference > 0
+    ? plainPercent((Math.abs(Number(trade.stop) - reference) / reference) * 100)
+    : null;
+}
+
 /** The stop in force: the breakeven marked «в ноль», or the stop of the click with «по пределу N %» when the limit gave it. */
 export function stopCell(trade: Trade) {
-  const reference = Number(trade.clickPrice);
-  const limit =
-    !trade.breakeven && trade.stopSource === 'limit' && reference > 0
-      ? plainPercent((Math.abs(Number(trade.stop) - reference) / reference) * 100)
-      : null;
+  const limit = limitPercent(trade);
   return (
     <span className="flex flex-col items-end">
       <span className="text-err">

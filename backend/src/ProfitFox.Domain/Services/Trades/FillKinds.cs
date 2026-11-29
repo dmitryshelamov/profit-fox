@@ -48,7 +48,9 @@ public static class FillKinds
         switch (fill.StopType)
         {
             case ExchangeStopType.StopLoss:
-                return (FillKind.Exit, trade.BreakevenAt is null ? TradeCloseReason.Stop : TradeCloseReason.Breakeven);
+                // The stop of the trade nearer than the breakeven is the one that filled (change edit-trade-stop-and-plan,
+                // design.md, decision 3).
+                return (FillKind.Exit, trade.BreakevenAt is not null && !trade.StopInForce ? TradeCloseReason.Breakeven : TradeCloseReason.Stop);
             case ExchangeStopType.Trailing:
                 return (FillKind.Exit, TradeCloseReason.Trailing);
             case ExchangeStopType.TakeProfit:
