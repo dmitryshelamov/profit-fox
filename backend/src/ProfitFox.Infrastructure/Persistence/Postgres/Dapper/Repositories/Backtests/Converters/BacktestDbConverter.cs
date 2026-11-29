@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using ProfitFox.Domain.Entities.Backtests;
 using ProfitFox.Domain.Services.Graph;
@@ -51,7 +52,11 @@ internal static class BacktestDbConverter
             numbers.Mean,
             numbers.Amount,
             numbers.WinShare,
-            new ExclusionsJson(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period),
+            new ExclusionsJson(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period)
+            {
+                Session = numbers.Excluded.Session,
+                Short = numbers.Excluded.Short
+            },
             numbers.Skipped,
             numbers.OpenCycles,
             numbers.OpenAmount,
@@ -69,7 +74,11 @@ internal static class BacktestDbConverter
             stored.Mean,
             stored.Amount,
             stored.WinShare,
-            new Exclusions(stored.Excluded.Plan, stored.Excluded.Coverage, stored.Excluded.Funding, stored.Excluded.NoTrade, stored.Excluded.Period),
+            new Exclusions(stored.Excluded.Plan, stored.Excluded.Coverage, stored.Excluded.Funding, stored.Excluded.NoTrade, stored.Excluded.Period)
+            {
+                Session = stored.Excluded.Session,
+                Short = stored.Excluded.Short
+            },
             stored.Skipped,
             stored.OpenCycles,
             stored.OpenAmount,
@@ -176,7 +185,16 @@ internal static class BacktestDbConverter
         double OpenAmount,
         DifferenceJson? Difference);
 
-    private sealed record ExclusionsJson(int Plan, int Coverage, int Funding, int NoTrade, int Period);
+    // The refusals of a share (change add-moex-shares) are not written for a run without them, so the JSON of a run of pairs is
+    // the one it was; a run saved before reads none.
+    private sealed record ExclusionsJson(int Plan, int Coverage, int Funding, int NoTrade, int Period)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Session { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Short { get; init; }
+    }
 
     private sealed record DifferenceJson(double Mean, int Weeks, double? T);
 }

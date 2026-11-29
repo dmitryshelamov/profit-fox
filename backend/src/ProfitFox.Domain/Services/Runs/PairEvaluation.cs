@@ -86,14 +86,14 @@ public sealed class PairEvaluation
         List<EventRow> rows = [];
         foreach (StrategyStep order in _orders[block].OrderBy(order => order.Moment))
         {
-            if (_position.Enter(path, order, costs) is not { } cycle)
+            if (_position.Enter(path, order, costs, venue: _design.Venue) is not { } cycle)
             {
                 Skipped++;
                 continue;
             }
 
             EntrySide side = order.Entry!.Value;
-            RandomTrade[] trades = [.. _randoms.Draw(candidates).Select(entry => new RandomTrade(entry, Cycle.Open(path, _steps.At(entry), side, costs).Outcome!))];
+            RandomTrade[] trades = [.. _randoms.Draw(candidates).Select(entry => new RandomTrade(entry, Cycle.Open(path, _steps.At(entry), side, costs, venue: _design.Venue).Outcome!))];
             TradeFields[] valid = [.. trades.Where(trade => trade.Outcome.Status == TradeStatus.Ok).Select(trade => TradeFields.Of(trade.Outcome))];
 
             rows.Add(new EventRow(

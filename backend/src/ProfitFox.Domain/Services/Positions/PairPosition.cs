@@ -23,7 +23,7 @@ public sealed class PairPosition
     ///     plan, or whose trade is left out, opens nothing and does not hold the pair. Orders of a pair come in the order
     ///     of time.
     /// </summary>
-    public Cycle? Enter(MinutePath path, StrategyStep order, TradeCosts costs, bool withOutcome = true)
+    public Cycle? Enter(MinutePath path, StrategyStep order, TradeCosts costs, bool withOutcome = true, TradeVenue? venue = null)
     {
         if (order.Entry is not { } side)
         {
@@ -35,7 +35,7 @@ public sealed class PairPosition
             return null;
         }
 
-        var cycle = Cycle.Open(path, order, side, costs, withOutcome);
+        var cycle = Cycle.Open(path, order, side, costs, withOutcome, venue);
         if (cycle.Opened)
         {
             BusyUntil = cycle.ExitTime;

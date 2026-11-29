@@ -33,6 +33,7 @@ public sealed class PairOrders
     private readonly DateTimeOffset _start;
     private readonly DateTimeOffset _end;
     private readonly TradeCosts _costs;
+    private readonly TradeVenue _venue;
     private readonly ILookup<long, StrategyStep> _simulated;
     private readonly HashSet<long> _computed;
     private readonly PairPosition _position = new PairPosition();
@@ -53,12 +54,17 @@ public sealed class PairOrders
     /// <summary>
     ///     The orders of <paramref name="steps" /> over [<paramref name="start" />, <paramref name="end" />].
     /// </summary>
-    public PairOrders(PairSteps steps, DateTimeOffset start, DateTimeOffset end, TradeCosts costs, int maxWeeks = MaxWeeks)
+    /// <remarks>
+    ///     <paramref name="venue" /> is where the orders become trades (change add-moex-shares): the trading time ends their
+    ///     horizons and refuses an order on a candle of the end of trading; Bybit when not given.
+    /// </remarks>
+    public PairOrders(PairSteps steps, DateTimeOffset start, DateTimeOffset end, TradeCosts costs, int maxWeeks = MaxWeeks, TradeVenue? venue = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxWeeks, 1);
         _start = start;
         _end = end;
         _costs = costs;
+        _venue = venue ?? TradeVenue.Bybit;
         _orders = [.. steps.Orders.Where(order => order.Moment >= start && order.Moment <= end)];
         _simulated = _orders.Where(order => !PastEnd(order)).ToLookup(order => Blocks.Of(order.Moment, TimeBlock.Week));
         long[] weeks = [.. _simulated.Select(week => week.Key).Order()];
@@ -76,7 +82,7 @@ public sealed class PairOrders
         DateTimeOffset weekStart = Blocks.Start(week, TimeBlock.Week);
         TimeSpan longest = _simulated[week].Max(order => order.After ?? TimeSpan.Zero);
         DateTimeOffset from = weekStart > _start ? weekStart : _start;
-        DateTimeOffset to = weekStart + Week + longest;
+        DateTimeOffset to = _venue.End(weekStart + Week, longest) ?? _end;
         return (from, to < _end ? to : _end);
     }
 
@@ -98,7 +104,7 @@ public sealed class PairOrders
         _lastWeek = week;
         foreach (StrategyStep order in _simulated[week].OrderBy(order => order.Moment))
         {
-            _outcomes[order.Moment] = _position.Enter(path, order, _costs) switch
+            _outcomes[order.Moment] = _position.Enter(path, order, _costs, venue: _venue) switch
             {
                 null => Order(order, OrderResult.Skipped, exclusion: null),
                 { Opened: true } cycle => Opened(order, cycle),
@@ -161,7 +167,7 @@ public sealed class PairOrders
     // The trade of the order would end after the end of what may be read (spec strategy-preview «Только разведка»).
     private bool PastEnd(StrategyStep order)
     {
-        return order.After is { } after && order.Moment + after > _end;
+        return order.After is { } after && _venue.End(order.Moment, after) is { } end && end > _end;
     }
 
     private static OrderExclusion Exclusion(TradeStatus status)
@@ -172,6 +178,8 @@ public sealed class PairOrders
             TradeStatus.Coverage => OrderExclusion.Coverage,
             TradeStatus.NoTrade => OrderExclusion.NoTrade,
             TradeStatus.Funding => OrderExclusion.Funding,
+            TradeStatus.Session => OrderExclusion.Session,
+            TradeStatus.Short => OrderExclusion.Short,
             _ => throw new ArgumentOutOfRangeException(nameof(status), status, "A trade left out has a reason.")
         };
     }

@@ -61,7 +61,7 @@ public static class BacktestResponses
             numbers.Mean,
             numbers.Amount,
             numbers.WinShare,
-            new ExclusionsResponse(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period),
+            new ExclusionsResponse(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period, numbers.Excluded.Session, numbers.Excluded.Short),
             numbers.Skipped,
             numbers.OpenCycles,
             numbers.OpenAmount,

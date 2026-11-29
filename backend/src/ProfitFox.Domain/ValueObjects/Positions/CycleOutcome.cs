@@ -29,6 +29,12 @@ public sealed record CycleOutcome(
     double? R,
     bool Open)
 {
+    /// <summary>
+    ///     The fee of the nights of a short of a share as a fraction (change add-moex-shares, spec trade-plan-outcome
+    ///     «Издержки сделки по акции»), already in <see cref="Net" />; null for a long and for a rate of zero.
+    /// </summary>
+    public double? Carry { get; init; }
+
     public static CycleOutcome Excluded(TradeStatus status, EntrySide side)
     {
         return new CycleOutcome(status, side, [], 0, 0, CycleExit.None, Ambiguous: false, null, null, null, null, null, null, null, Open: false);
@@ -66,6 +72,6 @@ public sealed record CycleOutcome(
             Slippage,
             Funding,
             Net,
-            R);
+            R) { Carry = Carry };
     }
 }

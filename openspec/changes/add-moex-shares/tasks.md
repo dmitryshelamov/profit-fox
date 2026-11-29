@@ -62,13 +62,13 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 5. Расчёт сделки
 
-- [ ] 5.1 Конец срока по календарю в `CycleRun.Simulate` и `CycleRun.Exit` и путь акции в `MinutePaths` (design,
+- [x] 5.1 Конец срока по календарю в `CycleRun.Simulate` и `CycleRun.Exit` и путь акции в `MinutePaths` (design,
   решение 4). Проверить тестами `CycleRunTests`: сценарии spec `trade-plan-outcome` «Срок сделки в торговом времени»
   (все четыре); срок через день без расписания даёт исключение `coverage`; с `TradingCalendar.Always` все прежние тесты
   зелёные без правок.
-- [ ] 5.2 Отказы `session` и `short` там, где заявка становится сделкой, и у случайных входов (design, решение 5).
+- [x] 5.2 Отказы `session` и `short` там, где заявка становится сделкой, и у случайных входов (design, решение 5).
   Проверить тестами: сценарии «Заявка на свече конца торгов» (все три) и «Шорт по акции» (оба).
-- [ ] 5.3 `TradeCosts.ShortNightFee`, часть исхода «плата за ночь», `TradeCosts.For(Exchange, settings)` и настройки
+- [x] 5.3 `TradeCosts.ShortNightFee`, часть исхода «плата за ночь», `TradeCosts.For(Exchange, settings)` и настройки
   `Costs:TInvest` (design, решение 7). Проверить тестами: сценарии «Издержки сделки по акции» (все четыре);
   `EngineVersionTests` зелёный с прежним `Fixtures/EngineVersions.json`.
 
