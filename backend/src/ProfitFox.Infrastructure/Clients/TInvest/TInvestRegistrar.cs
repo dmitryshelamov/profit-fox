@@ -7,7 +7,10 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
+using ProfitFox.Domain.ValueObjects.Accounts;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Infrastructure.Clients.TInvest;
 
@@ -27,25 +30,47 @@ internal static class TInvestRegistrar
         services.AddOptions<TInvestSettings>().Bind(configuration.GetSection("TInvest"));
         services.AddSingleton<IValidateOptions<TInvestSettings>, TInvestSettingsValidator>();
         services.TryAddSingleton(new TInvestRootFile(TInvestCertificates.RootFile));
+        services.TryAddSingleton(new TInvestRootPolicy(UnreadableStopsStart: true));
         services.AddSingleton(provider => TInvestCertificates.FromFile(provider.GetRequiredService<TInvestRootFile>().Path));
         services.AddSingleton(provider => TInvestChannel.Open(
             provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
             provider.GetRequiredService<TInvestCertificates>()));
-        services.AddSingleton<ITInvestAccountReader>(provider => new TInvestAccountClient(
-            provider.GetRequiredService<TInvestChannel>(),
-            provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
-            provider.GetService<ILogger<TInvestAccountClient>>()));
+        services.AddSingleton(Reader);
         services.AddTransient(provider => new Lazy<ITInvestAccountReader>(provider.GetRequiredService<ITInvestAccountReader>));
     }
 
     /// <summary>
-    ///     The check of the settings <c>TInvest</c> when the host starts, in the environment of the host: a refused address
-    ///     stops the start, and the message names the setting; so does a root file that is there and does not read, and an
-    ///     absent one gives one warning (<see cref="TInvestRootCheck" />).
+    ///     The reader of T-Invest of the process: the client over the channel. In a host that starts with a root file that
+    ///     does not read (<see cref="TInvestRootPolicy" /> — the Worker) there is no channel, and the reader answers every
+    ///     call as a broker that is unavailable.
     /// </summary>
-    public static void RequireAtStart(IServiceCollection services, bool development)
+    /// <exception cref="TInvestRootUnreadableException">The root file does not read, and the host is one it stops.</exception>
+    public static ITInvestAccountReader Reader(IServiceProvider provider)
+    {
+        try
+        {
+            return new TInvestAccountClient(
+                provider.GetRequiredService<TInvestChannel>(),
+                provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
+                provider.GetService<ILogger<TInvestAccountClient>>());
+        }
+        catch (TInvestRootUnreadableException exception) when (!provider.GetRequiredService<TInvestRootPolicy>().UnreadableStopsStart)
+        {
+            return new TInvestWithoutRoot(exception.File);
+        }
+    }
+
+    /// <summary>
+    ///     The check of the settings <c>TInvest</c> when the host starts, in the environment of the host: a refused address
+    ///     stops the start, and the message names the setting. A root file that is there and does not read stops the start
+    ///     too when <paramref name="unreadableRootStopsStart" /> — the API —, and otherwise — the Worker, which must lead the
+    ///     trades of Bybit whatever happens to T-Invest — gives one error and leaves T-Invest unavailable; an absent file
+    ///     gives one warning (<see cref="TInvestRootCheck" />).
+    /// </summary>
+    public static void RequireAtStart(IServiceCollection services, bool development, bool unreadableRootStopsStart)
     {
         services.Replace(ServiceDescriptor.Singleton(new TInvestEndpointPolicy(development)));
+        services.Replace(ServiceDescriptor.Singleton(new TInvestRootPolicy(unreadableRootStopsStart)));
         services.AddOptions<TInvestSettings>().ValidateOnStart();
         services.AddHostedService<TInvestRootCheck>();
     }
@@ -58,23 +83,40 @@ internal static class TInvestRegistrar
 internal sealed record TInvestRootFile(string Path);
 
 /// <summary>
+///     Whether a root file of T-Invest that is there and does not read stops the start of the host (third round of the
+///     review, finding 3): it stops the API, where the owner adds an account and sees the message at once, and does not stop
+///     the Worker, which calls no T-Invest in this change and leads the open trades of Bybit. The change with the trades in
+///     roubles has to look at this again: its Worker needs the channel.
+/// </summary>
+internal sealed record TInvestRootPolicy(bool UnreadableStopsStart);
+
+/// <summary>
 ///     The root file of T-Invest when the host starts (second round of the review, finding 1): read, its root is what the
 ///     channel trusts besides the system store; there and unreadable — empty, of another format, not allowed to read —, the
-///     host does not start, and the message names the file; absent, the host starts with one warning, as T-Invest is then
-///     reachable only if the system store trusts its chain.
+///     host does not start, and the message names the file — or, in a host <see cref="TInvestRootPolicy" /> lets go on, the
+///     journal gets one error that names the file, and T-Invest is unavailable there; absent, the host starts with one
+///     warning, as T-Invest is then reachable only if the system store trusts its chain.
 /// </summary>
-internal sealed class TInvestRootCheck(TInvestRootFile root, ILogger<TInvestRootCheck> logger) : IHostedService
+internal sealed class TInvestRootCheck(TInvestRootFile root, TInvestRootPolicy policy, ILogger<TInvestRootCheck> logger) : IHostedService
 {
-    /// <exception cref="InvalidOperationException">The root file is there and does not read.</exception>
+    /// <exception cref="TInvestRootUnreadableException">The root file is there and does not read, and the host is one it stops.</exception>
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (TInvestCertificates.ReadRoot(root.Path) is { } read)
+        try
         {
-            read.Dispose();
+            if (TInvestCertificates.ReadRoot(root.Path) is { } read)
+            {
+                read.Dispose();
+            }
+            else
+            {
+                logger.LogWarning("The root certificate of T-Invest {File} is absent: T-Invest is reachable only if the system store trusts the chain of its certificate", root.Path);
+            }
         }
-        else
+        catch (TInvestRootUnreadableException exception) when (!policy.UnreadableStopsStart)
         {
-            logger.LogWarning("The root certificate of T-Invest {File} is absent: T-Invest is reachable only if the system store trusts the chain of its certificate", root.Path);
+            // The text of the exception names the file and what to do with it.
+            logger.LogError("{Problem} The Worker goes on without T-Invest: every call of T-Invest is answered as unavailable until the file reads and the Worker is started anew", exception.Message);
         }
 
         return Task.CompletedTask;
@@ -83,6 +125,39 @@ internal sealed class TInvestRootCheck(TInvestRootFile root, ILogger<TInvestRoot
     public Task StopAsync(CancellationToken cancellationToken)
     {
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+///     The reader of T-Invest of a host that started with a root file that does not read (third round of the review, finding
+///     3): there is no channel, and every call is answered as a broker that is unavailable, naming the file. It writes
+///     nothing to the journal: the start of the host told the file once.
+/// </summary>
+internal sealed class TInvestWithoutRoot(string file) : ITInvestAccountReader
+{
+    public Task<IReadOnlyList<BrokerAccountInfo>> AccountsAsync(string token, CancellationToken cancellationToken)
+    {
+        return Task.FromException<IReadOnlyList<BrokerAccountInfo>>(Unavailable());
+    }
+
+    public Task<MarginTrading> MarginAsync(string token, string brokerAccount, CancellationToken cancellationToken)
+    {
+        return Task.FromException<MarginTrading>(Unavailable());
+    }
+
+    public Task<TInvestFree> FreeAsync(string token, string brokerAccount, CancellationToken cancellationToken)
+    {
+        return Task.FromException<TInvestFree>(Unavailable());
+    }
+
+    public Task<string?> TariffAsync(string token, CancellationToken cancellationToken)
+    {
+        return Task.FromException<string?>(Unavailable());
+    }
+
+    private ExchangeUnavailableException Unavailable()
+    {
+        return new ExchangeUnavailableException($"T-Invest is unavailable: the root certificate {file} does not read") { Exchange = Exchange.TInvest };
     }
 }
 

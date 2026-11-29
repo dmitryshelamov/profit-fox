@@ -23,8 +23,9 @@ public class Program
         // The accounts of the exchange (change add-exchange-accounts): without the master key the API does not start.
         builder.Services.RequireMasterKey();
 
-        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one the API does not start.
-        builder.Services.RequireTInvestEndpoint(builder.Environment.IsDevelopment());
+        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one, or with a root file
+        // that is there and does not read, the API does not start.
+        builder.Services.RequireTInvestEndpoint(builder.Environment.IsDevelopment(), unreadableRootStopsStart: true);
 
         // The thresholds of «⚡ всплеск» the list of signals shows (change add-ideas-and-market): those the Worker takes.
         builder.Services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());

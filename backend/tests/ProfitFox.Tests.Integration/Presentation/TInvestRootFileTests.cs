@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Infrastructure.Clients.TInvest;
 using ProfitFox.Presentation.Contracts.Accounts;
@@ -21,9 +22,11 @@ namespace ProfitFox.Tests.Integration.Presentation;
 
 /// <summary>
 ///     Change add-tinvest-accounts, second round of the review, finding 1 (design.md, decision 5): the root file of T-Invest
-///     at the start of the API and of the Worker — read and trusted when it reads, the start refused with the name of the file
-///     when it is there and does not read, one warning when it is absent —, and an account of Bybit that shows its balance
-///     whatever the reader of T-Invest does: the reader is built only for an account of T-Invest.
+///     at the start of the API and of the Worker — read and trusted when it reads, one warning when it is absent; there and
+///     unreadable, the API does not start and names the file, while the Worker (third round, finding 3) starts with one error
+///     that names the file and answers every call of T-Invest as unavailable: a problem of T-Invest never stops the trading
+///     of Bybit —, and an account of Bybit that shows its balance whatever the reader of T-Invest does: the reader is built
+///     only for an account of T-Invest.
 /// </summary>
 [NonParallelizable]
 public sealed class TInvestRootFileTests
@@ -84,17 +87,34 @@ public sealed class TInvestRootFileTests
         Assert.That(refused!.ToString(), Does.Contain($"The root certificate of T-Invest {file} does not read"));
     }
 
-    [Test]
-    public void An_unreadable_root_file_stops_the_start_of_the_Worker_and_the_message_names_it()
+    // Third round of the review, finding 3: the Worker does not call T-Invest in this change, and leads the open trades of
+    // Bybit; a root file that does not read must not stop it.
+    [TestCase(new byte[0], TestName = "An empty root file does not stop the Worker: one error names it and T-Invest is unavailable")]
+    [TestCase(new byte[] { 0x6e, 0x6f, 0x74 }, TestName = "A root file of another format does not stop the Worker: one error names it and T-Invest is unavailable")]
+    public async Task An_unreadable_root_file_does_not_stop_the_Worker(byte[] content)
     {
-        string file = Root([0x6e, 0x6f, 0x74]);
+        string file = Root(content);
+        var log = new ListLogger();
 
-        Exception? refused = Assert.CatchAsync(async () =>
+        await using WorkerHost worker = await WorkerHost.Start(_market, "w-root", runs: false, log: log, overrides: services =>
         {
-            await using WorkerHost worker = await WorkerHost.Start(_market, "w-root", runs: false, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file))));
+            services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file)));
+            // The reader of the application in place of the one of the test hosts that reaches nothing.
+            services.AddSingleton(TInvestRegistrar.Reader);
         });
 
-        Assert.That(refused!.ToString(), Does.Contain($"The root certificate of T-Invest {file} does not read"));
+        ITInvestAccountReader reader = worker.Services.GetRequiredService<Lazy<ITInvestAccountReader>>().Value;
+        ExchangeUnavailableException accounts = Assert.ThrowsAsync<ExchangeUnavailableException>(() => reader.AccountsAsync("t.token-value", CancellationToken.None))!;
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => reader.MarginAsync("t.token-value", "2000123456", CancellationToken.None));
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => reader.FreeAsync("t.token-value", "2000123456", CancellationToken.None));
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => reader.TariffAsync("t.token-value", CancellationToken.None));
+
+        Assert.That(accounts.Exchange, Is.EqualTo(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest));
+        Assert.That(accounts.Message, Does.Contain(file).And.Not.Contain("t.token-value"));
+        (LogLevel Level, string Message)[] told = [.. log.Entries.Where(entry => entry.Level >= LogLevel.Warning && entry.Message.Contains("T-Invest", StringComparison.Ordinal))];
+        Assert.That(told, Has.Length.EqualTo(1), "one record about T-Invest, also after its calls");
+        Assert.That(told[0].Level, Is.EqualTo(LogLevel.Error));
+        Assert.That(told[0].Message, Does.StartWith($"The root certificate of T-Invest {file} does not read").And.Contain("The Worker goes on without T-Invest"));
     }
 
     [Test]

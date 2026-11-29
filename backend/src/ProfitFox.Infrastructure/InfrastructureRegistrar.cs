@@ -72,10 +72,13 @@ public static class InfrastructureRegistrar
     ///     The check of the settings <c>TInvest</c> when the host starts (change add-tinvest-accounts, design.md, decision 5):
     ///     the token of T-Invest goes only to the official address of Invest API, and in <paramref name="development" /> also to
     ///     an https address of this machine; another address stops the start, and the message names <c>TInvest:Endpoint</c>.
+    ///     A root file of T-Invest that is there and does not read stops the start as well when
+    ///     <paramref name="unreadableRootStopsStart" /> — the API; the Worker passes false, starts with one error that names
+    ///     the file and has T-Invest unavailable: a problem of T-Invest never stops the trading of Bybit.
     /// </summary>
-    public static IServiceCollection RequireTInvestEndpoint(this IServiceCollection services, bool development)
+    public static IServiceCollection RequireTInvestEndpoint(this IServiceCollection services, bool development, bool unreadableRootStopsStart)
     {
-        TInvestRegistrar.RequireAtStart(services, development);
+        TInvestRegistrar.RequireAtStart(services, development, unreadableRootStopsStart);
         return services;
     }
 

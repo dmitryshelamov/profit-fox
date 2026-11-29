@@ -38,7 +38,8 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   4. `docker build` обоих Dockerfile из корня репозитория: файл есть в `/app/Clients/TInvest/Certificates/` обоих образов
      (`docker run --rm --entrypoint ls <образ> /app/Clients/TInvest/Certificates`).
   5. Запустить API и Worker: в журнале нет предупреждения «The root certificate of T-Invest … is absent». Если файл не
-     читается, процесс не стартует и называет файл — значит, положен не тот файл.
+     читается, API не стартует и называет файл, а Worker стартует с одной ошибкой «The root certificate of T-Invest …
+     does not read» — значит, положен не тот файл.
   6. Отметить 1.2 и записать отпечаток в «Итог»; затем — задача 7.2.
 
 ## 2. Домен и хранение

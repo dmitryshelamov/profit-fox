@@ -23,7 +23,7 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
     /// <summary>
     ///     The roots of <paramref name="file" />; none when there is no file: the system store is then the only trust.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The file is there and does not read.</exception>
+    /// <exception cref="TInvestRootUnreadableException">The file is there and does not read.</exception>
     public static TInvestCertificates FromFile(string file)
     {
         var roots = new X509Certificate2Collection();
@@ -38,7 +38,7 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
     /// <summary>
     ///     The certificate of <paramref name="file" />; null when there is no file.
     /// </summary>
-    /// <exception cref="InvalidOperationException">
+    /// <exception cref="TInvestRootUnreadableException">
     ///     The file is there and does not read — empty, of another format, not allowed to read —; the message names it.
     /// </exception>
     public static X509Certificate2? ReadRoot(string file)
@@ -54,7 +54,8 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
         }
         catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
         {
-            throw new InvalidOperationException(
+            throw new TInvestRootUnreadableException(
+                file,
                 $"The root certificate of T-Invest {file} does not read ({exception.GetType().Name}: {exception.Message}): put there the root «Russian Trusted Root CA» as a .cer file, or take the file away to trust the system store only.",
                 exception);
         }
@@ -115,4 +116,13 @@ internal sealed class TInvestCertificateRejectedException(SslPolicyErrors errors
             ? $"the certificate of the server is not taken: {errors} ({string.Join(", ", statuses)})"
             : $"the certificate of the server is not taken: {errors}";
     }
+}
+
+/// <summary>
+///     The root file of T-Invest is there and does not read — empty, of another format, not allowed to read. The message
+///     names the file and tells what to do with it.
+/// </summary>
+internal sealed class TInvestRootUnreadableException(string file, string message, Exception inner) : InvalidOperationException(message, inner)
+{
+    public string File { get; } = file;
 }
