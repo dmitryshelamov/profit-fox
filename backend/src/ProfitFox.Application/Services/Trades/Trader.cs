@@ -472,8 +472,18 @@ public sealed class Trader(
                 TradeCloseReason? close = ban.Halted ? TradeCloseReason.Halt : trade.Until <= now ? TradeCloseReason.Time : null;
                 if (close is { } reason)
                 {
-                    await trades.ChangeAsync(trade.Id, _worker, changed => TradeEventHandler.AddClose(changed, reason, now), null, cancellationToken);
-                    logger.LogInformation("Trade {Trade} on {Symbol} closes: {Reason}.", trade.Id, trade.Symbol, reason);
+                    // The end is checked again under the lock of the trade: the owner may have moved it after this pass read
+                    // it (change add-trade-window, design.md, decision 4). The emergency stop does not look at the end.
+                    TradeBook? changed = await trades.ChangeAsync(
+                        trade.Id,
+                        _worker,
+                        book => reason == TradeCloseReason.Time ? TradeEventHandler.AddTimeClose(book, now) : TradeEventHandler.AddClose(book, reason, now),
+                        null,
+                        cancellationToken);
+                    if (changed?.Trade.State == TradeState.Closing)
+                    {
+                        logger.LogInformation("Trade {Trade} on {Symbol} closes: {Reason}.", trade.Id, trade.Symbol, reason);
+                    }
                 }
                 else if (!trade.Plan.Empty)
                 {
