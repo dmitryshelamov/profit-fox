@@ -1729,6 +1729,12 @@ export interface components {
             open: number | string;
             /** Format: int32 */
             closed: number | string;
+            /** Format: double */
+            closedResult: number | string;
+            /** Format: double */
+            closedFees: number | string;
+            /** Format: double */
+            openUnrealised: number | string;
         };
         TradeResponse: {
             /** Format: uuid */

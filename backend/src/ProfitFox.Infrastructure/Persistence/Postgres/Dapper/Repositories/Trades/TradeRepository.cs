@@ -236,11 +236,16 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return new ListPage<TradeListItem>([.. page.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult) { Milestones = [.. milestones[row.Id]] })], total, query.Order.Page, query.Order.PageSize);
     }
 
-    public async Task<(int Open, int Closed)> CountsAsync(CancellationToken cancellationToken)
+    public async Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
-        return await connection.QuerySingleAsync<(int, int)>(new CommandDefinition(
-            $"SELECT count(*) FILTER (WHERE state IN {TradeRows.Holding})::int, count(*) FILTER (WHERE state IN ('closed', 'cancelled'))::int FROM trades",
+        return await connection.QuerySingleAsync<(int, int, decimal, decimal, decimal)>(new CommandDefinition(
+            $"""
+             SELECT count(*) FILTER (WHERE state IN {TradeRows.Holding})::int, count(*) FILTER (WHERE state IN ('closed', 'cancelled'))::int,
+                    coalesce(sum(result) FILTER (WHERE state = 'closed'), 0), coalesce(sum(fees) FILTER (WHERE state = 'closed'), 0),
+                    coalesce(sum(unrealised) FILTER (WHERE state IN {TradeRows.Holding}), 0)
+             FROM trades
+             """,
             cancellationToken: cancellationToken));
     }
 
