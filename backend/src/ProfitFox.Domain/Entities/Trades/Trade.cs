@@ -1,5 +1,6 @@
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
 namespace ProfitFox.Domain.Entities.Trades;
@@ -9,7 +10,9 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     idea it was entered by — kept as a snapshot, since closed ideas may be removed —, the account by its id and name, the
 ///     amount and the leverage, the price of the click, the quantity of the entry order, its stop with where it comes from,
 ///     its target and its end, and the wait for the entry and the attempts to put the stop back it got at the click. Then
-///     where it is, and its numbers from its fills. A move its table of states does not have throws.
+///     where it is, and its numbers from its fills. A move its table of states does not have throws. The plan of the
+///     protection of the profit (change add-profit-protection, design.md, decisions 2, 4 and 6) it got at the click — none
+///     for a trade led without it —, the stop of the breakeven once moved and when the exchange took it, and its trailing stop.
 /// </summary>
 public sealed class Trade
 {
@@ -80,6 +83,35 @@ public sealed class Trade
     public required int StopAttempts { get; init; }
 
     public int StopFailures { get; set; }
+
+    /// <summary>
+    ///     The plan of the protection of the profit the trade got at the click and keeps: <see cref="ProfitPlan.None" /> for a
+    ///     trade led without it (design.md, decision 2).
+    /// </summary>
+    public ProfitPlan Plan { get; init; } = ProfitPlan.None;
+
+    /// <summary>
+    ///     The stop moved to the breakeven: written before it is sent, back to null when the exchange refused it while not yet
+    ///     taken (design.md, decision 4). <see cref="Stop" /> and <see cref="StopSource" /> do not change.
+    /// </summary>
+    public decimal? BreakevenStop { get; set; }
+
+    /// <summary>
+    ///     When the exchange took the stop of the breakeven; null while the move is not confirmed.
+    /// </summary>
+    public DateTimeOffset? BreakevenAt { get; set; }
+
+    /// <summary>
+    ///     The stop in force: the breakeven once moved, otherwise the stop of the click.
+    /// </summary>
+    public decimal ActiveStop => BreakevenStop ?? Stop;
+
+    /// <summary>
+    ///     The trailing stop of the plan and why the exchange refused it (design.md, decision 6).
+    /// </summary>
+    public TrailingState Trailing { get; set; }
+
+    public string? TrailingRefusal { get; set; }
 
     public TradeState State { get; private set; } = TradeState.Pending;
 

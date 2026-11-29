@@ -200,6 +200,106 @@ public sealed class TradeRepositoryTests
         }, [.. fills.Select(fill => fill.ExecId)], CancellationToken.None);
     }
 
+    // Change add-profit-protection, task 4.3: a trade with its plan, its breakeven, its trailing and the orders of its levels
+    // reads back the same.
+    [Test]
+    public async Task A_trade_with_a_plan_a_breakeven_a_trailing_and_orders_of_levels_reads_back_the_same()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        var plan = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m), new ProfitLevel(2m, 25m)], TrailingTrigger = 1m, TrailingDistance = 0.5m };
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), plan: plan)))!;
+        DateTimeOffset moved = Now();
+
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Trade.BreakevenStop = 237.67m;
+            book.Trade.BreakevenAt = moved;
+            book.Trade.Trailing = TrailingState.Refused;
+            book.Trade.TrailingRefusal = "Bybit: TrailingStop:118700000 set for Buy position should be lower than base_price";
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m) with { ExchangeOrderId = "order-2" });
+            book.Put(TradeGenerator.Milestone(book.Trade, 3, 2, 242.15m, 0m, TradeOrderStatus.Rejected, "меньше минимума пары 0.1"));
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeBook read = (await _trades.HoldingAsync(CancellationToken.None)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(read.Trade.Plan, Is.EqualTo(plan));
+            Assert.That((read.Trade.BreakevenStop, read.Trade.BreakevenAt, read.Trade.ActiveStop), Is.EqualTo(((decimal?)237.67m, (DateTimeOffset?)moved, 237.67m)));
+            Assert.That((read.Trade.Trailing, read.Trade.TrailingRefusal), Is.EqualTo((TrailingState.Refused, "Bybit: TrailingStop:118700000 set for Buy position should be lower than base_price")));
+            Assert.That(read.Orders.Skip(1), Is.EqualTo(new[]
+            {
+                TradeGenerator.Milestone(trade, 2, 1, 239.77m, 0.2m) with { ExchangeOrderId = "order-2" },
+                TradeGenerator.Milestone(trade, 3, 2, 242.15m, 0m, TradeOrderStatus.Rejected, "меньше минимума пары 0.1")
+            }));
+            Assert.That((read.Orders[0].Price, read.Orders[0].Level), Is.EqualTo(((decimal?)null, (int?)null)));
+        });
+
+        Assert.That((await _trades.FindAsync(trade.Id, CancellationToken.None))!.Plan, Is.EqualTo(plan));
+        TradeListItem item = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single();
+        Assert.That(item.Milestones.Select(order => (order.Level, order.Status)), Is.EqualTo(new[] { ((int?)1, TradeOrderStatus.Sent), ((int?)2, TradeOrderStatus.Rejected) }));
+    }
+
+    // A trade written before the migration has none of the new columns: no plan, no breakeven, no trailing, no levels.
+    [Test]
+    public async Task A_trade_written_before_the_migration_reads_without_a_plan()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        await using (NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync())
+        {
+            await connection.ExecuteAsync("UPDATE trades SET breakeven_trigger = NULL, profit_levels = NULL, trailing_trigger = NULL, trailing_distance = NULL, breakeven_stop = NULL, breakeven_at = NULL, trailing_state = NULL, trailing_refusal = NULL");
+        }
+
+        Trade read = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
+        Assert.That((read.Plan, read.BreakevenStop, read.BreakevenAt, read.Trailing, read.ActiveStop), Is.EqualTo((ProfitPlan.None, (decimal?)null, (DateTimeOffset?)null, TrailingState.None, trade.Stop)));
+        TradeListItem item = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single();
+        Assert.That(item.Milestones, Is.Empty);
+    }
+
+    // Design.md, decision 7: a trade that no longer holds its pair and still has orders of levels sent or not sent yet.
+    [Test]
+    public async Task The_trades_closed_with_orders_of_levels_left_are_found_and_others_are_not()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade left = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "SOLUSDT", created: Now())))!;
+        Trade done = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "XRPUSDT", created: Now())))!;
+        Trade open = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "LTCUSDT", created: Now())))!;
+        foreach (Trade trade in new[] { left, done, open })
+        {
+            await _trades.ChangeAsync(trade.Id, null, book =>
+            {
+                book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m, trade == done ? TradeOrderStatus.Cancelled : TradeOrderStatus.Sent));
+                if (trade != open)
+                {
+                    book.Trade.Cancel("test", Now());
+                }
+
+                return true;
+            }, null, CancellationToken.None);
+        }
+
+        IReadOnlyList<TradeBook> unsettled = await _trades.UnsettledAsync(CancellationToken.None);
+        Assert.That(unsettled.Select(book => book.Trade.Id), Is.EqualTo(new[] { left.Id }));
+        Assert.That(unsettled.Single().Orders.Select(order => order.Number), Is.EqualTo(new[] { 2 }));
+    }
+
+    // Review of the main session, finding 8: a trade in «Ошибка» is no longer led, and its orders of levels are found too.
+    [Test]
+    public async Task A_trade_in_error_with_orders_of_levels_left_is_found()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade failed = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        await _trades.ChangeAsync(failed.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m));
+            book.Trade.Fail("позиция на бирже больше сделки");
+            return true;
+        }, null, CancellationToken.None);
+
+        Assert.That((await _trades.UnsettledAsync(CancellationToken.None)).Select(book => book.Trade.Id), Is.EqualTo(new[] { failed.Id }));
+    }
+
     private static TradeFill Fill(Trade trade, string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason)
     {
         return new TradeFill(id, trade.Id, side, price, 0.4m, 0m, kind, reason, Now().AddSeconds(kind == FillKind.Entry ? 1 : 2));

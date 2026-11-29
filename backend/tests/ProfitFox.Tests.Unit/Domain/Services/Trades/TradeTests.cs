@@ -1,5 +1,7 @@
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
+using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
@@ -97,6 +99,72 @@ public sealed class TradeTests
             Is.EqualTo(new[] { TradeState.Pending, TradeState.Open, TradeState.Closing, TradeState.Error }));
     }
 
+    // Change add-profit-protection, task 4.1: spec trade-profit-protection «Рубеж исполнен».
+    [Test]
+    public void A_fill_of_a_level_makes_the_trade_smaller_and_goes_to_its_outcome()
+    {
+        Trade trade = Opened();
+        trade.Apply([Fill("e1", TradeSide.Long, 100m, FillKind.Entry, null, 1), Fill("m1", TradeSide.Short, 100.50m, FillKind.Exit, TradeCloseReason.Milestone, 30, 0.1m, fee: 0.0201m)]);
+        Assert.Multiple(() =>
+        {
+            Assert.That((trade.State, trade.Numbers.Held), Is.EqualTo((TradeState.Open, 0.3m)));
+            Assert.That(trade.Numbers.Result, Is.EqualTo(0.1m * 0.50m - 0.0201m));
+        });
+    }
+
+    // Spec «Два рубежа по половине»: the last level sells the rest.
+    [Test]
+    public void The_fill_of_the_last_level_closes_the_trade_by_the_level()
+    {
+        Trade trade = Opened();
+        trade.Apply([
+            Fill("e1", TradeSide.Long, 100m, FillKind.Entry, null, 1),
+            Fill("m1", TradeSide.Short, 100.50m, FillKind.Exit, TradeCloseReason.Milestone, 30, 0.2m),
+            Fill("m2", TradeSide.Short, 101m, FillKind.Exit, TradeCloseReason.Milestone, 60, 0.2m)
+        ]);
+        Assert.That((trade.State, trade.CloseReason, trade.Result), Is.EqualTo((TradeState.Closed, (TradeCloseReason?)TradeCloseReason.Milestone, (decimal?)0.3m)));
+    }
+
+    // Design.md, decision 4: the stop in force is the breakeven once it is set, the first stop stays.
+    [Test]
+    public void The_stop_in_force_is_the_breakeven_once_set()
+    {
+        Trade trade = TradeGenerator.Long(plan: new ProfitPlan { BreakevenTrigger = 0.3m });
+        Assert.That(trade.ActiveStop, Is.EqualTo(231.38m));
+        trade.BreakevenStop = 237.67m;
+        Assert.That((trade.ActiveStop, trade.Stop, trade.StopSource), Is.EqualTo((237.67m, 231.38m, StopSource.Idea)));
+    }
+
+    [Test]
+    public void A_trade_has_no_plan_breakeven_or_trailing_unless_given()
+    {
+        Trade trade = TradeGenerator.Long();
+        Assert.That((trade.Plan, trade.BreakevenStop, trade.BreakevenAt, trade.Trailing, trade.TrailingRefusal), Is.EqualTo((ProfitPlan.None, (decimal?)null, (DateTimeOffset?)null, TrailingState.None, (string?)null)));
+    }
+
+    [Test]
+    public void The_new_reasons_and_the_purpose_of_a_level_have_their_words()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(new[] { TradeCloseReason.Breakeven, TradeCloseReason.Trailing, TradeCloseReason.Milestone }.Select(TradeNames.Of), Is.EqualTo(new[] { "breakeven", "trailing", "milestone" }));
+            Assert.That(Enum.GetValues<TradeCloseReason>().Select(reason => TradeNames.Reason(TradeNames.Of(reason))), Is.EqualTo(Enum.GetValues<TradeCloseReason>().Cast<TradeCloseReason?>()));
+            Assert.That(Enum.GetValues<TradeOrderPurpose>().Select(purpose => TradeNames.Purpose(TradeNames.Of(purpose))), Is.EqualTo(Enum.GetValues<TradeOrderPurpose>()));
+            Assert.That(TradeNames.Of(TradeOrderPurpose.Milestone), Is.EqualTo("milestone"));
+            Assert.That(Enum.GetValues<TrailingState>().Select(state => TradeNames.Trailing(TradeNames.Of(state))), Is.EqualTo(Enum.GetValues<TrailingState>()));
+        });
+    }
+
+    [Test]
+    public void An_order_of_a_level_keeps_its_price_and_its_number_and_others_have_none()
+    {
+        Trade trade = TradeGenerator.Long();
+        TradeOrder level = TradeGenerator.Milestone(trade, 2, 1, 239.77m, 0.2m);
+        Assert.That((level.Purpose, level.Price, level.Level, level.LinkId), Is.EqualTo((TradeOrderPurpose.Milestone, (decimal?)239.77m, (int?)1, TradeOrderId.Format(trade.Id, 2))));
+        TradeOrder entry = TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry);
+        Assert.That((entry.Price, entry.Level), Is.EqualTo(((decimal?)null, (int?)null)));
+    }
+
     private static Trade Opened()
     {
         Trade trade = TradeGenerator.Long();
@@ -104,8 +172,8 @@ public sealed class TradeTests
         return trade;
     }
 
-    private static TradeFill Fill(string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason, int seconds, decimal quantity = 0.4m)
+    private static TradeFill Fill(string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason, int seconds, decimal quantity = 0.4m, decimal fee = 0m)
     {
-        return new TradeFill(id, Guid.Empty, side, price, quantity, 0m, kind, reason, At.AddSeconds(seconds));
+        return new TradeFill(id, Guid.Empty, side, price, quantity, fee, kind, reason, At.AddSeconds(seconds));
     }
 }

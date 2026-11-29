@@ -6,7 +6,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 
 /// <summary>
 ///     The rows of <c>trades</c>, <c>trade_orders</c> and <c>trade_fills</c> and their columns: states, sides, reasons and
-///     kinds as words, the timeframe by its name.
+///     kinds as words, the timeframe by its name; the plan of the protection of the profit as in <see cref="ProfitPlanColumns" />.
 /// </summary>
 internal static class TradeRows
 {
@@ -21,13 +21,17 @@ internal static class TradeRows
         t.close_reason AS "CloseReason", t.entered AS "Entered", t.held AS "Held", t.entry_price AS "EntryPrice", t.exit_price AS "ExitPrice",
         t.fees AS "Fees", t.funding AS "Funding", t.result AS "Result", t.entry_wait_seconds AS "EntryWaitSeconds", t.stop_attempts AS "StopAttempts",
         t.stop_failures AS "StopFailures", t.unrealised AS "Unrealised", t.marked_at AS "MarkedAt", t.flat_since AS "FlatSince",
-        t.created_at AS "CreatedAt", t.opened_at AS "OpenedAt", t.closed_at AS "ClosedAt"
+        t.created_at AS "CreatedAt", t.opened_at AS "OpenedAt", t.closed_at AS "ClosedAt",
+        t.breakeven_trigger AS "BreakevenTrigger", t.profit_levels::text AS "ProfitLevels", t.trailing_trigger AS "TrailingTrigger",
+        t.trailing_distance AS "TrailingDistance", t.breakeven_stop AS "BreakevenStop", t.breakeven_at AS "BreakevenAt",
+        t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal"
         """;
 
     public const string OrderColumns =
         """
         trade_id AS "TradeId", number AS "Number", purpose AS "Purpose", reason AS "Reason", quantity AS "Quantity", status AS "Status",
-        attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt"
+        attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt",
+        price AS "Price", level AS "Level"
         """;
 
     public const string FillColumns =
@@ -40,24 +44,25 @@ internal static class TradeRows
         """
         INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, until, idea_entry,
                             account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, target, state, reason,
-                            entry_wait_seconds, stop_attempts, created_at)
+                            entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
         VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @Until, @IdeaEntry,
                 @AccountId, @AccountName, @Amount, @Leverage, @ClickPrice, @Quantity, @Stop, @StopSource, @Target, @State, @Reason,
-                @EntryWaitSeconds, @StopAttempts, @CreatedAt)
+                @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
         """;
 
     public const string UpdateTrade =
         """
         UPDATE trades SET state = @State, reason = @Reason, close_reason = @CloseReason, entered = @Entered, held = @Held, entry_price = @EntryPrice,
                           exit_price = @ExitPrice, fees = @Fees, funding = @Funding, result = @Result, stop_failures = @StopFailures,
-                          unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt
+                          unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt,
+                          breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal
         WHERE id = @Id
         """;
 
     public const string UpsertOrder =
         """
-        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at)
-        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt)
+        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level)
+        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level)
         ON CONFLICT (trade_id, number) DO UPDATE SET reason = EXCLUDED.reason, quantity = EXCLUDED.quantity, status = EXCLUDED.status,
             attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal
         """;
@@ -97,7 +102,11 @@ internal static class TradeRows
             trade.Reason,
             EntryWaitSeconds = (int)trade.EntryWait.TotalSeconds,
             trade.StopAttempts,
-            trade.CreatedAt
+            trade.CreatedAt,
+            trade.Plan.BreakevenTrigger,
+            ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
+            trade.Plan.TrailingTrigger,
+            trade.Plan.TrailingDistance
         };
     }
 
@@ -121,7 +130,11 @@ internal static class TradeRows
             trade.MarkedAt,
             trade.FlatSince,
             trade.OpenedAt,
-            trade.ClosedAt
+            trade.ClosedAt,
+            trade.BreakevenStop,
+            trade.BreakevenAt,
+            TrailingState = TradeNames.Of(trade.Trailing),
+            trade.TrailingRefusal
         };
     }
 
@@ -139,7 +152,9 @@ internal static class TradeRows
             order.NextAttemptAt,
             order.ExchangeOrderId,
             order.Refusal,
-            order.CreatedAt
+            order.CreatedAt,
+            order.Price,
+            order.Level
         };
     }
 
@@ -241,6 +256,22 @@ internal static class TradeRows
 
         public double? IdeaResult { get; init; }
 
+        public decimal? BreakevenTrigger { get; init; }
+
+        public string? ProfitLevels { get; init; }
+
+        public decimal? TrailingTrigger { get; init; }
+
+        public decimal? TrailingDistance { get; init; }
+
+        public decimal? BreakevenStop { get; init; }
+
+        public DateTimeOffset? BreakevenAt { get; init; }
+
+        public string? TrailingState { get; init; }
+
+        public string? TrailingRefusal { get; init; }
+
         public Trade ToDomain()
         {
             var trade = new Trade
@@ -271,7 +302,12 @@ internal static class TradeRows
                 Unrealised = Unrealised,
                 MarkedAt = MarkedAt,
                 FlatSince = FlatSince,
-                CreatedAt = CreatedAt
+                CreatedAt = CreatedAt,
+                Plan = ProfitPlanColumns.Of(BreakevenTrigger, ProfitLevels, TrailingTrigger, TrailingDistance),
+                BreakevenStop = BreakevenStop,
+                BreakevenAt = BreakevenAt,
+                Trailing = TradeNames.Trailing(TrailingState),
+                TrailingRefusal = TrailingRefusal
             };
             var numbers = new TradeResult(Entered, Held, EntryPrice, ExitPrice, Fees, Funding, Result ?? 0m, false, null);
             return trade.Restore(TradeNames.State(State), Reason, TradeNames.Reason(CloseReason), numbers, Result, OpenedAt, ClosedAt);
@@ -302,9 +338,13 @@ internal static class TradeRows
 
         public DateTimeOffset CreatedAt { get; init; }
 
+        public decimal? Price { get; init; }
+
+        public int? Level { get; init; }
+
         public TradeOrder ToDomain()
         {
-            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt);
+            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level);
         }
     }
 

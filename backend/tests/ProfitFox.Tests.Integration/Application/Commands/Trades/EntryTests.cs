@@ -221,4 +221,34 @@ public sealed class EntryTests
         Trade kept = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
         Assert.That((kept.Leverage, kept.Stop, kept.StopAttempts), Is.EqualTo((3, 231.38m, 3)));
     }
+    // Change add-profit-protection, task 4.4: spec trade-profit-protection «Сделка живёт со своим планом».
+    [Test]
+    public async Task A_trade_keeps_the_plan_of_its_click_when_the_settings_change()
+    {
+        ITradeSettingsRepository settings = _bench.Services.GetRequiredService<ITradeSettingsRepository>();
+        var first = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m)], TrailingTrigger = 1m, TrailingDistance = 0.5m };
+        await settings.SaveAsync(TradeBench.Limits with { ProfitProtection = true, Profit = first }, CancellationToken.None);
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand((await _bench.Idea()).Id, null, null));
+
+        await settings.SaveAsync(TradeBench.Limits with { ProfitProtection = true, Profit = new ProfitPlan { Levels = [new ProfitLevel(2m, 30m)] } }, CancellationToken.None);
+        Trade next = await _bench.Sender.Send(new OpenTradeCommand((await _bench.Idea(symbol: "XRPUSDT", entry: 1.41, stop: 1.38, target: 1.46)).Id, null, null));
+
+        ITradeRepository trades = _bench.Services.GetRequiredService<ITradeRepository>();
+        Assert.That((await trades.FindAsync(trade.Id, CancellationToken.None))!.Plan, Is.EqualTo(first));
+        Assert.That((await trades.FindAsync(next.Id, CancellationToken.None))!.Plan, Is.EqualTo(new ProfitPlan { Levels = [new ProfitLevel(2m, 30m)] }));
+    }
+
+    // Spec «Выключена с параметрами»: the trade gets no plan.
+    [Test]
+    public async Task With_the_switch_off_the_trade_gets_no_plan_though_the_settings_keep_one()
+    {
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(
+            TradeBench.Limits with { ProfitProtection = false, Profit = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m)] } },
+            CancellationToken.None);
+
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand((await _bench.Idea()).Id, null, null));
+
+        Assert.That(trade.Plan, Is.EqualTo(ProfitPlan.None));
+        Assert.That((await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!.Plan, Is.EqualTo(ProfitPlan.None));
+    }
 }

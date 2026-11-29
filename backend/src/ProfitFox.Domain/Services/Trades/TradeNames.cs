@@ -62,6 +62,9 @@ public static class TradeNames
             TradeCloseReason.NoStop => "no-stop",
             TradeCloseReason.Liquidation => "liquidation",
             TradeCloseReason.Adl => "adl",
+            TradeCloseReason.Breakeven => "breakeven",
+            TradeCloseReason.Trailing => "trailing",
+            TradeCloseReason.Milestone => "milestone",
             _ => "exchange"
         };
     }
@@ -96,12 +99,45 @@ public static class TradeNames
 
     public static string Of(TradeOrderPurpose purpose)
     {
-        return purpose == TradeOrderPurpose.Entry ? "entry" : "close";
+        return purpose switch
+        {
+            TradeOrderPurpose.Entry => "entry",
+            TradeOrderPurpose.Milestone => "milestone",
+            _ => "close"
+        };
     }
 
     public static TradeOrderPurpose Purpose(string name)
     {
-        return name == "entry" ? TradeOrderPurpose.Entry : TradeOrderPurpose.Close;
+        return name switch
+        {
+            "entry" => TradeOrderPurpose.Entry,
+            "milestone" => TradeOrderPurpose.Milestone,
+            _ => TradeOrderPurpose.Close
+        };
+    }
+
+    /// <summary>
+    ///     The trailing stop of a trade (change add-profit-protection): null for none, <c>placed</c>, <c>refused</c>.
+    /// </summary>
+    public static string? Of(TrailingState state)
+    {
+        return state switch
+        {
+            TrailingState.Placed => "placed",
+            TrailingState.Refused => "refused",
+            _ => null
+        };
+    }
+
+    public static TrailingState Trailing(string? name)
+    {
+        return name switch
+        {
+            "placed" => TrailingState.Placed,
+            "refused" => TrailingState.Refused,
+            _ => TrailingState.None
+        };
     }
 
     public static string Of(TradeOrderStatus status)
