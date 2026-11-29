@@ -12,7 +12,6 @@ using Microsoft.Extensions.Logging;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Domain.ValueObjects.MarketData;
-using InstrumentKind = ProfitFox.Domain.ValueObjects.MarketData.Enums.InstrumentKind;
 using ProfitFox.Infrastructure.Clients.MarketData.Protos;
 
 namespace ProfitFox.Infrastructure.Clients.MarketData;
@@ -44,6 +43,7 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///         starts late starts from the moment the feed was asked for. A closed minute of a day the calendar does not know is not
 ///         told and does not move the feed on: once the calendar, read again every
 ///         <see cref="MarketFeedSettings.ShareRetry" />, knows that day, the shares subscribe again from the first such minute.
+///         A change of the terms of a share — its name, lot, step of the price or flag of a short — is a change of the set.
 ///     </para>
 /// </summary>
 public sealed class GrpcMarketFeed(
@@ -783,7 +783,8 @@ public sealed class GrpcMarketFeed(
         }
 
         // The pairs kept after this answer, when they changed; null when they did not. A pair whose kind changed is a change
-        // too (change add-instrument-kind-filter, spec market-overview «Вид пары», scenario «Тип сменился»).
+        // too (change add-instrument-kind-filter, spec market-overview «Вид пары», scenario «Тип сменился»), and so is a share
+        // whose terms changed (second round of add-moex-shares, finding 7): every field of the instrument counts.
         public IReadOnlyList<Instrument>? Set(IReadOnlyList<Instrument> listed)
         {
             var ids = new HashSet<string>(listed.Select(pair => pair.Id), StringComparer.Ordinal);
@@ -792,10 +793,10 @@ public sealed class GrpcMarketFeed(
             _missedOnce = new HashSet<string>(missed.Select(pair => pair.Id), StringComparer.Ordinal);
             _read = true;
             var symbols = kept.ToDictionary(pair => pair.Id, pair => pair.Symbol, StringComparer.Ordinal);
-            var kinds = _kept.ToDictionary(pair => pair.Id, pair => pair.Kind, StringComparer.Ordinal);
+            var before = _kept.ToDictionary(pair => pair.Id, StringComparer.Ordinal);
             bool changed = symbols.Count != _symbols.Count
                 || symbols.Any(pair => _symbols.GetValueOrDefault(pair.Key) != pair.Value)
-                || kept.Any(pair => kinds.TryGetValue(pair.Id, out InstrumentKind kind) && kind != pair.Kind);
+                || kept.Any(pair => before.TryGetValue(pair.Id, out Instrument? was) && was != pair);
             _symbols = symbols;
             _kept = kept;
             return changed ? kept : null;

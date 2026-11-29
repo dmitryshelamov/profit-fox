@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Application.Services.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData.Protos;
 using ProfitFox.Tests.Integration.MarketData;
@@ -227,6 +228,24 @@ public sealed class GrpcMarketFeedShareTests
         Assert.That(told.OpenTime, Is.EqualTo(Msk(Monday, 12)));
         Assert.That(server.Data.ShareMinutes.Subscriptions[^1], Is.LessThanOrEqualTo(Msk(Monday, 12)), "subscribed again from the minute it could not tell");
         Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1));
+    }
+
+    // Second round, finding 7: a change of the terms of a share is a change of the set.
+    [Test]
+    public async Task A_new_lot_of_a_share_is_told_with_the_set()
+    {
+        await using MarketDataServer server = await Server();
+        var time = new FakeTimeProvider(Msk(Monday, 12));
+        await using ShareReader reader = await ShareReader.Start(server, time, silence: TimeSpan.Zero);
+        await reader.Until<MarketPairs>(listed => listed.Shares.Count > 0);
+
+        server.Data.SharesCatalog = server.Data.SharesCatalog
+            .Replace("\"ticker\": \"SBER\", \"rules\": { \"tickSize\": 0.01, \"quantityStep\": 10", "\"ticker\": \"SBER\", \"rules\": { \"tickSize\": 0.01, \"quantityStep\": 100", StringComparison.Ordinal)
+            .Replace("\"name\": \"Сбер Банк\", \"shortEnabled\": true", "\"name\": \"Сбербанк\", \"shortEnabled\": false", StringComparison.Ordinal);
+        await Step(time, TimeSpan.FromMinutes(5), () => reader.Events.OfType<MarketPairs>().Any(pairs => pairs.Shares.Any(share => share.Share!.Lot == 100)), most: 14);
+
+        MarketPairs listed = await reader.Until<MarketPairs>(pairs => pairs.Shares.Any(share => share.Share!.Lot == 100));
+        Assert.That(listed.Shares.Single(share => share.Symbol == "SBER").Share, Is.EqualTo(new ShareTerms("uid-sber", "Сбербанк", 100, 0.01m, ShortEnabled: false)));
     }
 
     // The clock moved by steps until the feed did what is awaited: a timer of the feed set after a single move would wait for
