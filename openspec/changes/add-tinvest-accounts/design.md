@@ -171,7 +171,9 @@ API не идёт:
   Clients/TInvest/Certificates рядом с приложением.»;
 - `UNAVAILABLE`, `INTERNAL`, `ABORTED`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, нет ответа до дедлайна → биржа
   недоступна (`ExchangeUnavailableException`);
-- число «маржинальная торговля недоступна» на `GetMarginAttributes` → `Disabled`; иной отказ этого запроса → `Unknown`
+- число «маржинальная торговля недоступна» на `GetMarginAttributes` → `Disabled` при любом статусе gRPC, кроме
+  `DEADLINE_EXCEEDED`: такой ответ канал (`ThrowOperationCanceledOnCancellation`) отдаёт отменой без `Detail`, числа не
+  видно, и это «биржа недоступна»; иной отказ этого запроса → `Unknown`
   и строка в журнале с кодом. Какое именно число приходит — задача 7.2; до неё адаптер знает `30051` из кода
   `ProfitGraph`;
 - прочее → `ExchangeException` с кодом.

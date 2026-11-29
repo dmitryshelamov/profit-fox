@@ -31,7 +31,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
 {
     /// <summary>
     ///     The number of the broker for «margin trading is not available» (the adapter of <c>ProfitGraph</c>; checked on the
-    ///     account of the owner by task 7.2).
+    ///     account of the owner by task 7.2), taken with any gRPC status.
     /// </summary>
     public const string MarginUnavailable = "30051";
 
@@ -60,15 +60,14 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             await _users.GetMarginAttributesAsync(new GetMarginAttributesRequest { AccountId = brokerAccount }, Options(token, cancellationToken));
             return MarginTrading.Enabled;
         }
-        catch (RpcException exception) when (!Rejected(exception.Status) && !NotOfTheBroker(exception.Status) && !Unavailable(exception.StatusCode))
+        catch (RpcException exception) when (Code(exception.Status) == MarginUnavailable)
         {
-            string code = Code(exception.Status);
-            if (code == MarginUnavailable)
-            {
-                return MarginTrading.Disabled;
-            }
-
-            _logger.LogWarning("T-Invest refused GetMarginAttributes: {Status}, code {Code}; the margin trading is not known", exception.StatusCode, code);
+            // The number decides, whatever gRPC status it comes with (second round of the review, finding 5).
+            return MarginTrading.Disabled;
+        }
+        catch (RpcException exception) when (!Rejected(exception.Status) && !NotOfTheBroker(exception.Status) && !Unavailable(exception.StatusCode) && Untrusted(exception.Status.DebugException) is null)
+        {
+            _logger.LogWarning("T-Invest refused GetMarginAttributes: {Status}, code {Code}; the margin trading is not known", exception.StatusCode, Code(exception.Status));
             return MarginTrading.Unknown;
         }
         catch (RpcException exception)

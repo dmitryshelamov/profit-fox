@@ -209,6 +209,39 @@ public sealed class TInvestAccountClientTests
         Assert.That(_log.Entries.Single().Message, Is.EqualTo("T-Invest refused GetMarginAttributes: InvalidArgument, code 30052; the margin trading is not known"));
     }
 
+    // Second round of the review, finding 5: the number 30051 decides, whatever gRPC status it comes with — except
+    // DEADLINE_EXCEEDED, which the channel (ThrowOperationCanceledOnCancellation) gives as a cancellation without the detail:
+    // the number is not seen, and the broker is unavailable.
+    [TestCase(StatusCode.InvalidArgument)]
+    [TestCase(StatusCode.FailedPrecondition)]
+    [TestCase(StatusCode.NotFound)]
+    [TestCase(StatusCode.OutOfRange)]
+    [TestCase(StatusCode.AlreadyExists)]
+    [TestCase(StatusCode.Unimplemented)]
+    [TestCase(StatusCode.Unknown)]
+    [TestCase(StatusCode.DataLoss)]
+    [TestCase(StatusCode.Unauthenticated)]
+    [TestCase(StatusCode.PermissionDenied)]
+    [TestCase(StatusCode.Unavailable)]
+    [TestCase(StatusCode.Internal)]
+    [TestCase(StatusCode.Aborted)]
+    [TestCase(StatusCode.ResourceExhausted)]
+    public async Task The_number_30051_is_margin_trading_off_with_any_status(StatusCode status)
+    {
+        _broker.Refuse("GetMarginAttributes", status, TInvestAccountClient.MarginUnavailable);
+
+        Assert.That(await _client.MarginAsync(Token, Account, CancellationToken.None), Is.EqualTo(MarginTrading.Disabled));
+        Assert.That(_log.Entries, Is.Empty);
+    }
+
+    [Test]
+    public void The_number_30051_with_DEADLINE_EXCEEDED_is_not_seen_and_the_broker_is_unavailable()
+    {
+        _broker.Refuse("GetMarginAttributes", StatusCode.DeadlineExceeded, TInvestAccountClient.MarginUnavailable);
+
+        Assert.ThrowsAsync<ExchangeUnavailableException>(() => _client.MarginAsync(Token, Account, CancellationToken.None));
+    }
+
     // Spec «Т-Инвест не ответил при добавлении»: a broker that did not answer is not an unknown margin trading.
     [Test]
     public void A_broker_that_did_not_answer_or_rejects_the_token_is_no_answer_of_the_margin_trading()
