@@ -632,6 +632,16 @@ function TInvestForm({
   );
 }
 
+/**
+ * The lists of the accounts of one exchange under {@link accountsKey} — those the entry dialog and «Риск» read — and not
+ * the list of this page, which takes the answer of the server as it is.
+ */
+const exchangeLists = {
+  queryKey: accountsKey,
+  predicate: (query: { readonly queryKey: readonly unknown[] }) =>
+    query.queryKey.length > accountsKey.length,
+};
+
 /** A new name of an account (spec exchange-accounts «Переименование аккаунта»); a refusal is told under the field. */
 function RenameDialog({
   account,
@@ -647,9 +657,12 @@ function RenameDialog({
     mutationFn: () => renameAccount(account.id, name),
     onSuccess: (result) => {
       if (result.ok) {
-        client.setQueryData<Account[]>(accountsKey, (old) =>
+        // Every list of the accounts — this one and those of one exchange the entry and «Риск» read — takes the new name
+        // at once; the lists of one exchange are read again.
+        client.setQueriesData<Account[]>({ queryKey: accountsKey }, (old) =>
           old?.map((row) => (row.id === result.value.id ? result.value : row)),
         );
+        void client.invalidateQueries(exchangeLists);
         onClose();
       } else {
         setErrors(result.errors);
@@ -710,9 +723,12 @@ function DeleteDialog({
   const remove = useMutation({
     mutationFn: () => deleteAccount(account.id),
     onSuccess: () => {
-      client.setQueryData<Account[]>(accountsKey, (old) =>
+      // Every list of the accounts loses the removed one at once, so the entry and «Риск» never offer it; the lists of one
+      // exchange are read again.
+      client.setQueriesData<Account[]>({ queryKey: accountsKey }, (old) =>
         old?.filter((row) => row.id !== account.id),
       );
+      void client.invalidateQueries(exchangeLists);
       onClose();
     },
     onError: (failure) => setError(failure.message),

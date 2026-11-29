@@ -5,6 +5,7 @@ import type { Account } from '@/api/accounts';
 import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
+import { riskSettings, riskState } from '@/test/trades';
 
 const main: Account = {
   id: 'a1',
@@ -611,5 +612,79 @@ describe('the accounts of T-Invest in «Аккаунты»', () => {
     const token = dialog.getByLabelText('Токен');
     await waitFor(() => expect(token).toHaveAttribute('aria-invalid', 'true'));
     expect(token).toHaveAccessibleDescription('Т-Инвест не принимает токен (код 40003)');
+  });
+});
+
+// Change add-tinvest-accounts, second round of the review, finding 6: the entry dialog and «Риск» read the accounts of Bybit
+// under their own key; a removal or a new name in «Аккаунты» renews that list too, so a removed account is never offered.
+describe('the accounts of Bybit read elsewhere after a change in «Аккаунты»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function offered() {
+    const choice = await screen.findByLabelText('Аккаунт по умолчанию');
+    return within(choice)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+  }
+
+  it('offers neither a removed account nor an old name, even before the list is read again', async () => {
+    let accounts: Account[] = [main, ideas];
+    let held = false;
+    const requests = fakeApi({
+      ...baseRoutes(),
+      'GET /api/accounts': (request) =>
+        held && new URL(request.url).searchParams.get('exchange') === 'bybit'
+          ? new Promise<Response>(() => {})
+          : json(accounts),
+      'DELETE /api/accounts/a1': () => {
+        accounts = [ideas];
+        return new Response(null, { status: 204 });
+      },
+      'PUT /api/accounts/a2': () => {
+        accounts = [{ ...ideas, name: 'Запасной' }];
+        return json(accounts[0]);
+      },
+      'GET /api/risk/state': () => json(riskState()),
+      'GET /api/risk/settings': () => json(riskSettings()),
+    });
+    const { history } = renderApp('/risk');
+    await waitFor(async () => expect(await offered()).toContain('Основной'));
+
+    history.push('/accounts');
+    await row('Основной');
+    await userEvent.click(screen.getByRole('button', { name: 'Действия Основной' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Удалить' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Удалить аккаунт Основной' })).getByRole(
+        'button',
+        { name: 'Удалить' },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('row', { name: 'Аккаунт Основной' })).not.toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Действия Суб-счёт идей' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Переименовать' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Переименовать аккаунт Суб-счёт идей' }),
+    );
+    await userEvent.clear(dialog.getByRole('textbox', { name: 'Новое имя' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Новое имя' }), 'Запасной');
+    await userEvent.click(dialog.getByRole('button', { name: 'Переименовать' }));
+    await row('Запасной');
+
+    // The list of Bybit is not answered any more: what «Риск» offers is what the change left in the cache.
+    held = true;
+    history.push('/risk');
+    const options = await offered();
+    expect(options).not.toContain('Основной');
+    expect(options).not.toContain('Суб-счёт идей');
+    expect(options).toContain('Запасной');
+    expect(
+      requests.filter(
+        (request) =>
+          request.method === 'GET' && new URL(request.url).searchParams.get('exchange') === 'bybit',
+      ).length,
+    ).toBeGreaterThan(1);
   });
 });
