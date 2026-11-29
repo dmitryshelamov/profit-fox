@@ -242,6 +242,23 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(await List(), Has.Length.EqualTo(1), "the account stays");
     }
 
+    // Spec «Счёт пропал у токена» (second round of the review, finding 4): the balance answers at once, without asking the
+    // broker about an account the token does not see.
+    [Test]
+    public async Task The_balance_of_an_account_the_token_no_longer_sees_is_answered_at_once_as_not_tradable()
+    {
+        AccountResponse account = (await (await AddTInvest("Акции", Token, "2000123456")).Content.ReadFromJsonAsync<AccountResponse>(Json))!;
+        _broker.Accounts(FakeTInvest.Broker("2000777777", "Другой счёт"));
+        int calls = _broker.Calls.Count;
+
+        HttpResponseMessage shown = await _api.Http.GetAsync($"/api/accounts/{account.Id}/balance");
+
+        string body = await shown.Content.ReadAsStringAsync();
+        Assert.That(shown.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+        Assert.That(JsonSerializer.Deserialize<AccountBalanceResponse>(body, Json), Is.EqualTo(new AccountBalanceResponse(0m, account.MarginMode, "RUB", account.Tariff, false)));
+        Assert.That(_broker.Calls.Skip(calls).Select(call => call.Method), Is.EqualTo(new[] { "GetAccounts" }));
+    }
+
     // Spec «Переименование биржу не меняет»; the removal of an account of T-Invest.
     [Test]
     public async Task A_new_name_keeps_the_exchange_and_the_account_and_the_removal_takes_the_token_away()

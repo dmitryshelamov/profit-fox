@@ -101,7 +101,7 @@ public sealed class GetTInvestBalanceQueryHandlerTests
         Assert.That(await _accounts.FindAsync(_stocks.Id, CancellationToken.None), Is.EqualTo(_stocks));
     }
 
-    // Spec «Доступ стал только чтением»; and an account the token no longer sees.
+    // Spec «Доступ стал только чтением».
     [Test]
     public async Task A_token_that_only_reads_now_gives_the_roubles_and_says_it_may_not_trade()
     {
@@ -109,8 +109,19 @@ public sealed class GetTInvestBalanceQueryHandlerTests
         AccountBalanceInternal balance = await Balance(_stocks.Id);
         Assert.That((balance.Free, balance.Tradable), Is.EqualTo((10m, false)));
 
-        _tinvest.Accounts(Token, FakeTInvestReader.Broker("2000777777"));
-        Assert.That((await Balance(_stocks.Id)).Tradable, Is.False);
+    }
+
+    // Spec «Счёт пропал у токена» (second round of the review, finding 4): no call about an account the token does not see.
+    [Test]
+    public async Task An_account_the_token_no_longer_sees_is_answered_at_once_as_not_tradable_with_what_is_kept()
+    {
+        _tinvest.Accounts(Token, FakeTInvestReader.Broker("2000777777")).Free(new TInvestFree(10m)).Margin(MarginTrading.Enabled).Tariff("trader");
+
+        AccountBalanceInternal balance = await Balance(_stocks.Id);
+
+        Assert.That(balance, Is.EqualTo(new AccountBalanceInternal(0m, ExchangeAccount.MarginDisabled, "RUB", "investor", false)));
+        Assert.That(_tinvest.Calls, Is.EqualTo(new[] { ("accounts", Token, (string?)null) }));
+        Assert.That(_accounts.Writes, Is.EqualTo(2), "the two additions: nothing is kept anew");
     }
 
     [Test]

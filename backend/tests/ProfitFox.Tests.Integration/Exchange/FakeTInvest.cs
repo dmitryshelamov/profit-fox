@@ -23,7 +23,7 @@ namespace ProfitFox.Tests.Integration.Exchange;
 ///     this machine that answers <c>UsersService.GetAccounts</c>, <c>GetInfo</c>, <c>GetMarginAttributes</c> and
 ///     <c>OperationsService.GetPositions</c> with the answers it is given, refuses with a given status, the number of the
 ///     broker in <c>Status.Detail</c> and its text in the trailer <c>message</c>, as T-Invest does, or keeps silent; and
-///     answers a page of HTML with an HTTP status in place of gRPC; and records every call with its headers. The package of T-Invest has the clients only, so the services are bound here by
+///     refuses <c>GetMarginAttributes</c> and <c>GetPositions</c> of an account <c>GetAccounts</c> does not name; answers a page of HTML with an HTTP status in place of gRPC; and records every call with its headers. The package of T-Invest has the clients only, so the services are bound here by
 ///     the names of the contract. Its certificate is that of <see cref="TestCertificates.Server" /> unless another is given.
 /// </summary>
 public sealed class FakeTInvest : IAsyncDisposable
@@ -33,9 +33,15 @@ public sealed class FakeTInvest : IAsyncDisposable
     /// </summary>
     public const string BrokerText = "broker-text-of-the-refusal";
 
+    /// <summary>
+    ///     The number of the broker for an account the token does not see.
+    /// </summary>
+    public const string UnknownAccount = "50002";
+
     private readonly Lock _gate = new Lock();
     private readonly Dictionary<string, Func<IMessage, ServerCallContext, Task<IMessage>>> _answers = new Dictionary<string, Func<IMessage, ServerCallContext, Task<IMessage>>>(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _pages = new Dictionary<string, int>(StringComparer.Ordinal);
+    private HashSet<string> _known = new HashSet<string>(StringComparer.Ordinal);
     private WebApplication? _host;
 
     private FakeTInvest()
@@ -108,6 +114,11 @@ public sealed class FakeTInvest : IAsyncDisposable
     {
         var answer = new GetAccountsResponse();
         answer.Accounts.AddRange(accounts);
+        lock (_gate)
+        {
+            _known = [.. accounts.Select(account => account.Id)];
+        }
+
         return Answer("GetAccounts", answer);
     }
 
@@ -219,9 +230,26 @@ public sealed class FakeTInvest : IAsyncDisposable
         {
             Calls.Add((method, context.RequestHeaders.ToDictionary(header => header.Key, header => header.Value, StringComparer.Ordinal), request, context.Deadline));
             answer = _answers[method];
+            if (AccountOf(request) is { } account && !_known.Contains(account))
+            {
+                // As the real broker does, an account the token does not see is not answered for (second round of the review,
+                // finding 4). Which status and number the real one gives is task 7.2; NOT_FOUND 50002 until then.
+                throw new RpcException(new Status(StatusCode.NotFound, UnknownAccount), new Metadata { { "message", BrokerText } });
+            }
         }
 
         return (TResponse)await answer(request, context);
+    }
+
+    // The account at the broker a request is about, for the requests that have one.
+    private static string? AccountOf(IMessage request)
+    {
+        return request switch
+        {
+            GetMarginAttributesRequest margin => margin.AccountId,
+            PositionsRequest positions => positions.AccountId,
+            _ => null
+        };
     }
 
     internal static Method<TRequest, TResponse> Unary<TRequest, TResponse>(string service, string name)

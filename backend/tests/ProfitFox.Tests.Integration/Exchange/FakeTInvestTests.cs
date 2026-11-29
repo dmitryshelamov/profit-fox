@@ -73,4 +73,20 @@ public sealed class FakeTInvestTests
 
         Assert.That((refused.StatusCode, refused.Status.Detail, refused.Trailers.GetValue("message")), Is.EqualTo((StatusCode.InvalidArgument, "30051", FakeTInvest.BrokerText)));
     }
+
+    // Second round of the review, finding 4: as the real broker, the fake one answers nothing for an account the token does
+    // not see.
+    [Test]
+    public void An_account_the_token_does_not_see_is_refused()
+    {
+        _broker.Accounts(FakeTInvest.Broker("2000123456", "Брокерский счёт"));
+        var users = new UsersService.UsersServiceClient(_channel);
+        var operations = new OperationsService.OperationsServiceClient(_channel);
+
+        RpcException positions = Assert.ThrowsAsync<RpcException>(async () => await operations.GetPositionsAsync(new PositionsRequest { AccountId = "2000999999" }))!;
+        RpcException margin = Assert.ThrowsAsync<RpcException>(async () => await users.GetMarginAttributesAsync(new GetMarginAttributesRequest { AccountId = "2000999999" }))!;
+
+        Assert.That((positions.StatusCode, positions.Status.Detail), Is.EqualTo((StatusCode.NotFound, FakeTInvest.UnknownAccount)));
+        Assert.That((margin.StatusCode, margin.Status.Detail), Is.EqualTo((StatusCode.NotFound, FakeTInvest.UnknownAccount)));
+    }
 }
