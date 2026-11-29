@@ -8,7 +8,10 @@ namespace ProfitFox.Domain.Services.Runs;
 /// <summary>
 ///     The minute path of a span from what history gave: prices of the minutes with candles, NaN for covered minutes
 ///     without one, unknown outside the coverage; funding payments of the pair with the covered part of funding around the
-///     span.
+///     span. The path of a share (change add-moex-shares, design.md, decision 4) stays dense in wall time: a minute outside
+///     the main session of a day its calendar knows is a covered minute without trades, as a quiet minute of a pair, so only
+///     the minutes of the session are judged by the coverage; a minute of a day the calendar does not know is not covered,
+///     and a candle outside the session is not on the path.
 /// </summary>
 public static class MinutePaths
 {
@@ -16,7 +19,8 @@ public static class MinutePaths
         DateTimeOffset from,
         DateTimeOffset to,
         HistoryRead<HistoryCandle> minutes,
-        HistoryRead<HistoryPayment> funding)
+        HistoryRead<HistoryPayment> funding,
+        TradingCalendar? calendar = null)
     {
         int length = (int)((to - from).Ticks / TimeSpan.TicksPerMinute);
         var open = new double[length];
@@ -38,10 +42,19 @@ public static class MinutePaths
             }
         }
 
+        if (calendar is { AlwaysOpen: false })
+        {
+            for (int minute = 0; minute < length; minute++)
+            {
+                DateTimeOffset moment = from + TimeSpan.FromTicks(TimeSpan.TicksPerMinute * minute);
+                covered[minute] = calendar.Knows(TradingCalendar.DayOf(moment)) && (covered[minute] || !calendar.Contains(moment));
+            }
+        }
+
         foreach (HistoryCandle candle in minutes.Items)
         {
             int minute = Index(from, candle.OpenTime);
-            if (minute >= 0 && minute < length)
+            if (minute >= 0 && minute < length && (calendar is null || calendar.Contains(candle.OpenTime)))
             {
                 open[minute] = Parse(candle.Open);
                 high[minute] = Parse(candle.High);

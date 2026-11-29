@@ -19,6 +19,17 @@ public interface IRecentHistory
     Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation);
 
     /// <summary>
+    ///     The last <paramref name="limit" /> closed candles of a share of <paramref name="interval" /> closed by
+    ///     <paramref name="before" />, oldest first, the current day included (change add-moex-shares, design.md, decision 11;
+    ///     spec market-history «Число свечей акции»): the window is counted back by <paramref name="calendar" /> in
+    ///     <paramref name="limit" /> windows of the main session, not in wall time, and the candles are assembled from those
+    ///     of the service (<see cref="Services.MarketData.ShareCandles" />). A shorter history gives what it holds and tells
+    ///     how many are <see cref="RecentRead{T}.Missing" />.
+    /// </summary>
+    /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
+    Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation);
+
+    /// <summary>
     ///     The funding payments at times in [<paramref name="from" />, <paramref name="to" />), oldest first.
     /// </summary>
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>

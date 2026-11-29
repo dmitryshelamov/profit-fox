@@ -242,6 +242,11 @@ public sealed class FakeRecentHistory : IRecentHistory
 
     public List<string> Asked { get; } = [];
 
+    Task<RecentRead<HistoryCandle>> IRecentHistory.ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        return ((IRecentHistory)this).Candles(instrumentId, interval, before, limit, cancellation);
+    }
+
     Task<RecentRead<HistoryCandle>> IRecentHistory.Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
     {
         lock (Asked)

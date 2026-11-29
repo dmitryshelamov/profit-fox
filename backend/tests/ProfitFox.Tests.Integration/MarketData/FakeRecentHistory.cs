@@ -72,7 +72,8 @@ internal static class FakeRecentHistory
         DateTimeOffset now = data.Time.GetUtcNow();
         decimal close = decimal.Parse(data.Closes.GetValueOrDefault(id, "100.25"), CultureInfo.InvariantCulture);
         List<object> candles = [];
-        for (DateTimeOffset open = Max(from, FakeMarketData.CoveredFrom); open < to && open + step <= now; open += step)
+        DateTimeOffset coveredFrom = data.CoveredFroms.GetValueOrDefault(id, FakeMarketData.CoveredFrom);
+        for (DateTimeOffset open = Max(from, coveredFrom); open < to && open + step <= now; open += step)
         {
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
             candles.Add(new
@@ -88,7 +89,7 @@ internal static class FakeRecentHistory
             });
         }
 
-        object[] covered = candles.Count > 0 ? [new { from = Text(Max(from, FakeMarketData.CoveredFrom)), to = Text(Min(to, Floor(now, step))) }] : [];
+        object[] covered = candles.Count > 0 ? [new { from = Text(Max(from, coveredFrom)), to = Text(Min(to, Floor(now, step))) }] : [];
         return Results.Json(new { loading = false, candles, covered });
     }
 

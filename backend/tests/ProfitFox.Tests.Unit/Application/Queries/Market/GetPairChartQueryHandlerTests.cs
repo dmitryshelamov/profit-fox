@@ -255,6 +255,11 @@ public sealed class GetPairChartQueryHandlerTests
 
         public (DateTimeOffset From, DateTimeOffset To)? FundingWindow { get; private set; }
 
+        public Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+        {
+            return Candles(instrumentId, interval, before, limit, cancellation);
+        }
+
         public async Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
         {
             CandlesAsked.TrySetResult();

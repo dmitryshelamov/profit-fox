@@ -86,6 +86,77 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         return new RecentRead<HistoryCandle>(Loading: false, candles);
     }
 
+    /// <summary>
+    ///     The last <paramref name="limit" /> candles of a share (design.md, decision 11): the window starts where the calendar
+    ///     counts <paramref name="limit" /> windows back from <paramref name="before" />, the candles of the service of each
+    ///     run of days are read in windows of at most <see cref="MaxLimit" />, and the last <paramref name="limit" /> assembled
+    ///     ones are given.
+    /// </summary>
+    public async Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        int wanted = Math.Max(limit, 1);
+        DateTimeOffset from = calendar.Back(before, interval, wanted);
+        bool loading = false;
+        HistoryRead<HistoryCandle> read = await Application.Services.MarketData.ShareCandles.Read(
+            calendar,
+            interval,
+            from,
+            before,
+            async (source, start, end, token) =>
+            {
+                if (loading)
+                {
+                    return new HistoryRead<HistoryCandle>([], []);
+                }
+
+                RecentRead<HistoryCandle> part = await Window(instrumentId, source, start, end, token);
+                loading |= part.Loading;
+                return new HistoryRead<HistoryCandle>([new Domain.ValueObjects.MarketData.TimeRange(start, end)], part.Items);
+            },
+            cancellation);
+        if (loading)
+        {
+            return RecentRead<HistoryCandle>.StillLoading;
+        }
+
+        HistoryCandle[] candles = [.. read.Items.TakeLast(wanted)];
+        return new RecentRead<HistoryCandle>(Loading: false, candles) { Missing = wanted - candles.Length };
+    }
+
+    // The candles of [from, to) on the boundaries of the interval, in windows of at most MaxLimit; one that is still loading
+    // makes the whole read so.
+    private async Task<RecentRead<HistoryCandle>> Window(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/candles?interval={Interval(interval)}";
+        List<HistoryCandle> candles = [];
+        for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
+        {
+            DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
+            RecentRead<HistoryCandle> read = await Read(path, "candles", start, end, Candle, cancellation);
+            if (read.Loading)
+            {
+                return RecentRead<HistoryCandle>.StillLoading;
+            }
+
+            candles.AddRange(read.Items);
+        }
+
+        return new RecentRead<HistoryCandle>(Loading: false, candles);
+    }
+
+    private static HistoryCandle Candle(JsonElement item)
+    {
+        return new HistoryCandle(
+            Time(item, "openTime"),
+            Number(item, "open")!,
+            Number(item, "high")!,
+            Number(item, "low")!,
+            Number(item, "close")!,
+            Number(item, "volume")!,
+            Number(item, "turnover"),
+            Number(item, "buyVolume"));
+    }
+
     public async Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
     {
         string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/funding-payments";

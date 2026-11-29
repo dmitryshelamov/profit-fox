@@ -44,6 +44,12 @@ public sealed class FakeMarketData
     public string Catalog { get; set; } = MarketDataServer.Catalog;
 
     /// <summary>
+    ///     Where the REST of recent history of an instrument starts, by its id, when not at <see cref="CoveredFrom" /> (change
+    ///     add-moex-shares): a share with two years of history.
+    /// </summary>
+    public Dictionary<string, DateTimeOffset> CoveredFroms { get; } = [];
+
+    /// <summary>
     ///     The catalog of shares of T-Invest the service lists now (change add-moex-shares): <see cref="MarketDataServer.SharesCatalog" />
     ///     unless a test changes it.
     /// </summary>
