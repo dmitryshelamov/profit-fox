@@ -27,7 +27,7 @@
 
 ## 4. Вход
 
-- [ ] 4.1 `OpenTradeCommand` пишет `IdeaStop` и `LossLimit` — интеграционный тест входа (`EntryTests`)
+- [x] 4.1 `OpenTradeCommand` пишет `IdeaStop` и `LossLimit` — интеграционный тест входа (`EntryTests`)
 
 ## 5. Торговый Worker
 
