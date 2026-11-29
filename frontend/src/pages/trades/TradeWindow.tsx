@@ -145,8 +145,22 @@ export function TradeWindow({
   );
 }
 
-function Line({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
+function Line({
+  label,
+  narrow = false,
+  children,
+}: {
+  readonly label: string;
+  /** A line of the summary: its name and value are cells of the grid of its column, the value on one line. */
+  readonly narrow?: boolean;
+  readonly children: ReactNode;
+}) {
+  return narrow ? (
+    <>
+      <dt className="text-muted">{label}</dt>
+      <dd className="font-mono whitespace-nowrap">{children}</dd>
+    </>
+  ) : (
     <div className="grid grid-cols-[110px_1fr] items-start gap-3">
       <dt className="text-muted">{label}</dt>
       <dd className="font-mono">{children}</dd>
@@ -163,8 +177,10 @@ function Summary({ trade }: { readonly trade: Trade }) {
   if (trade.state === 'cancelled') {
     left = (
       <>
-        <Line label="Сумма · плечо">{amountText(trade)}</Line>
-        <Line label="Причина отмены">
+        <Line narrow label="Сумма · плечо">
+          {amountText(trade)}
+        </Line>
+        <Line narrow label="Причина отмены">
           <span className="font-sans">{trade.reason ?? '—'}</span>
         </Line>
       </>
@@ -172,26 +188,34 @@ function Summary({ trade }: { readonly trade: Trade }) {
   } else if (trade.state === 'closed') {
     left = (
       <>
-        <Line label="Сумма · плечо">{amountText(trade)}</Line>
-        <Line label="Вход">
+        <Line narrow label="Сумма · плечо">
+          {amountText(trade)}
+        </Line>
+        <Line narrow label="Вход">
           {priceWords(trade.entryPrice)} · {momentText(trade.openedAt)}
         </Line>
-        <Line label="Выход">
+        <Line narrow label="Выход">
           {priceWords(trade.exitPrice)} · {momentText(trade.closedAt)}
         </Line>
-        <Line label="Чем закрыта">{exitReasonCell(trade)}</Line>
+        <Line narrow label="Чем закрыта">
+          {exitReasonCell(trade)}
+        </Line>
       </>
     );
     right = (
       <>
-        <Line label="Итог">
+        <Line narrow label="Итог">
           <span className={signTone(trade.result)}>
             {signedUsdt(trade.result)} USDT · {changeText(trade.resultShare, 1)}
           </span>
         </Line>
-        <Line label="Комиссии">{usdt(trade.fees)}</Line>
-        <Line label="Фандинг">{usdt(trade.funding)}</Line>
-        <Line label="Итог идеи">
+        <Line narrow label="Комиссии">
+          {usdt(trade.fees)}
+        </Line>
+        <Line narrow label="Фандинг">
+          {usdt(trade.funding)}
+        </Line>
+        <Line narrow label="Итог идеи">
           <span className={signTone(trade.ideaResult)}>{changeText(trade.ideaResult)}</span>
         </Line>
       </>
@@ -203,29 +227,35 @@ function Summary({ trade }: { readonly trade: Trade }) {
         : (Number(trade.unrealised) / Number(trade.amount)) * 100;
     left = (
       <>
-        <Line label="Сумма · плечо">
+        <Line narrow label="Сумма · плечо">
           <span className="inline-flex">{openAmountCell(trade)}</span>
         </Line>
-        <Line label="Вход">{priceWords(trade.entryPrice)}</Line>
-        <Line label="Стоп">
+        <Line narrow label="Вход">
+          {priceWords(trade.entryPrice)}
+        </Line>
+        <Line narrow label="Стоп">
           <span className="inline-flex">{stopCell(trade)}</span>
         </Line>
-        <Line label="Цель">
+        <Line narrow label="Цель">
           <span className="inline-flex">{targetCell(trade)}</span>
         </Line>
       </>
     );
     right = (
       <>
-        <Line label="Сейчас">
+        <Line narrow label="Сейчас">
           <span className={signTone(trade.unrealised)}>
             {percent === null
               ? '—'
               : `${signedUsdt(trade.unrealised)} USDT · ${signedPercent(percent)}`}
           </span>
         </Line>
-        <Line label="Комиссии">{usdt(trade.fees)}</Line>
-        <Line label="Фандинг">{usdt(trade.funding)}</Line>
+        <Line narrow label="Комиссии">
+          {usdt(trade.fees)}
+        </Line>
+        <Line narrow label="Фандинг">
+          {usdt(trade.funding)}
+        </Line>
       </>
     );
   }
@@ -233,10 +263,12 @@ function Summary({ trade }: { readonly trade: Trade }) {
   return (
     <div
       data-testid="trade-summary"
-      className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-[10px] border border-line bg-app/40 px-4 py-3"
+      className="grid grid-cols-[auto_auto] justify-between gap-x-4 rounded-[10px] border border-line bg-app/40 px-4 py-3 text-xs"
     >
-      <dl className="flex flex-col gap-1">{left}</dl>
-      {right !== null && <dl className="flex flex-col gap-1">{right}</dl>}
+      <dl className="grid h-fit grid-cols-[auto_auto] items-start gap-x-3 gap-y-1.5">{left}</dl>
+      {right !== null && (
+        <dl className="grid h-fit grid-cols-[auto_auto] items-start gap-x-3 gap-y-1.5">{right}</dl>
+      )}
     </div>
   );
 }
