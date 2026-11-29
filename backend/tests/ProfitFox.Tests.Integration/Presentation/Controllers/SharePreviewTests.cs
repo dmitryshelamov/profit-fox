@@ -107,6 +107,19 @@ public sealed class SharePreviewTests
         Assert.That(_market.Data.SharesCatalogReads, Is.Zero);
     }
 
+    // Second round, finding 3: a catalog of shares that fails makes an unknown symbol unknown, not a 502.
+    [Test]
+    public async Task With_the_catalog_of_shares_failing_an_unknown_symbol_is_an_unknown_instrument()
+    {
+        _market.Data.SharesCatalogFailure = 503;
+        await using var api = new BenchTestApplication(_market, time: FixedTime.Exploration, shares: Shares);
+
+        HttpResponseMessage response = await Strategy(api, "NOSUCH", "1h", ShareStrategies.CloseLong);
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("UnknownInstrument"));
+    }
+
     private static Task<HttpResponseMessage> Strategy(BenchTestApplication api, string instrument, string timeframe, string graph)
     {
         return api.Http.PostAsJsonAsync("/api/preview/strategy", new JsonObject { ["instrument"] = instrument, ["timeframe"] = timeframe, ["strategy"] = JsonNode.Parse(graph) }, Json);

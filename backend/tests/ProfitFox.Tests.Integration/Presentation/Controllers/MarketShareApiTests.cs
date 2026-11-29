@@ -237,6 +237,41 @@ public sealed class MarketShareApiTests
         Assert.That(_market.Data.RestRequests, Has.None.StartsWith("open-interest"));
     }
 
+    // Second round, finding 3: the pairs are looked up first, the shares only on a miss, and their failure is their own.
+    [Test]
+    public async Task With_the_catalog_of_shares_failing_a_pair_answers_and_an_unknown_symbol_is_not_found()
+    {
+        _market.Data.SharesCatalogFailure = 503;
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        HttpResponseMessage page = await api.Http.GetAsync("/api/market/pairs/BTCUSDT");
+        HttpResponseMessage chart = await api.Http.GetAsync("/api/market/pairs/BTCUSDT/chart?timeframe=1h");
+        int sharesReadForThePair = _market.Data.SharesCatalogReads;
+        HttpResponseMessage unknown = await api.Http.GetAsync("/api/market/pairs/NOSUCH");
+        HttpResponseMessage unknownChart = await api.Http.GetAsync("/api/market/pairs/NOSUCH/chart?timeframe=1h");
+        HttpResponseMessage chartAfter = await api.Http.GetAsync("/api/market/pairs/BTCUSDT/chart?timeframe=1h");
+
+        Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.OK), await page.Content.ReadAsStringAsync());
+        Assert.That(chart.StatusCode, Is.EqualTo(HttpStatusCode.OK), await chart.Content.ReadAsStringAsync());
+        Assert.That(sharesReadForThePair, Is.Zero, "the page of a pair reads no shares");
+        Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await unknown.Content.ReadAsStringAsync());
+        Assert.That(unknownChart.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await unknownChart.Content.ReadAsStringAsync());
+        Assert.That(chartAfter.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the failure of the shares is not remembered for the pairs");
+    }
+
+    [Test]
+    public async Task The_page_and_the_chart_of_a_share_read_the_catalog_of_Bybit_once_each()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        await Page(api, "SBER");
+        int byThePage = _market.Data.CatalogReads;
+        await Chart(api, "SBER", "1h", before: null);
+
+        Assert.That(byThePage, Is.EqualTo(1));
+        Assert.That(_market.Data.CatalogReads, Is.EqualTo(2), "the chart reads its pairs once, and the shares without the pairs again");
+    }
+
     private BenchTestApplication Api(DateTimeOffset now)
     {
         return new BenchTestApplication(_market, time: new FixedTime(now), shares: Shares);

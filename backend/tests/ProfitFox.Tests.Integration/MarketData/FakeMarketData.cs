@@ -66,6 +66,16 @@ public sealed class FakeMarketData
     public int SharesCatalogReads { get; set; }
 
     /// <summary>
+    ///     The status the catalog of shares answers with instead of the catalog, when set (second round, finding 3).
+    /// </summary>
+    public int? SharesCatalogFailure { get; set; }
+
+    /// <summary>
+    ///     How many times the catalog of Bybit was read.
+    /// </summary>
+    public int CatalogReads { get; set; }
+
+    /// <summary>
     ///     The days of the trading schedule of T-Invest the service knows (change add-moex-shares): a day not here is not in
     ///     the answer. Empty unless a test fills it.
     /// </summary>

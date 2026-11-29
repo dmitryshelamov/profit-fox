@@ -61,7 +61,7 @@ internal sealed class PreviewSignalQueryHandler(
             if (pair is null)
             {
                 // A share of the set of shares (change add-moex-shares): the events on the candles of its main session.
-                (Instrument? share, IReadOnlyList<Instrument> shares) = await SharePreview.Find(catalog, tinvest, symbol, cancellationToken);
+                (Instrument? share, IReadOnlyList<Instrument> shares) = await SharePreview.Find(catalog, tinvest, pairs, symbol, cancellationToken);
                 if (share is not null)
                 {
                     return await OnShare(signal, timeframe, share, shares, errors, cancellationToken);

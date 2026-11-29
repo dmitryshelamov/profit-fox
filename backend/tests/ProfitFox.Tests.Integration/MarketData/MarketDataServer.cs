@@ -78,7 +78,15 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGrpcService<FakeFundingFeed>();
                         endpoints.MapGrpcService<FakeFundingRateFeed>();
                         endpoints.MapGrpcService<FakeOpenInterestFeed>();
-                        endpoints.MapGet("/api/instruments/bybit", () => Results.Text(data.Catalog, "application/json"));
+                        endpoints.MapGet("/api/instruments/bybit", () =>
+                        {
+                            lock (data)
+                            {
+                                data.CatalogReads++;
+                            }
+
+                            return Results.Text(data.Catalog, "application/json");
+                        });
                         endpoints.MapGet("/api/instruments/tinvest", () =>
                         {
                             lock (data)
@@ -86,7 +94,7 @@ public sealed class MarketDataServer : IAsyncDisposable
                                 data.SharesCatalogReads++;
                             }
 
-                            return Results.Text(data.SharesCatalog, "application/json");
+                            return data.SharesCatalogFailure is { } failure ? Results.StatusCode(failure) : Results.Text(data.SharesCatalog, "application/json");
                         });
                         endpoints.MapGet("/api/trading-schedule/tinvest", (HttpRequest request) => FakeScheduleDay.Answer(data, request));
                         endpoints.MapGet("/api/instruments/{id}/candles", (HttpRequest request, string id) => FakeRecentHistory.Candles(data, request, id));

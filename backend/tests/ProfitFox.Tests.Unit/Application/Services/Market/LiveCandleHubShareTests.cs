@@ -175,7 +175,7 @@ public sealed class LiveCandleHubShareTests
             return Task.FromResult<IReadOnlyList<Instrument>>([new Instrument("btc", "BTCUSDT")]);
         }
 
-        public Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
+        public Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation)
         {
             return Task.FromResult<IReadOnlyList<Instrument>>([Instrument.ShareOf("sber", "SBER", new ShareTerms("uid-sber", "Сбер Банк", 10, 0.01m, ShortEnabled: true))]);
         }

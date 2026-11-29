@@ -1,5 +1,8 @@
 using MediatR;
 
+using Microsoft.Extensions.Logging;
+
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.MarketData;
@@ -9,15 +12,18 @@ namespace ProfitFox.Application.Queries.Market;
 
 /// <summary>
 ///     A pair is of the set when the catalog lists it now; a share (change add-moex-shares) when the set of shares has it,
-///     with the state of its trading by the calendar.
+///     with the state of its trading by the calendar. The pairs are looked up first; the set of shares is read only for a symbol
+///     that is not a pair, and a set of shares that does not answer makes the symbol unknown, not the page refused (second
+///     round, finding 3).
 /// </summary>
 internal sealed class GetMarketPairQueryHandler(
     IInstrumentCatalog catalog,
     IMarketPairRepository market,
     TimeProvider? time = null,
-    ITradingCalendarProvider? calendars = null) : IRequestHandler<GetMarketPairQuery, MarketPairInternal?>
+    ITradingCalendarProvider? calendars = null,
+    ILogger<GetMarketPairQueryHandler>? logger = null) : IRequestHandler<GetMarketPairQuery, MarketPairInternal?>
 {
-    /// <exception cref="Exceptions.HistoryUnavailableException">The catalog did not answer.</exception>
+    /// <exception cref="HistoryUnavailableException">The catalog of pairs did not answer.</exception>
     public async Task<MarketPairInternal?> Handle(GetMarketPairQuery request, CancellationToken cancellationToken)
     {
         IReadOnlyList<Instrument> listed = await catalog.LinearUsdtPerpetuals(cancellationToken);
@@ -26,7 +32,18 @@ internal sealed class GetMarketPairQueryHandler(
             return new MarketPairInternal(found, await market.FindAsync(found.Symbol, cancellationToken));
         }
 
-        if ((await catalog.Shares(cancellationToken)).FirstOrDefault(share => share.Symbol == request.Symbol) is not { } share)
+        IReadOnlyList<Instrument> shares;
+        try
+        {
+            shares = await catalog.Shares([.. listed.Select(pair => pair.Symbol)], cancellationToken);
+        }
+        catch (HistoryUnavailableException exception)
+        {
+            logger?.LogWarning(exception, "The set of shares was not read; {Symbol} is not a pair and is answered as unknown.", request.Symbol);
+            return null;
+        }
+
+        if (shares.FirstOrDefault(share => share.Symbol == request.Symbol) is not { } share)
         {
             return null;
         }

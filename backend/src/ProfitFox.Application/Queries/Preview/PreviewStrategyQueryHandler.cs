@@ -87,7 +87,7 @@ internal sealed class PreviewStrategyQueryHandler(
             if (pair is null)
             {
                 // A share of the set of shares (change add-moex-shares): by the rules of a run of shares.
-                (Instrument? share, IReadOnlyList<Instrument> shares) = await SharePreview.Find(catalog, tinvest, symbol, cancellationToken);
+                (Instrument? share, IReadOnlyList<Instrument> shares) = await SharePreview.Find(catalog, tinvest, pairs, symbol, cancellationToken);
                 if (share is not null)
                 {
                     return await OnShare(query, strategy, timeframe, share, shares, errors, cancellationToken);

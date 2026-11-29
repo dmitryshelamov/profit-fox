@@ -44,8 +44,22 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
     /// </summary>
     public async Task<bool> IsListed(string symbol, CancellationToken cancellation)
     {
-        return (await catalog.LinearUsdtPerpetuals(cancellation)).Any(pair => pair.Symbol == symbol)
-            || (await catalog.Shares(cancellation)).Any(share => share.Symbol == symbol);
+        IReadOnlyList<Instrument> pairs = await catalog.LinearUsdtPerpetuals(cancellation);
+        return pairs.Any(pair => pair.Symbol == symbol) || await ShareOf(pairs, symbol, cancellation) is not null;
+    }
+
+    // The share of a symbol that is not a pair (second round, finding 3): only the catalog of shares is read, with the pairs
+    // read already; when it does not answer, the symbol is not listed.
+    private async Task<Instrument?> ShareOf(IReadOnlyList<Instrument> pairs, string symbol, CancellationToken cancellation)
+    {
+        try
+        {
+            return (await catalog.Shares([.. pairs.Select(pair => pair.Symbol)], cancellation)).FirstOrDefault(share => share.Symbol == symbol);
+        }
+        catch (Exceptions.HistoryUnavailableException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -54,10 +68,11 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
     /// </summary>
     public async IAsyncEnumerable<LiveCandle> Listen(string symbol, TimeSpan timeframe, [EnumeratorCancellation] CancellationToken cancellation)
     {
-        if ((await catalog.LinearUsdtPerpetuals(cancellation)).FirstOrDefault(pair => pair.Symbol == symbol) is not { } pair)
+        IReadOnlyList<Instrument> pairs = await catalog.LinearUsdtPerpetuals(cancellation);
+        if (pairs.FirstOrDefault(pair => pair.Symbol == symbol) is not { } pair)
         {
             // A share (change add-moex-shares) has its live candle in the windows of its main session.
-            if (calendars is not null && (await catalog.Shares(cancellation)).FirstOrDefault(share => share.Symbol == symbol) is { } share)
+            if (calendars is not null && await ShareOf(pairs, symbol, cancellation) is { } share)
             {
                 await foreach (LiveCandle candle in ListenShare(share, timeframe, await calendars.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellation), cancellation))
                 {

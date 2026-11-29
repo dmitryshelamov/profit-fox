@@ -24,13 +24,17 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
 
     public async Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
     {
+        return tinvest is { Enabled: true } ? await Shares([.. (await LinearUsdtPerpetuals(cancellation)).Select(pair => pair.Symbol)], cancellation) : [];
+    }
+
+    public async Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation)
+    {
         if (tinvest is not { Enabled: true })
         {
             return [];
         }
 
-        IReadOnlyList<Instrument> pairs = await LinearUsdtPerpetuals(cancellation);
-        (IReadOnlyList<Instrument> shares, IReadOnlyList<string> left) = ParseShares(await Answer("api/instruments/tinvest", cancellation), pairs.Select(pair => pair.Symbol));
+        (IReadOnlyList<Instrument> shares, IReadOnlyList<string> left) = ParseShares(await Answer("api/instruments/tinvest", cancellation), pairs);
         foreach (string reason in left)
         {
             logger?.LogWarning("{Reason}", reason);

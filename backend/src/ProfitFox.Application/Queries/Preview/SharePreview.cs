@@ -1,3 +1,4 @@
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Queries.MarketData;
 using ProfitFox.Application.Services.MarketData;
@@ -15,17 +16,25 @@ namespace ProfitFox.Application.Queries.Preview;
 internal static class SharePreview
 {
     /// <summary>
-    ///     The share of the set of shares with <paramref name="symbol" /> as its ticker, when the shares are on.
+    ///     The share of the set of shares with <paramref name="symbol" /> as its ticker, when the shares are on; the pairs are
+    ///     those the caller read. A set of shares that does not answer makes the symbol unknown (second round, finding 3).
     /// </summary>
-    public static async Task<(Instrument? Share, IReadOnlyList<Instrument> Shares)> Find(IInstrumentCatalog catalog, TInvestSettings? tinvest, string symbol, CancellationToken cancellation)
+    public static async Task<(Instrument? Share, IReadOnlyList<Instrument> Shares)> Find(IInstrumentCatalog catalog, TInvestSettings? tinvest, IReadOnlyList<Instrument> pairs, string symbol, CancellationToken cancellation)
     {
         if (tinvest is not { Enabled: true })
         {
             return (null, []);
         }
 
-        IReadOnlyList<Instrument> shares = await catalog.Shares(cancellation);
-        return (shares.FirstOrDefault(share => share.Symbol == symbol), shares);
+        try
+        {
+            IReadOnlyList<Instrument> shares = await catalog.Shares([.. pairs.Select(pair => pair.Symbol)], cancellation);
+            return (shares.FirstOrDefault(share => share.Symbol == symbol), shares);
+        }
+        catch (HistoryUnavailableException)
+        {
+            return (null, []);
+        }
     }
 
     /// <summary>

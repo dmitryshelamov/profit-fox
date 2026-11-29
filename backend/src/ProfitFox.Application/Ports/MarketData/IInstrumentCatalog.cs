@@ -14,9 +14,19 @@ public interface IInstrumentCatalog
 
     /// <summary>
     ///     The set of shares (change add-moex-shares, spec market-history «Набор акций»): the listed shares of T-Invest under
-    ///     their tickers, with their terms, ordered by ticker; a ticker that is the symbol of a pair is left out with a
-    ///     warning. Empty, without asking the service, while the shares are off.
+    ///     their tickers, with their terms, ordered by ticker; a ticker that is one of <paramref name="pairs" /> — the symbols of
+    ///     the set of pairs the caller holds — is left out with a warning. Empty, without asking the service, while the shares
+    ///     are off. Only the catalog of shares is read (second round, finding 3).
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The catalog of shares did not answer.</exception>
+    Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation);
+
+    /// <summary>
+    ///     The set of shares for a caller that holds no set of pairs: the pairs are read first, then the shares.
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
-    Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation);
+    async Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
+    {
+        return await Shares([.. (await LinearUsdtPerpetuals(cancellation)).Select(pair => pair.Symbol)], cancellation);
+    }
 }
