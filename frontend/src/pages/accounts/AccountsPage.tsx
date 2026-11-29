@@ -260,7 +260,7 @@ function BalanceCell({
   return (
     <span className="flex items-center gap-2">
       {balance.ok ? (
-        <span className="font-mono" data-testid={`free-${account.id}`}>
+        <span className="whitespace-nowrap font-mono" data-testid={`free-${account.id}`}>
           {balance.currency === 'RUB'
             ? rublesText(balance.free)
             : named
