@@ -188,7 +188,7 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
 
             if (book.Trade.State == TradeState.Closed)
             {
-                foreach (TradeOrder order in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent))
+                foreach (TradeOrder order in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
                 {
                     book.Put(order with { Status = order.Status == TradeOrderStatus.Pending ? TradeOrderStatus.Cancelled : TradeOrderStatus.Filled });
                 }
