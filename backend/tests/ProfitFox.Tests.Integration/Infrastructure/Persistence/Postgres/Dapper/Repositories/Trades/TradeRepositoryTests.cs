@@ -3,6 +3,8 @@ using Dapper;
 using Npgsql;
 
 using ProfitFox.Domain.Entities.Accounts;
+using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
@@ -10,6 +12,7 @@ using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
@@ -389,6 +392,40 @@ public sealed class TradeRepositoryTests
         ListPage<TradeListItem> page = await _trades.ListAsync(new TradeListQuery(true, new ListOrder("left", false, 1, 50)), CancellationToken.None);
 
         Assert.That(page.Items.Select(item => item.Trade.Symbol), Is.EqualTo(new[] { "BUSDT", "CUSDT", "AUSDT" }));
+    }
+
+    // Change add-trade-window, task 3.3 (design.md, decision 5): one trade reads as its row of the list — the outcome of its
+    // closed idea and the orders of its levels; a trade that is not there is none.
+    [Test]
+    public async Task One_trade_reads_as_its_row_of_the_list()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Idea idea = IdeaGenerator.Generate(symbol: "SOLUSDT", moment: Now().AddHours(-1));
+        IIdeaRepository ideas = BenchServices.Get<IIdeaRepository>();
+        await ideas.AddAsync(idea, CancellationToken.None);
+        idea.State = IdeaState.Closed;
+        idea.Result = 0.0213;
+        await ideas.SaveAsync(idea, CancellationToken.None);
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), idea: idea.Id)))!;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m));
+            book.Put(TradeGenerator.Milestone(book.Trade, 3, 2, 242.15m, 0m, TradeOrderStatus.Rejected, "меньше минимума пары 0.1"));
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeListItem? item = await _trades.ItemAsync(trade.Id, CancellationToken.None);
+        TradeListItem row = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single();
+
+        Assert.That(item, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That((item!.Trade.Id, item.IdeaResult), Is.EqualTo((trade.Id, row.IdeaResult)));
+            Assert.That(item.IdeaResult, Is.EqualTo(0.0213).Within(1e-9));
+            Assert.That(item.Milestones, Is.EqualTo(row.Milestones));
+            Assert.That(item.Milestones.Select(order => order.Level), Is.EqualTo(new int?[] { 1, 2 }));
+        });
+        Assert.That(await _trades.ItemAsync(Guid.NewGuid(), CancellationToken.None), Is.Null);
     }
 
     private static TradeFill Fill(Trade trade, string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason)

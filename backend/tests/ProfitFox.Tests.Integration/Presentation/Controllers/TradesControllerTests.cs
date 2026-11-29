@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
@@ -254,5 +255,84 @@ public sealed class TradesControllerTests
             Assert.That((trade.Trailing, trade.TrailingRefusal), Is.EqualTo(((string?)"refused", (string?)"Bybit: TrailingStop set for Buy position should be lower")));
             Assert.That((trade.Held, trade.HeldShare), Is.EqualTo((0.2m, (decimal?)0.5m)));
         });
+    }
+
+    // Change add-trade-window, task 3.2 (design.md, decision 5): «Сохранить срок» answers 200 with the new end and the end of
+    // the idea, a refusal 409 with its text and a trade that is not there 404; the list and the trade give the end of the idea.
+    [Test]
+    public async Task Moving_the_end_answers_the_trade_with_both_ends_409_with_the_refusal_and_404()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        long ideaEnd = idea.Until.ToUnixTimeMilliseconds();
+        DateTimeOffset later = idea.Until.AddHours(2);
+        later = later.AddTicks(-(later.Ticks % TimeSpan.TicksPerSecond));
+        Assert.That((created.Until, created.IdeaUntil), Is.EqualTo((ideaEnd, ideaEnd)));
+
+        HttpResponseMessage pending = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/until", new MoveTradeEndRequest(later.ToUnixTimeMilliseconds()));
+        await Opened(created.Id);
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/until", new MoveTradeEndRequest(later.ToUnixTimeMilliseconds()));
+        HttpResponseMessage near = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/until", new MoveTradeEndRequest(DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds()));
+        HttpResponseMessage unknown = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/until", new MoveTradeEndRequest(later.ToUnixTimeMilliseconds()));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((pending.StatusCode, moved.StatusCode, near.StatusCode, unknown.StatusCode), Is.EqualTo((HttpStatusCode.Conflict, HttpStatusCode.OK, HttpStatusCode.Conflict, HttpStatusCode.NotFound)));
+            Assert.That((await pending.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("detail").GetString(), Is.EqualTo("Срок меняется только у открытой сделки: эта ещё ждёт входа."));
+            Assert.That((await near.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("detail").GetString(), Is.EqualTo("Срок ближе минуты: закройте сделку кнопкой „Закрыть по рынку“."));
+            TradeResponse answer = (await moved.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+            Assert.That((answer.Until, answer.IdeaUntil, answer.State), Is.EqualTo((later.ToUnixTimeMilliseconds(), ideaEnd, "open")));
+            TradeResponse listed = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open", Json))!.Items.Single();
+            TradeResponse one = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+            Assert.That((listed.Until, listed.IdeaUntil), Is.EqualTo((later.ToUnixTimeMilliseconds(), ideaEnd)));
+            Assert.That((one.Until, one.IdeaUntil), Is.EqualTo((later.ToUnixTimeMilliseconds(), ideaEnd)));
+        });
+    }
+
+    // Change add-trade-window, task 3.3 (design.md, decision 5): one trade gives the outcome of its idea and the orders of its
+    // levels as its row of the list does.
+    [Test]
+    public async Task One_trade_gives_the_outcome_of_its_idea_and_its_levels_as_its_row()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        DateTimeOffset at = DateTimeOffset.UtcNow;
+        await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(created.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, at));
+            book.Fills.Add(new TradeFill("m1", book.Trade.Id, TradeSide.Short, 239.77m, 0.2m, 0.01m, FillKind.Exit, TradeCloseReason.Milestone, at.AddSeconds(1)));
+            book.Trade.Apply(book.Fills);
+            book.Put(new TradeOrder(book.Trade.Id, 2, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, 0.2m, TradeOrderStatus.Filled, 1, at, "o-2", null, at, 239.77m, 1));
+            book.Put(new TradeOrder(book.Trade.Id, 3, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, 0.2m, TradeOrderStatus.Sent, 1, at, "o-3", null, at, 242.15m, 2));
+            book.Fills.Add(new TradeFill("x1", book.Trade.Id, TradeSide.Short, 231.38m, 0.2m, 0.01m, FillKind.Exit, TradeCloseReason.Stop, at.AddSeconds(2)));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["e1", "m1", "x1"], CancellationToken.None);
+        IIdeaRepository ideas = _bench.Services.GetRequiredService<IIdeaRepository>();
+        Idea journal = (await ideas.FindAsync(idea.Id, CancellationToken.None))!;
+        journal.State = IdeaState.Closed;
+        journal.Result = -0.0213;
+        await ideas.SaveAsync(journal, CancellationToken.None);
+
+        TradeResponse row = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=closed", Json))!.Items.Single();
+        TradeResponse one = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(row.IdeaResult, Is.Not.Null);
+            Assert.That(row.Levels, Has.Count.EqualTo(2));
+            Assert.That((one.IdeaResult, one.CloseReason, one.State), Is.EqualTo((row.IdeaResult, row.CloseReason, "closed")));
+            Assert.That(one.Levels, Is.EqualTo(row.Levels));
+        });
+    }
+
+    private async Task Opened(Guid id)
+    {
+        await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, DateTimeOffset.UtcNow));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["e1"], CancellationToken.None);
     }
 }

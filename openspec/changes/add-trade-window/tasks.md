@@ -37,16 +37,16 @@ Bybit в изменении не участвует: срок сделки на 
 
 ## 3. Смена срока
 
-- [ ] 3.1 `MoveTradeEndCommand` с обработчиком (design, решение 3). Проверить тестами в
+- [x] 3.1 `MoveTradeEndCommand` с обработчиком (design, решение 3). Проверить тестами в
   `Tests.Integration/Application/Commands/Trades/MoveTradeEndTests`: сценарии spec `idea-trades` «Срок позже срока
   идеи», «Срок раньше срока идеи», «Срок на следующий день», «Срок ближе минуты», «Срок в прошлом», «Сделка уже
   закрывается», «Сделка ещё ждёт входа», «Закрытая сделка», «Срок идеи остаётся»; тексты отказов — из таблицы решения
   3; сделки нет — `KeyNotFoundException`; тот же срок принят без записи; стоп, цель, сумма и заявки сделки после смены
   прежние.
-- [ ] 3.2 `PUT /api/trades/{id}/until`, `MoveTradeEndRequest`, `IdeaUntil` в `TradeResponse` (design, решение 5).
+- [x] 3.2 `PUT /api/trades/{id}/until`, `MoveTradeEndRequest`, `IdeaUntil` в `TradeResponse` (design, решение 5).
   Проверить тестами `TradesControllerTests`: 200 с новым `until` и прежним `ideaUntil`; 404; 409 с текстом отказа;
   список и `GET /api/trades/{id}` отдают `ideaUntil`.
-- [ ] 3.3 `ITradeRepository.ItemAsync`, `GetTradeQuery` отдаёт `TradeListItem`, `GET /api/trades/{id}` — итог идеи и
+- [x] 3.3 `ITradeRepository.ItemAsync`, `GetTradeQuery` отдаёт `TradeListItem`, `GET /api/trades/{id}` — итог идеи и
   заявки рубежей (design, решение 5). Проверить тестами: `TradeRepositoryTests` — одна сделка читается с итогом
   закрытой идеи и заявками рубежей, нет сделки — `null`; `TradesControllerTests` — `GET /api/trades/{id}` отдаёт
   `ideaResult` и `levels` те же, что строка списка.

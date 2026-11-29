@@ -3,12 +3,14 @@ using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
 using ProfitFox.Application.Commands.Trades.CloseTrade;
+using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.ResolveTrade;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Application.Queries.Trades;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Errors.Converters;
 using ProfitFox.Presentation.Contracts.Trades;
@@ -18,9 +20,10 @@ namespace ProfitFox.Presentation.Controllers;
 
 /// <summary>
 ///     <c>/api/trades</c> (change take-idea-trades, design.md, decision 13; spec idea-trades): the count of an entry, the entry,
-///     the lists of the open and the closed trades, «Закрыть по рынку» and «Разобрана». A refused entry answers 422 with the
-///     checks that did not pass; a trade or an idea that is not there 404; a trade its state does not allow 409; Bybit that did
-///     not answer 503 and another refusal of Bybit 502. The API reads Bybit and sends no order: the trading Worker does.
+///     the lists of the open and the closed trades, one trade, «Сохранить срок» (change add-trade-window), «Закрыть по рынку»
+///     and «Разобрана». A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
+///     a trade its state does not allow 409; Bybit that did not answer 503 and another refusal of Bybit 502. The API reads
+///     Bybit and sends no order: the trading Worker does.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -94,7 +97,24 @@ public class TradesController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<TradeResponse>> Get(Guid id, CancellationToken cancellation)
     {
-        return await Answer<TradeResponse>(async () => TradeResponses.Of(await sender.Send(new GetTradeQuery(id), cancellation)));
+        return await Answer<TradeResponse>(async () =>
+        {
+            TradeListItem item = await sender.Send(new GetTradeQuery(id), cancellation);
+            return TradeResponses.Of(item.Trade, item.IdeaResult, item.Milestones);
+        });
+    }
+
+    /// <summary>
+    ///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the end of an open trade moves earlier or later
+    ///     than the end of its idea, not nearer than a minute from now. A refusal answers 409 with its text.
+    /// </summary>
+    [HttpPut("{id:guid}/until", Name = "MoveTradeEnd")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TradeResponse>> MoveEnd(Guid id, MoveTradeEndRequest request, CancellationToken cancellation)
+    {
+        return await Answer<TradeResponse>(async () => TradeResponses.Of(await sender.Send(new MoveTradeEndCommand(id, DateTimeOffset.FromUnixTimeMilliseconds(request.Until)), cancellation)));
     }
 
     /// <summary>
