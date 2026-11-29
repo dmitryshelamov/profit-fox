@@ -805,7 +805,7 @@ public sealed class Trader(
 
             changed.Trade.Close(TradeCloseReason.Exchange, closed?.ClosedAt ?? now, closed?.Result ?? changed.Trade.Numbers.Result);
             // The orders of the levels stay: they may be at the exchange, and the settle of the tick cancels them there.
-            foreach (TradeOrder order in changed.Orders.Where(order => order.Purpose != TradeOrderPurpose.Milestone && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent))
+            foreach (TradeOrder order in changed.Orders.Where(order => order.Purpose != TradeOrderPurpose.Milestone && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
             {
                 changed.Put(order with { Status = TradeOrderStatus.Cancelled });
             }
@@ -1200,7 +1200,24 @@ public sealed class Trader(
         if (wanted.Count > 0 && (!_pricesLive || wanted.Any(symbol => !_marks.ContainsKey(symbol))) && now - _pricesPolled >= options.PollInterval)
         {
             _pricesPolled = now;
-            foreach ((string symbol, decimal price) in await market.MarksAsync(wanted, cancellationToken))
+            IReadOnlyDictionary<string, decimal> marks;
+            try
+            {
+                marks = await market.MarksAsync(wanted, cancellationToken);
+            }
+            catch (Exception) when (!_pricesLive && !cancellationToken.IsCancellationRequested)
+            {
+                // Neither the stream nor REST gives the prices: a mark kept from before is not the price now, and the loss of
+                // the day counts by the results of the positions Bybit told.
+                foreach (string symbol in wanted)
+                {
+                    _marks.Remove(symbol);
+                }
+
+                throw;
+            }
+
+            foreach ((string symbol, decimal price) in marks)
             {
                 _marks[symbol] = price;
             }
