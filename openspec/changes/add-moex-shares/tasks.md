@@ -129,11 +129,11 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 10. Деплой и документы
 
-- [ ] 10.1 `MarketData__TInvest__Enabled` и `Costs__TInvest__*` в `docker-compose.yml`, `docker-compose.prod.yml` и
+- [x] 10.1 `MarketData__TInvest__Enabled` и `Costs__TInvest__*` в `docker-compose.yml`, `docker-compose.prod.yml` и
   `docker-compose.workers.yml`, по умолчанию выключено; README — раздел о наборе акций, календаре и настройках.
   Проверить: `docker compose config` проходит для трёх файлов; с выключенной настройкой все тесты групп 1–9 зелёные и
   `/openapi/v1.json` отличается от базы только добавленными полями.
-- [ ] 10.2 Полный прогон: сборка Release без предупреждений, все тесты бэкенда и фронтенда, `openspec validate
+- [x] 10.2 Полный прогон: сборка Release без предупреждений, все тесты бэкенда и фронтенда, `openspec validate
   add-moex-shares --strict`. Проверить: числа записаны рядом с базой из 1.2; `Fixtures/EngineVersions.json` побайтно
   прежний.
 
@@ -182,6 +182,51 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `days`; `from` и `to` — даты `yyyy-MM-dd`; включён ли `to`, неизвестно, поэтому окна по 366 дней идут внахлёст на один
   день; `name` и `shortEnabled` ищутся у элемента каталога, а при отсутствии — в `listing`; числа правил — числом или
   строкой. Сверить в задаче 11.1.
+- 10.1: в `docker-compose.yml` только база стенда — API и Worker Мака берут настройки из `appsettings.json`, поэтому
+  выключенные по умолчанию `MarketData:TInvest:Enabled`, `Costs:TInvest:*` и пустой `Bench:TInvest:HistoryStart` записаны
+  туда (у API и Worker'а), а в `docker-compose.yml` — комментарий. В `docker-compose.prod.yml` (API и оба Worker'а) и
+  `docker-compose.workers.yml` — `MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}` и `Costs__TInvest__*`.
+
+### Результат применения (2026-11-29)
+
+- Сборка `Release` без предупреждений; тесты бэкенда: unit 1234 (база 1149), integration 860 (база 797) — все зелёные;
+  фронтенд: 599 тестов в 44 файлах (база 582), `typecheck`, `lint`, `format:check`, `build` — зелёные;
+  `openspec validate add-moex-shares --strict` проходит.
+- Числа Bybit не изменились: `Fixtures/EngineVersions.json` побайтно прежний (тот же SHA-256), хэш данных прогона по парам
+  на подделке — `abf6f52d…` как в базе; тесты `EngineVersionTests`, `CycleRunTests`, паритеты и `Idea*` не правились.
+  `/openapi/v1.json` отличается от базы только добавленными полями и путём `GET api/instruments/shares`;
+  `schema.d.ts` собран из него `openapi-typescript`.
+- Правки прежних тестов: `InstrumentKindsTests.The_names_are_listed_for_a_refusal` (перечень видов теперь «crypto,
+  stock, moex» — требование «Список пар рынка»), подписи вида в `kind.test.tsx` «Рынка» и «Идей» («акции» → «акции Bybit»,
+  BREAKING из proposal), `MigrationTests` (добавлена миграция `202611300001` — при слиянии с `add-tinvest-accounts`
+  строка списка миграций сольётся вручную), фикстуры `test/runs.ts` и `test/market.ts` получили новые обязательные поля.
+- Отступления от design, сделанные как ближайшее правильное:
+  - «N свечей акции» — новый метод порта `IRecentHistory.ShareCandles(…, calendar, …)`, а не смена сигнатуры `Candles`:
+    путь пар не тронут. `TradingCalendar.Back`, когда календарь короче, отдаёт полночь его первого дня.
+  - Свеча акции несёт свой `CloseTime` (`HistoryCandle.CloseTime`): хвост `4h` `18:00–19:00` закрывается в `19:00`, а
+    не в `22:00`.
+  - Где заявка становится сделкой — `TradeVenue(calendar, shortAllowed)` у `Cycle.Open`, `PairPosition`, `PairOrders` и
+    в `BacktestDesign.Venue`; `Fits` и окно минут блока считают срок по календарю. Случайные входы акции берутся из
+    закрытий окон календаря, и свеча конца торгов в кандидаты не попадает (тот же итог, что отказ `session`).
+  - Отказы `session` и `short` — новые `TradeStatus`/`OrderExclusion` и счётчики `Exclusions.Session`/`Short`; в
+    сохранённых числах прогона они пишутся только ненулевыми, поэтому JSON прогона по парам прежний.
+  - Плата за ночь — `CycleOutcome.Carry`/`TradeOutcome.Carry` (входит в `Net`), `null` у лонга и при нулевой ставке.
+  - Предпросмотр на акции читает историю при каждом запросе, мимо памяти предпросмотра пар.
+  - Поиск «Рынка» — `strpos(upper(…))` по символу или названию (та же подстрока без учёта регистра, что `ILIKE`, без
+    экранирования шаблона).
+  - Для формы прогона добавлен `GET api/instruments/shares` (включены ли акции, ставки по умолчанию, набор акций): иначе
+    фронтенду неоткуда знать, показывать ли выбор биржи.
+  - Лента API (живая свеча) тоже ведёт вторую подписку акций, когда они включены; без календаря она не открывается.
+  - `Exchange` в файлах внутри `ProfitFox.Application.Ports.*` и тестов `ProfitFox.Tests.Integration.*` пишется через
+    псевдоним `MarketExchange`: там пространство имён `…Exchange` закрывает тип.
+- Известные ограничения, не исправленные здесь: снимок акции после перезапуска сканера в выходные появляется только с
+  первой минутой понедельника (лента догоняет 24 часа), и изменение за 1 час в `10:05` понедельника без пятничной минуты
+  пусто (книга держит 25 часов); живая свеча акции в API проверена тестами `LiveCandleHub`, а не через хост API (подделка
+  ленты в хостах тестов без календаря).
+- Тест `LiveCandleHubShareTests` однажды падал под нагрузкой: он удалял перечислитель при незаконченном `MoveNextAsync`;
+  исправлено ожиданием отменённого шага.
+- Не сделано: группа 11 — проверки владельца на настоящем сервисе данных (по постановке); 1.1 — слитость
+  `add-trading-schedule` не проверена (см. выше).
 
 ## Workflow follow-up
 

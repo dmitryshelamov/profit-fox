@@ -4,6 +4,9 @@
 # The names here keep "bench" (the project profit-fox-bench-dev, the service bench-db, the volume profit-fox-bench-dev-db, the
 # database and the user bench) while production is named profit-fox: the volume holds the run ledger of the Mac, and Docker
 # does not rename a volume (design merge-bench-and-bot, decision 9).
+# The API and the Worker of the Mac take their settings from appsettings.json and appsettings.Development.json, not from
+# here: the shares of MOEX (change add-moex-shares) are off there by default — MarketData:TInvest:Enabled = false, the costs
+# of a share in Costs:TInvest — and are switched on with MarketData__TInvest__Enabled=true in the environment of both.
 name: profit-fox-bench-dev
 
 services:
