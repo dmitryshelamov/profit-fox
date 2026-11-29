@@ -9,12 +9,12 @@
 
 ## 2. Domain
 
-- [ ] 2.1 `Trade`: `IdeaStop`, `LossLimit`, `StopMoved`; `Stop` и `StopSource` без `init` — модульные тесты сборки сделки
+- [x] 2.1 `Trade`: `IdeaStop`, `LossLimit`, `StopMoved`; `Stop` и `StopSource` без `init` — модульные тесты сборки сделки
   проходят
-- [ ] 2.2 `Trade.Recount(percent, tickSize)` по решению 2 design.md — модульные тесты на сценарии «Предел сузили», «Предел
+- [x] 2.2 `Trade.Recount(percent, tickSize)` по решению 2 design.md — модульные тесты на сценарии «Предел сузили», «Предел
   расширили до стопа идеи», «…у идеи без стопа», «Стоп идеи ближе обоих пределов», `Pending`, безубыток (стоп меняется,
   `StopMoved` не ставится у `Pending`), ограничение половиной пути до ликвидации, отказ для `Closing` / `Error` / `Closed`
-- [ ] 2.3 `TradeCloseReason.LossLimit`, текст «по пределу потери» в `TradeTexts`, `FillKinds` — модульный тест причины
+- [x] 2.3 `TradeCloseReason.LossLimit`, текст «по пределу потери» в `TradeTexts`, `FillKinds` — модульный тест причины
   закрытия по заявке с этой причиной
 
 ## 3. Хранение

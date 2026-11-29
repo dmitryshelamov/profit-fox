@@ -65,6 +65,7 @@ public static class TradeNames
             TradeCloseReason.Breakeven => "breakeven",
             TradeCloseReason.Trailing => "trailing",
             TradeCloseReason.Milestone => "milestone",
+            TradeCloseReason.LossLimit => "lossLimit",
             _ => "exchange"
         };
     }

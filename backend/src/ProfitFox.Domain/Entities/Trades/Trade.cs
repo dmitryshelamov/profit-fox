@@ -14,7 +14,8 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     protection of the profit (change add-profit-protection, design.md, decisions 2, 4 and 6) it got at the click — none
 ///     for a trade led without it —, the stop of the breakeven once moved and when the exchange took it, and its trailing stop.
 ///     The end of its idea it keeps beside its own end, which the owner may move while it is open (change add-trade-window,
-///     design.md, decision 1).
+///     design.md, decision 1). The stop of its idea at the click and the limit of the loss its stop was counted by it keeps, so
+///     a new limit counts its stop anew (change apply-loss-limit-to-open-trades, design.md, decisions 1 and 2).
 /// </summary>
 public sealed class Trade
 {
@@ -34,6 +35,9 @@ public sealed class Trade
     public static readonly TimeSpan EndMargin = TimeSpan.FromMinutes(1);
 
     private DateTimeOffset _until;
+    private decimal _stop;
+    private StopSource _stopSource;
+    private decimal? _lossLimit;
 
     public required Guid Id { get; init; }
 
@@ -90,9 +94,40 @@ public sealed class Trade
     /// </summary>
     public required decimal Quantity { get; init; }
 
-    public required decimal Stop { get; init; }
+    /// <summary>
+    ///     The stop of the loss and where it comes from: counted at the click, and anew only by <see cref="Recount" />.
+    /// </summary>
+    public required decimal Stop
+    {
+        get => _stop;
+        init => _stop = value;
+    }
 
-    public required StopSource StopSource { get; init; }
+    public required StopSource StopSource
+    {
+        get => _stopSource;
+        init => _stopSource = value;
+    }
+
+    /// <summary>
+    ///     The stop of the idea at the click as <see cref="EntryCalculator.Levels" /> gave it, before the step of the price;
+    ///     null when the idea had none or it is not known (change apply-loss-limit-to-open-trades, design.md, decision 1).
+    /// </summary>
+    public decimal? IdeaStop { get; init; }
+
+    /// <summary>
+    ///     The limit of the loss of a trade, in percent, <see cref="Stop" /> was counted by; null when not known.
+    /// </summary>
+    public decimal? LossLimit
+    {
+        get => _lossLimit;
+        init => _lossLimit = value;
+    }
+
+    /// <summary>
+    ///     <see cref="Stop" /> was counted anew and is not on the exchange yet (design.md, decision 4).
+    /// </summary>
+    public bool StopMoved { get; set; }
 
     public decimal? Target { get; init; }
 
@@ -173,6 +208,41 @@ public sealed class Trade
     public static bool IsHolding(TradeState state)
     {
         return state is TradeState.Pending or TradeState.Open or TradeState.Closing or TradeState.Error;
+    }
+
+    /// <summary>
+    ///     Counts the stop of a trade waiting for its entry or open anew by the limit of the loss <paramref name="percent" />
+    ///     (change apply-loss-limit-to-open-trades, design.md, decision 2; spec trade-risk «Смена предела потери у открытых
+    ///     сделок»): by the rule of the entry, <see cref="ProtectiveStop.Of" /> from the price of the click and the stop of the
+    ///     idea, with the limit not beyond a step short of half the way to the liquidation at the leverage of the trade. The
+    ///     limit is kept as given; a stop that changed is marked to be sent once the trade is open — a trade waiting for its
+    ///     entry sends it with the entry. Whether anything changed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is neither waiting for its entry nor open.</exception>
+    public bool Recount(decimal percent, decimal tickSize)
+    {
+        if (State is not (TradeState.Pending or TradeState.Open))
+        {
+            throw new InvalidOperationException($"The stop of a trade is counted anew only while it waits for its entry or is open, not {State}.");
+        }
+
+        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
+        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Math.Min(percent, half), tickSize);
+        bool changed = _lossLimit != percent;
+        _lossLimit = percent;
+        if (price == _stop)
+        {
+            return changed;
+        }
+
+        _stop = price;
+        _stopSource = source;
+        if (State == TradeState.Open)
+        {
+            StopMoved = true;
+        }
+
+        return true;
     }
 
     /// <summary>

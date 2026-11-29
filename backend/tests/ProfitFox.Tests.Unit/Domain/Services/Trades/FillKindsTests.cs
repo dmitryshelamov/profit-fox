@@ -66,6 +66,20 @@ public sealed class FillKindsTests
         Assert.That(FillKinds.Of(Fill(ExchangeStopType.Other), trade, []).Reason, Is.EqualTo(TradeCloseReason.Exchange));
     }
 
+    // Change apply-loss-limit-to-open-trades, task 2.3: spec trade-risk «Шорт уже в минусе больше предела».
+    [Test]
+    public void A_fill_of_the_close_order_of_the_limit_of_the_loss_is_by_the_limit_of_the_loss()
+    {
+        Trade trade = TradeGenerator.Long();
+        TradeOrder close = TradeGenerator.Order(trade, 2, TradeOrderPurpose.Close, TradeCloseReason.LossLimit, TradeOrderStatus.Sent);
+        Assert.Multiple(() =>
+        {
+            Assert.That(FillKinds.Of(Fill(ExchangeStopType.None, close.LinkId), trade, [TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), close]), Is.EqualTo((FillKind.Exit, (TradeCloseReason?)TradeCloseReason.LossLimit)));
+            Assert.That(TradeNames.Of(TradeCloseReason.LossLimit), Is.EqualTo("lossLimit"));
+            Assert.That(TradeNames.Reason("lossLimit"), Is.EqualTo(TradeCloseReason.LossLimit));
+        });
+    }
+
     private static ExchangeFill Fill(ExchangeStopType stop, string? link = null)
     {
         return new ExchangeFill("x", "SOLUSDT", link, TradeSide.Short, 237.67m, 0.4m, 0.05m, ExchangeFillType.Trade, stop, At);
