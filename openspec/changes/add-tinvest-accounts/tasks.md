@@ -177,10 +177,9 @@ Postgres 17 в Docker (Testcontainers), OpenSpec CLI 2.2.0.
   перенесён: доступ к этому репозиторию сессии не дан (подключение отклонено правами), официальные адреса сертификата
   из облака недоступны, а брать корень доверия из чужих копий нельзя. Код готов: корень читается из
   `Infrastructure/Clients/TInvest/Certificates/russian_trusted_root_ca.cer` рядом с приложением, `.csproj` копирует
-  `*.cer` этой папки в выходной каталог. Без файла остаётся только системное хранилище, и вызовы настоящего Т-Инвест
-  отвечают «Т-Инвест не отвечает» с причиной сертификата в журнале — отказ в безопасную сторону. Владельцу: положить
-  файл из market-data в эту папку, проверить его в `bin` API и Worker'а и в обоих образах (`docker build` здесь не
-  запускался).
+  `*.cer` этой папки в выходной каталог. Без файла API и Worker стартуют с одним предупреждением, остаётся только
+  системное хранилище, и вызовы настоящего Т-Инвест отвечают «Стенд не доверяет сертификату Т-Инвест» (502) с причиной
+  сертификата в журнале — отказ в безопасную сторону (второй круг). Что сделать владельцу — по шагам в задаче 1.2.
 - **Файл клиента market-data тронут одной строкой.** У перечисления `Exchange` то же имя, что у `Protos.Exchange`
   сервиса данных; в `Clients/MarketData/GrpcMarketFeed.cs` добавлен псевдоним
   `using Exchange = …Protos.Exchange;` (как `TimeRange` в `GrpcHistorySource.cs`). `Exchange.cs` побайтно совпадает с
@@ -194,7 +193,8 @@ Postgres 17 в Docker (Testcontainers), OpenSpec CLI 2.2.0.
   так у Bybit-контракта баланса поле `free` остаётся обязательным. Маржинальная торговля и тариф при этом запоминаются.
 - **Состояние риска получило `bybitAccounts`** (в design.md нет): подсказка «Войти» «добавьте аккаунт Bybit в
   «Аккаунтах»» нужна, когда аккаунты есть, но ни одного Bybit; при нуле аккаунтов подсказка прежняя.
-- **Мелочи поверх design.md:** «Показать» аккаунта, которого токен больше не видит, — `tradable: false`; баланс Bybit
+- **Мелочи поверх design.md:** «Показать» аккаунта, которого токен больше не видит, — `tradable: false` (во втором круге —
+  сразу, `0` рублей, без вызовов о счёте); баланс Bybit
   отвечает `currency: USDT`, `tradable: true`; код `30051` распознаётся при любом статусе gRPC, кроме `DEADLINE_EXCEEDED` (его
   канал отдаёт отменой без `Detail`; уточнено во втором круге, находка 5); канал с
   `ThrowOperationCanceledOnCancellation` даёт `OperationCanceledException` и на истёкший дедлайн, поэтому клиент
@@ -203,3 +203,72 @@ Postgres 17 в Docker (Testcontainers), OpenSpec CLI 2.2.0.
   спрашивает Bybit о позиции (такой сделки через API не бывает).
 - **7.2** — владельца: живой Т-Инвест в этой сессии не вызывался ни разу, все тесты ходят в `FakeTInvest`; тестовые
   хосты без заглушки получают читателя, который никуда не ходит.
+
+### Второй круг
+
+Облачная сессия 2026-11-29, ветка `apply/add-tinvest-accounts` (от `96758cb`), по находкам независимого ревью. Каждая
+находка — тест, который без правки падал, затем правка; коммит и пуш на находку. Живой Т-Инвест не вызывался, настоящего
+токена и сертификата в сессии не было.
+
+1. **Нечитаемый файл корня ломал «Показать» аккаунтов Bybit** (`aede7eb`). (а) `GetAccountBalanceQueryHandler`,
+   `AddTInvestAccountCommandHandler` и `GetTInvestBrokerAccountsQueryHandler` получают `Lazy<ITInvestAccountReader>`
+   (регистрация — в `TInvestRegistrar`) и строят читателя только на ветке `tinvest` / после проверки полей. (б)
+   `TInvestRootCheck` — `IHostedService`, который `RequireTInvestEndpoint` добавляет и API, и Worker'у: файл читается —
+   корень берётся; есть, но не читается — старт отказан, сообщение «The root certificate of T-Invest {файл} does not read
+   (…)»; нет файла — одно предупреждение «… is absent: T-Invest is reachable only if the system store trusts the chain of
+   its certificate». Путь — `TInvestRootFile` в DI (тестам — свой файл). Выбор: Infrastructure получила пакет
+   `Microsoft.Extensions.Hosting.Abstractions` 10.0.13 (версия семейства `Microsoft.Extensions.Hosting`) ради
+   `IHostedService`; проверка через `ValidateOnStart` смешала бы файл с настройками. DER и PEM читаются оба (проверено).
+   Тесты: `TInvestRootFileTests` (Bybit при читателе, который не строится; пустой и чужой файл у API и Worker'а; нет
+   файла — по одному предупреждению; читаемый файл — корень в канале, без предупреждения), модульный тест обработчика с
+   `Lazy`, который бросает. В живом API Development без файла — ровно одно предупреждение.
+2. **Без файла стенд молча не доходил до Т-Инвест** (`04b5c66`). Срыв рукопожатия на сертификате (`AuthenticationException`
+   внутри исключения канала, статус канала — `Internal`) — `ExchangeUntrustedException` (новое, в
+   `Application/Exceptions`), API — 502 «Стенд не доверяет сертификату Т-Инвест: положите корневой сертификат
+   russian_trusted_root_ca.cer в Clients/TInvest/Certificates рядом с приложением.». Журнал: «T-Invest is not trusted for
+   {вызов}: the TLS connection failed on the certificate of the server, AuthenticationException: …; … the root file …»;
+   «недоступен» теперь пишет самое внутреннее исключение (`SocketException: Connection refused`), а не «see inner
+   exception». `TInvestRootOutputTests` копирует исходники бэкенда во временную папку, кладёт пустышку
+   `Fixtures/TInvest/dummy-root.cer` (не сертификат) в папку корня копии и публикует API и Worker — файл есть в `bin` и в
+   выводе `dotnet publish` обоих. `.dockerignore` проверен сборкой контекста (`FROM scratch`, `COPY backend/`), образ
+   Worker'а собран по его Dockerfile из временного контекста с пустышкой — файл в `/app/Clients/TInvest/Certificates/`
+   (в копию Dockerfile добавлены только две строки доверия прокси песочницы для `restore`). Образ API здесь не собран:
+   Docker Hub ответил 429 на `node:22`; его бэкенд-часть та же (`COPY backend/`, `dotnet publish`, `COPY --from=build`).
+   Что сделать владельцу с настоящим файлом — шаги в задаче 1.2.
+3. **HTTP 401/403 не от брокера** (`e23486c`). `UNAUTHENTICATED` / `PERMISSION_DENIED` — «токен не принят» только с
+   числом брокера в `Detail`; без числа — «Т-Инвест не отвечает» (503), страница в журнал не идёт. `FakeTInvest.Html`
+   отвечает методу страницей HTML с кодом HTTP.
+4. **Счёт пропал у токена** (`d43de41`). Ответ сразу: `0` рублей, `tradable: false`, запомненные маржинальная торговля и
+   тариф прежние, ни `GetPositions`, ни `GetMarginAttributes`. `FakeTInvest` отказывает в них счёту, которого нет в
+   `GetAccounts`, — `NOT_FOUND` `50002`: что отвечает настоящий, покажет 7.2. Выбор `0`, а не отказа: обещанный
+   `tradable: false` и осторожная сторона решения 5.
+5. **`30051` при любом статусе** (`903db2b`). Число решает первым; проверены `InvalidArgument`, `FailedPrecondition`,
+   `NotFound`, `OutOfRange`, `AlreadyExists`, `Unimplemented`, `Unknown`, `DataLoss`, `Unauthenticated`,
+   `PermissionDenied`, `Unavailable`, `Internal`, `Aborted`, `ResourceExhausted`. Исключение — `DEADLINE_EXCEEDED`: канал с
+   `ThrowOperationCanceledOnCancellation` отдаёт его отменой без `Detail`, числа не видно — «биржа недоступна» (тест
+   есть); заметка выше и design.md поправлены.
+6. **Устаревший список Bybit** (`3bf7c8d`). Переименование и удаление правят по ответу сервера все списки под
+   `['accounts']` (`setQueriesData`) и перечитывают списки одной биржи (`['accounts', биржа]`). Список самого раздела
+   не перечитывается, как и раньше: прежние тесты раздела отвечают неизменным списком и без этого падали бы. Тест: «Риск»
+   после удаления и переименования, пока список Bybit не отвечает, не предлагает ни удалённого, ни прежнего имени.
+7. **Вид токена** (`a26ab8f`). `TInvestAccountRules.CheckToken`: после обрезки краёв — только печатный ASCII (`!`…`~`);
+   иначе 422 `InvalidToken` у поля «Токен» в «Найти счета» и «Сохранить», без вызова. Клиент сам отклоняет такой токен до
+   сборки заголовков (`ExchangeKeyRejectedException`, запись в журнале без значения) и вырезает токен из причины отказа в
+   журнале. Тесты: правила (пробел, `\n`, `\r\n`, `\t`, `\0`, `DEL`, кириллица, NBSP, `U+200B`), оба обработчика, клиент
+   на `FakeTInvest` (ни вызова, ни токена в исключениях и журнале, в том числе `\r\n` с подложенным заголовком), API.
+
+Правки прежних тестов: конструкторы обработчиков в модульных тестах получили `Lazy` (ожидания те же, у Bybit — тоже);
+в `TInvestCertificatesTests` самоподписанный сертификат и цепочка без корня теперь ждут `ExchangeUntrustedException`
+вместо `ExchangeUnavailableException`; тестовые хосты (`BenchTestApplication`, `WorkerHost`) получили необязательный
+`overrides`. Ожидания тестов Bybit не менялись.
+
+Числа: сборка `dotnet build ProfitFox.slnx --configuration Release --no-incremental` — 0 предупреждений, 0 ошибок;
+проверка однострочных `<summary>` — чисто. Тесты бэкенда: unit 1206 (было 1187, +19), интеграционные 917 (было 878,
++39), все зелёные. Фронтенд: 595 в 43 файлах (было 594, +1), typecheck, lint, format, build — чисто.
+`openspec validate add-tinvest-accounts --strict` — валидно. `/openapi/v1.json` тем же способом, что в «Итоге»: SHA-256
+`f9f82c3a…46001` — тот же, API не изменился, `schema.d.ts` не пересобирался.
+
+Не сделано: файл корня и 7.2 — владельца (1.2 и 7.2 не отмечены). Колонка «Права ключа» при `tradable: false` по-прежнему
+пишет «только чтение» и для счёта, которого токен больше не видит: ответ API этих двух случаев не различает, а менять
+контракт ради подписи ревью не просило.
+
