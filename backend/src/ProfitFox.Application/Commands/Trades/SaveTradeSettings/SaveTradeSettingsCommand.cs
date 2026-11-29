@@ -1,8 +1,10 @@
 using MediatR;
 
 using ProfitFox.Application.Exceptions;
+using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Trades.SaveTradeSettings;
@@ -17,13 +19,22 @@ public sealed record SaveTradeSettingsCommand(TradeSettings Settings) : IRequest
 internal sealed class SaveTradeSettingsCommandHandler(ITradeSettingsRepository settings, IExchangeAccountRepository accounts, TimeProvider time)
     : IRequestHandler<SaveTradeSettingsCommand, TradeSettings>
 {
-    /// <exception cref="TradeSettingsRequestException">A field is refused, or the default account is not there.</exception>
+    /// <exception cref="TradeSettingsRequestException">A field is refused, or the default account is not there or not of Bybit.</exception>
     public async Task<TradeSettings> Handle(SaveTradeSettingsCommand request, CancellationToken cancellationToken)
     {
         List<SettingsProblem> problems = [.. TradeSettingsRules.Check(request.Settings)];
-        if (request.Settings.DefaultAccountId is { } account && await accounts.FindAsync(account, cancellationToken) is null)
+        if (request.Settings.DefaultAccountId is { } id)
         {
-            problems.Insert(0, new SettingsProblem("defaultAccountId", "NoAccount", "такого аккаунта нет"));
+            ExchangeAccount? account = await accounts.FindAsync(id, cancellationToken);
+            if (account is null)
+            {
+                problems.Insert(0, new SettingsProblem("defaultAccountId", "NoAccount", "такого аккаунта нет"));
+            }
+            else if (account.Exchange != Exchange.Bybit)
+            {
+                // The trades by ideas go on Bybit only (change add-tinvest-accounts, design.md, decision 4).
+                problems.Insert(0, new SettingsProblem("defaultAccountId", "NotBybitAccount", $"аккаунт «{account.Name}» — Т-Инвест, а сделки по идеям идут на Bybit"));
+            }
         }
 
         if (problems.Count > 0)

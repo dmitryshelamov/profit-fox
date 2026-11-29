@@ -6,6 +6,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Queries.Trades;
@@ -47,6 +48,7 @@ internal sealed class GetRiskStateQueryHandler(
             lease?.Alive == true ? lease.Worker : null,
             all.Count,
             all.Count(account => account.Feed == "stream"),
-            [.. all.Where(account => account.Feed == "poll").Select(account => new PolledAccountInternal(account.Id, account.Name, account.FeedChangedAt ?? now))]);
+            [.. all.Where(account => account.Feed == "poll").Select(account => new PolledAccountInternal(account.Id, account.Name, account.FeedChangedAt ?? now))],
+            all.Count(account => account.Exchange == Exchange.Bybit));
     }
 }

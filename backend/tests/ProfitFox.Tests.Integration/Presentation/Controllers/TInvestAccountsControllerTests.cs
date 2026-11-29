@@ -230,6 +230,23 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(await Count("SELECT count(*) FROM exchange_accounts"), Is.Zero);
     }
 
+    // Change add-tinvest-accounts, task 5.1: spec «В диалоге только свои» — the list of the dialog of an entry is that of Bybit.
+    [Test]
+    public async Task The_list_of_one_exchange_has_only_its_accounts()
+    {
+        _bybit.Key("key-main", FakeKeyInspector.Trading(104857321));
+        await _api.Http.PostAsJsonAsync("/api/accounts", new AddAccountRequest("Основной", "key-main", "s3cr3t-value"), Json);
+        await AddTInvest("Акции", Token, "2000123456");
+
+        AccountResponse[] bybit = (await _api.Http.GetFromJsonAsync<AccountResponse[]>("/api/accounts?exchange=bybit", Json))!;
+        AccountResponse[] tinvest = (await _api.Http.GetFromJsonAsync<AccountResponse[]>("/api/accounts?exchange=tinvest", Json))!;
+
+        Assert.That(bybit.Select(account => account.Name), Is.EqualTo(new[] { "Основной" }));
+        Assert.That(tinvest.Select(account => account.Name), Is.EqualTo(new[] { "Акции" }));
+        Assert.That((await List()).Select(account => account.Name), Is.EqualTo(new[] { "Основной", "Акции" }), "without the parameter the list is whole");
+        Assert.That((await Errors(await _api.Http.GetAsync("/api/accounts?exchange=binance"))).Single().Field, Is.EqualTo("exchange"));
+    }
+
     // Spec «Токена в ответе нет»: only the requests have a field of the token, and the address of the accounts of a token is a POST.
     [Test]
     public async Task The_OpenAPI_document_has_the_token_only_in_the_requests()

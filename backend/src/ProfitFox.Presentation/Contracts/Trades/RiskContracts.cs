@@ -74,7 +74,8 @@ public sealed record PolledAccountResponse(Guid Id, string Name, long Since);
 ///     The state of the risk module (spec trade-risk «Раздел „Риск“», «Риск в „Сделках“»): whether the limits are set and those
 ///     that are not; the loss of the day — positive for a loss — with the sum of the outcomes and results it comes from, its
 ///     limit and the start of its count; the trades that hold their pairs and the sum of their amounts with their limits; the
-///     emergency stop; whether a trading Worker works and which; the number of accounts, those on the stream and those polled.
+///     emergency stop; whether a trading Worker works and which; the number of accounts, those on the stream and those polled;
+///     the number of accounts of Bybit, the only ones an entry takes (change add-tinvest-accounts).
 /// </summary>
 public sealed record RiskStateResponse(
     bool LimitsSet,
@@ -92,4 +93,5 @@ public sealed record RiskStateResponse(
     string? Trader,
     int Accounts,
     int Streamed,
-    IReadOnlyList<PolledAccountResponse> Polled);
+    IReadOnlyList<PolledAccountResponse> Polled,
+    int BybitAccounts = 0);

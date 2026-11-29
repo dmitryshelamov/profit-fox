@@ -31,11 +31,28 @@ namespace ProfitFox.Presentation.Controllers;
 [Route("api/[controller]")]
 public class AccountsController(ISender sender) : ControllerBase
 {
+    /// <summary>
+    ///     Every account, or with <paramref name="exchange" /> — <c>bybit</c> or <c>tinvest</c> — only those of that exchange: the
+    ///     dialog of an entry and the default account of «Риск» take the accounts of Bybit (change add-tinvest-accounts,
+    ///     design.md, decision 4). Another exchange is 422 at <c>exchange</c>.
+    /// </summary>
     [HttpGet(Name = "ListAccounts")]
     [ProducesResponseType<AccountResponse[]>(StatusCodes.Status200OK)]
-    public async Task<ActionResult<AccountResponse[]>> List(CancellationToken cancellation)
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<AccountResponse[]>> List([FromQuery] string? exchange, CancellationToken cancellation)
     {
-        return (await sender.Send(new GetAccountsQuery(), cancellation)).Select(Of).ToArray();
+        if (exchange is { Length: > 0 } and not ("bybit" or "tinvest"))
+        {
+            return UnprocessableEntity(new ErrorResponse([new RequestError("UnknownExchange", "биржа — bybit или tinvest") { Field = "exchange" }]));
+        }
+
+        Exchange? only = exchange switch
+        {
+            "bybit" => Exchange.Bybit,
+            "tinvest" => Exchange.TInvest,
+            _ => null
+        };
+        return (await sender.Send(new GetAccountsQuery(only), cancellation)).Select(Of).ToArray();
     }
 
     [HttpPost(Name = "AddAccount")]

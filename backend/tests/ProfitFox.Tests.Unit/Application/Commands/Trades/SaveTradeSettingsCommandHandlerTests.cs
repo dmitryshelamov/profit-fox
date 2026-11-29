@@ -6,6 +6,7 @@ using ProfitFox.Application.Queries.Trades;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Accounts;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Tests.Unit.Application.Commands.Accounts;
 
@@ -44,6 +45,21 @@ public sealed class SaveTradeSettingsCommandHandlerTests
             new SaveTradeSettingsCommandHandler(_settings, _accounts, _time).Handle(new SaveTradeSettingsCommand(settings), CancellationToken.None));
 
         Assert.That(refused!.Problems.Select(problem => problem.Field), Is.EqualTo(new[] { "defaultAccountId", "leverage" }));
+        Assert.That(_settings.Saved, Is.Null);
+    }
+
+    // Change add-tinvest-accounts, task 5.1 (design.md, decision 4): the default account of the trades by ideas is of Bybit.
+    [Test]
+    public async Task A_default_account_of_T_Invest_is_refused_at_its_field_and_nothing_is_saved()
+    {
+        var stocks = new ExchangeAccount(Guid.NewGuid(), "Акции", null, null, _time.GetUtcNow(), Exchange: Exchange.TInvest, BrokerAccount: "2000123456");
+        await _accounts.AddAsync(stocks, new ProtectedSecret([1], [2], [3]), CancellationToken.None);
+        var settings = new TradeSettings { DefaultAccountId = stocks.Id, Leverage = 3, MaxAmount = 200m, MaxOpenTrades = 5, MaxTotalAmount = 1000m, MaxLossPercent = 3m, MaxDayLoss = 50m };
+
+        TradeSettingsRequestException? refused = Assert.ThrowsAsync<TradeSettingsRequestException>(() =>
+            new SaveTradeSettingsCommandHandler(_settings, _accounts, _time).Handle(new SaveTradeSettingsCommand(settings), CancellationToken.None));
+
+        Assert.That(refused!.Problems.Single(), Is.EqualTo(new SettingsProblem("defaultAccountId", "NotBybitAccount", "аккаунт «Акции» — Т-Инвест, а сделки по идеям идут на Bybit")));
         Assert.That(_settings.Saved, Is.Null);
     }
 

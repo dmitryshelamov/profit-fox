@@ -197,6 +197,7 @@ public static class TradeResponses
             state.Trader,
             state.Accounts,
             state.Streamed,
-            [.. state.Polled.Select(account => new PolledAccountResponse(account.Id, account.Name, account.Since.ToUnixTimeMilliseconds()))]);
+            [.. state.Polled.Select(account => new PolledAccountResponse(account.Id, account.Name, account.Since.ToUnixTimeMilliseconds()))],
+            state.BybitAccounts);
     }
 }

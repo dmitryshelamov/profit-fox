@@ -1562,6 +1562,11 @@ export interface components {
             /** Format: int32 */
             streamed: number | string;
             polled: components["schemas"]["PolledAccountResponse"][];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            bybitAccounts: number | string;
         };
         SaveFilterRequest: {
             name: null | string;
@@ -1953,7 +1958,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     ListAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                exchange?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1969,6 +1976,17 @@ export interface operations {
                     "text/plain": components["schemas"]["AccountResponse"][];
                     "application/json": components["schemas"]["AccountResponse"][];
                     "text/json": components["schemas"]["AccountResponse"][];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
