@@ -333,6 +333,25 @@ describe('the end in the window of a trade', () => {
     expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeDisabled();
   });
 
+  // Review of add-trade-window: the field reports the year as it is typed digit by digit, «0002», «0020», «0202», «2026».
+  it('keeps a year typed digit by digit in the field and takes the whole year as the end', async () => {
+    const until = atMinutes(120);
+    routes(trade({ until, ideaUntil: until }));
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    const later = local(until + 2 * hour);
+    const typing = later.replace(/^\d{4}/, '0002');
+
+    fireEvent.change(endField(dialog), { target: { value: typing } });
+
+    expect(endField(dialog).value).toBe(typing);
+
+    fireEvent.change(endField(dialog), { target: { value: later } });
+
+    expect(endField(dialog).value).toBe(later);
+    expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeEnabled();
+  });
+
   // Scenario «Кнопка „Срок идеи“».
   it('puts the end of the idea in the field', async () => {
     const ideaUntil = atMinutes(30);

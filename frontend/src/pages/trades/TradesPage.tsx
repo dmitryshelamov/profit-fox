@@ -305,7 +305,9 @@ export function TradesPage({
           </span>
         </Dialog>
       )}
-      {trade !== null && asked === null && (
+      {/* One dialog at a time: the question «Позиция на Bybit закрыта?» goes first, and the window of the trade in the
+          address comes back after it. */}
+      {trade !== null && asked === null && unchecked === null && (
         <TradeWindow
           key={trade}
           id={trade}

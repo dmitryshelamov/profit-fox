@@ -550,6 +550,62 @@ describe('the actions of a row in «Сделки»', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  // Review of add-trade-window: one dialog at a time — the question «Позиция на Bybit закрыта?» goes before the window of a
+  // trade opened while the check was pending, and the window of the trade in the address comes back after it.
+  it('puts the question whether the position on Bybit is closed before the window of a trade and brings the window back after it', async () => {
+    let answer: (() => void) | null = null;
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          id: 'doge',
+          symbol: 'DOGEUSDT',
+          state: 'error',
+          reason: 'позиция на бирже больше сделки',
+        }),
+        trade(),
+      ]),
+      'GET /api/trades/trade-sol': () => json(trade()),
+      'POST /api/trades/doge/resolve': () =>
+        new Promise<Response>((resolve) => {
+          answer = () =>
+            resolve(
+              json(
+                {
+                  status: 409,
+                  detail:
+                    'Позицию не проверить: Bybit не принимает ключ аккаунта (API key is invalid.).',
+                  canSkipCheck: true,
+                },
+                409,
+              ),
+            );
+        }),
+    });
+    const app = renderApp('/trades');
+
+    const doge = await screen.findByRole('row', { name: /DOGEUSDT/ });
+    await userEvent.click(within(doge).getByRole('button', { name: 'Разобрана DOGEUSDT' }));
+    await waitFor(() =>
+      expect(within(doge).getByRole('button', { name: 'Разобрана DOGEUSDT' })).toBeDisabled(),
+    );
+    await userEvent.click(screen.getByRole('row', { name: /SOLUSDT/ }));
+    expect(await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    act(() => answer!());
+
+    const question = await screen.findByRole('dialog', {
+      name: 'Позиция на Bybit закрыта?',
+      hidden: true,
+    });
+    expect(screen.getAllByRole('dialog', { hidden: true })).toEqual([question]);
+    expect(app.history.location.search).toContain('trade=trade-sol');
+
+    await userEvent.click(within(question).getByRole('button', { name: 'Не разбирать' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(1);
+    expect(app.history.location.search).toContain('trade=trade-sol');
+  });
+
   // Scenarios «Позиция ещё есть» and «Позиции нет».
   it('shows the error of a trade and marks it resolved, or shows why the server refused', async () => {
     let refused = true;

@@ -30,11 +30,14 @@ const holding = ['pending', 'open', 'closing', 'error'];
 /** A moment cut to its minute: the field of the end has no seconds. */
 const minuteOf = (ms: number) => Math.floor(ms / minute) * minute;
 
-/** A moment as the value of `<input type="datetime-local">` in the zone of the browser: «2026-11-29T18:00». */
+/**
+ * A moment as the value of `<input type="datetime-local">` in the zone of the browser: «2026-11-29T18:00». The year has at
+ * least four digits: while the owner types it the field reports «0002-11-29T18:00», and «2-11-29T18:00» would clear it.
+ */
 function fieldValue(ms: number): string {
   const at = new Date(ms);
   const two = (value: number) => String(value).padStart(2, '0');
-  return `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+  return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
 /**
