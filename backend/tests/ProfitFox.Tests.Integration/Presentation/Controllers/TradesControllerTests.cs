@@ -5,7 +5,11 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Trades;
+using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Trades;
@@ -177,5 +181,78 @@ public sealed class TradesControllerTests
         Assert.That(removed.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         TradePageResponse closed = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=closed", Json))!;
         Assert.That(closed.Items.Select(item => (item.AccountId, item.AccountName, item.State)), Is.EqualTo(new[] { ((Guid?)null, "Основной", "cancelled") }));
+    }
+
+    // Change add-profit-protection, task 7.1: the count of an entry gives the plan in prices.
+    [Test]
+    public async Task The_count_of_an_entry_gives_the_plan_of_the_protection_of_the_profit()
+    {
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(
+            TradeBench.Limits with { ProfitProtection = true, Profit = new ProfitPlan { BreakevenTrigger = 0.3m, Levels = [new ProfitLevel(1m, 50m), new ProfitLevel(2m, 10m)], TrailingTrigger = 1m, TrailingDistance = 0.5m } },
+            CancellationToken.None);
+        Idea idea = await _bench.Idea();
+
+        EntryPreviewResponse preview = (await (await _api.Http.PostAsJsonAsync("/api/trades/preview", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<EntryPreviewResponse>(Json))!;
+
+        EntryProfitPlanResponse plan = preview.ProfitPlan;
+        Assert.Multiple(() =>
+        {
+            Assert.That((plan.State, plan.BreakevenTrigger, plan.BreakevenTriggerPrice, plan.BreakevenPrice), Is.EqualTo(("planned", (decimal?)0.3m, (decimal?)238.11m, (decimal?)237.67m)));
+            Assert.That(plan.Levels, Is.EqualTo(new[]
+            {
+                new ProfitLevelPriceResponse(1, 1m, 50m, 239.77m, 0.2m, null),
+                new ProfitLevelPriceResponse(2, 2m, 10m, 242.15m, 0m, "меньше минимума пары 0.1")
+            }));
+            Assert.That((plan.TrailingTrigger, plan.TrailingDistance, plan.TrailingActivePrice, plan.TrailingDistancePrice), Is.EqualTo(((decimal?)1m, (decimal?)0.5m, (decimal?)239.77m, (decimal?)1.19m)));
+            Assert.That(preview.Passed, Is.True);
+        });
+    }
+
+    // Spec «Фиксация выключена»: the count says so, with nothing in prices.
+    [Test]
+    public async Task The_count_of_an_entry_with_the_protection_off_says_it_is_off()
+    {
+        Idea idea = await _bench.Idea();
+
+        EntryPreviewResponse preview = (await (await _api.Http.PostAsJsonAsync("/api/trades/preview", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<EntryPreviewResponse>(Json))!;
+
+        Assert.That((preview.ProfitPlan.State, preview.ProfitPlan.Levels.Count, preview.ProfitPlan.BreakevenPrice), Is.EqualTo(("off", 0, (decimal?)null)));
+    }
+
+    // A trade gives the stop in force, whether it is in the breakeven, its levels, its trailing and the share left.
+    [Test]
+    public async Task A_trade_gives_its_stop_in_force_the_breakeven_its_levels_the_trailing_and_the_share_left()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        Assert.That((created.ActiveStop, created.Breakeven, created.Levels.Count, created.Trailing, created.HeldShare), Is.EqualTo((231.38m, false, 0, (string?)null, (decimal?)null)));
+        DateTimeOffset at = DateTimeOffset.UtcNow;
+        await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(created.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, at));
+            book.Fills.Add(new TradeFill("m1", book.Trade.Id, TradeSide.Short, 239.77m, 0.2m, 0.01m, FillKind.Exit, TradeCloseReason.Milestone, at.AddSeconds(1)));
+            book.Trade.Apply(book.Fills);
+            book.Trade.BreakevenStop = 237.67m;
+            book.Trade.BreakevenAt = at;
+            book.Trade.Trailing = TrailingState.Refused;
+            book.Trade.TrailingRefusal = "Bybit: TrailingStop set for Buy position should be lower";
+            book.Put(new TradeOrder(book.Trade.Id, 2, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, 0.2m, TradeOrderStatus.Filled, 1, at, "o-2", null, at, 239.77m, 1));
+            book.Put(new TradeOrder(book.Trade.Id, 3, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, 0m, TradeOrderStatus.Rejected, 0, at, null, "меньше минимума пары 0.1", at, 242.15m, 2));
+            return true;
+        }, ["e1", "m1"], CancellationToken.None);
+
+        TradeResponse trade = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open", Json))!.Items.Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((trade.Stop, trade.ActiveStop, trade.Breakeven), Is.EqualTo((231.38m, 237.67m, true)));
+            Assert.That(trade.Levels, Is.EqualTo(new[]
+            {
+                new TradeLevelResponse(1, 239.77m, 0.2m, "filled", null),
+                new TradeLevelResponse(2, 242.15m, 0m, "rejected", "меньше минимума пары 0.1")
+            }));
+            Assert.That((trade.Trailing, trade.TrailingRefusal), Is.EqualTo(((string?)"refused", (string?)"Bybit: TrailingStop set for Buy position should be lower")));
+            Assert.That((trade.Held, trade.HeldShare), Is.EqualTo((0.2m, (decimal?)0.5m)));
+        });
     }
 }

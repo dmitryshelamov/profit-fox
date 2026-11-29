@@ -990,6 +990,25 @@ export interface components {
             free: null | number | string;
             checks: components["schemas"]["EntryCheckResponse"][];
             passed: boolean;
+            profitPlan: components["schemas"]["EntryProfitPlanResponse"];
+        };
+        EntryProfitPlanResponse: {
+            state: string;
+            /** Format: double */
+            breakevenTrigger: null | number | string;
+            /** Format: double */
+            breakevenTriggerPrice: null | number | string;
+            /** Format: double */
+            breakevenPrice: null | number | string;
+            levels: components["schemas"]["ProfitLevelPriceResponse"][];
+            /** Format: double */
+            trailingTrigger: null | number | string;
+            /** Format: double */
+            trailingDistance: null | number | string;
+            /** Format: double */
+            trailingActivePrice: null | number | string;
+            /** Format: double */
+            trailingDistancePrice: null | number | string;
         };
         EntryRefusedResponse: {
             checks: components["schemas"]["EntryCheckResponse"][];
@@ -1395,6 +1414,31 @@ export interface components {
             detail?: null | string;
             instance?: null | string;
         };
+        ProfitLevelPriceResponse: {
+            /** Format: int32 */
+            number: number | string;
+            /** Format: double */
+            trigger: number | string;
+            /** Format: double */
+            share: number | string;
+            /** Format: double */
+            price: null | number | string;
+            /** Format: double */
+            quantity: null | number | string;
+            skip: null | string;
+        };
+        ProfitLevelRequest: {
+            /** Format: double */
+            trigger: number | string;
+            /** Format: double */
+            share: number | string;
+        };
+        ProfitLevelResponse: {
+            /** Format: double */
+            trigger: number | string;
+            /** Format: double */
+            share: number | string;
+        };
         RandomDifferenceResponse: {
             /** Format: double */
             mean: number | string;
@@ -1663,6 +1707,16 @@ export interface components {
             errors: components["schemas"]["RequestError"][];
             signals: components["schemas"]["SignalUseResponse"][];
         };
+        TradeLevelResponse: {
+            /** Format: int32 */
+            level: number | string;
+            /** Format: double */
+            price: null | number | string;
+            /** Format: double */
+            quantity: number | string;
+            status: string;
+            refusal: null | string;
+        };
         TradePageResponse: {
             items: components["schemas"]["TradeResponse"][];
             /** Format: int32 */
@@ -1738,6 +1792,14 @@ export interface components {
             closedAt: null | number | string;
             /** Format: double */
             ideaResult: null | number | string;
+            /** Format: double */
+            activeStop: number | string;
+            breakeven: boolean;
+            levels: components["schemas"]["TradeLevelResponse"][];
+            trailing: null | string;
+            trailingRefusal: null | string;
+            /** Format: double */
+            heldShare: null | number | string;
         };
         TradeSettingsRequest: {
             /** Format: uuid */
@@ -1762,6 +1824,14 @@ export interface components {
             entryWaitSeconds: null | number | string;
             /** Format: int32 */
             stopAttempts: null | number | string;
+            profitProtection?: null | boolean;
+            /** Format: double */
+            breakevenTrigger?: null | number | string;
+            profitLevels?: null | components["schemas"]["ProfitLevelRequest"][];
+            /** Format: double */
+            trailingTrigger?: null | number | string;
+            /** Format: double */
+            trailingDistance?: null | number | string;
         };
         TradeSettingsResponse: {
             /** Format: uuid */
@@ -1788,6 +1858,15 @@ export interface components {
             stopAttempts: number | string;
             /** Format: int64 */
             savedAt: null | number | string;
+            /** @default false */
+            profitProtection: boolean;
+            /** Format: double */
+            breakevenTrigger?: null | number | string;
+            profitLevels?: null | components["schemas"]["ProfitLevelResponse"][];
+            /** Format: double */
+            trailingTrigger?: null | number | string;
+            /** Format: double */
+            trailingDistance?: null | number | string;
         };
         ValidateGraphRequest: {
             graph: null | components["schemas"]["JsonElement"];

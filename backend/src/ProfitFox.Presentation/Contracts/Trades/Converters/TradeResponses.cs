@@ -1,5 +1,6 @@
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Trades;
@@ -11,7 +12,7 @@ namespace ProfitFox.Presentation.Contracts.Trades.Converters;
 /// </summary>
 public static class TradeResponses
 {
-    public static TradeResponse Of(Trade trade, double? ideaResult = null)
+    public static TradeResponse Of(Trade trade, double? ideaResult = null, IReadOnlyList<TradeOrder>? milestones = null)
     {
         return new TradeResponse(
             trade.Id,
@@ -48,7 +49,43 @@ public static class TradeResponses
             trade.CreatedAt.ToUnixTimeMilliseconds(),
             trade.OpenedAt?.ToUnixTimeMilliseconds(),
             trade.ClosedAt?.ToUnixTimeMilliseconds(),
-            ideaResult);
+            ideaResult,
+            trade.ActiveStop,
+            trade.BreakevenAt is not null,
+            [.. (milestones ?? []).Where(order => order.Purpose == TradeOrderPurpose.Milestone).OrderBy(order => order.Level).Select(order => new TradeLevelResponse(order.Level ?? 0, order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal))],
+            TradeNames.Of(trade.Trailing),
+            trade.TrailingRefusal,
+            trade.Numbers.Entered > 0 ? trade.Numbers.Held / trade.Numbers.Entered : null);
+    }
+
+    public static EntryProfitPlanResponse Of(EntryProfitPlan profit)
+    {
+        string state = profit.State switch
+        {
+            EntryProfitState.Off => "off",
+            EntryProfitState.Empty => "empty",
+            _ => "planned"
+        };
+        if (profit.State != EntryProfitState.Planned)
+        {
+            return new EntryProfitPlanResponse(state, null, null, null, [], null, null, null, null);
+        }
+
+        ProfitPlan plan = profit.Plan;
+        ProfitPlanPricing? prices = profit.Prices;
+        IReadOnlyList<ProfitLevelPriceResponse> levels = prices is null
+            ? [.. plan.Levels.Select((level, index) => new ProfitLevelPriceResponse(index + 1, level.Trigger, level.Share, null, null, null))]
+            : [.. prices.Levels.Select(level => new ProfitLevelPriceResponse(level.Number, level.Trigger, level.Share, level.Price, level.Quantity, level.Skip))];
+        return new EntryProfitPlanResponse(
+            state,
+            plan.BreakevenTrigger,
+            prices?.BreakevenTrigger,
+            prices?.Breakeven,
+            levels,
+            plan.Trailing ? plan.TrailingTrigger : null,
+            plan.Trailing ? plan.TrailingDistance : null,
+            prices?.TrailingActive,
+            prices?.TrailingDistance);
     }
 
     public static EntryPreviewResponse Of(EntryPreviewInternal preview)
@@ -80,7 +117,8 @@ public static class TradeResponses
             preview.AccountName,
             preview.Free,
             [.. count.Checks.Select(Of)],
-            count.Passed);
+            count.Passed,
+            Of(count.Profit));
     }
 
     public static EntryCheckResponse Of(EntryCheck check)
@@ -102,7 +140,12 @@ public static class TradeResponses
             (int)settings.ExpiryMargin.TotalMinutes,
             (int)settings.EntryWait.TotalSeconds,
             settings.StopAttempts,
-            settings.SavedAt?.ToUnixTimeMilliseconds());
+            settings.SavedAt?.ToUnixTimeMilliseconds(),
+            settings.ProfitProtection,
+            settings.Profit.BreakevenTrigger,
+            settings.Profit.Levels.Count == 0 ? null : [.. settings.Profit.Levels.Select(level => new ProfitLevelResponse(level.Trigger, level.Share))],
+            settings.Profit.TrailingTrigger,
+            settings.Profit.TrailingDistance);
     }
 
     public static TradeSettings Of(TradeSettingsRequest request)
@@ -119,7 +162,15 @@ public static class TradeResponses
             MaxDayLoss = request.MaxDayLoss,
             ExpiryMargin = request.ExpiryMarginMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : TradeSettings.DefaultExpiryMargin,
             EntryWait = request.EntryWaitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : TradeSettings.DefaultEntryWait,
-            StopAttempts = request.StopAttempts ?? TradeSettings.DefaultStopAttempts
+            StopAttempts = request.StopAttempts ?? TradeSettings.DefaultStopAttempts,
+            ProfitProtection = request.ProfitProtection ?? false,
+            Profit = new ProfitPlan
+            {
+                BreakevenTrigger = request.BreakevenTrigger,
+                Levels = [.. (request.ProfitLevels ?? []).Select(level => new ProfitLevel(level.Trigger, level.Share))],
+                TrailingTrigger = request.TrailingTrigger,
+                TrailingDistance = request.TrailingDistance
+            }
         };
     }
 
