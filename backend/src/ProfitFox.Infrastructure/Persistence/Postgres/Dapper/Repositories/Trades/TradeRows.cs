@@ -6,7 +6,9 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 
 /// <summary>
 ///     The rows of <c>trades</c>, <c>trade_orders</c> and <c>trade_fills</c> and their columns: states, sides, reasons and
-///     kinds as words, the timeframe by its name; the plan of the protection of the profit as in <see cref="ProfitPlanColumns" />.
+///     kinds as words, the timeframe by its name; the plan of the protection of the profit as in
+///     <see cref="ProfitPlanColumns" />. Every change writes the end of the trade back, since the owner may move it (change
+///     add-trade-window, design.md, decision 2).
 /// </summary>
 internal static class TradeRows
 {
@@ -15,7 +17,8 @@ internal static class TradeRows
     public const string TradeColumns =
         """
         t.id AS "Id", t.idea_id AS "IdeaId", t.symbol AS "Symbol", t.side AS "Side", t.strategy_id AS "StrategyId", t.strategy_name AS "Strategy",
-        t.strategy_version AS "Version", t.timeframe AS "Timeframe", t.idea_moment AS "IdeaMoment", t.until AS "Until", t.idea_entry AS "IdeaEntry",
+        t.strategy_version AS "Version", t.timeframe AS "Timeframe", t.idea_moment AS "IdeaMoment", t.idea_until AS "IdeaUntil", t.until AS "Until",
+        t.idea_entry AS "IdeaEntry",
         t.account_id AS "AccountId", t.account_name AS "AccountName", t.amount AS "Amount", t.leverage AS "Leverage", t.click_price AS "ClickPrice",
         t.quantity AS "Quantity", t.stop AS "Stop", t.stop_source AS "StopSource", t.target AS "Target", t.state AS "State", t.reason AS "Reason",
         t.close_reason AS "CloseReason", t.entered AS "Entered", t.held AS "Held", t.entry_price AS "EntryPrice", t.exit_price AS "ExitPrice",
@@ -42,17 +45,17 @@ internal static class TradeRows
 
     public const string InsertTrade =
         """
-        INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, until, idea_entry,
+        INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, idea_until, until, idea_entry,
                             account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, target, state, reason,
                             entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
-        VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @Until, @IdeaEntry,
+        VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @IdeaUntil, @Until, @IdeaEntry,
                 @AccountId, @AccountName, @Amount, @Leverage, @ClickPrice, @Quantity, @Stop, @StopSource, @Target, @State, @Reason,
                 @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
         """;
 
     public const string UpdateTrade =
         """
-        UPDATE trades SET state = @State, reason = @Reason, close_reason = @CloseReason, entered = @Entered, held = @Held, entry_price = @EntryPrice,
+        UPDATE trades SET until = @Until, state = @State, reason = @Reason, close_reason = @CloseReason, entered = @Entered, held = @Held, entry_price = @EntryPrice,
                           exit_price = @ExitPrice, fees = @Fees, funding = @Funding, result = @Result, stop_failures = @StopFailures,
                           unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt,
                           breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal
@@ -87,6 +90,7 @@ internal static class TradeRows
             trade.Version,
             Timeframe = Timeframes.Name(trade.Timeframe),
             trade.IdeaMoment,
+            trade.IdeaUntil,
             trade.Until,
             trade.IdeaEntry,
             trade.AccountId,
@@ -115,6 +119,7 @@ internal static class TradeRows
         return new
         {
             trade.Id,
+            trade.Until,
             State = TradeNames.Of(trade.State),
             trade.Reason,
             CloseReason = trade.CloseReason is { } reason ? TradeNames.Of(reason) : null,
@@ -193,6 +198,8 @@ internal static class TradeRows
         public string Timeframe { get; init; } = "";
 
         public DateTimeOffset IdeaMoment { get; init; }
+
+        public DateTimeOffset IdeaUntil { get; init; }
 
         public DateTimeOffset Until { get; init; }
 
@@ -285,6 +292,7 @@ internal static class TradeRows
                 Version = Version,
                 Timeframe = Timeframes.TryParse(Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{Timeframe} is not a timeframe."),
                 IdeaMoment = IdeaMoment,
+                IdeaUntil = IdeaUntil,
                 Until = Until,
                 IdeaEntry = IdeaEntry,
                 AccountId = AccountId,

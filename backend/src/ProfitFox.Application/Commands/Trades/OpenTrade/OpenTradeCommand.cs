@@ -48,6 +48,7 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             Version = context.Input.Idea.StrategyVersion,
             Timeframe = context.Input.Idea.Timeframe,
             IdeaMoment = context.Input.Idea.Moment,
+            IdeaUntil = context.Input.Idea.Until,
             Until = context.Input.Idea.Until,
             IdeaEntry = count.IdeaEntry,
             AccountId = context.Account.Id,

@@ -15,24 +15,24 @@ Bybit в изменении не участвует: срок сделки на 
 
 ## 1. База
 
-- [ ] 1.1 Убедиться, что ветка стоит на `main` с `take-idea-trades` и слитым `add-profit-protection` (PR #56). Проверить: `openspec validate add-trade-window --strict` проходит; требования «Уровни
+- [x] 1.1 Убедиться, что ветка стоит на `main` с `take-idea-trades` и слитым `add-profit-protection` (PR #56). Проверить: `openspec validate add-trade-window --strict` проходит; требования «Уровни
   сделки», «Закрытие по сроку» и «Раздел «Сделки»» спецификации `idea-trades` (в `openspec/specs` или в
   `take-idea-trades`) имеют те же имена сценариев, что в дельте; дельта `add-profit-protection` этих требований не
   меняет.
-- [ ] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
+- [x] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
   числа и хэш записаны в разделе «База».
 
 ## 2. Сделка: домен и хранение
 
-- [ ] 2.1 `Trade.IdeaUntil`, `Trade.EndMargin`, `Trade.MoveEnd` (design, решение 1); `TradeGenerator` заполняет
+- [x] 2.1 `Trade.IdeaUntil`, `Trade.EndMargin`, `Trade.MoveEnd` (design, решение 1); `TradeGenerator` заполняет
   `IdeaUntil`. Проверить тестами `TradeTests`: открытая сделка принимает срок позже и раньше срока идеи; срок ближе
   минуты и в прошлом не принимается, срок прежний; в состояниях `Pending`, `Closing`, `Error`, `Closed`, `Cancelled`
   метод бросает; срок обрезан до секунды; `IdeaUntil` после смены прежний.
-- [ ] 2.2 Миграция `202611290003_add_trade_idea_until` в `trades`, `TradeRows` (чтение, `Insert`, `UpdateTrade` пишет `until`) (design,
+- [x] 2.2 Миграция `202611290003_add_trade_idea_until` в `trades`, `TradeRows` (чтение, `Insert`, `UpdateTrade` пишет `until`) (design,
   решение 2). Проверить тестами `TradeRepositoryTests`: сделка со сменённым сроком читается с новым `Until` и прежним
   `IdeaUntil`; строка, записанная до миграции, читается с `IdeaUntil`, равным `Until`; сортировка «До срока» идёт по
   сроку сделки.
-- [ ] 2.3 `OpenTradeCommand` пишет `IdeaUntil` и `Until` сроком идеи. Проверить тестом `EntryTests`: сценарий spec
+- [x] 2.3 `OpenTradeCommand` пишет `IdeaUntil` и `Until` сроком идеи. Проверить тестом `EntryTests`: сценарий spec
   `idea-trades` «Поздний клик» — оба срока равны сроку идеи.
 
 ## 3. Смена срока
@@ -94,7 +94,19 @@ Bybit в изменении не участвует: срок сделки на 
 
 ## База
 
-Заполняется задачей 1.2.
+Снята 2026-11-29 на коммите `6c53563` (ветка `claude/apply-add-trade-window-106e8e` от `main` 48395ed, код равен `main`),
+до правок кода. `openspec validate add-trade-window --strict` — valid и одна строка `INFO` (`idea-trades` ещё нет в
+`openspec/specs`); все сценарии «Уровни сделки», «Закрытие по сроку» и «Раздел «Сделки»» из
+`openspec/changes/take-idea-trades/specs/idea-trades/spec.md` есть в дельте под теми же именами; дельта
+`add-profit-protection` меняет в `idea-trades` только «Причина закрытия».
+
+- `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок.
+- `dotnet test ProfitFox.slnx`: Unit — 1149 из 1149; Integration — 797 из 797.
+- `npm test` (после `npm ci` в копии): 43 файла, 582 теста, все пройдены; `typecheck`, `lint`, `format:check`, `build` —
+  чисто.
+- SHA-256 `/openapi/v1.json` (API этой копии, Development, порт 5250, своя временная база в контейнере на порту 5451):
+  `2931c95827ec5bc42cf6768567d9fa74fc00fdfc627d40936adfe5b6e24dc804`; `schema.d.ts`, собранный из этого ответа, байт в
+  байт равен закоммиченному: `1552c87631971188e22b9167256ee42bb56c75a435b4880dba62ec8b077b9ce6`.
 
 ## Открыто после применения
 

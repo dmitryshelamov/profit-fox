@@ -7,7 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 using ProfitFox.Infrastructure.Persistence.Postgres;
+using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 using ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.FluentMigrator;
@@ -65,7 +67,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -502,6 +504,40 @@ public sealed class MigrationTests
         Assert.That(await TablesOf(connectionString), Is.EqualTo(all.Except(["trade_halt", "trader_lease", "trades", "trade_orders", "trade_fills"]).ToArray()));
         runner.MigrateDown(202611280004);
         Assert.That(await TablesOf(connectionString), Is.EqualTo(tables));
+    }
+
+    /// <summary>
+    ///     Change add-trade-window, task 2.2 (design.md, decision 2): the end of the idea of a trade written before comes as its
+    ///     end and may not be empty; Down removes only the column and keeps the trades.
+    /// </summary>
+    [Test]
+    public async Task The_end_of_the_idea_of_a_trade_comes_from_its_end_and_down_removes_only_it()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290002);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now())");
+        await AddTrade(connection, "00000000-0000-0000-0000-00000000000a", "BTCUSDT", "open");
+
+        runner.MigrateUp(202611290003);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Does.Contain("trades.idea_until:timestamp with time zone:NO"));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades WHERE idea_until = until"), Is.EqualTo(1));
+        await using (var source = NpgsqlDataSource.Create(connectionString))
+        {
+            Trade read = (await new TradeRepository(source).HoldingAsync(CancellationToken.None)).Single().Trade;
+            Assert.That(read.IdeaUntil, Is.EqualTo(read.Until));
+        }
+
+        runner.MigrateDown(202611290002);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Has.None.StartsWith("trades.idea_until:"));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades"), Is.EqualTo(1));
     }
 
     private static Task<int> AddTrade(NpgsqlConnection connection, string account, string symbol, string state)

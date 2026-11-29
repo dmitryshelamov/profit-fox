@@ -13,6 +13,8 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     where it is, and its numbers from its fills. A move its table of states does not have throws. The plan of the
 ///     protection of the profit (change add-profit-protection, design.md, decisions 2, 4 and 6) it got at the click — none
 ///     for a trade led without it —, the stop of the breakeven once moved and when the exchange took it, and its trailing stop.
+///     The end of its idea it keeps beside its own end, which the owner may move while it is open (change add-trade-window,
+///     design.md, decision 1).
 /// </summary>
 public sealed class Trade
 {
@@ -25,6 +27,13 @@ public sealed class Trade
         [TradeState.Closed] = [],
         [TradeState.Cancelled] = []
     };
+
+    /// <summary>
+    ///     How near the moment a moved end may be: an end the Worker may already have passed is not taken.
+    /// </summary>
+    public static readonly TimeSpan EndMargin = TimeSpan.FromMinutes(1);
+
+    private DateTimeOffset _until;
 
     public required Guid Id { get; init; }
 
@@ -43,11 +52,20 @@ public sealed class Trade
     public required TimeSpan Timeframe { get; init; }
 
     /// <summary>
-    ///     The moment of the idea and its end: the end of the trade.
+    ///     The moment of the idea and its end at the click, kept once the end of the trade was moved.
     /// </summary>
     public required DateTimeOffset IdeaMoment { get; init; }
 
-    public required DateTimeOffset Until { get; init; }
+    public required DateTimeOffset IdeaUntil { get; init; }
+
+    /// <summary>
+    ///     The end of the trade: the end of its idea at the click, until <see cref="MoveEnd" /> moves it.
+    /// </summary>
+    public required DateTimeOffset Until
+    {
+        get => _until;
+        init => _until = value;
+    }
 
     /// <summary>
     ///     The entry the idea showed at the click.
@@ -203,6 +221,37 @@ public sealed class Trade
         {
             Close(last.Reason ?? TradeCloseReason.Exchange, last.Time, numbers.Result);
         }
+    }
+
+    /// <summary>
+    ///     Moves the end of an open trade to <paramref name="until" />, cut to a whole second, earlier or later than the end of
+    ///     its idea (change add-trade-window, design.md, decision 1). False, the end unchanged, when it is nearer than
+    ///     <see cref="EndMargin" /> to <paramref name="now" /> or past.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open.</exception>
+    public bool MoveEnd(DateTimeOffset until, DateTimeOffset now)
+    {
+        if (State != TradeState.Open)
+        {
+            throw new InvalidOperationException($"The end of a trade moves only while it is open, not {State}.");
+        }
+
+        DateTimeOffset end = WholeSecond(until);
+        if (end - now < EndMargin)
+        {
+            return false;
+        }
+
+        _until = end;
+        return true;
+    }
+
+    /// <summary>
+    ///     The moment cut to a whole second, as a moved end is kept.
+    /// </summary>
+    public static DateTimeOffset WholeSecond(DateTimeOffset moment)
+    {
+        return moment.AddTicks(-(moment.Ticks % TimeSpan.TicksPerSecond));
     }
 
     /// <summary>

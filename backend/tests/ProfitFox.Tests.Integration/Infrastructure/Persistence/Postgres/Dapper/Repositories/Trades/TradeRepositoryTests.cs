@@ -343,6 +343,54 @@ public sealed class TradeRepositoryTests
         Assert.That((await _trades.UnsettledAsync(CancellationToken.None)).Select(book => book.Trade.Id), Is.EqualTo(new[] { failed.Id }));
     }
 
+    // Change add-trade-window, task 2.2 (design.md, decision 2): a moved end is kept, the end of the idea stays.
+    [Test]
+    public async Task A_trade_with_a_moved_end_reads_with_the_new_end_and_the_end_of_its_idea()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        DateTimeOffset idea = trade.Until;
+        DateTimeOffset moved = idea.AddHours(2);
+        moved = moved.AddTicks(-(moved.Ticks % TimeSpan.TicksPerSecond));
+
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Trade.Apply([Fill(book.Trade, "e1", TradeSide.Long, 237.40m, FillKind.Entry, null)]);
+            return book.Trade.MoveEnd(moved, Now());
+        }, null, CancellationToken.None);
+
+        Trade found = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
+        Trade holding = (await _trades.HoldingAsync(CancellationToken.None)).Single().Trade;
+        Trade listed = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single().Trade;
+        Assert.Multiple(() =>
+        {
+            foreach (Trade read in new[] { found, holding, listed })
+            {
+                Assert.That((read.State, read.Until, read.IdeaUntil), Is.EqualTo((TradeState.Open, moved, idea)));
+            }
+        });
+    }
+
+    // «До срока» sorts by the end of the trade, not of its idea.
+    [Test]
+    public async Task The_list_sorted_by_the_time_left_goes_by_the_end_of_the_trade()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        DateTimeOffset now = Now();
+        Trade first = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "AUSDT", created: now, until: now.AddHours(1))))!;
+        await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "BUSDT", created: now, until: now.AddHours(2)));
+        await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "CUSDT", created: now, until: now.AddHours(3)));
+        await _trades.ChangeAsync(first.Id, null, book =>
+        {
+            book.Trade.Apply([Fill(book.Trade, "e1", TradeSide.Long, 237.40m, FillKind.Entry, null)]);
+            return book.Trade.MoveEnd(now.AddHours(4), now);
+        }, null, CancellationToken.None);
+
+        ListPage<TradeListItem> page = await _trades.ListAsync(new TradeListQuery(true, new ListOrder("left", false, 1, 50)), CancellationToken.None);
+
+        Assert.That(page.Items.Select(item => item.Trade.Symbol), Is.EqualTo(new[] { "BUSDT", "CUSDT", "AUSDT" }));
+    }
+
     private static TradeFill Fill(Trade trade, string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason)
     {
         return new TradeFill(id, trade.Id, side, price, 0.4m, 0m, kind, reason, Now().AddSeconds(kind == FillKind.Entry ? 1 : 2));

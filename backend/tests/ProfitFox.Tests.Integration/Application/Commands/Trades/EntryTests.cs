@@ -106,6 +106,20 @@ public sealed class EntryTests
         Assert.That((await _bench.Services.GetRequiredService<IExchangeAccountRepository>().FindAsync(_bench.Main.Id, CancellationToken.None))!.MarginMode, Is.EqualTo("REGULAR_MARGIN"));
     }
 
+    // Change add-trade-window, task 2.3: spec idea-trades «Поздний клик» — the end of the trade and the end of its idea are both
+    // the end of the idea, whenever the click was.
+    [Test]
+    public async Task A_late_click_gives_the_trade_the_levels_of_the_idea_and_its_end_as_both_ends()
+    {
+        Idea idea = await _bench.Idea();
+
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
+
+        Trade read = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
+        Assert.That((trade.Until, trade.IdeaUntil), Is.EqualTo((idea.Until, idea.Until)));
+        Assert.That((read.Stop, read.Target, read.Until, read.IdeaUntil), Is.EqualTo((231.38m, (decimal?)245.54m, idea.Until, idea.Until)));
+    }
+
     // Spec «Лонг по идее».
     [Test]
     public async Task A_long_is_written_with_its_idea_strategy_version_timeframe_account_and_entry_order_and_nothing_goes_to_Bybit()
