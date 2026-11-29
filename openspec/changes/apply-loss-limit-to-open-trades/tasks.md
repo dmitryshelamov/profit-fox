@@ -41,9 +41,9 @@
 
 ## 6. API
 
-- [ ] 6.1 `PreviewLossLimitQuery` по решению 6 — модульный тест на трёх сделках сценария «Две сделки подтянутся, одна
+- [x] 6.1 `PreviewLossLimitQuery` по решению 6 — модульный тест на трёх сделках сценария «Две сделки подтянутся, одна
   закроется» и на неизвестной цене
-- [ ] 6.2 `GET /api/trades/settings/loss-limit-preview` (`PreviewLossLimit`), 422 для процента вне правил; причина
+- [x] 6.2 `GET /api/trades/settings/loss-limit-preview` (`PreviewLossLimit`), 422 для процента вне правил; причина
   `lossLimit` в `TradeResponse` — интеграционный тест контроллера
 
 ## 7. Фронтенд

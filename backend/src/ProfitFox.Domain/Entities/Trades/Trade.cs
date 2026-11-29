@@ -226,8 +226,7 @@ public sealed class Trade
             throw new InvalidOperationException($"The stop of a trade is counted anew only while it waits for its entry or is open, not {State}.");
         }
 
-        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
-        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Math.Min(percent, half), tickSize);
+        (decimal price, StopSource source) = StopBy(percent, tickSize);
         bool changed = _lossLimit != percent;
         _lossLimit = percent;
         if (price == _stop)
@@ -243,6 +242,17 @@ public sealed class Trade
         }
 
         return true;
+    }
+
+    /// <summary>
+    ///     The stop <see cref="Recount" /> would give the trade by the limit <paramref name="percent" />, and where it comes
+    ///     from; the trade does not change.
+    /// </summary>
+    public (decimal Stop, StopSource Source) StopBy(decimal percent, decimal tickSize)
+    {
+        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
+        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Math.Min(percent, half), tickSize);
+        return (price, source);
     }
 
     /// <summary>
