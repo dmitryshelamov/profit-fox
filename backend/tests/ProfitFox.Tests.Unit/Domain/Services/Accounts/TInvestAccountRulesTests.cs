@@ -74,6 +74,30 @@ public sealed class TInvestAccountRulesTests
         Assert.That(TInvestAccountRules.CheckFields(new string('а', 61), "t", "1").Single().Code, Is.EqualTo("InvalidName"));
     }
 
+    // Second round of the review, finding 7: a token goes into the header of a call, so only printable ASCII without spaces
+    // is taken; the ends are trimmed as before.
+    [TestCase("t.abc def")]
+    [TestCase("t.abc\ndef")]
+    [TestCase("t.abc\r\ndef")]
+    [TestCase("t.abc\tdef")]
+    [TestCase("t.abc\u0000def")]
+    [TestCase("t.abc\u007fdef")]
+    [TestCase("t.токен")]
+    [TestCase("t.abc\u00a0def")]
+    [TestCase("t.abc\u200bdef")]
+    public void A_token_with_a_space_a_control_or_a_letter_beyond_ASCII_is_refused_at_the_token(string token)
+    {
+        Assert.That(TInvestAccountRules.CheckToken(token), Is.EqualTo(new AccountProblem("InvalidToken", "токен — латинские буквы, цифры и знаки, без пробелов и переводов строки", "token")));
+        Assert.That(TInvestAccountRules.CheckFields("Акции", token, "2000123456"), Is.EqualTo(new[] { new AccountProblem("InvalidToken", "токен — латинские буквы, цифры и знаки, без пробелов и переводов строки", "token") }));
+    }
+
+    [TestCase("t.Abc-123_xyz.~!")]
+    [TestCase(" t.abc\n")]
+    public void A_token_of_printable_ASCII_is_taken_with_its_ends_trimmed(string token)
+    {
+        Assert.That(TInvestAccountRules.CheckToken(token), Is.Null);
+    }
+
     [Test]
     public void The_refusals_of_an_unseen_and_a_taken_account_name_the_account_and_its_name()
     {

@@ -60,6 +60,31 @@ public static class TInvestAccountRules
     }
 
     /// <summary>
+    ///     Why the token is refused before T-Invest is called; null when it is taken (spec exchange-accounts «Пустой токен»,
+    ///     «Токен не того вида»). The token goes into the header <c>authorization</c> of every call, so past its trimmed ends
+    ///     it is printable ASCII only: no space, no line break, no control, no letter beyond ASCII.
+    /// </summary>
+    public static AccountProblem? CheckToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return new AccountProblem("Required", "нужен токен", "token");
+        }
+
+        return IsHeaderValue(token.Trim())
+            ? null
+            : new AccountProblem("InvalidToken", "токен — латинские буквы, цифры и знаки, без пробелов и переводов строки", "token");
+    }
+
+    /// <summary>
+    ///     Whether every character of <paramref name="token" /> is printable ASCII, from <c>!</c> to <c>~</c>.
+    /// </summary>
+    public static bool IsHeaderValue(string token)
+    {
+        return token.Length > 0 && token.All(character => character is > ' ' and < '\u007f');
+    }
+
+    /// <summary>
     ///     The problems of the fields of a new account of T-Invest, before T-Invest is called (spec exchange-accounts «Пустой
     ///     токен»): the name by the rules of a name, a token and an account given.
     /// </summary>
@@ -71,9 +96,9 @@ public static class TInvestAccountRules
             problems.Add(problem);
         }
 
-        if (string.IsNullOrWhiteSpace(token))
+        if (CheckToken(token) is { } refused)
         {
-            problems.Add(new AccountProblem("Required", "нужен токен", "token"));
+            problems.Add(refused);
         }
 
         if (string.IsNullOrWhiteSpace(brokerAccount))

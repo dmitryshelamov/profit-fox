@@ -172,6 +172,20 @@ public sealed class AddTInvestAccountCommandHandlerTests
         Assert.That(account.CreatedAt, Is.EqualTo(Now.AddTicks(1234560)));
     }
 
+    // Second round of the review, finding 7: «Сохранить» with a token that cannot go into a header asks nobody and saves
+    // nothing.
+    [TestCase("t.abc def")]
+    [TestCase("t.abc\ndef")]
+    [TestCase("t.токен")]
+    public async Task A_token_of_another_format_is_refused_at_the_token_without_a_call_of_T_Invest(string token)
+    {
+        AccountRequestException refused = Assert.ThrowsAsync<AccountRequestException>(() => Handle(new AddTInvestAccountCommand("Акции", token, "2000123456")))!;
+
+        Assert.That((refused.Problems.Single().Code, refused.Problems.Single().Field), Is.EqualTo(("InvalidToken", (string?)"token")));
+        Assert.That(_tinvest.Calls, Is.Empty);
+        Assert.That(await _accounts.AllAsync(CancellationToken.None), Is.Empty);
+    }
+
     private Task<ExchangeAccount> Handle(AddTInvestAccountCommand command)
     {
         return new AddTInvestAccountCommandHandler(_accounts, new Lazy<ITInvestAccountReader>(() => _tinvest), _protector, _time).Handle(command, CancellationToken.None);

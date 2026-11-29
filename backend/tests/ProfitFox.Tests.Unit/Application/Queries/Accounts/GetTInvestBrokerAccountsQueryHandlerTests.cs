@@ -61,6 +61,18 @@ public sealed class GetTInvestBrokerAccountsQueryHandlerTests
         Assert.That(_tinvest.Calls, Is.Empty);
     }
 
+    // Second round of the review, finding 7: «Найти счета» with a token that cannot go into a header asks nobody.
+    [TestCase("t.abc def")]
+    [TestCase("t.abc\ndef")]
+    [TestCase("t.токен")]
+    public void A_token_of_another_format_is_refused_at_the_token_without_a_call_of_T_Invest(string token)
+    {
+        AccountRequestException refused = Assert.ThrowsAsync<AccountRequestException>(() => Handle(token))!;
+
+        Assert.That((refused.Problems.Single().Code, refused.Problems.Single().Field), Is.EqualTo(("InvalidToken", (string?)"token")));
+        Assert.That(_tinvest.Calls, Is.Empty);
+    }
+
     // Spec «Токен не принят», «Т-Инвест недоступен».
     [Test]
     public void A_token_T_Invest_rejects_and_a_broker_that_does_not_answer_are_told()

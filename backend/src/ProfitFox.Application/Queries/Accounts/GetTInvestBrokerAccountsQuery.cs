@@ -18,18 +18,18 @@ public sealed record GetTInvestBrokerAccountsQuery(string? Token) : IRequest<IRe
 /// <remarks>The reader of T-Invest is built when a token is there to ask with.</remarks>
 internal sealed class GetTInvestBrokerAccountsQueryHandler(Lazy<ITInvestAccountReader> tinvest) : IRequestHandler<GetTInvestBrokerAccountsQuery, IReadOnlyList<BrokerAccountInternal>>
 {
-    /// <exception cref="AccountRequestException">There is no token.</exception>
+    /// <exception cref="AccountRequestException">There is no token, or it is not printable ASCII.</exception>
     /// <exception cref="ExchangeKeyRejectedException">T-Invest does not take the token.</exception>
     /// <exception cref="ExchangeUnavailableException">T-Invest did not answer.</exception>
     /// <exception cref="ExchangeException">T-Invest refused for another reason.</exception>
     public async Task<IReadOnlyList<BrokerAccountInternal>> Handle(GetTInvestBrokerAccountsQuery request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Token))
+        if (TInvestAccountRules.CheckToken(request.Token) is { } refused)
         {
-            throw new AccountRequestException([new AccountProblem("Required", "нужен токен", "token")]);
+            throw new AccountRequestException([refused]);
         }
 
-        IReadOnlyList<BrokerAccountInfo> accounts = await tinvest.Value.AccountsAsync(request.Token.Trim(), cancellationToken);
+        IReadOnlyList<BrokerAccountInfo> accounts = await tinvest.Value.AccountsAsync(request.Token!.Trim(), cancellationToken);
         return [.. accounts.Select(account => new BrokerAccountInternal(account, TInvestAccountRules.Check(account)))];
     }
 }

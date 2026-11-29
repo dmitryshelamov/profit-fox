@@ -152,6 +152,23 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(untrusted.Calls, Is.Empty);
     }
 
+    // Second round of the review, finding 7: a token with a space, a line break or a letter beyond ASCII is 422 at the token
+    // for both «Найти счета» and «Сохранить», before any call, and is in no record of the journal.
+    [TestCase("t.token value-of-the-test")]
+    [TestCase("t.token\nvalue-of-the-test")]
+    [TestCase("t.токен-value-of-the-test")]
+    public async Task A_token_of_another_format_is_refused_at_the_token_without_a_call_of_T_Invest(string token)
+    {
+        RequestError found = (await Errors(await Brokers(token))).Single();
+        RequestError saved = (await Errors(await AddTInvest("Акции", token, "2000123456"))).Single();
+
+        Assert.That((found.Code, found.Field), Is.EqualTo(("InvalidToken", (string?)"token")));
+        Assert.That((saved.Code, saved.Field), Is.EqualTo(("InvalidToken", (string?)"token")));
+        Assert.That(_broker.Calls, Is.Empty);
+        Assert.That(await Count("SELECT count(*) FROM exchange_accounts"), Is.Zero);
+        Assert.That(_log.Entries.Select(entry => entry.Message), Has.None.Contains("value-of-the-test"));
+    }
+
     [Test]
     public async Task No_token_is_refused_at_the_token_without_a_call_of_T_Invest()
     {

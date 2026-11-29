@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
+using ProfitFox.Domain.Services.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
@@ -49,7 +50,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
 
     public async Task<IReadOnlyList<BrokerAccountInfo>> AccountsAsync(string token, CancellationToken cancellationToken)
     {
-        GetAccountsResponse answer = await Call("GetAccounts", () => _users.GetAccountsAsync(new GetAccountsRequest(), Options(token, cancellationToken)).ResponseAsync, cancellationToken);
+        GetAccountsResponse answer = await Call("GetAccounts", token, () => _users.GetAccountsAsync(new GetAccountsRequest(), Options(token, cancellationToken)).ResponseAsync, cancellationToken);
         return [.. answer.Accounts.Select(account => new BrokerAccountInfo(account.Id, account.Name, Kind(account.Type), Status(account.Status), Access(account.AccessLevel)))];
     }
 
@@ -72,7 +73,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         }
         catch (RpcException exception)
         {
-            throw Refusal("GetMarginAttributes", exception);
+            throw Refusal("GetMarginAttributes", exception, token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -82,7 +83,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
 
     public async Task<TInvestFree> FreeAsync(string token, string brokerAccount, CancellationToken cancellationToken)
     {
-        PositionsResponse positions = await Call("GetPositions", () => _operations.GetPositionsAsync(new PositionsRequest { AccountId = brokerAccount }, Options(token, cancellationToken)).ResponseAsync, cancellationToken);
+        PositionsResponse positions = await Call("GetPositions", token, () => _operations.GetPositionsAsync(new PositionsRequest { AccountId = brokerAccount }, Options(token, cancellationToken)).ResponseAsync, cancellationToken);
         if (positions.LimitsLoadingInProgress)
         {
             return TInvestFree.LimitsLoading;
@@ -101,20 +102,28 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
 
     public async Task<string?> TariffAsync(string token, CancellationToken cancellationToken)
     {
-        GetInfoResponse info = await Call("GetInfo", () => _users.GetInfoAsync(new GetInfoRequest(), Options(token, cancellationToken)).ResponseAsync, cancellationToken);
+        GetInfoResponse info = await Call("GetInfo", token, () => _users.GetInfoAsync(new GetInfoRequest(), Options(token, cancellationToken)).ResponseAsync, cancellationToken);
         return string.IsNullOrWhiteSpace(info.Tariff) ? null : info.Tariff;
     }
 
-    // The headers of a call: the token of this call and the name of the application; the deadline of the settings.
+    // The headers of a call: the token of this call and the name of the application; the deadline of the settings. A token
+    // that cannot go into a header is refused before any header is built (second round of the review, finding 7): the
+    // exceptions of the channel and of HttpClient about a header may carry its value.
     private CallOptions Options(string token, CancellationToken cancellationToken)
     {
+        if (!TInvestAccountRules.IsHeaderValue(token))
+        {
+            _logger.LogWarning("T-Invest is not called: the token has a space, a line break, a control or a letter beyond ASCII");
+            throw new ExchangeKeyRejectedException("Т-Инвест не примет токен: в нём пробел, перевод строки или буква не из ASCII") { Exchange = Exchange.TInvest };
+        }
+
         var headers = new Metadata { { "authorization", $"Bearer {token}" }, { "x-app-name", settings.AppName } };
         return new CallOptions(headers, DateTime.UtcNow.Add(settings.CallTimeout), cancellationToken);
     }
 
     // The channel throws OperationCanceledException both for a call the bench cancelled and for one past its deadline; only the
     // first is a cancellation.
-    private async Task<T> Call<T>(string call, Func<Task<T>> send, CancellationToken cancellationToken)
+    private async Task<T> Call<T>(string call, string token, Func<Task<T>> send, CancellationToken cancellationToken)
     {
         try
         {
@@ -122,7 +131,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         }
         catch (RpcException exception)
         {
-            throw Refusal(call, exception);
+            throw Refusal(call, exception, token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -142,7 +151,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     /// <summary>
     ///     The refusal of design.md, decision 5, written to the journal with the call, the status and the number of the broker.
     /// </summary>
-    private ExchangeException Refusal(string call, RpcException exception)
+    private ExchangeException Refusal(string call, RpcException exception, string token)
     {
         string code = Code(exception.Status);
         if (Untrusted(exception.Status.DebugException) is { } certificate)
@@ -152,7 +161,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             _logger.LogWarning(
                 "T-Invest is not trusted for {Call}: the TLS connection failed on the certificate of the server, {Cause}; the channel trusts the system store and the root file {RootFile}",
                 call,
-                Cause(certificate),
+                Cause(certificate, token),
                 RootFileName);
             return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest };
         }
@@ -169,7 +178,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         {
             // The reason of a channel that did not answer — the connection — is the innermost exception of the channel, which
             // has no header of the call.
-            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status}, code {Code}, {Reason}", call, exception.StatusCode, code, exception.Status.DebugException is { } debug ? Cause(debug) : "no answer");
+            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status}, code {Code}, {Reason}", call, exception.StatusCode, code, exception.Status.DebugException is { } debug ? Cause(debug, token) : "no answer");
             return new ExchangeUnavailableException($"T-Invest is unavailable: {exception.StatusCode}") { Exchange = Exchange.TInvest };
         }
 
@@ -193,8 +202,9 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         return null;
     }
 
-    // The innermost exception as its type and its text: «see inner exception» tells nothing in the journal.
-    private static string Cause(Exception exception)
+    // The innermost exception as its type and its text: «see inner exception» tells nothing in the journal. The token of the
+    // call is cut out of the text, should a header ever be quoted in it.
+    private static string Cause(Exception exception, string token)
     {
         Exception innermost = exception;
         while (innermost.InnerException is { } inner)
@@ -202,7 +212,8 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
             innermost = inner;
         }
 
-        return $"{innermost.GetType().Name}: {innermost.Message}";
+        string text = token.Length > 0 ? innermost.Message.Replace(token, "…", StringComparison.Ordinal) : innermost.Message;
+        return $"{innermost.GetType().Name}: {text}";
     }
 
     // A token T-Invest does not take: UNAUTHENTICATED or PERMISSION_DENIED with the number of the broker in Status.Detail.

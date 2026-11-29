@@ -86,6 +86,26 @@ public sealed class TInvestAccountClientTests
         }));
     }
 
+    // Second round of the review, finding 7: a token that cannot go into a header — a space, a line break, a control, a letter
+    // beyond ASCII — never reaches the channel, and nothing that could carry the value of the header is written down.
+    [TestCase("t.token value-never-shown")]
+    [TestCase("t.token\nvalue-never-shown")]
+    [TestCase("t.token\r\nx-injected: value-never-shown")]
+    [TestCase("t.token\u0000value-never-shown")]
+    [TestCase("t.токен-value-never-shown")]
+    public void A_token_that_cannot_go_into_a_header_is_rejected_before_the_call_and_never_written_down(string token)
+    {
+        ExchangeKeyRejectedException accounts = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.AccountsAsync(token, CancellationToken.None))!;
+        ExchangeKeyRejectedException margin = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.MarginAsync(token, Account, CancellationToken.None))!;
+        ExchangeKeyRejectedException free = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.FreeAsync(token, Account, CancellationToken.None))!;
+        ExchangeKeyRejectedException tariff = Assert.ThrowsAsync<ExchangeKeyRejectedException>(() => _client.TariffAsync(token, CancellationToken.None))!;
+
+        Assert.That(accounts.Message, Is.EqualTo("Т-Инвест не примет токен: в нём пробел, перевод строки или буква не из ASCII"));
+        Assert.That(_broker.Calls, Is.Empty, "no call went over the channel");
+        Assert.That(new[] { accounts, margin, free, tariff }.Select(refused => refused.ToString()), Has.None.Contains("value-never-shown"));
+        Assert.That(_log.Entries.Select(entry => entry.Message), Has.None.Contains("value-never-shown"));
+    }
+
     // Spec «Доступ запрещён».
     [TestCase(StatusCode.Unauthenticated)]
     [TestCase(StatusCode.PermissionDenied)]
