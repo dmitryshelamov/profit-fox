@@ -1,3 +1,5 @@
+import { Link } from '@tanstack/react-router';
+
 import { closeReasons, type Trade, tradeStates } from '@/api/trades';
 import { SideBadge } from '@/pages/ideas/ideaColumns';
 import { changeText, leftText, momentText, priceWords, signTone } from '@/pages/market/format';
@@ -46,12 +48,33 @@ export function nowOf(trade: Trade) {
   );
 }
 
+/**
+ * The page of the pair of a trade on the timeframe of its idea with the idea chosen: where the name of the pair in a row and
+ * «График пары» in the window lead (change add-trade-window, design.md, decision 10).
+ */
+export function pairPlace(trade: Trade) {
+  return {
+    to: '/market/$symbol',
+    params: { symbol: trade.symbol },
+    search: { timeframe: trade.timeframe, idea: trade.ideaId },
+  } as const;
+}
+
 const pair: PagedColumn<Trade> = {
   key: 'symbol',
   title: 'Пара',
   text: true,
   className: 'font-mono font-semibold',
-  cell: (trade) => trade.symbol,
+  // A click on the name is not a click on the row: the row opens the window of the trade.
+  cell: (trade) => (
+    <Link
+      {...pairPlace(trade)}
+      className="hover:underline"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {trade.symbol}
+    </Link>
+  ),
 };
 const account: PagedColumn<Trade> = {
   key: 'account',
@@ -79,32 +102,100 @@ const side: PagedColumn<Trade> = {
   text: true,
   cell: (trade) => <SideBadge side={trade.side} />,
 };
+/** The amount and the leverage of a trade: `100 · 3×`. */
+export function amountText(trade: Trade): string {
+  return `${Number(trade.amount)} · ${String(trade.leverage)}×`;
+}
+
+/**
+ * The amount of a trade that holds its pair with the share of the position left after its levels sold (change
+ * add-profit-protection). The window of the trade shows the same cell (change add-trade-window, design.md, decision 11).
+ */
+export function openAmountCell(trade: Trade) {
+  const share =
+    trade.heldShare === null || trade.heldShare === undefined ? null : Number(trade.heldShare);
+  const text = amountText(trade);
+  return share !== null && share > 0 && share < 1 ? (
+    <span className="flex flex-col items-end">
+      <span>{text}</span>
+      <span className="font-sans text-[11px] text-muted">
+        осталось {plainPercent(share * 100)} %
+      </span>
+    </span>
+  ) : (
+    text
+  );
+}
+
+/** The stop in force: the breakeven marked «в ноль», or the stop of the click with «по пределу N %» when the limit gave it. */
+export function stopCell(trade: Trade) {
+  const reference = Number(trade.clickPrice);
+  const limit =
+    !trade.breakeven && trade.stopSource === 'limit' && reference > 0
+      ? plainPercent((Math.abs(Number(trade.stop) - reference) / reference) * 100)
+      : null;
+  return (
+    <span className="flex flex-col items-end">
+      <span className="text-err">
+        {priceWords(trade.breakeven ? trade.activeStop : trade.stop)}
+      </span>
+      {trade.breakeven && <span className="font-sans text-[11px] text-ok">в ноль</span>}
+      {limit !== null && (
+        <span className="font-sans text-[11px] text-warn">по пределу {limit} %</span>
+      )}
+    </span>
+  );
+}
+
+/** The target with the levels filled of those placed (change add-profit-protection). */
+export function targetCell(trade: Trade) {
+  // A level skipped, refused or cancelled — before a close Bybit refused — does not stand.
+  const placed = trade.levels.filter(
+    (level) => level.status !== 'rejected' && level.status !== 'cancelled',
+  );
+  const filled = placed.filter((level) => level.status === 'filled').length;
+  const target =
+    trade.target === null || trade.target === undefined ? (
+      <span className="text-faint">—</span>
+    ) : (
+      <span className="text-ok">{priceWords(trade.target)}</span>
+    );
+  return placed.length === 0 ? (
+    target
+  ) : (
+    <span className="flex flex-col items-end">
+      {target}
+      <span className="font-sans text-[11px] text-muted">
+        рубежи {filled} из {placed.length}
+      </span>
+    </span>
+  );
+}
+
+/** How a closed trade ended, or why a cancelled one did not enter. */
+export function exitReasonCell(trade: Trade) {
+  return trade.state === 'cancelled' ? (
+    <span className="text-faint">отменена{trade.reason ? ` · ${trade.reason}` : ''}</span>
+  ) : (
+    <span className={closeTone[trade.closeReason ?? ''] ?? 'text-muted'}>
+      {closeReasons[trade.closeReason ?? ''] ?? '—'}
+    </span>
+  );
+}
+
+/** Whether the end of the trade is not the end of its idea: the owner moved it (change add-trade-window). */
+export function endMoved(trade: Trade): boolean {
+  return Number(trade.until) !== Number(trade.ideaUntil);
+}
+
 const amount: PagedColumn<Trade> = {
   key: 'amount',
   title: 'Сумма · плечо',
   numeric: true,
-  cell: (trade) => `${Number(trade.amount)} · ${String(trade.leverage)}×`,
+  cell: amountText,
 };
 
-/** The amount of an open trade with the share of the position left after its levels sold (change add-profit-protection). */
-const openAmount: PagedColumn<Trade> = {
-  ...amount,
-  cell: (trade) => {
-    const share =
-      trade.heldShare === null || trade.heldShare === undefined ? null : Number(trade.heldShare);
-    const text = `${Number(trade.amount)} · ${String(trade.leverage)}×`;
-    return share !== null && share > 0 && share < 1 ? (
-      <span className="flex flex-col items-end">
-        <span>{text}</span>
-        <span className="font-sans text-[11px] text-muted">
-          осталось {plainPercent(share * 100)} %
-        </span>
-      </span>
-    ) : (
-      text
-    );
-  },
-};
+const openAmount: PagedColumn<Trade> = { ...amount, cell: openAmountCell };
 
 /** The columns of the open trades; `actions` draws the button of a row (spec idea-trades «Раздел „Сделки“»). */
 export function openTradeColumns(
@@ -125,63 +216,19 @@ export function openTradeColumns(
       numeric: true,
       cell: (trade) => priceWords(trade.entryPrice),
     },
-    {
-      key: 'stop',
-      title: 'Стоп',
-      numeric: true,
-      cell: (trade) => {
-        const reference = Number(trade.clickPrice);
-        const limit =
-          !trade.breakeven && trade.stopSource === 'limit' && reference > 0
-            ? plainPercent((Math.abs(Number(trade.stop) - reference) / reference) * 100)
-            : null;
-        return (
-          <span className="flex flex-col items-end">
-            <span className="text-err">
-              {priceWords(trade.breakeven ? trade.activeStop : trade.stop)}
-            </span>
-            {trade.breakeven && <span className="font-sans text-[11px] text-ok">в ноль</span>}
-            {limit !== null && (
-              <span className="font-sans text-[11px] text-warn">по пределу {limit} %</span>
-            )}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'target',
-      title: 'Цель',
-      numeric: true,
-      cell: (trade) => {
-        // The levels filled of those placed (change add-profit-protection): a level skipped, refused or cancelled — before a
-        // close Bybit refused — does not stand.
-        const placed = trade.levels.filter(
-          (level) => level.status !== 'rejected' && level.status !== 'cancelled',
-        );
-        const filled = placed.filter((level) => level.status === 'filled').length;
-        const target =
-          trade.target === null || trade.target === undefined ? (
-            <span className="text-faint">—</span>
-          ) : (
-            <span className="text-ok">{priceWords(trade.target)}</span>
-          );
-        return placed.length === 0 ? (
-          target
-        ) : (
-          <span className="flex flex-col items-end">
-            {target}
-            <span className="font-sans text-[11px] text-muted">
-              рубежи {filled} из {placed.length}
-            </span>
-          </span>
-        );
-      },
-    },
+    { key: 'stop', title: 'Стоп', numeric: true, cell: stopCell },
+    { key: 'target', title: 'Цель', numeric: true, cell: targetCell },
     {
       key: 'left',
       title: 'До срока',
       numeric: true,
-      cell: (trade) => <span className="font-sans">{leftText(Number(trade.until) - now)}</span>,
+      // «срок изменён» once the owner moved the end of the trade off the end of its idea (change add-trade-window).
+      cell: (trade) => (
+        <span className="flex flex-col items-end font-sans">
+          <span>{leftText(Number(trade.until) - now)}</span>
+          {endMoved(trade) && <span className="text-[11px] text-warn">срок изменён</span>}
+        </span>
+      ),
     },
     { key: 'now', title: 'Сейчас', numeric: true, cell: nowOf },
     {
@@ -249,14 +296,7 @@ export const closedTradeColumns: readonly PagedColumn<Trade>[] = [
     title: 'Чем закрыта',
     text: true,
     className: 'pl-8',
-    cell: (trade) =>
-      trade.state === 'cancelled' ? (
-        <span className="text-faint">отменена{trade.reason ? ` · ${trade.reason}` : ''}</span>
-      ) : (
-        <span className={closeTone[trade.closeReason ?? ''] ?? 'text-muted'}>
-          {closeReasons[trade.closeReason ?? ''] ?? '—'}
-        </span>
-      ),
+    cell: exitReasonCell,
   },
   {
     key: 'fees',

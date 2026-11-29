@@ -7,6 +7,11 @@ namespace ProfitFox.Presentation.Contracts.Trades;
 public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount);
 
 /// <summary>
+///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the new end of the trade in milliseconds.
+/// </summary>
+public sealed record MoveTradeEndRequest(long Until);
+
+/// <summary>
 ///     A check before the entry: its code, whether it passed, and what the dialog shows.
 /// </summary>
 public sealed record EntryCheckResponse(string Code, bool Passed, string Text);
@@ -91,7 +96,8 @@ public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quant
 ///     <c>cancelled</c>, <c>error</c>) with its reason and the reason of the close (<c>target</c>, <c>stop</c>, <c>time</c>,
 ///     <c>manual</c>, <c>halt</c>, <c>no-stop</c>, <c>liquidation</c>, <c>adl</c>, <c>exchange</c>); the mean prices of the entry
 ///     and the exit, the fees, the funding, the outcome in USDT and as a fraction of the amount, the result now and when it was
-///     counted; the moments of the click, the entry and the close; and the outcome of its idea as a fraction. Moments are in
+///     counted; the moments of the click, the entry and the close; the end of the trade and the end of its idea at the click,
+///     apart once the owner moved the end (change add-trade-window); and the outcome of its idea as a fraction. Moments are in
 ///     milliseconds. Of the protection of the profit (change add-profit-protection, design.md, decision 9): the stop in force,
 ///     whether it is the breakeven, the orders of the levels — given by the list; empty for a trade without them —, the
 ///     trailing stop (<c>placed</c>, <c>refused</c>, empty for none) with its refusal, and the share of the quantity at the
@@ -107,6 +113,7 @@ public sealed record TradeResponse(
     string Timeframe,
     long IdeaMoment,
     long Until,
+    long IdeaUntil,
     decimal IdeaEntry,
     Guid? AccountId,
     string AccountName,

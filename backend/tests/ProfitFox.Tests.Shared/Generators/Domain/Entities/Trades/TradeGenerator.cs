@@ -10,7 +10,7 @@ namespace ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 /// <summary>
 ///     Trades for the tests (change take-idea-trades): a long on <c>SOLUSDT</c> of 100 USDT at 3× entered at 237.40, 0.4 of
 ///     it, with the stop of the idea at 231.38 and the target at 245.54, waiting for its entry, unless the test gives what it
-///     checks.
+///     checks. The end of the idea is the end of the trade unless the test moved it.
 /// </summary>
 public static class TradeGenerator
 {
@@ -30,7 +30,8 @@ public static class TradeGenerator
         Guid? idea = null,
         int stopAttempts = 3,
         TimeSpan? entryWait = null,
-        ProfitPlan? plan = null)
+        ProfitPlan? plan = null,
+        DateTimeOffset? ideaUntil = null)
     {
         DateTimeOffset at = created ?? Click;
         return new Trade
@@ -44,6 +45,7 @@ public static class TradeGenerator
             Version = 7,
             Timeframe = TimeSpan.FromHours(1),
             IdeaMoment = at.AddHours(-1),
+            IdeaUntil = ideaUntil ?? until ?? at.AddHours(3),
             Until = until ?? at.AddHours(3),
             IdeaEntry = 236.10m,
             AccountId = account ?? Guid.NewGuid(),
@@ -79,6 +81,7 @@ public static class TradeGenerator
             Version = idea.StrategyVersion,
             Timeframe = idea.Timeframe,
             IdeaMoment = idea.Moment,
+            IdeaUntil = idea.Until,
             Until = idea.Until,
             IdeaEntry = (decimal)idea.ShownEntry,
             AccountId = account,

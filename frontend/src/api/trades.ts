@@ -20,6 +20,18 @@ export async function listTrades(
   return pageOf(await api.GET('/api/trades', { params: { query } }));
 }
 
+/**
+ * One trade as its row of the list gives it (change add-trade-window, design.md, decision 7): null when there is none (404).
+ */
+export async function getTrade(id: string): Promise<Trade | null> {
+  const result = await api.GET('/api/trades/{id}', { params: { path: { id } } });
+  if (result.response.status === 404) {
+    return null;
+  }
+
+  return unwrap(result);
+}
+
 /** What the entry asks for: the idea, and the account and the amount — empty ones from the settings of «Риск». */
 export interface EntryAsk {
   readonly ideaId: string;
@@ -63,6 +75,16 @@ export async function openTrade(ask: EntryAsk): Promise<Entered> {
 export type Acted =
   | { readonly ok: true; readonly trade: Trade }
   | { readonly ok: false; readonly reason: string; readonly canSkipCheck: boolean };
+
+/**
+ * «Сохранить срок» (change add-trade-window, design.md, decision 8): the end of an open trade moves to `until`, a moment in
+ * milliseconds; the server refuses an end nearer than a minute and a trade not open with 409 and its text.
+ */
+export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
+  return acted(
+    await api.PUT('/api/trades/{id}/until', { params: { path: { id } }, body: { until } }),
+  );
+}
 
 /** «Закрыть по рынку»: the close order is written, and the trading Worker sends it. */
 export async function closeTrade(id: string): Promise<Acted> {

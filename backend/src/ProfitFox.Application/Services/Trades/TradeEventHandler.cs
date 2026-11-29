@@ -126,6 +126,15 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
     }
 
     /// <summary>
+    ///     Writes a close order «по сроку» when the end of the trade, read under its lock, has come (change add-trade-window,
+    ///     design.md, decision 4): the owner may have moved the end after the pass read the trade.
+    /// </summary>
+    public static bool AddTimeClose(TradeBook book, DateTimeOffset now)
+    {
+        return book.Trade.Until <= now && AddClose(book, TradeCloseReason.Time, now);
+    }
+
+    /// <summary>
     ///     Writes a close order for what is still held when the last close order ended without closing the whole position —
     ///     the exchange filled it in part and cancelled the rest, or <paramref name="alive" />: it was told filled and the
     ///     position is still there —, with the reason of that order. False when a close order is still going, nothing is held,

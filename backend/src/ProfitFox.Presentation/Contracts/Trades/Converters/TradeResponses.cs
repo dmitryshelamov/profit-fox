@@ -24,6 +24,7 @@ public static class TradeResponses
             Timeframes.Name(trade.Timeframe),
             trade.IdeaMoment.ToUnixTimeMilliseconds(),
             trade.Until.ToUnixTimeMilliseconds(),
+            trade.IdeaUntil.ToUnixTimeMilliseconds(),
             trade.IdeaEntry,
             trade.AccountId,
             trade.AccountName,

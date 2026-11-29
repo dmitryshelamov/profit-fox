@@ -2,7 +2,6 @@ using MediatR;
 
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
-using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Lists;
 using ProfitFox.Domain.ValueObjects.Lists;
@@ -26,11 +25,12 @@ public sealed record GetTradesQuery(bool Open, ListRequest List) : IRequest<Trad
 public sealed record TradeListResult(ListPage<TradeListItem> Page, int Open, int Closed, decimal ClosedResult, decimal ClosedFees, decimal OpenUnrealised);
 
 /// <summary>
-///     One trade by its id.
+///     One trade by its id as its row of the list: with the outcome of its idea and the orders of its levels (change
+///     add-trade-window, design.md, decision 5).
 /// </summary>
-public sealed record GetTradeQuery(Guid Id) : IRequest<Trade>;
+public sealed record GetTradeQuery(Guid Id) : IRequest<TradeListItem>;
 
-internal sealed class GetTradesQueryHandler(ITradeRepository trades) : IRequestHandler<GetTradesQuery, TradeListResult>, IRequestHandler<GetTradeQuery, Trade>
+internal sealed class GetTradesQueryHandler(ITradeRepository trades) : IRequestHandler<GetTradesQuery, TradeListResult>, IRequestHandler<GetTradeQuery, TradeListItem>
 {
     /// <exception cref="IdeasRequestException">The field of sorting or the page is refused.</exception>
     public async Task<TradeListResult> Handle(GetTradesQuery request, CancellationToken cancellationToken)
@@ -42,8 +42,8 @@ internal sealed class GetTradesQueryHandler(ITradeRepository trades) : IRequestH
     }
 
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
-    public async Task<Trade> Handle(GetTradeQuery request, CancellationToken cancellationToken)
+    public async Task<TradeListItem> Handle(GetTradeQuery request, CancellationToken cancellationToken)
     {
-        return await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        return await trades.ItemAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
     }
 }
