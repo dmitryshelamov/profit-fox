@@ -1,6 +1,13 @@
+using Microsoft.Extensions.Logging;
+
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Infrastructure.Clients.MarketData;
+using ProfitFox.Tests.Integration.MarketData;
+using ProfitFox.Tests.Shared.Logging;
+
+using MarketExchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Clients.MarketData;
 
@@ -56,5 +63,100 @@ public sealed class InstrumentCatalogTests
             new Instrument("linear-spy", "SPYUSDT", InstrumentKind.Stock),
             new Instrument("linear-tsla", "TSLAUSDT", InstrumentKind.Stock)
         }));
+    }
+
+    [Test]
+    public async Task A_listed_share_is_in_the_set_of_shares_and_not_in_the_set_of_pairs()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
+
+        IReadOnlyList<Instrument> shares = await catalog.Shares(CancellationToken.None);
+        IReadOnlyList<Instrument> pairs = await catalog.LinearUsdtPerpetuals(CancellationToken.None);
+
+        Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "GAZP", "SBER" }), "ordered by ticker, the delisted share left out");
+        Assert.That(shares.All(share => share is { Exchange: MarketExchange.TInvest, Kind: InstrumentKind.Moex, Currency: "RUB" }), Is.True);
+        Assert.That(pairs.Select(pair => pair.Symbol), Has.None.EqualTo("SBER"));
+        Assert.That(pairs.All(pair => pair is { Exchange: MarketExchange.Bybit, Currency: "USDT", Share: null }), Is.True);
+    }
+
+    [Test]
+    public async Task A_share_carries_the_terms_of_the_catalog()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true)).Shares(CancellationToken.None);
+
+        Assert.That(shares.Single(share => share.Symbol == "SBER").Share, Is.EqualTo(new ShareTerms("uid-sber", "Сбер Банк", 10, 0.01m, ShortEnabled: true)));
+    }
+
+    [Test]
+    public async Task A_share_without_a_name_or_the_flag_of_a_short_has_an_empty_name_and_no_short()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true)).Shares(CancellationToken.None);
+
+        Assert.That(shares.Single(share => share.Symbol == "GAZP").Share, Is.EqualTo(new ShareTerms("uid-gazp", "", 10, 0.01m, ShortEnabled: false)));
+    }
+
+    [Test]
+    public async Task A_share_with_the_symbol_of_a_pair_is_left_out_with_a_warning()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog =
+            """
+            [
+              { "id": "clash", "name": "Двойник", "shortEnabled": true, "listing": { "uid": "uid-clash", "ticker": "BTCUSDT" }, "rules": { "tickSize": "1", "quantityStep": "1" }, "delistedAt": null },
+              { "id": "sber", "name": "Сбер Банк", "shortEnabled": true, "listing": { "uid": "uid-sber", "ticker": "SBER" }, "rules": { "tickSize": "0.01", "quantityStep": "10" }, "delistedAt": null }
+            ]
+            """;
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "SBER" }));
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("BTCUSDT"));
+    }
+
+    [Test]
+    public async Task With_the_shares_off_the_set_is_empty_and_the_catalog_of_shares_is_not_asked()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+
+        IReadOnlyList<Instrument> off = await new InstrumentCatalog(server.Http, new TInvestSettings()).Shares(CancellationToken.None);
+        IReadOnlyList<Instrument> without = await new InstrumentCatalog(server.Http).Shares(CancellationToken.None);
+
+        Assert.That(off, Is.Empty);
+        Assert.That(without, Is.Empty);
+        Assert.That(server.Data.SharesCatalogReads, Is.Zero);
+    }
+
+    [Test]
+    public async Task A_changed_ticker_leaves_the_set_and_the_new_one_comes()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
+        server.Data.SharesCatalog = """[ { "id": "tcs", "listing": { "uid": "uid-tcs", "ticker": "TCSG" }, "rules": { "tickSize": "0.5", "quantityStep": "1" }, "delistedAt": null } ]""";
+        IReadOnlyList<Instrument> before = await catalog.Shares(CancellationToken.None);
+
+        server.Data.SharesCatalog = """[ { "id": "tcs", "listing": { "uid": "uid-tcs", "ticker": "T" }, "rules": { "tickSize": "0.5", "quantityStep": "1" }, "delistedAt": null } ]""";
+        IReadOnlyList<Instrument> after = await catalog.Shares(CancellationToken.None);
+
+        Assert.That(before.Select(share => share.Symbol), Is.EqualTo(new[] { "TCSG" }));
+        Assert.That(after.Select(share => share.Symbol), Is.EqualTo(new[] { "T" }));
+    }
+
+    [Test]
+    public async Task A_new_lot_comes_with_the_next_read_of_the_catalog()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
+        await catalog.Shares(CancellationToken.None);
+
+        server.Data.SharesCatalog = server.Data.SharesCatalog.Replace("\"quantityStep\": \"10\"", "\"quantityStep\": \"100\"", StringComparison.Ordinal);
+        IReadOnlyList<Instrument> read = await catalog.Shares(CancellationToken.None);
+
+        Assert.That(read.Single(share => share.Symbol == "SBER").Share!.Lot, Is.EqualTo(100m));
     }
 }

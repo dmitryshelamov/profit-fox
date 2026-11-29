@@ -297,5 +297,10 @@ public sealed class PreviewStrategyQueryHandlerTests
         {
             return Task.FromResult<IReadOnlyList<Instrument>>([Pair]);
         }
+
+        public Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
+        {
+            return Task.FromResult<IReadOnlyList<Instrument>>([]);
+        }
     }
 }

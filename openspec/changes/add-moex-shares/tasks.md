@@ -13,29 +13,29 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База
 
-- [ ] 1.1 Убедиться, что `add-trading-schedule` сервиса данных слит: в его репозитории есть `GET
+- [x] 1.1 Убедиться, что `add-trading-schedule` сервиса данных слит: в его репозитории есть `GET
   api/trading-schedule/tinvest` и поле `shortEnabled` каталога. Проверить: форма ответа совпадает с design, «Context»;
   расхождения записать в «Открыто после применения» до правок кода.
-- [ ] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json` и
+- [x] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json` и
   `Fixtures/EngineVersions.json`, хэш данных одного прогона по парам на подделке истории. Проверить: числа и хэши
   записаны в разделе «База».
 
 ## 2. Календарь
 
-- [ ] 2.1 `TradingCalendar` (`Domain/ValueObjects/MarketData`) с `Contains`, `Add`, `Elapsed`, `Windows`, `WindowOf`,
+- [x] 2.1 `TradingCalendar` (`Domain/ValueObjects/MarketData`) с `Contains`, `Add`, `Elapsed`, `Windows`, `WindowOf`,
   `Back`, `EndsTrading`, `NextOpen`, `Knows` и `TradingCalendar.Always` (design, решения 3 и 11). `Back` на 500 окон
   `4h` при трёх свечах в дне даёт начало дня 167 торговых дней назад, у `Always` — `moment − 500 × 4h`. Проверить тестами
   `TradingCalendarTests`: все сценарии spec `trading-calendar` «Минуты основной сессии», «Торговое время», «Окно свечи
   от начала сессии», «Свеча конца торгов», «День без расписания» («Расписание кончается пятницей», «Минута неизвестного
   дня»), «Круглосуточное время Bybit».
-- [ ] 2.2 Порт `ITradingCalendarProvider` и клиент расписания в `Infrastructure/Clients/MarketData`: чтение
+- [x] 2.2 Порт `ITradingCalendarProvider` и клиент расписания в `Infrastructure/Clients/MarketData`: чтение
   `api/trading-schedule/tinvest` кусками по 366 дней, память процесса, перечитывание раз в час, прежний календарь при
   сбое. Проверить тестами на подделке HTTP: сценарии «Расписание основной сессии» (все пять) и «Сервис данных не
   ответил»; день, которого нет в ответе, календарь не знает.
 
 ## 3. Набор акций
 
-- [ ] 3.1 `Instrument` с `Exchange` и `ShareTerms` (с названием), `InstrumentKind.Moex`, имя `moex` в `InstrumentKinds`,
+- [x] 3.1 `Instrument` с `Exchange` и `ShareTerms` (с названием), `InstrumentKind.Moex`, имя `moex` в `InstrumentKinds`,
   `IInstrumentCatalog.Shares`, чтение `api/instruments/tinvest`, настройка `MarketData:TInvest:Enabled`. Проверить
   тестами `InstrumentCatalogTests`: сценарии spec `market-history` «Набор акций» (все пять) и «Условия акции»
   («Условия из каталога», «Названия нет», «Признака нет»); `LinearUsdtPerpetuals` на прежнем ответе каталога даёт прежний список.
@@ -156,6 +156,32 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 - [ ] 11.5 Сверить свечу из истории со свечой из живых минут на настоящем дне: в торговый день записать свечи `1h` и
   `4h` `SBER` и `GAZP`, собранные из живой ленты, на следующий день прочитать те же свечи из истории. Проверить:
   цены, объём и оборот совпали; расхождения и их причина записаны.
+
+## База
+
+Снята 2026-11-29 на `origin/docs/propose-tinvest-integration` (`da662d8`), до правок кода:
+
+- сборка `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок;
+- тесты бэкенда: unit 1149 из 1149, integration 797 из 797;
+- тесты фронтенда: 582 из 582 в 43 файлах (`npm test`; при прогоне одновременно с тестами бэкенда один тест однажды упал
+  по времени и прошёл при повторе); `typecheck`, `lint`, `format:check`, `build` — зелёные;
+- SHA-256 `/openapi/v1.json` (Development): `cfefe0db093a0a814828c1e9df3e15969be5af2c765a3bf889d6ab6fc7028ba7`;
+  `schema.d.ts`, собранный из него `openapi-typescript`, побайтно равен лежащему в репозитории;
+- SHA-256 `Fixtures/EngineVersions.json`: `8531a12c149c44158e22d664c7feb4c7592ada433df3a5981c6274b8d72f8fe2`;
+- хэш данных прогона по парам на подделке истории (`ExecuteBacktestTests`, `Run(Generate())`):
+  `abf6f52da19f596b219713c281452a4c8cd06775fa7bd14d16b357995ce3cb90`.
+
+## Открыто после применения
+
+- 1.1: репозиторий `profit-fox-market-data` из этой сессии недоступен (доступ ограничен `profit-fox`), а
+  `add-trading-schedule` по словам владельца ещё пишется и не выкачен. Слитость не проверена; форма ответа сверена с
+  контрактом из постановки владельца — совпадает с design, «Context»: `GET api/trading-schedule/tinvest?from=&to=`, по
+  дням `{ date, mainSession: { start, end, closingAuctionEnd } | null }` в UTC, неизвестного дня в ответе нет; каталог
+  `GET api/instruments/tinvest` с `listing.uid`, `listing.ticker`, `name`, `rules.tickSize`, `rules.quantityStep`,
+  `shortEnabled`. Чего контракт не говорит и как стенд это читает: корень ответа расписания — список дней или объект с
+  `days`; `from` и `to` — даты `yyyy-MM-dd`; включён ли `to`, неизвестно, поэтому окна по 366 дней идут внахлёст на один
+  день; `name` и `shortEnabled` ищутся у элемента каталога, а при отсутствии — в `listing`; числа правил — числом или
+  строкой. Сверить в задаче 11.1.
 
 ## Workflow follow-up
 

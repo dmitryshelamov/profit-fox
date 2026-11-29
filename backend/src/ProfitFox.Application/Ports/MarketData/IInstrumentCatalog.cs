@@ -11,4 +11,12 @@ public interface IInstrumentCatalog
 {
     /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
     Task<IReadOnlyList<Instrument>> LinearUsdtPerpetuals(CancellationToken cancellation);
+
+    /// <summary>
+    ///     The set of shares (change add-moex-shares, spec market-history «Набор акций»): the listed shares of T-Invest under
+    ///     their tickers, with their terms, ordered by ticker; a ticker that is the symbol of a pair is left out with a
+    ///     warning. Empty, without asking the service, while the shares are off.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
+    Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation);
 }

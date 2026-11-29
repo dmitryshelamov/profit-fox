@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Domain.ValueObjects.MarketData;
-using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+using InstrumentKind = ProfitFox.Domain.ValueObjects.MarketData.Enums.InstrumentKind;
 using ProfitFox.Infrastructure.Clients.MarketData.Protos;
 
 namespace ProfitFox.Infrastructure.Clients.MarketData;

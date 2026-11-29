@@ -33,6 +33,19 @@ public sealed class MarketDataServer : IAsyncDisposable
         ]
         """;
 
+    /// <summary>
+    ///     The catalog of shares of T-Invest the fake service lists (change add-moex-shares): <c>SBER</c> with its terms and a
+    ///     short allowed, <c>GAZP</c> without a name and without the flag of a short, and a delisted share.
+    /// </summary>
+    public const string SharesCatalog =
+        """
+        [
+          { "id": "sber", "exchange": "tinvest", "name": "Сбер Банк", "shortEnabled": true, "listing": { "uid": "uid-sber", "ticker": "SBER", "classCode": "TQBR" }, "rules": { "tickSize": "0.01", "quantityStep": "10" }, "delistedAt": null },
+          { "id": "gazp", "exchange": "tinvest", "listing": { "uid": "uid-gazp", "ticker": "GAZP", "classCode": "TQBR" }, "rules": { "tickSize": 0.01, "quantityStep": 10 }, "delistedAt": null },
+          { "id": "old", "exchange": "tinvest", "name": "Старая", "shortEnabled": false, "listing": { "uid": "uid-old", "ticker": "OLDS", "classCode": "TQBR" }, "rules": { "tickSize": "0.1", "quantityStep": "1" }, "delistedAt": "2026-06-01T00:00:00+00:00" }
+        ]
+        """;
+
     public HttpClient Http => _host.GetTestClient();
 
     private MarketDataServer(IHost host, GrpcChannel channel, FakeMarketData data)
@@ -63,6 +76,16 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGrpcService<FakeFundingRateFeed>();
                         endpoints.MapGrpcService<FakeOpenInterestFeed>();
                         endpoints.MapGet("/api/instruments/bybit", () => Results.Text(data.Catalog, "application/json"));
+                        endpoints.MapGet("/api/instruments/tinvest", () =>
+                        {
+                            lock (data)
+                            {
+                                data.SharesCatalogReads++;
+                            }
+
+                            return Results.Text(data.SharesCatalog, "application/json");
+                        });
+                        endpoints.MapGet("/api/trading-schedule/tinvest", (HttpRequest request) => FakeScheduleDay.Answer(data, request));
                         endpoints.MapGet("/api/instruments/{id}/candles", (HttpRequest request, string id) => FakeRecentHistory.Candles(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/funding-payments", (HttpRequest request, string id) => FakeRecentHistory.Funding(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/open-interest", (HttpRequest request, string id) => FakeRecentHistory.OpenInterest(data, request, id));

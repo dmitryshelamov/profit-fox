@@ -44,6 +44,33 @@ public sealed class FakeMarketData
     public string Catalog { get; set; } = MarketDataServer.Catalog;
 
     /// <summary>
+    ///     The catalog of shares of T-Invest the service lists now (change add-moex-shares): <see cref="MarketDataServer.SharesCatalog" />
+    ///     unless a test changes it.
+    /// </summary>
+    public string SharesCatalog { get; set; } = MarketDataServer.SharesCatalog;
+
+    /// <summary>
+    ///     How many times the catalog of shares was read.
+    /// </summary>
+    public int SharesCatalogReads { get; set; }
+
+    /// <summary>
+    ///     The days of the trading schedule of T-Invest the service knows (change add-moex-shares): a day not here is not in
+    ///     the answer. Empty unless a test fills it.
+    /// </summary>
+    public List<FakeScheduleDay> Schedule { get; } = [];
+
+    /// <summary>
+    ///     The answer of the schedule instead of the days, when set: a failure of the service.
+    /// </summary>
+    public int? ScheduleFailure { get; set; }
+
+    /// <summary>
+    ///     The path and query of every request of the trading schedule.
+    /// </summary>
+    public List<string> ScheduleQueries { get; } = [];
+
+    /// <summary>
     ///     The requests to the REST of recent history, as «candles btc 1h», «funding btc», «open-interest btc 1h».
     /// </summary>
     public List<string> RestRequests { get; } = [];

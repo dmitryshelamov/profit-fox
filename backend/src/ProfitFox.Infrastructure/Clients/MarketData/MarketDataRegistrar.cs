@@ -30,7 +30,17 @@ internal static class MarketDataRegistrar
         var rest = new Uri(InfrastructureRegistrar.Setting(configuration, "MarketData:RestUrl"));
         services.AddSingleton(_ => GrpcChannel.ForAddress(grpc, new GrpcChannelOptions { HttpHandler = Handler(), MaxReceiveMessageSize = 64 * 1024 * 1024 }));
         History(services, HistoryCache(configuration), provider => new GrpcHistorySource(provider.GetRequiredService<GrpcChannel>()));
-        services.AddSingleton<IInstrumentCatalog>(_ => new InstrumentCatalog(new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) }));
+        TInvestSettings tinvest = TInvest(configuration);
+        services.AddSingleton(tinvest);
+        services.AddSingleton<IInstrumentCatalog>(provider => new InstrumentCatalog(
+            new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
+            provider.GetRequiredService<TInvestSettings>(),
+            provider.GetService<ILoggerFactory>()?.CreateLogger<InstrumentCatalog>()));
+        services.AddSingleton<ITradingCalendarProvider>(provider => new TradingScheduleClient(
+            new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
+            provider.GetRequiredService<TInvestSettings>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<ILoggerFactory>()?.CreateLogger<TradingScheduleClient>()));
         services.AddSingleton<IRecentHistory>(provider => new RestRecentHistory(
             new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
             provider.GetRequiredService<GrpcChannel>(),
@@ -56,6 +66,35 @@ internal static class MarketDataRegistrar
             provider.GetService<TimeProvider>() ?? TimeProvider.System,
             provider.GetRequiredService<MarketFeedSettings>(),
             provider.GetService<ILoggerFactory>()?.CreateLogger<GrpcMarketFeed>()));
+    }
+
+    /// <summary>
+    ///     The shares of T-Invest of the settings (change add-moex-shares): <c>MarketData:TInvest:Enabled</c>, off when not
+    ///     set, and the start of their history <c>Bench:TInvest:HistoryStart</c>, a date of UTC.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A setting is not a flag or a date.</exception>
+    internal static TInvestSettings TInvest(IConfiguration configuration)
+    {
+        const string EnabledKey = "MarketData:TInvest:Enabled";
+        const string StartKey = "Bench:TInvest:HistoryStart";
+        bool enabled = false;
+        if (configuration[EnabledKey] is { Length: > 0 } flag && !bool.TryParse(flag, out enabled))
+        {
+            throw new InvalidOperationException($"The setting {EnabledKey} is {flag}, not true or false.");
+        }
+
+        DateTimeOffset? start = null;
+        if (configuration[StartKey] is { Length: > 0 } date)
+        {
+            if (!DateTimeOffset.TryParseExact(date, ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ssK"], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset moment))
+            {
+                throw new InvalidOperationException($"The setting {StartKey} is {date}, not a date as 2025-12-01.");
+            }
+
+            start = moment;
+        }
+
+        return new TInvestSettings(enabled, start);
     }
 
     /// <summary>

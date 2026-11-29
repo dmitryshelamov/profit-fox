@@ -230,5 +230,10 @@ public sealed class ChartPairsTests
 
             return [.. Symbols.Select(symbol => new Instrument($"{symbol}-id", symbol))];
         }
+
+        public Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
+        {
+            return Task.FromResult<IReadOnlyList<Instrument>>([]);
+        }
     }
 }
