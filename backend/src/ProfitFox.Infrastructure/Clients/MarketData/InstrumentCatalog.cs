@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
@@ -31,10 +30,10 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
         }
 
         IReadOnlyList<Instrument> pairs = await LinearUsdtPerpetuals(cancellation);
-        (IReadOnlyList<Instrument> shares, IReadOnlyList<string> clashes) = ParseShares(await Answer("api/instruments/tinvest", cancellation), pairs.Select(pair => pair.Symbol));
-        foreach (string ticker in clashes)
+        (IReadOnlyList<Instrument> shares, IReadOnlyList<string> left) = ParseShares(await Answer("api/instruments/tinvest", cancellation), pairs.Select(pair => pair.Symbol));
+        foreach (string reason in left)
         {
-            logger?.LogWarning("The share {Ticker} is left out of the set of shares: a pair of the set of pairs has the same symbol.", ticker);
+            logger?.LogWarning("{Reason}", reason);
         }
 
         return shares;
@@ -65,42 +64,58 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
     }
 
     /// <summary>
-    ///     The shares of a catalog answer of T-Invest, ordered by ticker (spec market-history «Набор акций», «Условия акции»):
-    ///     every listed share under <c>listing.ticker</c> with <c>listing.uid</c>, the name (empty without one), the lot
-    ///     <c>rules.quantityStep</c>, the step of the price <c>rules.tickSize</c> and <c>shortEnabled</c> (false without it).
-    ///     A share with a date of delisting is not there, nor one whose ticker is the symbol of a pair of
-    ///     <paramref name="pairs" />: those tickers are given apart.
+    ///     The shares of a catalog answer of T-Invest, ordered by ticker (spec market-history «Набор акций», «Условия акции»).
+    ///     An item of the service is <c>{ id, listing: { exchange, uid, ticker, rules: { tickSize, quantityStep, minQuantity,
+    ///     minAmount }, name, shortEnabled }, firstSeenAt, delistedAt }</c>: everything but the id and the dates is inside
+    ///     <c>listing</c>. Every listed item of <c>tinvest</c> is a share under <c>listing.ticker</c> with <c>listing.uid</c>, the
+    ///     name (empty without one), the lot <c>rules.quantityStep</c>, the step of the price <c>rules.tickSize</c> and
+    ///     <c>shortEnabled</c> (false without it). A share with a date of delisting is not there. A share without a uid, without
+    ///     a positive lot or without a positive step of the price is left out and never given a default, nor is one whose
+    ///     ticker is the symbol of a pair of <paramref name="pairs" />: each of those is given apart with the reason.
     /// </summary>
-    public static (IReadOnlyList<Instrument> Shares, IReadOnlyList<string> Clashes) ParseShares(string json, IEnumerable<string> pairs)
+    public static (IReadOnlyList<Instrument> Shares, IReadOnlyList<string> Left) ParseShares(string json, IEnumerable<string> pairs)
     {
         var symbols = new HashSet<string>(pairs, StringComparer.Ordinal);
         using var document = JsonDocument.Parse(json);
         List<Instrument> shares = [];
-        List<string> clashes = [];
+        List<string> left = [];
         foreach (JsonElement item in document.RootElement.EnumerateArray())
         {
-            if (Delisted(item) || !item.TryGetProperty("listing", out JsonElement listing) || Text(listing, "ticker") is not { Length: > 0 } ticker)
+            if (Delisted(item)
+                || !item.TryGetProperty("listing", out JsonElement listing)
+                || Text(listing, "exchange") != "tinvest"
+                || Text(listing, "ticker") is not { Length: > 0 } ticker)
             {
                 continue;
             }
 
             if (symbols.Contains(ticker))
             {
-                clashes.Add(ticker);
+                left.Add($"The share {ticker} is left out of the set of shares: a pair of the set of pairs has the same symbol.");
                 continue;
             }
 
-            JsonElement rules = item.TryGetProperty("rules", out JsonElement found) ? found : default;
+            JsonElement rules = listing.TryGetProperty("rules", out JsonElement found) ? found : default;
+            string? missing = Text(listing, "uid") is not { Length: > 0 } ? "the uid"
+                : Number(rules, "quantityStep") is not > 0 ? "the lot (listing.rules.quantityStep)"
+                : Number(rules, "tickSize") is not > 0 ? "the step of the price (listing.rules.tickSize)"
+                : null;
+            if (missing is not null)
+            {
+                left.Add($"The share {ticker} is left out of the set of shares: the catalog gives no positive {missing}.");
+                continue;
+            }
+
             var terms = new ShareTerms(
-                Text(listing, "uid") ?? Text(item, "uid") ?? "",
-                Text(item, "name") ?? Text(listing, "name") ?? "",
-                Number(rules, "quantityStep") ?? 1,
-                Number(rules, "tickSize") ?? 0,
-                Flag(item, "shortEnabled") ?? Flag(listing, "shortEnabled") ?? false);
+                Text(listing, "uid")!,
+                Text(listing, "name") ?? "",
+                Number(rules, "quantityStep")!.Value,
+                Number(rules, "tickSize")!.Value,
+                Flag(listing, "shortEnabled") ?? false);
             shares.Add(Instrument.ShareOf(item.GetProperty("id").GetString()!, ticker, terms));
         }
 
-        return ([.. shares.OrderBy(share => share.Symbol, StringComparer.Ordinal)], clashes);
+        return ([.. shares.OrderBy(share => share.Symbol, StringComparer.Ordinal)], left);
     }
 
     private async Task<string> Answer(string path, CancellationToken cancellation)
@@ -127,17 +142,7 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
 
     private static decimal? Number(JsonElement element, string name)
     {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out JsonElement value))
-        {
-            return null;
-        }
-
-        return value.ValueKind switch
-        {
-            JsonValueKind.Number => value.GetDecimal(),
-            JsonValueKind.String => decimal.Parse(value.GetString()!, NumberStyles.Float, CultureInfo.InvariantCulture),
-            _ => null
-        };
+        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetDecimal() : null;
     }
 
     private static bool? Flag(JsonElement element, string name)

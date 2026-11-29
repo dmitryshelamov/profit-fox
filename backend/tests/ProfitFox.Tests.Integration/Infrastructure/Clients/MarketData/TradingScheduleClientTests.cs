@@ -104,6 +104,49 @@ public sealed class TradingScheduleClientTests
         Assert.That(calendar.Days, Has.Count.EqualTo(Monday.AddDays(7).DayNumber - start.DayNumber), "no day falls between two windows");
     }
 
+    // Change add-moex-shares, second round, finding 1: «from» and «to» are both in the answer, so the windows follow each other
+    // without a shared day.
+    [Test]
+    public async Task The_windows_follow_each_other_without_a_shared_day()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var start = new DateOnly(2024, 6, 1);
+        server.Data.Schedule.AddRange(Weekdays(start, Monday.AddDays(7)).Select(day => new FakeScheduleDay(day)));
+
+        await Client(server, On with { HistoryStart = new DateTimeOffset(2024, 6, 1, 0, 0, 0, TimeSpan.Zero) }).Get(MarketExchange.TInvest, CancellationToken.None);
+
+        (DateOnly From, DateOnly To)[] windows = [.. server.Data.ScheduleQueries.Select(Window)];
+        Assert.That(windows[0].From, Is.EqualTo(start));
+        Assert.That(windows[^1].To, Is.EqualTo(Monday.AddDays(14)));
+        Assert.That(windows.All(window => window.To.DayNumber - window.From.DayNumber + 1 <= TradingScheduleClient.MaxDays), Is.True);
+        Assert.That(windows.Zip(windows.Skip(1)).All(pair => pair.Second.From == pair.First.To.AddDays(1)), Is.True, string.Join(", ", windows));
+    }
+
+    [Test]
+    public void An_object_with_the_days_inside_is_not_a_schedule()
+    {
+        const string Wrapped = """{ "days": [ { "date": "2026-11-30", "mainSession": null, "source": "calendar" } ] }""";
+
+        Assert.Throws<HistoryUnavailableException>(() => TradingScheduleClient.Parse(Wrapped));
+    }
+
+    [Test]
+    public void A_day_of_the_answer_of_the_service_is_read_with_its_moments_of_UTC()
+    {
+        const string Answer =
+            """
+            [
+              { "date": "2026-11-30", "mainSession": { "start": "2026-11-30T07:00:00+00:00", "end": "2026-11-30T15:50:00+00:00", "closingAuctionEnd": "2026-11-30T16:00:00+00:00" }, "source": "exchange" },
+              { "date": "2026-12-05", "mainSession": null, "source": "calendar" }
+            ]
+            """;
+
+        IReadOnlyList<TradingDay> days = TradingScheduleClient.Parse(Answer);
+
+        Assert.That(days[0].Session, Is.EqualTo(new MainSession(Msk(Monday, 10), Msk(Monday, 18, 50), Msk(Monday, 19))));
+        Assert.That(days[1], Is.EqualTo(new TradingDay(new DateOnly(2026, 12, 5), null)));
+    }
+
     [Test]
     public async Task The_calendar_is_kept_for_an_hour_and_read_again_after_it()
     {
@@ -168,5 +211,11 @@ public sealed class TradingScheduleClientTests
     private static TradingScheduleClient Client(MarketDataServer server, TInvestSettings? settings = null, FakeTimeProvider? time = null, ILogger? logger = null)
     {
         return new TradingScheduleClient(server.Http, settings ?? On, time ?? new FakeTimeProvider(Msk(Monday, 12)), logger);
+    }
+
+    private static (DateOnly From, DateOnly To) Window(string query)
+    {
+        System.Collections.Specialized.NameValueCollection parameters = System.Web.HttpUtility.ParseQueryString(new Uri($"http://localhost{query}").Query);
+        return (DateOnly.Parse(parameters["from"]!, System.Globalization.CultureInfo.InvariantCulture), DateOnly.Parse(parameters["to"]!, System.Globalization.CultureInfo.InvariantCulture));
     }
 }

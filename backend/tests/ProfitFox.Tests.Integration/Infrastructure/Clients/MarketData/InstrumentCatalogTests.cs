@@ -104,19 +104,89 @@ public sealed class InstrumentCatalogTests
     public async Task A_share_with_the_symbol_of_a_pair_is_left_out_with_a_warning()
     {
         await using MarketDataServer server = await MarketDataServer.Start();
-        server.Data.SharesCatalog =
-            """
-            [
-              { "id": "clash", "name": "Двойник", "shortEnabled": true, "listing": { "uid": "uid-clash", "ticker": "BTCUSDT" }, "rules": { "tickSize": "1", "quantityStep": "1" }, "delistedAt": null },
-              { "id": "sber", "name": "Сбер Банк", "shortEnabled": true, "listing": { "uid": "uid-sber", "ticker": "SBER" }, "rules": { "tickSize": "0.01", "quantityStep": "10" }, "delistedAt": null }
-            ]
-            """;
+        server.Data.SharesCatalog = $"[ {Share("clash", "BTCUSDT", "\"tickSize\": 1, \"quantityStep\": 1")}, {Share("sber", "SBER", "\"tickSize\": 0.01, \"quantityStep\": 10")} ]";
         var log = new ListLogger();
 
         IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
 
         Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "SBER" }));
         Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("BTCUSDT"));
+    }
+
+    [Test]
+    public async Task A_share_without_the_name_and_the_flag_fields_has_an_empty_name_and_no_short()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog =
+            """
+            [ { "id": "vtbr", "listing": { "exchange": "tinvest", "uid": "uid-vtbr", "ticker": "VTBR", "rules": { "tickSize": 0.005, "quantityStep": 1 } }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null } ]
+            """;
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true)).Shares(CancellationToken.None);
+
+        Assert.That(shares.Single().Share, Is.EqualTo(new ShareTerms("uid-vtbr", "", 1, 0.005m, ShortEnabled: false)));
+    }
+
+    // Change add-moex-shares, second round, finding 1: the lot and the step of the price are never guessed.
+    [TestCase("\"tickSize\": 0.01", "the lot")]
+    [TestCase("\"tickSize\": 0.01, \"quantityStep\": 0", "the lot")]
+    [TestCase("\"quantityStep\": 10", "the step of the price")]
+    [TestCase("\"tickSize\": 0, \"quantityStep\": 10", "the step of the price")]
+    [TestCase("\"tickSize\": -0.01, \"quantityStep\": 10", "the step of the price")]
+    [TestCase("\"tickSize\": \"0.01\", \"quantityStep\": 10", "the step of the price")]
+    public async Task A_share_without_a_positive_lot_or_step_of_the_price_is_left_out_with_a_warning(string rules, string missing)
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog = $"[ {Share("bad", "BADS", rules)}, {Share("sber", "SBER", "\"tickSize\": 0.01, \"quantityStep\": 10")} ]";
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "SBER" }));
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("BADS").And.Some.Contains(missing));
+    }
+
+    [Test]
+    public async Task A_share_without_a_uid_is_left_out_with_a_warning()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog =
+            """
+            [ { "id": "nouid", "listing": { "exchange": "tinvest", "uid": null, "ticker": "NOUID", "rules": { "tickSize": 0.01, "quantityStep": 1 }, "name": "Без uid", "shortEnabled": true }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null } ]
+            """;
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares, Is.Empty);
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("NOUID").And.Some.Contains("uid"));
+    }
+
+    [Test]
+    public async Task The_rules_name_and_flag_at_the_top_of_an_item_are_not_read()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog =
+            """
+            [ { "id": "top", "name": "Сверху", "shortEnabled": true, "listing": { "exchange": "tinvest", "uid": "uid-top", "ticker": "TOPS" }, "rules": { "tickSize": 0.01, "quantityStep": 10 }, "delistedAt": null } ]
+            """;
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares, Is.Empty, "no lot 1 and no step 0 in place of the rules of the listing");
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("TOPS"));
+    }
+
+    [Test]
+    public async Task An_item_of_another_exchange_is_not_a_share()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog = $"[ {Share("sber", "SBER", "\"tickSize\": 0.01, \"quantityStep\": 10").Replace("\"tinvest\"", "\"bybit\"", StringComparison.Ordinal)} ]";
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true)).Shares(CancellationToken.None);
+
+        Assert.That(shares, Is.Empty);
     }
 
     [Test]
@@ -137,10 +207,10 @@ public sealed class InstrumentCatalogTests
     {
         await using MarketDataServer server = await MarketDataServer.Start();
         var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
-        server.Data.SharesCatalog = """[ { "id": "tcs", "listing": { "uid": "uid-tcs", "ticker": "TCSG" }, "rules": { "tickSize": "0.5", "quantityStep": "1" }, "delistedAt": null } ]""";
+        server.Data.SharesCatalog = $"[ {Share("tcs", "TCSG", "\"tickSize\": 0.5, \"quantityStep\": 1")} ]";
         IReadOnlyList<Instrument> before = await catalog.Shares(CancellationToken.None);
 
-        server.Data.SharesCatalog = """[ { "id": "tcs", "listing": { "uid": "uid-tcs", "ticker": "T" }, "rules": { "tickSize": "0.5", "quantityStep": "1" }, "delistedAt": null } ]""";
+        server.Data.SharesCatalog = $"[ {Share("tcs", "T", "\"tickSize\": 0.5, \"quantityStep\": 1").Replace("uid-T", "uid-TCSG", StringComparison.Ordinal)} ]";
         IReadOnlyList<Instrument> after = await catalog.Shares(CancellationToken.None);
 
         Assert.That(before.Select(share => share.Symbol), Is.EqualTo(new[] { "TCSG" }));
@@ -154,9 +224,15 @@ public sealed class InstrumentCatalogTests
         var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
         await catalog.Shares(CancellationToken.None);
 
-        server.Data.SharesCatalog = server.Data.SharesCatalog.Replace("\"quantityStep\": \"10\"", "\"quantityStep\": \"100\"", StringComparison.Ordinal);
+        server.Data.SharesCatalog = server.Data.SharesCatalog.Replace("\"ticker\": \"SBER\", \"rules\": { \"tickSize\": 0.01, \"quantityStep\": 10", "\"ticker\": \"SBER\", \"rules\": { \"tickSize\": 0.01, \"quantityStep\": 100", StringComparison.Ordinal);
         IReadOnlyList<Instrument> read = await catalog.Shares(CancellationToken.None);
 
         Assert.That(read.Single(share => share.Symbol == "SBER").Share!.Lot, Is.EqualTo(100m));
+    }
+
+    // An item of GET api/instruments/tinvest in the shape of the real service with the given rules.
+    private static string Share(string id, string ticker, string rules)
+    {
+        return $$"""{ "id": "{{id}}", "listing": { "exchange": "tinvest", "uid": "uid-{{ticker}}", "ticker": "{{ticker}}", "rules": { {{rules}} }, "name": "{{ticker}}", "shortEnabled": true }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null }""";
     }
 }

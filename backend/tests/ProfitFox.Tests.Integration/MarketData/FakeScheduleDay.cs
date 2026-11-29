@@ -10,7 +10,7 @@ namespace ProfitFox.Tests.Integration.MarketData;
 /// <summary>
 ///     A day of the trading schedule of the fake service (change add-moex-shares), answered as the contract of
 ///     <c>add-trading-schedule</c> gives it: <c>{ date, mainSession: { start, end, closingAuctionEnd } | null, source }</c>
-///     with moments of UTC; a window of more than 366 days is refused, and a day the service does not know is not in the
+///     with moments of UTC written <c>+00:00</c>; «from» and «to» are both in the answer; a window of more than 366 days is refused, and a day the service does not know is not in the
 ///     answer.
 /// </summary>
 public sealed record FakeScheduleDay(TradingDay Day)
@@ -53,6 +53,6 @@ public sealed record FakeScheduleDay(TradingDay Day)
 
     private static string Stamp(DateTimeOffset moment)
     {
-        return moment.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        return moment.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'+00:00'", CultureInfo.InvariantCulture);
     }
 }

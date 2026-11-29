@@ -37,12 +37,15 @@ public sealed class MarketDataServer : IAsyncDisposable
     ///     The catalog of shares of T-Invest the fake service lists (change add-moex-shares): <c>SBER</c> with its terms and a
     ///     short allowed, <c>GAZP</c> without a name and without the flag of a short, and a delisted share.
     /// </summary>
+    // The shape of GET api/instruments/tinvest of the real service (its own controller test): the exchange, the uid, the
+    // ticker, the rules, the name and the flag of a short are inside «listing»; at the top only id, listing, firstSeenAt and
+    // delistedAt. GAZP has no name and no flag of a short.
     public const string SharesCatalog =
         """
         [
-          { "id": "sber", "exchange": "tinvest", "name": "Сбер Банк", "shortEnabled": true, "listing": { "uid": "uid-sber", "ticker": "SBER", "classCode": "TQBR" }, "rules": { "tickSize": "0.01", "quantityStep": "10" }, "delistedAt": null },
-          { "id": "gazp", "exchange": "tinvest", "listing": { "uid": "uid-gazp", "ticker": "GAZP", "classCode": "TQBR" }, "rules": { "tickSize": 0.01, "quantityStep": 10 }, "delistedAt": null },
-          { "id": "old", "exchange": "tinvest", "name": "Старая", "shortEnabled": false, "listing": { "uid": "uid-old", "ticker": "OLDS", "classCode": "TQBR" }, "rules": { "tickSize": "0.1", "quantityStep": "1" }, "delistedAt": "2026-06-01T00:00:00+00:00" }
+          { "id": "sber", "listing": { "exchange": "tinvest", "uid": "uid-sber", "ticker": "SBER", "rules": { "tickSize": 0.01, "quantityStep": 10, "minQuantity": 10, "minAmount": null }, "name": "Сбер Банк", "shortEnabled": true }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null },
+          { "id": "gazp", "listing": { "exchange": "tinvest", "uid": "uid-gazp", "ticker": "GAZP", "rules": { "tickSize": 0.01, "quantityStep": 10, "minQuantity": 10, "minAmount": null }, "name": null, "shortEnabled": null }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null },
+          { "id": "old", "listing": { "exchange": "tinvest", "uid": "uid-old", "ticker": "OLDS", "rules": { "tickSize": 0.1, "quantityStep": 1, "minQuantity": 1, "minAmount": null }, "name": "Старая", "shortEnabled": false }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": "2026-06-01T00:00:00+00:00" }
         ]
         """;
 

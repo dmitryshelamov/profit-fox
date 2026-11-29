@@ -92,16 +92,11 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
         DateOnly from = TradingCalendar.DayOf(settings.HistoryStartAt(now));
         DateOnly until = TradingCalendar.DayOf(now + Ahead);
         List<TradingDay> days = [];
-        // Windows of 366 days that share their last day with the next one: whether the service counts «to» in or not, no day
-        // falls between two windows.
-        for (DateOnly start = from; start <= until; start = start.AddDays(MaxDays - 1))
+        // «from» and «to» are both in the answer: windows of 366 days, each starting the day after the one before.
+        for (DateOnly start = from; start <= until; start = start.AddDays(MaxDays))
         {
             DateOnly end = start.AddDays(MaxDays - 1) < until ? start.AddDays(MaxDays - 1) : until;
             days.AddRange(Parse(await Answer(start, end, cancellation)));
-            if (end == until)
-            {
-                break;
-            }
         }
 
         return new TradingCalendar(days);
@@ -134,8 +129,8 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
     }
 
     /// <summary>
-    ///     The days of an answer: a list of days, or an object with the list in <c>days</c>. A day without
-    ///     <c>mainSession</c> or with null there has no main session.
+    ///     The days of an answer: a list of <c>{ date: yyyy-MM-dd, mainSession: { start, end, closingAuctionEnd } | null,
+    ///     source }</c> with moments of UTC (<c>+00:00</c>). A day with null in <c>mainSession</c> has no main session.
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The answer is not a schedule.</exception>
     public static IReadOnlyList<TradingDay> Parse(string json)
@@ -143,10 +138,8 @@ public sealed class TradingScheduleClient(HttpClient http, TInvestSettings setti
         try
         {
             using var document = JsonDocument.Parse(json);
-            JsonElement root = document.RootElement;
-            JsonElement items = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("days", out JsonElement listed) ? listed : root;
             List<TradingDay> days = [];
-            foreach (JsonElement item in items.EnumerateArray())
+            foreach (JsonElement item in document.RootElement.EnumerateArray())
             {
                 var date = DateOnly.ParseExact(item.GetProperty("date").GetString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
                 MainSession? session = null;

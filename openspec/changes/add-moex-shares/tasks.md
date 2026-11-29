@@ -173,15 +173,13 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## Открыто после применения
 
-- 1.1: репозиторий `profit-fox-market-data` из этой сессии недоступен (доступ ограничен `profit-fox`), а
-  `add-trading-schedule` по словам владельца ещё пишется и не выкачен. Слитость не проверена; форма ответа сверена с
-  контрактом из постановки владельца — совпадает с design, «Context»: `GET api/trading-schedule/tinvest?from=&to=`, по
-  дням `{ date, mainSession: { start, end, closingAuctionEnd } | null }` в UTC, неизвестного дня в ответе нет; каталог
-  `GET api/instruments/tinvest` с `listing.uid`, `listing.ticker`, `name`, `rules.tickSize`, `rules.quantityStep`,
-  `shortEnabled`. Чего контракт не говорит и как стенд это читает: корень ответа расписания — список дней или объект с
-  `days`; `from` и `to` — даты `yyyy-MM-dd`; включён ли `to`, неизвестно, поэтому окна по 366 дней идут внахлёст на один
-  день; `name` и `shortEnabled` ищутся у элемента каталога, а при отсутствии — в `listing`; числа правил — числом или
-  строкой. Сверить в задаче 11.1.
+- 1.1: репозиторий `profit-fox-market-data` из этой сессии недоступен, слитость `add-trading-schedule` не проверена. Форма
+  ответов подтверждена владельцем по тесту контроллера сервиса (второй круг, находка 1): каталог `GET
+  api/instruments/tinvest` — `{ id, listing: { exchange, uid, ticker, rules: { tickSize, quantityStep, minQuantity,
+  minAmount }, name, shortEnabled }, firstSeenAt, delistedAt }`, числа правил — числа JSON; расписание `GET
+  api/trading-schedule/tinvest?from=&to=` — массив `{ date, mainSession: { start, end, closingAuctionEnd } | null, source }`,
+  моменты с `+00:00`, `from` и `to` включены, не больше 366 дней, неизвестного дня в ответе нет. Догадки первого круга
+  (объект с `days`, окна внахлёст на день, `name`/`shortEnabled`/`rules` у элемента, числа строкой) убраны.
 - 10.1: в `docker-compose.yml` только база стенда — API и Worker Мака берут настройки из `appsettings.json`, поэтому
   выключенные по умолчанию `MarketData:TInvest:Enabled`, `Costs:TInvest:*` и пустой `Bench:TInvest:HistoryStart` записаны
   туда (у API и Worker'а), а в `docker-compose.yml` — комментарий. В `docker-compose.prod.yml` (API и оба Worker'а) и

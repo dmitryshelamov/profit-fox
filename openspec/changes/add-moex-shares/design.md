@@ -4,15 +4,18 @@
 
 Мотив и объём — в `proposal.md`. Здесь только то, что определяет подход.
 
-- Сервис данных (`profit-fox-market-data`) уже хранит акции TQBR: каталог `GET api/instruments/tinvest` (`exchange`,
-  `uid`, `ticker`, `rules.tickSize`, `rules.quantityStep` = лот), минутные свечи всех сессий, лента `Subscribe` с
+- Сервис данных (`profit-fox-market-data`) уже хранит акции TQBR: каталог `GET api/instruments/tinvest` — элементы
+  `{ id, listing: { exchange, uid, ticker, rules: { tickSize, quantityStep, minQuantity, minAmount }, name, shortEnabled },
+  firstSeenAt, delistedAt }` (`rules.quantityStep` = лот; всё, кроме `id` и дат, — внутри `listing`; форма сверена с тестом
+  контроллера сервиса), минутные свечи всех сессий, лента `Subscribe` с
   `EXCHANGE_TINVEST`, история `History`. Оборота Т-Инвест не сообщает: сервис оценивает его при чтении REST и `History`
   как объём × (`high` + `low` + `close`) / 3 по минутам, а в живой ленте поля оборота у акции нет. Глубина истории акций — `CandleSync:HistoryDays`,
   сейчас 365 дней. Свечи старших интервалов сервис строит в окнах UTC: `4h` — `00, 04, 08…` UTC, то есть `07–11`,
   `11–15`, `15–19` мск.
 - `add-trading-schedule` (тот же репозиторий, пишется параллельно) добавляет `GET
-  api/trading-schedule/tinvest?from=&to=` — период не больше 366 дней, по дням `{ date, mainSession: { start, end,
-  closingAuctionEnd } | null, source }`, моменты в UTC, `start`/`end` — непрерывные торги — и `shortEnabled` и `name` в
+  api/trading-schedule/tinvest?from=&to=` — JSON-массив дней `{ date: yyyy-MM-dd, mainSession: { start, end,
+  closingAuctionEnd } | null, source: exchange | calendar }`, моменты в UTC с `+00:00`, `from` и `to` — даты, обе
+  включены, период не больше 366 дней, `start`/`end` — непрерывные торги — и `listing.shortEnabled` и `listing.name` в
   каталоге.
   День, которого сервис не знает, в ответе отсутствует: будущее дальше примерно семи дней, сегодня до первого удачного
   чтения, прошлое раньше начала его календаря.
@@ -71,9 +74,12 @@
 `Instrument` получает `Exchange` (`Bybit` по умолчанию, `TInvest`) и `ShareTerms? Share` — `Uid`, `Name`, `Lot`,
 `PriceStep`, `ShortEnabled`. `InstrumentKind` получает третье значение `Moex`; оно ставится по бирже, а не по `symbolType`.
 `IInstrumentCatalog` получает `Shares(cancellation)`; `LinearUsdtPerpetuals` не меняется. `InstrumentCatalog.Shares`
-читает `api/instruments/tinvest`: `listing.ticker` → `Symbol`, `listing.uid`, `name` (нет поля — пустое),
-`rules.tickSize`, `rules.quantityStep`, `shortEnabled` (нет поля — `false`). `MarketData:TInvest:Enabled` = `false` — `Shares` отдаёт пустой список, не
-обращаясь к сервису.
+читает `api/instruments/tinvest`: элементы с `listing.exchange` = `tinvest`, `listing.ticker` → `Symbol`, `listing.uid`,
+`listing.name` (нет поля или `null` — пустое), `listing.rules.tickSize`, `listing.rules.quantityStep`,
+`listing.shortEnabled` (нет поля или `null` — `false`). Лот и шаг цены нужны заявке, поэтому не угадываются: акция без
+`uid`, без положительного числа `quantityStep` или без положительного числа `tickSize` в набор не входит, с
+предупреждением в журнале. `MarketData:TInvest:Enabled` = `false` — `Shares` отдаёт пустой список, не обращаясь к
+сервису.
 
 Ключ инструмента в стенде — по-прежнему символ: тикер акции. Тикер, равный символу пары, отбрасывается с
 предупреждением (на деле у Bybit все символы кончаются на `USDT`).
@@ -105,7 +111,8 @@ timeframe)` и `WindowOf(moment, timeframe)` — окна свечей; `Back(mo
 `Application/Ports/MarketData/ITradingCalendarProvider`: `ValueTask<TradingCalendar> Get(Exchange exchange,
 CancellationToken)`. Для `Bybit` — `Always`. Для `TInvest` — календарь от начала истории акций стенда до последнего
 дня, который знает сервис данных: клиент читает `api/trading-schedule/tinvest` кусками по 366 дней, держит ответ в
-памяти процесса и перечитывает раз в час; при сбое отдаёт прежний и пишет предупреждение. Прогон берёт календарь один
+памяти процесса и перечитывает раз в час; при сбое отдаёт прежний и пишет предупреждение. `from` и `to` включены, поэтому
+окна идут встык: следующее начинается на день позже конца прежнего. Прогон берёт календарь один
 раз при старте и считает на нём до конца: повторяемость.
 
 Календарь один на биржу, не на акцию.
