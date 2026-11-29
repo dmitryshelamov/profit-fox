@@ -27,7 +27,7 @@
 
 ## 3. Проверка целиком
 
-- [ ] 3.1 Весь бэкенд (`dotnet test`) и фронт (`npm test`) зелёные; `openspec validate hide-held-pairs-in-ideas
+- [x] 3.1 Весь бэкенд (`dotnet test`) и фронт (`npm test`) зелёные; `openspec validate hide-held-pairs-in-ideas
   --strict` проходит.
 - [ ] 3.2 (владелец) На деве или проде: войти в идею, поставить галочку — все идеи этой пары пропали, ряд стратегий
   уменьшился; снять — вернулись.
