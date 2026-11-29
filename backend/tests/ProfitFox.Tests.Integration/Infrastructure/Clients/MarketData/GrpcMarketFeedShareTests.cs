@@ -230,6 +230,67 @@ public sealed class GrpcMarketFeedShareTests
         Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1));
     }
 
+    // Third round, finding N3: a remembered minute of a day the schedule never learns does not keep the minutes of the next
+    // unknown day from being caught up.
+    [Test]
+    public async Task A_day_the_schedule_never_learns_does_not_block_the_catch_up_of_the_next_unknown_day()
+    {
+        await using MarketDataServer server = await Server();
+        DateOnly sunday = Monday.AddDays(-1);
+        server.Data.Schedule.RemoveAll(day => day.Day.Date == sunday || day.Day.Date == Monday);
+        var time = new FakeTimeProvider(Msk(Monday, 12, 5));
+        await using ShareReader reader = await ShareReader.Start(server, time);
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(sunday, 13)));
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(Monday, 12)));
+        server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 1)));
+        await reader.Until<LiveMinute>(minute => minute.Symbol == "BTCUSDT");
+
+        // Monday becomes known; Sunday never does.
+        server.Data.Schedule.Add(new FakeScheduleDay(Session(Monday)));
+        await Step(time, TimeSpan.FromSeconds(20), () => reader.Minutes.Any(minute => minute.Symbol == "SBER"), most: 9);
+
+        LiveMinute told = await reader.Until<LiveMinute>(minute => minute.Symbol == "SBER");
+        Assert.That(told.OpenTime, Is.EqualTo(Msk(Monday, 12)), "the minute of the day that became known");
+        Assert.That(reader.Minutes.Where(minute => minute.Symbol == "SBER").Select(minute => minute.OpenTime), Has.None.EqualTo(Msk(sunday, 13)));
+        Assert.That(server.Data.ShareMinutes.Subscriptions[^1], Is.EqualTo(Msk(Monday, 12)), "subscribed again from the first minute of the day now known, not from Sunday");
+    }
+
+    [Test]
+    public async Task A_minute_of_a_day_the_schedule_never_learns_is_given_up_with_one_warning_once_the_service_no_longer_holds_it()
+    {
+        await using MarketDataServer server = await Server();
+        DateOnly sunday = Monday.AddDays(-1);
+        server.Data.Schedule.RemoveAll(day => day.Day.Date == sunday);
+        var time = new FakeTimeProvider(Msk(Monday, 12, 5));
+        var log = new ListLogger();
+        await using ShareReader reader = await ShareReader.Start(server, time, silence: TimeSpan.Zero, logger: log);
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(sunday, 13)));
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(sunday, 13, 30)));
+        server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 4)));
+        await reader.Until<LiveMinute>(minute => minute.Symbol == "BTCUSDT");
+        string[] GivenUp()
+        {
+            lock (log.Entries)
+            {
+                return [.. log.Entries.Where(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("given up", StringComparison.Ordinal)).Select(entry => entry.Message)];
+            }
+        }
+
+        // Not while the service still holds the minute: it is 23 hours old.
+        await Step(time, TimeSpan.FromMinutes(1), () => false, most: 5);
+        string[] early = GivenUp();
+        // Sunday 13:00 is older than the 24 hours the service catches up from Monday 13:00 on.
+        await Step(time, TimeSpan.FromMinutes(5), () => GivenUp().Length > 0, most: 14);
+        // The minute of the same day told again is not remembered again.
+        server.Data.ShareMinutes.Push(Minute("sber", Msk(sunday, 13, 45)));
+        await Step(time, TimeSpan.FromMinutes(5), () => false, most: 12);
+
+        Assert.That(early, Is.Empty);
+        Assert.That(GivenUp(), Has.Length.EqualTo(1), "one warning for the day");
+        Assert.That(GivenUp()[0], Does.Contain("2026-11-29"));
+        Assert.That(server.Data.ShareMinutes.Subscriptions, Has.Count.EqualTo(1), "nothing to subscribe again for");
+    }
+
     // Second round, finding 7: a change of the terms of a share is a change of the set.
     [Test]
     public async Task A_new_lot_of_a_share_is_told_with_the_set()

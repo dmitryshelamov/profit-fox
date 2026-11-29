@@ -45,6 +45,11 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///         <see cref="MarketFeedSettings.ShareRetry" />, knows that day, the shares subscribe again from the first such minute.
 ///         A change of the terms of a share — its name, lot, step of the price or flag of a short — is a change of the set.
 ///     </para>
+///     <para>
+///         Third round, finding N3: the first minute not told is remembered for each unknown day apart, so a day the calendar
+///         never learns does not keep the next one from being caught up; once such a minute is older than the service catches
+///         up (<see cref="MarketFeedSettings.CatchUp" />) its day is given up with one warning.
+///     </para>
 /// </summary>
 public sealed class GrpcMarketFeed(
     GrpcChannel channel,
@@ -398,7 +403,7 @@ public sealed class GrpcMarketFeed(
         DateTimeOffset begun = time.GetUtcNow();
         var calendar = new CalendarView();
         var state = new ShareReads();
-        var rewind = new Rewind();
+        var rewind = new Rewind(calendar);
         bool late = false;
         while (!await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation))
         {
@@ -432,9 +437,15 @@ public sealed class GrpcMarketFeed(
         {
             await Task.Delay(settings.ShareRetry, time, cancellation);
             await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation);
-            if (rewind.Pending is { } missed && calendar.Current.Knows(TradingCalendar.DayOf(missed)))
+            // Third round, finding N3: a day the calendar still does not know when its first minute is older than the service
+            // catches up cannot be caught up any more; it is given up with one warning and blocks nothing meanwhile.
+            foreach (DateTimeOffset lost in rewind.Settle(time.GetUtcNow(), settings.CatchUp))
             {
-                rewind.Fire();
+                logger?.LogWarning(
+                    "The minutes of shares of {Day:yyyy-MM-dd} from {Minute:O} on are given up: the trading calendar has not learned that day in {Age}, and the service no longer holds them.",
+                    TradingCalendar.DayOf(lost),
+                    lost,
+                    settings.CatchUp);
             }
         }
     }
@@ -675,12 +686,18 @@ public sealed class GrpcMarketFeed(
     }
 
     // The minutes the feed of shares could not tell for a day the calendar did not know (second round, finding 6): the first
-    // of them is kept, and once the calendar knows its day the call is cancelled to subscribe again from it.
-    private sealed class Rewind
+    // of them is kept, and once the calendar knows its day the call is cancelled to subscribe again from it. The first minute
+    // is kept for each unknown day apart (third round, finding N3): a day the calendar never learns does not keep the next
+    // one from being caught up, and it is given up once its minute is older than the service catches up.
+    private sealed class Rewind(CalendarView calendar)
     {
+        // How many days given up are remembered, so that their minutes told again are not remembered again.
+        private const int GivenUpKept = 16;
+
         private readonly Lock _gate = new();
+        private readonly SortedDictionary<DateOnly, DateTimeOffset> _pending = [];
+        private readonly SortedSet<DateOnly> _givenUp = [];
         private CancellationTokenSource _call = new CancellationTokenSource();
-        private DateTimeOffset? _pending;
 
         // The token of the next call: cancelled when the feed should subscribe again.
         public CancellationToken Token
@@ -705,43 +722,61 @@ public sealed class GrpcMarketFeed(
             }
         }
 
-        public DateTimeOffset? Pending
+        public void Missed(DateTimeOffset minute)
         {
-            get
+            DateOnly day = TradingCalendar.DayOf(minute);
+            lock (_gate)
             {
-                lock (_gate)
+                if (!_givenUp.Contains(day) && !(_pending.TryGetValue(day, out DateTimeOffset first) && first <= minute))
                 {
-                    return _pending;
+                    _pending[day] = minute;
                 }
             }
         }
 
-        public void Missed(DateTimeOffset minute)
+        // What the calendar read again means for the minutes remembered: the call is cancelled when it knows the day of one,
+        // and the days it still does not know whose first minute is older than <paramref name="age" /> are given up — their
+        // first minutes are returned, once.
+        public IReadOnlyList<DateTimeOffset> Settle(DateTimeOffset now, TimeSpan age)
         {
+            TradingCalendar known = calendar.Current;
             lock (_gate)
             {
-                _pending = _pending is { } first && first <= minute ? first : minute;
-            }
-        }
+                List<DateTimeOffset> lost = [.. _pending.Where(missed => !known.Knows(missed.Key) && now - missed.Value > age).Select(missed => missed.Value)];
+                foreach (DateTimeOffset minute in lost)
+                {
+                    DateOnly day = TradingCalendar.DayOf(minute);
+                    _pending.Remove(day);
+                    _givenUp.Add(day);
+                    while (_givenUp.Count > GivenUpKept)
+                    {
+                        _givenUp.Remove(_givenUp.Min);
+                    }
+                }
 
-        public void Fire()
-        {
-            lock (_gate)
-            {
-                if (_pending is not null && !_call.IsCancellationRequested)
+                if (_pending.Keys.Any(known.Knows) && !_call.IsCancellationRequested)
                 {
                     _call.Cancel();
                 }
+
+                return lost;
             }
         }
 
-        // The first minute missed, cleared, with a new token for the next call.
+        // The first minute missed of the days the calendar knows now, cleared, with a new token for the next call; the
+        // minutes of the days it still does not know stay remembered.
         public DateTimeOffset? Rearm()
         {
+            TradingCalendar known = calendar.Current;
             lock (_gate)
             {
-                DateTimeOffset? missed = _pending;
-                _pending = null;
+                DateOnly[] days = [.. _pending.Keys.Where(known.Knows)];
+                DateTimeOffset? missed = days.Length > 0 ? days.Min(day => _pending[day]) : null;
+                foreach (DateOnly day in days)
+                {
+                    _pending.Remove(day);
+                }
+
                 if (_call.IsCancellationRequested)
                 {
                     _call.Dispose();
