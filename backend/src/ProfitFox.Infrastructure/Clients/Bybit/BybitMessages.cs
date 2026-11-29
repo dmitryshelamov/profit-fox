@@ -38,6 +38,7 @@ internal static class BybitMessages
                 null or StopOrderType.Unknown => ExchangeStopType.None,
                 StopOrderType.StopLoss or StopOrderType.PartialStopLoss => ExchangeStopType.StopLoss,
                 StopOrderType.TakeProfit or StopOrderType.PartialTakeProfit => ExchangeStopType.TakeProfit,
+                StopOrderType.TrailingStop => ExchangeStopType.Trailing,
                 _ => ExchangeStopType.Other
             },
             new DateTimeOffset(DateTime.SpecifyKind(trade.Timestamp, DateTimeKind.Utc)));

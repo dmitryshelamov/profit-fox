@@ -16,11 +16,20 @@ namespace ProfitFox.Tests.Integration.Exchange;
 ///     close or add by hand, refuse with a given code, keep silent, and take a repeated link id as Bybit does. It is the
 ///     stream too: it sends the updates of orders, fills and positions to the open streams of a key and the mark prices to the
 ///     streams of the prices; it can drop a stream, keep silent about an event while dropped or alive, bring the stream back,
-///     send a fill before its order and send it twice. Every call is recorded.
+///     send a fill before its order and send it twice. Every call is recorded. For the protection of the profit (change
+///     add-profit-protection, design.md, decision 10) it takes limit orders good till cancelled — filled as a maker at their
+///     price when the price passes it, at once at the price now when it already did, never above the position —, cancels them,
+///     keeps a trailing stop of the position next to its stop — it starts at its price, follows the best price and closes the
+///     whole position as <c>TrailingStop</c> —, and sends the last price with the mark. Like Bybit, it leaves a limit order that
+///     only makes the position smaller in place when the position is gone (fact 4 of design.md, decision 1, is not checked:
+///     the bench cancels them itself). The trailing stop is recorded as <c>trailing-stop</c>, apart from the stop, though Bybit
+///     takes both by <c>/v5/position/trading-stop</c>.
 /// </summary>
 public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStream, IExchangePriceStream, IExchangeKeyInspector
 {
     public const decimal TakerFee = 0.00055m;
+
+    public const decimal MakerFee = 0.0002m;
 
     private readonly Lock _gate = new Lock();
     private readonly Dictionary<string, PairState> _pairs = new Dictionary<string, PairState>(StringComparer.Ordinal);
@@ -116,7 +125,7 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
             _pairs[symbol].Price = price;
             foreach (PriceStream stream in _prices.Where(stream => stream.Symbol == symbol && stream.Live))
             {
-                stream.OnMark(symbol, price);
+                stream.OnTicker(new ExchangeTicker(symbol, price, price));
             }
 
             foreach (Account account in _accounts.Values)
@@ -124,13 +133,28 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
                 if (account.Positions.TryGetValue(symbol, out Position? position) && position.Size > 0)
                 {
                     int sign = (int)position.Side;
-                    if (position.Stop is { } stop && (price - stop) * sign <= 0)
+                    decimal? trailing = Trail(position, price);
+                    // Of a stop and a trailing stop both passed, the one nearer to the price went off first.
+                    bool trailingFirst = trailing is { } trail && (price - trail) * sign <= 0 && (position.Stop is not { } other || (trail - other) * sign >= 0);
+                    if (trailingFirst)
+                    {
+                        Fill(account, symbol, Opposite(position.Side), position.Size, Slipped(trailing!.Value, position.Side), null, ExchangeFillType.Trade, ExchangeStopType.Trailing);
+                    }
+                    else if (position.Stop is { } stop && (price - stop) * sign <= 0)
                     {
                         Fill(account, symbol, Opposite(position.Side), position.Size, Slipped(stop, position.Side), null, ExchangeFillType.Trade, ExchangeStopType.StopLoss);
                     }
                     else if (position.Target is { } target && (price - target) * sign >= 0)
                     {
                         Fill(account, symbol, Opposite(position.Side), position.Size, Slipped(target, position.Side), null, ExchangeFillType.Trade, ExchangeStopType.TakeProfit);
+                    }
+                }
+
+                foreach ((ExchangeOrderRequest request, ExchangeOrderUpdate update) in account.Orders.Values.Where(order => order.Request.Symbol == symbol && order.Request.Price is not null && order.Update.State == ExchangeOrderState.New).ToList())
+                {
+                    if ((price - request.Price!.Value) * (request.Side == TradeSide.Short ? 1 : -1) >= 0)
+                    {
+                        FillLimit(account, request, update, request.Price.Value, MakerFee);
                     }
                 }
             }
@@ -191,6 +215,48 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         lock (_gate)
         {
             return [.. Key(apiKey).Fills];
+        }
+    }
+
+    /// <summary>
+    ///     The limit orders of the key not filled and not cancelled.
+    /// </summary>
+    public IReadOnlyList<ExchangeOrderRequest> OpenOrdersOf(string apiKey)
+    {
+        lock (_gate)
+        {
+            return [.. Key(apiKey).Orders.Values.Where(order => order.Request.Price is not null && order.Update.State == ExchangeOrderState.New).Select(order => order.Request)];
+        }
+    }
+
+    /// <summary>
+    ///     The fills withheld by <see cref="Account.SplitEntry" /> come now, at the price now.
+    /// </summary>
+    public void Release(string apiKey)
+    {
+        lock (_gate)
+        {
+            Account account = Key(apiKey);
+            foreach ((ExchangeOrderRequest request, decimal quantity) in account.Withheld)
+            {
+                Fill(account, request.Symbol, request.Side, quantity, _pairs[request.Symbol].Price, request.LinkId, ExchangeFillType.Trade, ExchangeStopType.None, request);
+            }
+
+            account.Withheld.Clear();
+        }
+    }
+
+    /// <summary>
+    ///     The owner sets or removes the trailing stop of the position on Bybit.
+    /// </summary>
+    public void TrailingByHand(string apiKey, string symbol, decimal? distance)
+    {
+        lock (_gate)
+        {
+            Position position = Key(apiKey).Positions[symbol];
+            position.Trailing = distance;
+            position.TrailingBest = null;
+            position.TrailingActive = distance is null ? null : position.TrailingActive;
         }
     }
 
@@ -448,6 +514,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
                 return Task.FromResult(Invalid($"Qty invalid: {order.Quantity} is not on the step {rules.QuantityStep} or below {rules.MinQuantity}"));
             }
 
+            if (order.Price is { } limit && !OnStep(limit, rules.TickSize))
+            {
+                return Task.FromResult(Invalid($"price {limit} is not on the tick size {rules.TickSize}"));
+            }
+
             if (!order.ReduceOnly && Level(rules, order.Side, _pairs[order.Symbol].Price, order.Stop, order.Target) is { } wrong)
             {
                 return Task.FromResult(Invalid(wrong));
@@ -466,6 +537,23 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
             string id = $"order-{Interlocked.Increment(ref _sequence)}";
             decimal price = _pairs[order.Symbol].Price;
+            if (order.Price is { } level)
+            {
+                // A limit order good till cancelled: it rests, or fills at once at the price now when that is already past it.
+                var resting = new ExchangeOrderUpdate(order.Symbol, order.LinkId, id, ExchangeOrderState.New, 0m, null);
+                account.Orders[order.LinkId] = (order, resting);
+                if (!account.LimitsUntold)
+                {
+                    account.Send(resting);
+                }
+                if ((price - level) * (order.Side == TradeSide.Short ? 1 : -1) >= 0)
+                {
+                    FillLimit(account, order, resting, price, TakerFee);
+                }
+
+                return Task.FromResult(scripted is { Code: "lost" } ? new ExchangeAnswer(ExchangeAnswerKind.Temporary, null, "no answer") : new ExchangeAnswer(ExchangeAnswerKind.Accepted, OrderId: id));
+            }
+
             account.Positions.TryGetValue(order.Symbol, out Position? held);
             decimal quantity = order.ReduceOnly ? Math.Min(order.Quantity, held?.Side != order.Side ? held?.Size ?? 0m : 0m) : order.Quantity;
             bool part = order.ReduceOnly && account.PartialClose is { } share && quantity > 0;
@@ -478,7 +566,17 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
             bool told = part && account.PartialReportsFilled;
             account.PartialReportsFilled = false;
-            var filled = new ExchangeOrderUpdate(order.Symbol, order.LinkId, id, quantity > 0 && (!part || told) ? ExchangeOrderState.Filled : ExchangeOrderState.Cancelled, quantity, quantity > 0 ? null : "EC_ReduceOnlyNoPosition");
+            decimal whole = quantity;
+            if (!order.ReduceOnly && account.SplitEntry is { } first && quantity > 0)
+            {
+                // The entry fills in two parts: the order is told filled whole, the fill of the second part waits for the test.
+                decimal now = rules.QuantityStep > 0 ? decimal.Floor(quantity * first / rules.QuantityStep) * rules.QuantityStep : quantity * first;
+                account.Withheld.Add((order, quantity - now));
+                quantity = now;
+                account.SplitEntry = null;
+            }
+
+            var filled = new ExchangeOrderUpdate(order.Symbol, order.LinkId, id, quantity > 0 && (!part || told) ? ExchangeOrderState.Filled : ExchangeOrderState.Cancelled, whole, quantity > 0 ? null : "EC_ReduceOnlyNoPosition");
             account.Orders[order.LinkId] = (order, filled);
             if (quantity > 0)
             {
@@ -535,6 +633,67 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         }
     }
 
+    public Task<ExchangeAnswer> CancelOrderAsync(ExchangeCredentials credentials, string symbol, string linkId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Record("order-cancel", credentials.ApiKey, symbol);
+            if (Write(credentials) is not { } account)
+            {
+                return Task.FromResult(NoAnswer);
+            }
+
+            if (account.Next("order-cancel") is { } scripted)
+            {
+                return Task.FromResult(scripted);
+            }
+
+            // An order the exchange does not have — filled, cancelled, never taken — is a success, as the adapter answers.
+            if (account.Orders.TryGetValue(linkId, out (ExchangeOrderRequest Request, ExchangeOrderUpdate Update) order) && order.Update.State == ExchangeOrderState.New)
+            {
+                ExchangeOrderUpdate cancelled = order.Update with { State = ExchangeOrderState.Cancelled };
+                account.Orders[linkId] = (order.Request, cancelled);
+                account.Send(cancelled);
+            }
+
+            return Task.FromResult(ExchangeAnswer.Accepted);
+        }
+    }
+
+    public Task<ExchangeAnswer> SetTrailingAsync(ExchangeCredentials credentials, string symbol, decimal distance, decimal activePrice, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Record("trailing-stop", credentials.ApiKey, symbol);
+            if (Write(credentials) is not { } account)
+            {
+                return Task.FromResult(NoAnswer);
+            }
+
+            if (account.Next("trailing-stop") is { } scripted)
+            {
+                return Task.FromResult(scripted);
+            }
+
+            if (!account.Positions.TryGetValue(symbol, out Position? position) || position.Size == 0)
+            {
+                return Task.FromResult(new ExchangeAnswer(ExchangeAnswerKind.Refused, "10001", "can not set tp/sl/ts for zero position"));
+            }
+
+            PairRules rules = _pairs[symbol].Rules;
+            if (distance <= 0 || !OnStep(distance, rules.TickSize) || !OnStep(activePrice, rules.TickSize))
+            {
+                return Task.FromResult(Invalid($"TrailingStop:{distance} or activePrice:{activePrice} is not on the tick size"));
+            }
+
+            position.Trailing = distance;
+            position.TrailingActive = activePrice;
+            position.TrailingBest = null;
+            Trail(position, _pairs[symbol].Price);
+            return Task.FromResult(ExchangeAnswer.Accepted);
+        }
+    }
+
     // ------------------------------------------------------------------ the streams
 
     public async Task<IExchangeSubscription> OpenAsync(ExchangeCredentials credentials, Action<ExchangeMessage> onMessage, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)
@@ -559,7 +718,7 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         }
     }
 
-    public Task<IExchangeSubscription> OpenAsync(string symbol, Action<string, decimal> onMark, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)
+    public Task<IExchangeSubscription> OpenAsync(string symbol, Action<ExchangeTicker> onTicker, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
@@ -569,7 +728,7 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
                 throw new ExchangeException("Bybit не открыл поток цен");
             }
 
-            var stream = new PriceStream(this, symbol, onMark, onState);
+            var stream = new PriceStream(this, symbol, onTicker, onState);
             _prices.Add(stream);
             return Task.FromResult<IExchangeSubscription>(stream);
         }
@@ -603,6 +762,50 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
     // ------------------------------------------------------------------ inside
 
+    // The trailing stop of the position at the price: it starts once the price reaches its start, then follows the best price.
+    // Null while it has not started or there is none.
+    private static decimal? Trail(Position position, decimal price)
+    {
+        if (position.Trailing is not { } distance)
+        {
+            return null;
+        }
+
+        int sign = (int)position.Side;
+        if (position.TrailingBest is not { } best)
+        {
+            if (position.TrailingActive is { } start && (price - start) * sign < 0)
+            {
+                return null;
+            }
+
+            position.TrailingBest = price;
+        }
+        else if ((price - best) * sign > 0)
+        {
+            position.TrailingBest = price;
+        }
+
+        return position.TrailingStop;
+    }
+
+    // A limit order that only makes the position smaller fills at the price, at most the position of the other side; with no
+    // such position it stays.
+    private void FillLimit(Account account, ExchangeOrderRequest request, ExchangeOrderUpdate update, decimal price, decimal feeRate)
+    {
+        decimal held = account.Positions.TryGetValue(request.Symbol, out Position? position) && position.Size > 0 && position.Side != request.Side ? position.Size : 0m;
+        decimal quantity = request.ReduceOnly ? Math.Min(request.Quantity, held) : request.Quantity;
+        if (quantity <= 0)
+        {
+            return;
+        }
+
+        ExchangeOrderUpdate filled = update with { State = ExchangeOrderState.Filled, Filled = quantity };
+        account.Orders[request.LinkId] = (request, filled);
+        Fill(account, request.Symbol, request.Side, quantity, price, request.LinkId, ExchangeFillType.Trade, ExchangeStopType.None, request, decimal.Round(quantity * price * feeRate, 8));
+        account.Send(filled);
+    }
+
     private void Fill(Account account, string symbol, TradeSide side, decimal quantity, decimal price, string? linkId, ExchangeFillType type, ExchangeStopType stopType, ExchangeOrderRequest? request = null, decimal? fee = null)
     {
         if (!account.Positions.TryGetValue(symbol, out Position? position) || position.Size == 0)
@@ -632,6 +835,9 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
                 account.Closed.Add((symbol, new ExchangeClosedResult(result, price, closed, Moment())));
                 position.Stop = null;
                 position.Target = null;
+                position.Trailing = null;
+                position.TrailingActive = null;
+                position.TrailingBest = null;
             }
         }
 
@@ -726,7 +932,8 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
     }
 
     /// <summary>
-    ///     A position of the fake: its side, size, mean price, stop, target and leverage.
+    ///     A position of the fake: its side, size, mean price, stop, target and leverage; and its trailing stop — the distance,
+    ///     the price it starts at and the best price since it started.
     /// </summary>
     public sealed record Position(TradeSide Side, decimal Size, decimal Average, decimal? Stop, decimal? Target, int Leverage)
     {
@@ -739,6 +946,17 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         public decimal? Stop { get; set; } = Stop;
 
         public decimal? Target { get; set; } = Target;
+
+        public decimal? Trailing { get; set; }
+
+        public decimal? TrailingActive { get; set; }
+
+        public decimal? TrailingBest { get; set; }
+
+        /// <summary>
+        ///     The price of the trailing stop now; null while it has not started.
+        /// </summary>
+        public decimal? TrailingStop => Trailing is { } distance && TrailingBest is { } best ? best - (int)Side * distance : null;
     }
 
     /// <summary>
@@ -805,6 +1023,19 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         ///     A fill is sent twice by the stream.
         /// </summary>
         public bool FillTwice { get; set; }
+
+        /// <summary>
+        ///     The share of the next entry filled at once (change add-profit-protection, review of the main session, finding 3):
+        ///     its order is told filled whole, and the fill of the rest comes when the test calls <see cref="FakeBybit.Release" />.
+        /// </summary>
+        public decimal? SplitEntry { get; set; }
+
+        /// <summary>
+        ///     The stream does not tell that a limit order was taken: a lost answer stays unknown until a read.
+        /// </summary>
+        public bool LimitsUntold { get; set; }
+
+        internal List<(ExchangeOrderRequest Request, decimal Quantity)> Withheld { get; } = [];
 
         /// <summary>
         ///     How many of the next messages the live streams keep silent about.
@@ -978,11 +1209,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         }
     }
 
-    internal sealed class PriceStream(FakeBybit bybit, string symbol, Action<string, decimal> onMark, Action<ExchangeStreamState> onState) : IExchangeSubscription
+    internal sealed class PriceStream(FakeBybit bybit, string symbol, Action<ExchangeTicker> onTicker, Action<ExchangeStreamState> onState) : IExchangeSubscription
     {
         public string Symbol { get; } = symbol;
 
-        public Action<string, decimal> OnMark { get; } = onMark;
+        public Action<ExchangeTicker> OnTicker { get; } = onTicker;
 
         public Action<ExchangeStreamState> OnState { get; } = onState;
 

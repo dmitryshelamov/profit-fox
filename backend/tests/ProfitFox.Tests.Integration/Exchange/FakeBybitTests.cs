@@ -173,11 +173,137 @@ public sealed class FakeBybitTests
     public async Task The_mark_goes_to_the_stream_of_the_prices_of_the_pair()
     {
         var marks = new List<(string, decimal)>();
-        await _bybit.OpenAsync("SOLUSDT", (symbol, mark) => marks.Add((symbol, mark)), _ => { }, CancellationToken.None);
+        await _bybit.OpenAsync("SOLUSDT", ticker => marks.Add((ticker.Symbol, ticker.Mark!.Value)), _ => { }, CancellationToken.None);
 
         _bybit.Price("SOLUSDT", 238m);
 
         Assert.That(marks, Is.EqualTo(new[] { ("SOLUSDT", 238m) }));
+    }
+
+    // Change add-profit-protection, task 5.3 (design.md, decision 10): the last price goes with the mark.
+    [Test]
+    public async Task The_last_price_goes_to_the_stream_of_the_prices_with_the_mark()
+    {
+        var tickers = new List<ExchangeTicker>();
+        await _bybit.OpenAsync("SOLUSDT", tickers.Add, _ => { }, CancellationToken.None);
+
+        _bybit.Price("SOLUSDT", 238.11m);
+
+        Assert.That(tickers, Is.EqualTo(new[] { new ExchangeTicker("SOLUSDT", 238.11m, 238.11m) }));
+    }
+
+    // A limit order that only makes the position smaller waits for its price and fills at it.
+    [Test]
+    public async Task A_limit_order_of_a_level_fills_when_the_price_passes_it_at_its_price_and_as_a_maker()
+    {
+        await _bybit.OpenAsync(Credentials, _messages.Add, _states.Add, CancellationToken.None);
+        await Enter();
+        ExchangeAnswer placed = await Level("t0a1b2c3d4e5f6g7h8i9j0k1l2-2", 0.2m, 239.77m);
+
+        _bybit.Price("SOLUSDT", 239.70m);
+        Assert.That(_bybit.FillsOf(Key), Has.Count.EqualTo(1), "below the price of the level nothing fills");
+
+        _bybit.Price("SOLUSDT", 239.80m);
+
+        ExchangeFill fill = _bybit.FillsOf(Key)[^1];
+        Assert.That(placed.Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        Assert.That((fill.Side, fill.Price, fill.Quantity, fill.OrderLinkId, fill.StopType, fill.Fee), Is.EqualTo((TradeSide.Short, 239.77m, 0.2m, (string?)"t0a1b2c3d4e5f6g7h8i9j0k1l2-2", ExchangeStopType.None, decimal.Round(0.2m * 239.77m * FakeBybit.MakerFee, 8))));
+        Assert.That(_bybit.PositionOf(Key, "SOLUSDT")!.Size, Is.EqualTo(0.2m));
+        Assert.That(_messages.OfType<ExchangeOrderUpdate>().Where(update => update.OrderLinkId == "t0a1b2c3d4e5f6g7h8i9j0k1l2-2").Select(update => update.State), Is.EqualTo(new[] { ExchangeOrderState.New, ExchangeOrderState.Filled }));
+    }
+
+    [Test]
+    public async Task A_limit_order_fills_no_more_than_the_position()
+    {
+        await Enter();
+        await Level("t0a1b2c3d4e5f6g7h8i9j0k1l2-2", 0.6m, 239.77m);
+
+        _bybit.Price("SOLUSDT", 240m);
+
+        Assert.That(_bybit.FillsOf(Key)[^1].Quantity, Is.EqualTo(0.4m));
+        Assert.That(_bybit.PositionOf(Key, "SOLUSDT"), Is.Null);
+    }
+
+    [Test]
+    public async Task A_limit_order_cancelled_does_not_fill_and_a_cancel_of_none_is_a_success()
+    {
+        await Enter();
+        await Level("t0a1b2c3d4e5f6g7h8i9j0k1l2-2", 0.2m, 239.77m);
+
+        Assert.That((await _bybit.CancelOrderAsync(Credentials, "SOLUSDT", "t0a1b2c3d4e5f6g7h8i9j0k1l2-2", CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        _bybit.Price("SOLUSDT", 240m);
+
+        Assert.That(_bybit.FillsOf(Key), Has.Count.EqualTo(1));
+        Assert.That(_bybit.OpenOrdersOf(Key), Is.Empty);
+        Assert.That((await _bybit.CancelOrderAsync(Credentials, "SOLUSDT", "t-none", CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+    }
+
+    // A limit order whose price the market already passed fills at once at the price now, no worse than its own.
+    [Test]
+    public async Task A_limit_order_beyond_the_price_now_fills_at_once_at_the_price_now()
+    {
+        await Enter();
+        _bybit.Price("SOLUSDT", 240.10m);
+
+        await Level("t0a1b2c3d4e5f6g7h8i9j0k1l2-2", 0.2m, 239.77m);
+
+        Assert.That(_bybit.FillsOf(Key)[^1].Price, Is.EqualTo(240.10m));
+    }
+
+    // Spec trade-profit-protection «Трейлинг включился» and «Трейлинг закрыл сделку».
+    [Test]
+    public async Task The_trailing_starts_at_its_price_follows_the_best_and_closes_the_position_as_a_trailing_stop()
+    {
+        _bybit.Pair("TSTUSDT", 100m);
+        await _bybit.PlaceOrderAsync(Credentials, new ExchangeOrderRequest("TSTUSDT", TradeSide.Long, 0.4m, "t0a1b2c3d4e5f6g7h8i9j0k1l2-1", 98m, null, false), CancellationToken.None);
+
+        Assert.That((await _bybit.SetTrailingAsync(Credentials, "TSTUSDT", 0.50m, 101.00m, CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        _bybit.Price("TSTUSDT", 100.80m);
+        Assert.That(_bybit.PositionOf(Key, "TSTUSDT")!.TrailingStop, Is.Null, "not started before 101.00");
+        _bybit.Price("TSTUSDT", 100.40m);
+        Assert.That(_bybit.PositionOf(Key, "TSTUSDT"), Is.Not.Null);
+
+        _bybit.Price("TSTUSDT", 101.20m);
+        _bybit.Price("TSTUSDT", 101.80m);
+        Assert.That(_bybit.PositionOf(Key, "TSTUSDT")!.TrailingStop, Is.EqualTo(101.30m));
+        _bybit.Price("TSTUSDT", 101.50m);
+        Assert.That(_bybit.PositionOf(Key, "TSTUSDT")!.TrailingStop, Is.EqualTo(101.30m), "the stop does not go back");
+
+        _bybit.Price("TSTUSDT", 101.30m);
+
+        ExchangeFill fill = _bybit.FillsOf(Key)[^1];
+        Assert.That((fill.Price, fill.Quantity, fill.StopType, fill.OrderLinkId), Is.EqualTo((101.30m, 0.4m, ExchangeStopType.Trailing, (string?)null)));
+        Assert.That(_bybit.PositionOf(Key, "TSTUSDT"), Is.Null);
+    }
+
+    [Test]
+    public async Task The_trailing_and_the_stop_live_together_and_stay_after_a_level_and_the_owner_can_remove_the_trailing()
+    {
+        await Enter(stop: 231.38m);
+        await _bybit.SetTrailingAsync(Credentials, "SOLUSDT", 1.19m, 239.77m, CancellationToken.None);
+        await Level("t0a1b2c3d4e5f6g7h8i9j0k1l2-2", 0.2m, 239.00m);
+
+        _bybit.Price("SOLUSDT", 239.10m);
+
+        FakeBybit.Position position = _bybit.PositionOf(Key, "SOLUSDT")!;
+        Assert.That((position.Size, position.Stop, position.Trailing), Is.EqualTo((0.2m, (decimal?)231.38m, (decimal?)1.19m)));
+        _bybit.TrailingByHand(Key, "SOLUSDT", null);
+        Assert.That(_bybit.PositionOf(Key, "SOLUSDT")!.Trailing, Is.Null);
+    }
+
+    [Test]
+    public async Task A_trailing_without_a_position_or_refused_by_a_script_answers_so()
+    {
+        Assert.That((await _bybit.SetTrailingAsync(Credentials, "SOLUSDT", 1.19m, 239.77m, CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Refused));
+        await Enter();
+        _bybit.Key(Key).Answer("trailing-stop", new ExchangeAnswer(ExchangeAnswerKind.Refused, "10001", "TrailingStop set for Buy position should be lower"));
+        Assert.That((await _bybit.SetTrailingAsync(Credentials, "SOLUSDT", 1.19m, 239.77m, CancellationToken.None)).Kind, Is.EqualTo(ExchangeAnswerKind.Refused));
+        Assert.That(_bybit.PositionOf(Key, "SOLUSDT")!.Trailing, Is.Null);
+    }
+
+    private Task<ExchangeAnswer> Level(string linkId, decimal quantity, decimal price)
+    {
+        return _bybit.PlaceOrderAsync(Credentials, new ExchangeOrderRequest("SOLUSDT", TradeSide.Short, quantity, linkId, null, null, true, price), CancellationToken.None);
     }
 
     private Task<ExchangeAnswer> Enter(decimal? stop = 231.38m, decimal? target = null)

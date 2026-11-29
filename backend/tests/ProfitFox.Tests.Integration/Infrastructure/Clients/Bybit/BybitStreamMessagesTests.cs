@@ -78,6 +78,21 @@ public sealed class BybitStreamMessagesTests
         Assert.That(client.Disposed, Is.EqualTo(1));
     }
 
+    // Change add-profit-protection, task 5.2 (design.md, decision 4): a message of tickers gives the last price next to the
+    // mark price; a delta without the last price leaves it as it was.
+    [Test]
+    public void A_message_of_tickers_gives_the_last_and_the_mark_price_and_one_without_the_last_does_not_change_it()
+    {
+        Assert.That(BybitPriceStream.Ticker(Single<BybitLinearTickerUpdate>(BybitSamples.TickerSnapshot)), Is.EqualTo(new ExchangeTicker("SOLUSDT", 238.09m, 238.11m)));
+        Assert.That(BybitPriceStream.Ticker(Single<BybitLinearTickerUpdate>(BybitSamples.TickerDelta)), Is.EqualTo(new ExchangeTicker("SOLUSDT", 238.15m, null)));
+    }
+
+    private static T Single<T>(string message)
+    {
+        using var document = JsonDocument.Parse(message);
+        return JsonSerializer.Deserialize<T>(document.RootElement.GetProperty("data").GetRawText(), Package)!;
+    }
+
     private static T[] Data<T>(string message)
     {
         using var document = JsonDocument.Parse(message);

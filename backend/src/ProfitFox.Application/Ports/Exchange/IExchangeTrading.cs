@@ -50,7 +50,7 @@ public interface IExchangeTrading
     Task<ExchangeAnswer> SetLeverageAsync(ExchangeCredentials credentials, string symbol, int leverage, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     Places a market order of the one-way mode.
+    ///     Places an order of the one-way mode: a market order, or a limit order good till cancelled when it has a price.
     /// </summary>
     Task<ExchangeAnswer> PlaceOrderAsync(ExchangeCredentials credentials, ExchangeOrderRequest order, CancellationToken cancellationToken);
 
@@ -58,4 +58,17 @@ public interface IExchangeTrading
     ///     Puts the stop of the whole position of the pair, by the last price.
     /// </summary>
     Task<ExchangeAnswer> SetStopAsync(ExchangeCredentials credentials, string symbol, decimal stop, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Cancels the order of the link id (change add-profit-protection, design.md, decision 7); an order the exchange does not
+    ///     have — filled, cancelled or never taken — is a success.
+    /// </summary>
+    Task<ExchangeAnswer> CancelOrderAsync(ExchangeCredentials credentials, string symbol, string linkId, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Puts the trailing stop of the whole position of the pair (change add-profit-protection, design.md, decision 6): it
+    ///     starts once the price reaches <paramref name="activePrice" /> and keeps <paramref name="distance" /> from the best price;
+    ///     the stop and the target of the position stay as they are.
+    /// </summary>
+    Task<ExchangeAnswer> SetTrailingAsync(ExchangeCredentials credentials, string symbol, decimal distance, decimal activePrice, CancellationToken cancellationToken);
 }
