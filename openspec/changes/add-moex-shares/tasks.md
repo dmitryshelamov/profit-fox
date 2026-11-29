@@ -39,7 +39,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `IInstrumentCatalog.Shares`, чтение `api/instruments/tinvest`, настройка `MarketData:TInvest:Enabled`. Проверить
   тестами `InstrumentCatalogTests`: сценарии spec `market-history` «Набор акций» (все пять) и «Условия акции»
   («Условия из каталога», «Названия нет», «Признака нет»); `LinearUsdtPerpetuals` на прежнем ответе каталога даёт прежний список.
-- [ ] 3.2 Миграция `market_pairs`: `exchange`, `currency`, `uid`, `name`, `lot`, `price_step`, `short_enabled`, вид `moex` в
+- [x] 3.2 Миграция `market_pairs`: `exchange`, `currency`, `uid`, `name`, `lot`, `price_step`, `short_enabled`, вид `moex` в
   проверке `kind`; `MarketPair` с `Exchange`, `Currency`, `Share`; `MarketPairRepository`. Проверить тестами
   репозитория: строка акции пишется и читается со всеми полями; прежняя строка пары читается с `bybit` и `USDT`.
 
