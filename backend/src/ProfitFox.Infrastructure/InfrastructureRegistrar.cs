@@ -8,6 +8,7 @@ using ProfitFox.Application.Services.Market;
 using ProfitFox.Application.Services.Trades;
 using ProfitFox.Infrastructure.Clients.Bybit;
 using ProfitFox.Infrastructure.Clients.MarketData;
+using ProfitFox.Infrastructure.Clients.TInvest;
 using ProfitFox.Infrastructure.Mediatr;
 using ProfitFox.Infrastructure.Persistence.Postgres;
 using ProfitFox.Infrastructure.Security;
@@ -48,6 +49,10 @@ public static class InfrastructureRegistrar
         BybitRegistrar.Configure(configuration, services);
         SecurityRegistrar.Configure(configuration, services);
 
+        // The accounts of the broker T-Invest (change add-tinvest-accounts): the reader of T-Invest over one channel to the
+        // official address.
+        TInvestRegistrar.Configure(configuration, services);
+
         return services;
     }
 
@@ -60,6 +65,17 @@ public static class InfrastructureRegistrar
     public static IServiceCollection RequireMasterKey(this IServiceCollection services)
     {
         SecurityRegistrar.RequireAtStart(services);
+        return services;
+    }
+
+    /// <summary>
+    ///     The check of the settings <c>TInvest</c> when the host starts (change add-tinvest-accounts, design.md, decision 5):
+    ///     the token of T-Invest goes only to the official address of Invest API, and in <paramref name="development" /> also to
+    ///     an https address of this machine; another address stops the start, and the message names <c>TInvest:Endpoint</c>.
+    /// </summary>
+    public static IServiceCollection RequireTInvestEndpoint(this IServiceCollection services, bool development)
+    {
+        TInvestRegistrar.RequireAtStart(services, development);
         return services;
     }
 

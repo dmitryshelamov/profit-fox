@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
@@ -130,6 +131,8 @@ internal sealed class WorkerHost : IAsyncDisposable
         builder.Configuration.AddInMemoryCollection(bybit is null ? new Dictionary<string, string?> { ["Trading:Enabled"] = "false" } : trading ?? FastTrading);
         ProfitFox.Worker.Program.Configure(builder);
         bybit?.Use(builder.Services);
+        // No test Worker reaches the real T-Invest (change add-tinvest-accounts).
+        builder.Services.AddSingleton<ITInvestAccountReader>(new UnreachableTInvest());
         MarketDataRegistrar.History(builder.Services, cache is null ? null : new HistoryCacheSettings(cache, 1L << 40), _ => new GrpcHistorySource(server.Channel));
         builder.Services.AddSingleton(Repeats.WithoutPauses);
         builder.Services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(server.Http));

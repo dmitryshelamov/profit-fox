@@ -142,7 +142,7 @@ public sealed class ExchangeAccountRepositoryTests
     public async Task An_account_of_TInvest_is_kept_with_its_account_at_the_broker_and_its_token()
     {
         ExchangeAccount main = Account("Основной", 104857321);
-        ExchangeAccount stocks = Broker("Акции", "2000123456") with { MarginMode = ExchangeAccount.MarginEnabled, Tariff = "investor" };
+        ExchangeAccount stocks = Broker("Акции", "2000123456", Added.AddMinutes(1)) with { MarginMode = ExchangeAccount.MarginEnabled, Tariff = "investor" };
         await Add(main);
 
         Assert.That(await _accounts.AddAsync(stocks, _protector.Protect(stocks.Id, Token), CancellationToken.None), Is.True);

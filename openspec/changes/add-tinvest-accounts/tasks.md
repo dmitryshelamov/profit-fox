@@ -38,18 +38,18 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 3. Порт и адаптер Т-Инвест
 
-- [ ] 3.1 Порт `ITInvestAccountReader` в `Application/Ports/Exchange` и его значения (счёт токена, маржинальная
+- [x] 3.1 Порт `ITInvestAccountReader` в `Application/Ports/Exchange` и его значения (счёт токена, маржинальная
   торговля, свободные рубли). Проверить: сборка; порт не ссылается на типы пакета Т-Инвест.
-- [ ] 3.2 `TInvestCertificates` и `TInvestRegistrar`: канал gRPC к `TInvest:Endpoint` с
+- [x] 3.2 `TInvestCertificates` и `TInvestRegistrar`: канал gRPC к `TInvest:Endpoint` с
   `ThrowOperationCanceledOnCancellation`; правило адреса и доверие сертификату по design.md, решение 5; настройки
   `TInvest:Endpoint`, `TInvest:AppName`, `TInvest:CallTimeout` с проверкой при старте. Проверить тестами: сценарии
   «Чужой адрес в настройках», «Заглушка на стенде разработки»; адрес этой машины в production отклонён; `http` отклонён;
   цепочка к корню из файла принята, цепочка к системному корню принята, самоподписанная — нет (образец —
   `TInvestCertificatesTests` market-data).
-- [ ] 3.3 `FakeTInvest` в интеграционных тестах: сервер gRPC в процессе, отвечающий `GetAccounts`, `GetInfo`,
+- [x] 3.3 `FakeTInvest` в интеграционных тестах: сервер gRPC в процессе, отвечающий `GetAccounts`, `GetInfo`,
   `GetMarginAttributes`, `GetPositions` заданными ответами и статусами и записывающий заголовки вызовов. Проверить:
   тест поднимает его и получает заданный ответ сгенерированным клиентом.
-- [ ] 3.4 `TInvestAccountClient`: четыре чтения, заголовки `authorization` и `x-app-name`, дедлайн вызова, разбор
+- [x] 3.4 `TInvestAccountClient`: четыре чтения, заголовки `authorization` и `x-app-name`, дедлайн вызова, разбор
   статусов по design.md, решение 5. Проверить на `FakeTInvest`: счета с тремя уровнями доступа; `UNAUTHENTICATED` и
   `PERMISSION_DENIED` → `ExchangeKeyRejectedException` (сценарий «Доступ запрещён»); `UNAVAILABLE`, `INTERNAL`,
   `ABORTED`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED` и молчание дольше дедлайна → `ExchangeUnavailableException`

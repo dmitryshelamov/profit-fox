@@ -30,6 +30,8 @@ public static class Program
         IServiceCollection services = builder.Services;
 
         services.AddInfrastructure(builder.Configuration);
+        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one no Worker starts.
+        services.RequireTInvestEndpoint(builder.Environment.IsDevelopment());
         services.AddSingleton(builder.Configuration.GetSection("Worker").Get<WorkerSettings>() ?? new WorkerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Scanner").Get<ScannerSettings>() ?? new ScannerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());
