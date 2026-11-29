@@ -45,7 +45,7 @@ public sealed class GrpcMarketFeedShareTests
         await using MarketDataServer server = await Server();
         await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12)));
 
-        MarketPairs listed = await reader.Until<MarketPairs>(_ => true);
+        MarketPairs listed = await reader.Until<MarketPairs>(pairs => pairs.Shares.Count > 0);
 
         Assert.That(listed.Shares.Select(share => share.Symbol), Is.EqualTo(new[] { "GAZP", "SBER" }));
         Assert.That(listed.Pairs.Select(pair => pair.Symbol), Has.None.EqualTo("SBER"));
@@ -98,7 +98,7 @@ public sealed class GrpcMarketFeedShareTests
         await reader.Until<MarketPairs>(_ => true);
 
         server.Data.SharesCatalog = server.Data.SharesCatalog.Replace("\"ticker\": \"GAZP\"", "\"ticker\": \"LKOH\"", StringComparison.Ordinal);
-        time.Advance(TimeSpan.FromHours(1));
+        await Step(time, TimeSpan.FromMinutes(5), () => reader.Events.OfType<MarketPairs>().Any(pairs => pairs.Shares.Any(share => share.Symbol == "LKOH")), most: 12);
 
         MarketPairs listed = await reader.Until<MarketPairs>(pairs => pairs.Shares.Any(share => share.Symbol == "LKOH"));
         Assert.That(listed.Shares.Select(share => share.Symbol), Does.Contain("LKOH"));
@@ -145,6 +145,56 @@ public sealed class GrpcMarketFeedShareTests
         Assert.That(server.Data.ShareMinutes.Subscriptions, Has.Count.EqualTo(1));
     }
 
+    // Second round, finding 4: the pairs start without waiting for the schedule or the catalog of shares.
+    [Test]
+    public async Task The_pairs_subscribe_and_tell_while_the_schedule_does_not_answer()
+    {
+        await using MarketDataServer server = await Server();
+        server.Data.ScheduleGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12, 5)), both: false);
+
+        MarketPairs pairs = await reader.Until<MarketPairs>(listed => listed.Pairs.Count > 0);
+        await Poll.Until("the subscription of pairs", () => Task.FromResult(server.Data.Minutes.Readers == 1));
+        server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 4)));
+        await reader.Until<LiveMinute>(minute => minute.Symbol == "BTCUSDT");
+        int sharesBefore = server.Data.ShareMinutes.Readers;
+        server.Data.ScheduleGate.SetResult();
+
+        MarketPairs withShares = await reader.Until<MarketPairs>(listed => listed.Shares.Count > 0);
+        await Poll.Until("the subscription of shares", () => Task.FromResult(server.Data.ShareMinutes.Readers == 1));
+        Assert.That(pairs.Shares, Is.Empty, "the pairs did not wait for the shares");
+        Assert.That(sharesBefore, Is.Zero, "no subscription of shares before their calendar");
+        Assert.That(withShares.Pairs.Select(pair => pair.Symbol), Is.EqualTo(pairs.Pairs.Select(pair => pair.Symbol)));
+        Assert.That(server.Data.Minutes.Subscriptions, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task A_catalog_of_shares_that_hangs_does_not_delay_the_pairs()
+    {
+        await using MarketDataServer server = await Server();
+        server.Data.SharesCatalogGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using ShareReader reader = await ShareReader.Start(server, new FakeTimeProvider(Msk(Monday, 12, 5)), both: false);
+
+        await reader.Until<MarketPairs>(listed => listed.Pairs.Count > 0);
+        await Poll.Until("the subscription of pairs", () => Task.FromResult(server.Data.Minutes.Readers == 1));
+        server.Data.Minutes.Push(FakeLiveFeedTests.Minute("btc", Msk(Monday, 12, 4)));
+        await reader.Until<LiveMinute>(minute => minute.Symbol == "BTCUSDT");
+
+        server.Data.SharesCatalogGate.SetResult();
+        await reader.Until<MarketPairs>(listed => listed.Shares.Count > 0);
+    }
+
+    // The clock moved by steps until the feed did what is awaited: a timer of the feed set after a single move would wait for
+    // the next one.
+    private static async Task Step(FakeTimeProvider time, TimeSpan step, Func<bool> done, int most)
+    {
+        for (int moved = 0; moved < most && !done(); moved++)
+        {
+            time.Advance(step);
+            await Task.Delay(50);
+        }
+    }
+
     private static CandleUpdate Minute(string instrument, DateTimeOffset open)
     {
         return FakeLiveFeedTests.Minute(instrument, open, exchange: ProfitFox.Infrastructure.Clients.MarketData.Protos.Exchange.Tinvest);
@@ -177,7 +227,7 @@ public sealed class GrpcMarketFeedShareTests
 
         public IReadOnlyList<LiveMinute> Minutes => [.. Events.OfType<LiveMinute>()];
 
-        public static async Task<ShareReader> Start(MarketDataServer server, FakeTimeProvider time, TimeSpan? silence = null, ILogger? logger = null)
+        public static async Task<ShareReader> Start(MarketDataServer server, FakeTimeProvider time, TimeSpan? silence = null, ILogger? logger = null, bool both = true)
         {
             server.Data.FeedTime = time;
             var settings = new MarketFeedSettings { RetryDelay = TimeSpan.Zero, FeedSilence = silence ?? TimeSpan.FromMinutes(3) };
@@ -194,8 +244,12 @@ public sealed class GrpcMarketFeedShareTests
                     }
                 }
             });
-            await reader.Until<MarketPairs>(_ => true);
-            await Poll.Until("both subscriptions of minutes", () => Task.FromResult(server.Data.Minutes.Readers == 1 && server.Data.ShareMinutes.Readers == 1));
+            if (both)
+            {
+                await reader.Until<MarketPairs>(pairs => pairs.Shares.Count > 0);
+                await Poll.Until("both subscriptions of minutes", () => Task.FromResult(server.Data.Minutes.Readers == 1 && server.Data.ShareMinutes.Readers == 1));
+            }
+
             return reader;
         }
 

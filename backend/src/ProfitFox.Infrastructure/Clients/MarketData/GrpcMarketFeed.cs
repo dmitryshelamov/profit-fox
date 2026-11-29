@@ -37,6 +37,11 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///         low + close) / 3 — and its silence counts only inside the main session. Its holes and its new subscriptions are told
 ///         under <see cref="FeedNames.ShareMinutes" />; the set of shares comes with the pairs in <see cref="MarketPairs" />.
 ///     </para>
+///     <para>
+///         Second round of add-moex-shares, finding 4: the pairs never wait for the shares. The set of shares and the calendar
+///         are read by a task of their own once the feeds of pairs run; until both are read the shares are not subscribed,
+///         and the reads are tried again every <see cref="MarketFeedSettings.ShareRetry" />.
+///     </para>
 /// </summary>
 public sealed class GrpcMarketFeed(
     GrpcChannel channel,
@@ -70,11 +75,12 @@ public sealed class GrpcMarketFeed(
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         var pairs = new PairsView();
         var shareView = new PairsView();
-        var calendar = new CalendarView();
-        await RefreshPairs(pairs, shareView, calendar, queue.Writer, stop.Token);
+        // One writer of the sets at a time: the pairs and the shares are read by tasks of their own.
+        using var told = new SemaphoreSlim(1, 1);
+        await RefreshPairs(pairs, shareView, told, queue.Writer, stop.Token);
         List<Task> feeds =
         [
-            Pairs(pairs, shareView, calendar, queue.Writer, stop.Token),
+            Pairs(pairs, shareView, told, queue.Writer, stop.Token),
             Feed(
                 Minutes,
                 subscription,
@@ -91,22 +97,10 @@ public sealed class GrpcMarketFeed(
         ];
         if (shares && calendars is not null)
         {
-            // The minutes of the shares (change add-moex-shares): a subscription of their own, watched only in the session.
-            feeds.Add(Feed(
-                ShareMinutes,
-                subscription,
-                settings.Overlap,
-                settings.FeedSilence > TimeSpan.Zero ? settings.FeedSilence : null,
-                tellResubscription: true,
-                (since, token) => _candles.Subscribe(
-                    new SubscribeRequest { Exchanges = { Exchange.Tinvest }, Since = Stamp(since), Forming = subscription.Forming },
-                    cancellationToken: token),
-                candle => candle.Closed ? candle.OpenTime.ToDateTimeOffset() : null,
-                candle => ShareMinute(shareView, calendar.Current, candle),
-                queue.Writer,
-                stop.Token,
-                watched: moment => calendar.Current.Contains(moment) ? calendar.Current.SessionOf(TradingCalendar.DayOf(moment))!.Start : null));
+            // The shares (change add-moex-shares): their set, their calendar and their minutes, apart from the pairs.
+            feeds.Add(Shares(subscription, pairs, shareView, told, queue.Writer, stop.Token));
         }
+
         if (!subscription.MinutesOnly)
         {
             feeds.Add(Feed(
@@ -333,15 +327,15 @@ public sealed class GrpcMarketFeed(
         }
     }
 
-    // The catalog read again every hour; a change is told.
-    private async Task Pairs(PairsView pairs, PairsView shareView, CalendarView calendar, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    // The catalog of pairs read again every hour; a change is told.
+    private async Task Pairs(PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
         while (!cancellation.IsCancellationRequested)
         {
             await Task.Delay(settings.CatalogRefresh, time, cancellation);
             try
             {
-                await RefreshPairs(pairs, shareView, calendar, queue, cancellation);
+                await RefreshPairs(pairs, shareView, told, queue, cancellation);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -350,29 +344,110 @@ public sealed class GrpcMarketFeed(
         }
     }
 
-    private async Task RefreshPairs(PairsView pairs, PairsView shareView, CalendarView calendar, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    private async Task RefreshPairs(PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
     {
         IReadOnlyList<Instrument> listed = await catalog.LinearUsdtPerpetuals(cancellation);
-        IReadOnlyList<Instrument>? keptShares = null;
-        if (shares && calendars is not null)
+        await Tell(() => pairs.Set(listed) is not null, pairs, shareView, told, queue, cancellation);
+    }
+
+    // The sets told when one of them changed, one writer at a time: each event carries both as they are now.
+    private static async Task Tell(Func<bool> change, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    {
+        await told.WaitAsync(cancellation);
+        try
         {
-            // The shares and their calendar fail apart from the pairs: the pairs go on when they do not answer.
+            if (change())
+            {
+                await queue.WriteAsync(new MarketPairs(pairs.Kept) { Shares = shareView.Kept }, cancellation);
+            }
+        }
+        finally
+        {
+            told.Release();
+        }
+    }
+
+    // The shares (second round, finding 4): their set and calendar are read until both are, then their minutes are
+    // subscribed, while the calendar is read again every retry (the client keeps it an hour) and the set every refresh of
+    // the catalog. Whatever fails here is the shares' own: the pairs neither wait for it nor break.
+    private async Task Shares(MarketSubscription subscription, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    {
+        var calendar = new CalendarView();
+        var state = new ShareReads();
+        while (!await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation))
+        {
+            await Task.Delay(settings.ShareRetry, time, cancellation);
+        }
+
+        Task minutes = Feed(
+            ShareMinutes,
+            subscription,
+            settings.Overlap,
+            settings.FeedSilence > TimeSpan.Zero ? settings.FeedSilence : null,
+            tellResubscription: true,
+            (since, token) => _candles.Subscribe(
+                new SubscribeRequest { Exchanges = { Exchange.Tinvest }, Since = Stamp(since), Forming = subscription.Forming },
+                cancellationToken: token),
+            candle => candle.Closed ? candle.OpenTime.ToDateTimeOffset() : null,
+            candle => ShareMinute(shareView, calendar.Current, candle),
+            queue,
+            cancellation,
+            watched: moment => calendar.Current.Contains(moment) ? calendar.Current.SessionOf(TradingCalendar.DayOf(moment))!.Start : null);
+        Task reads = KeepShares(state, calendar, pairs, shareView, told, queue, cancellation);
+        await Task.WhenAll(minutes, reads);
+    }
+
+    private async Task KeepShares(ShareReads state, CalendarView calendar, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            await Task.Delay(settings.ShareRetry, time, cancellation);
+            await ReadShares(state, calendar, pairs, shareView, told, queue, cancellation);
+        }
+    }
+
+    // One round of the reads of the shares: the calendar every time, the set when it was never read or a refresh of the catalog
+    // has passed. True once both have been read.
+    private async Task<bool> ReadShares(ShareReads state, CalendarView calendar, PairsView pairs, PairsView shareView, SemaphoreSlim told, ChannelWriter<MarketEvent> queue, CancellationToken cancellation)
+    {
+        try
+        {
+            calendar.Current = await calendars!.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellation);
+            state.Calendar = true;
+            state.CalendarFails = false;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellation.IsCancellationRequested)
+        {
+            if (!state.CalendarFails)
+            {
+                logger?.LogWarning(exception, "The trading schedule of the shares was not read; it is read again in {Retry}.", settings.ShareRetry);
+            }
+
+            state.CalendarFails = true;
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        if (state.CatalogAt is not { } read || now - read >= settings.CatalogRefresh)
+        {
             try
             {
-                calendar.Current = await calendars.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellation);
-                keptShares = shareView.Set(await catalog.Shares(cancellation));
+                IReadOnlyList<Instrument> listed = await catalog.Shares([.. pairs.Kept.Select(pair => pair.Symbol)], cancellation);
+                state.CatalogAt = now;
+                state.CatalogFails = false;
+                await Tell(() => shareView.Set(listed) is not null, pairs, shareView, told, queue, cancellation);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellation.IsCancellationRequested)
             {
-                logger?.LogWarning(exception, "The set of shares or their trading schedule was not read; the shares stay as they were.");
+                if (!state.CatalogFails)
+                {
+                    logger?.LogWarning(exception, "The set of shares was not read; the shares stay as they were, and it is read again in {Retry}.", settings.ShareRetry);
+                }
+
+                state.CatalogFails = true;
             }
         }
 
-        IReadOnlyList<Instrument>? kept = pairs.Set(listed);
-        if (kept is not null || keptShares is not null)
-        {
-            await queue.WriteAsync(new MarketPairs(pairs.Kept) { Shares = shareView.Kept }, cancellation);
-        }
+        return state.Calendar && state.CatalogAt is not null;
     }
 
     // A minute of a share (change add-moex-shares): only one opened in the main session of a day the calendar knows, with the
@@ -535,7 +610,20 @@ public sealed class GrpcMarketFeed(
         }
     }
 
-    // The trading calendar of the shares the feed of their minutes reads, replaced when the set of shares is read again.
+    // What the reads of the shares have got so far: whether a calendar was ever read, when the set was read last, and whether
+    // each fails now (a failure is written once until a read succeeds).
+    private sealed class ShareReads
+    {
+        public bool Calendar { get; set; }
+
+        public bool CalendarFails { get; set; }
+
+        public DateTimeOffset? CatalogAt { get; set; }
+
+        public bool CatalogFails { get; set; }
+    }
+
+    // The trading calendar of the shares the feed of their minutes reads, replaced when it is read again.
     private sealed class CalendarView
     {
         private volatile TradingCalendar _current = new TradingCalendar([]);

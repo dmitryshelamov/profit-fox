@@ -11,6 +11,12 @@ public sealed record MarketFeedSettings
 
     public TimeSpan CatalogRefresh { get; init; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    ///     How soon the set of shares and their calendar are read again when a read failed (second round of add-moex-shares,
+    ///     finding 4); the calendar read is cheap while the client keeps it.
+    /// </summary>
+    public TimeSpan ShareRetry { get; init; } = TimeSpan.FromMinutes(1);
+
     public TimeSpan CatchUp { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>

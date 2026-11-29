@@ -71,6 +71,16 @@ public sealed class FakeMarketData
     public int? SharesCatalogFailure { get; set; }
 
     /// <summary>
+    ///     While set, the catalog of shares answers only once it completes (second round, finding 4).
+    /// </summary>
+    public TaskCompletionSource? SharesCatalogGate { get; set; }
+
+    /// <summary>
+    ///     While set, the trading schedule answers only once it completes (second round, finding 4).
+    /// </summary>
+    public TaskCompletionSource? ScheduleGate { get; set; }
+
+    /// <summary>
     ///     How many times the catalog of Bybit was read.
     /// </summary>
     public int CatalogReads { get; set; }

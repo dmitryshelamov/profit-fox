@@ -15,11 +15,16 @@ namespace ProfitFox.Tests.Integration.MarketData;
 /// </summary>
 public sealed record FakeScheduleDay(TradingDay Day)
 {
-    public static IResult Answer(FakeMarketData data, HttpRequest request)
+    public static async Task<IResult> Answer(FakeMarketData data, HttpRequest request)
     {
         lock (data)
         {
             data.ScheduleQueries.Add($"{request.Path}{request.QueryString}");
+        }
+
+        if (data.ScheduleGate is { } gate)
+        {
+            await gate.Task;
         }
 
         if (data.ScheduleFailure is { } failure)

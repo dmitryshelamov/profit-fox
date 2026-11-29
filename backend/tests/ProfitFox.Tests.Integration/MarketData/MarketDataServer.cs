@@ -87,11 +87,16 @@ public sealed class MarketDataServer : IAsyncDisposable
 
                             return Results.Text(data.Catalog, "application/json");
                         });
-                        endpoints.MapGet("/api/instruments/tinvest", () =>
+                        endpoints.MapGet("/api/instruments/tinvest", async () =>
                         {
                             lock (data)
                             {
                                 data.SharesCatalogReads++;
+                            }
+
+                            if (data.SharesCatalogGate is { } gate)
+                            {
+                                await gate.Task;
                             }
 
                             return data.SharesCatalogFailure is { } failure ? Results.StatusCode(failure) : Results.Text(data.SharesCatalog, "application/json");
