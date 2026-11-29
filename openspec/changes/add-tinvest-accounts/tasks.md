@@ -32,6 +32,18 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   отбрасывают, но сами образы тесты не собирают: **настоящий файл внутри обоих образов после `docker build` проверяет
   владелец — шаг 4 ниже.**
 
+  **Где файл лежит и где должен оказаться** (четвёртый круг; путь в выводе задаёт сам элемент `.csproj` —
+  `Link="Clients\TInvest\Certificates\%(Filename)%(Extension)"`, `CopyToOutputDirectory` и `CopyToPublishDirectory` =
+  `PreserveNewest` — и не зависит от того, как достигнута папка выгрузки):
+  - владелец кладёт: `backend/src/ProfitFox.Infrastructure/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`;
+  - `bin` после `dotnet build`: `backend/src/ProfitFox.Presentation/bin/Release/net10.0/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`
+    и `backend/src/ProfitFox.Worker/bin/Release/net10.0/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`
+    (`Debug` — то же под `bin/Debug/net10.0`);
+  - вывод `dotnet publish -o <папка>` API и Worker'а: `<папка>/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`;
+  - оба образа: `/app/Clients/TInvest/Certificates/russian_trusted_root_ca.cer` (Dockerfile публикует в `/app`);
+  - стенд читает `<папка приложения>/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`
+    (`TInvestCertificates.RootFile` от `AppContext.BaseDirectory`) — в корне вывода файла быть не должно.
+
   **Владельцу — с настоящим файлом:**
   1. Взять корень «Russian Trusted Root CA» Минцифры — тот же `russian_trusted_root_ca.cer`, что в
      `profit-fox-market-data`, или с официальной страницы Минцифры/Госуслуг; сверить его отпечаток SHA-256 с
@@ -367,3 +379,71 @@ Postgres 17 в Docker (Testcontainers), OpenSpec CLI 2.2.0.
 
 Не сделано: файл корня из 1.2 и задача 7.2 — владельца, не отмечены. Образы `docker build` в этом круге не собирались:
 находка 5 оставила это владельцу (шаг 4 задачи 1.2). Изменение не архивировалось, пул-реквест не открывался.
+
+### Четвёртый круг
+
+Локальная сессия на macOS 2026-11-29, рабочее дерево ветки `apply/add-tinvest-accounts` (от `3725060`), по двум мелочам
+третьего ревью и тесту, который падал на этом Mac. Каждая правка — тест, который без неё падал, затем правка. Ничего не
+закоммичено: правки лежат в рабочем дереве до ревью главной сессии. Живой Т-Инвест не вызывался, настоящего токена и
+сертификата не было.
+
+1. **`TInvestRootOutputTests` падал на macOS: путь корня в выводе плоский.** Причина — в тесте и в продукте сразу.
+   Копия проектов лежала во временной папке `/var/folders/…`, а `/var` на macOS — символическая ссылка на `/private/var`.
+   Цель `AssignTargetPath` MSBuild считает путь в выводе относительно проекта, только если полный путь элемента, вычисленный
+   от текущей папки (её система отдаёт без ссылок: `/private/var/…`), начинается с папки проекта (она ссылку сохраняет:
+   `/var/…`); иначе берёт одно имя файла. Воспроизведено вне тестов: тот же `dotnet msbuild` над копией в `/var/…` дал
+   `TargetPath` = `dummy-root.cer`, над копией в `/private/tmp/…` — `Clients/TInvest/Certificates/dummy-root.cer`, и через
+   созданную руками ссылку — снова плоский. Linux-раннер облака временную папку без ссылок не видит, поэтому там тест
+   проходил. Продукт был задет условно: при выгрузке, путь к которой идёт через символическую ссылку, настоящий файл
+   лёг бы в корень `bin` / вывода публикации, а `TInvestCertificates.RootFile` ищет его в `Clients/TInvest/Certificates/` —
+   стенд молча остался бы без корня (одно предупреждение «absent», затем «не доверяет сертификату»). В обычной выгрузке
+   (`~/RiderProjects/…`) и в образах (`WORKDIR` без ссылок) путь был верным. Правка: элемент `.csproj` Infrastructure сам
+   называет путь — `Link="Clients\TInvest\Certificates\%(Filename)%(Extension)"`, `CopyToOutputDirectory` и
+   `CopyToPublishDirectory` = `PreserveNewest`. Тест: копия в временной папке с раскрытыми ссылками, и тот же вопрос
+   через ссылку на неё (`TestCase` с двумя путями) — на Linux и macOS одинаково; без `Link` вопрос через ссылку даёт плоский
+   путь (тест на это есть); без копирования — ни одного `*.cer` (прежний тест, элемент обновлён). Проверено по-настоящему
+   один раз: пустышка `dummy-root.cer` положена в исходную папку корня, `dotnet build -o` и `dotnet publish -o` API и
+   Worker'а — в папку вне репозитория; файл оказался ровно в `build-Presentation/Clients/TInvest/Certificates/`,
+   `build-Worker/Clients/TInvest/Certificates/`, `publish-Presentation/Clients/TInvest/Certificates/`,
+   `publish-Worker/Clients/TInvest/Certificates/`, а также в `src/ProfitFox.{Presentation,Worker}/bin/Release/net10.0/
+   Clients/TInvest/Certificates/`; в корне вывода — нигде; SHA-256 всех копий равен исходному. Это та же папка, что
+   читает `TInvestCertificates.RootFile` (`<папка приложения>/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`).
+   Пустышка, вывод и копии в `bin` после проверки удалены. Полная сборка через символическую ссылку на копию исходников
+   здесь не собралась вовсе (ссылки на проекты не разрешились, к файлу корня не относится), поэтому случай ссылки
+   проверен только вопросом к MSBuild. Где лежит и где должен оказаться настоящий файл — в задаче 1.2.
+2. **Совет положить файл корня при сертификате, который файл не лечит.** Проверка канала теперь отдаёт отказ со статусами
+   и системной цепочки, и цепочки к корню файла (`TInvestCertificates.Rejection`; `Accepts` остался обёрткой), а
+   `TInvestCertificateRejectedException.Problem` сортирует причину: имя не совпало → `NameMismatch`; нет сертификата →
+   `Other`; `NotTimeValid` / `NotTimeNested` → `Dates`; `UntrustedRoot` / `PartialChain` или пустые статусы →
+   `UntrustedRoot`; иное → `Other`. `ExchangeUntrustedException.Problem` (`CertificateProblem` в
+   `Application/Exceptions`) несёт её в API: совет о файле — только при `UntrustedRoot`; имя — «… имя в сертификате
+   сервера не совпадает с адресом TInvest:Endpoint. Корневой сертификат тут не поможет.»; даты — «… просрочен или ещё не
+   действует. Проверьте часы этой машины; корневой сертификат тут не поможет.»; иное — «… не прошёл проверку, причина —
+   в журнале.». Журнал по-прежнему пишет полную причину, без токена. Тесты: `TestCertificates` получил сертификат
+   другого имени и истёкший (оба от промежуточного; корень и промежуточный теперь действуют с полугода назад, чтобы
+   истёкший уложился в срок издателя); клиент — четыре случая (самоподписанный, нет корня, имя, даты) с `Problem` и
+   причиной в журнале; API — тексты 502 для имени и дат без «russian_trusted_root_ca.cer».
+3. **Файл корня перестал читаться после старта API — 500.** `TInvestRegistrar.Reader` ловит `TInvestRootUnreadableException`
+   в любом хосте и строит `TInvestWithoutRoot`; ошибку в журнал пишет сам, если старт её не записал (`TInvestRootReport`,
+   флаг ставит `TInvestRootCheck`), — так у Worker'а с нечитаемым файлом при старте запись по-прежнему одна.
+   `TInvestWithoutRoot` отвечает `ExchangeUnavailableException` с новым `Detail`, и API отвечает 503 «Т-Инвест недоступен:
+   файл корневого сертификата {файл} не читается. Положите туда корень «Russian Trusted Root CA» в формате .cer или
+   уберите файл и перезапустите стенд.»; без `Detail` текст прежний. Читатель — синглтон: верный файл подхватит
+   перезапуск. Тест: API стартует с читаемым корнем, файл портится, два запроса «Найти счета» — 503 с именем файла,
+   одна ошибка в журнале, баланс Bybit 200; адрес Т-Инвест — `127.0.0.1:1`, никуда не уходит. Тест «Bybit при читателе,
+   который не строится» не тронут.
+
+Правки прежних тестов: `TInvestRootOutputTests` — копия в папке без ссылок, `Copied` получает корень, элемент проекта
+новый; `TestCertificates` — сроки корня и промежуточного. Ожидания тестов Bybit не менялись.
+
+Числа (этот Mac: .NET SDK 10.0.302, Docker для Testcontainers): `dotnet build ProfitFox.slnx --configuration Release
+--no-incremental` — 0 предупреждений, 0 ошибок. Тесты бэкенда: unit 1206 (как было), интеграционные 939 (было 930, +9:
+два случая вывода корня, тест без `Link`, четыре случая причины сертификата у клиента, два текста 502, файл, переставший
+читаться), все зелёные с первого прогона, включая `TInvestRootOutputTests`. Фронтенд: 597 в 43 файлах, typecheck, lint,
+format, build — чисто (у `vite build` прежнее предупреждение о размере чанка). `openspec validate add-tinvest-accounts
+--strict` — валидно. Контракт API не менялся: `/openapi/v1.json` из теста API в Development (SHA-256 `4546d381…c1c9f8`;
+способ не тот, что в «Базе», поэтому хэш с ней не сравним) даёт `openapi-typescript` побайтно тот же `schema.d.ts`
+(SHA-256 `7b415147…a83f0`, как в третьем круге) — не пересобирался.
+
+Не сделано: файл корня из 1.2 и задача 7.2 — владельца, не отмечены; образы `docker build` не собирались (шаг 4
+задачи 1.2). Изменение не архивировалось, коммита и пул-реквеста нет.
