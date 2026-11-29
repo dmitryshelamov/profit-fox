@@ -23,12 +23,13 @@ public sealed record GetAccountBalanceQuery(Guid Id) : IRequest<AccountBalanceIn
 ///     The secret or the token is decrypted for the calls of the exchange and let go with them. For Bybit the margin mode is
 ///     read again with the balance and kept in place of the one before: it can be changed at Bybit at any moment (design.md,
 ///     decision 11). For T-Invest (change add-tinvest-accounts, design.md, decision 3) the accounts of the token are read first
-///     — the access may have changed —, then the free roubles, the margin trading and the tariff; the last two are kept.
+///     — the access may have changed —, then the free roubles, the margin trading and the tariff; the last two are kept. The
+///     reader of T-Invest is built only for an account of T-Invest: a reader that cannot be built breaks no account of Bybit.
 /// </summary>
 internal sealed class GetAccountBalanceQueryHandler(
     IExchangeAccountRepository accounts,
     IExchangeKeyInspector exchange,
-    ITInvestAccountReader tinvest,
+    Lazy<ITInvestAccountReader> tinvest,
     ISecretProtector protector) : IRequestHandler<GetAccountBalanceQuery, AccountBalanceInternal>
 {
     /// <exception cref="KeyNotFoundException">There is no account of the id.</exception>
@@ -68,11 +69,12 @@ internal sealed class GetAccountBalanceQueryHandler(
         }
 
         string number = account.BrokerAccount!;
-        BrokerAccountInfo? broker = (await tinvest.AccountsAsync(token, cancellationToken)).FirstOrDefault(seen => seen.Id == number);
+        ITInvestAccountReader reader = tinvest.Value;
+        BrokerAccountInfo? broker = (await reader.AccountsAsync(token, cancellationToken)).FirstOrDefault(seen => seen.Id == number);
         bool tradable = broker is not null && TInvestAccountRules.Check(broker) is null;
-        TInvestFree free = await tinvest.FreeAsync(token, number, cancellationToken);
-        string? margin = TInvestMargin.Kept(await tinvest.MarginAsync(token, number, cancellationToken));
-        string? tariff = await tinvest.TariffAsync(token, cancellationToken);
+        TInvestFree free = await reader.FreeAsync(token, number, cancellationToken);
+        string? margin = TInvestMargin.Kept(await reader.MarginAsync(token, number, cancellationToken));
+        string? tariff = await reader.TariffAsync(token, cancellationToken);
         await accounts.SetMarginModeAsync(account.Id, margin, cancellationToken);
         await accounts.SetTariffAsync(account.Id, tariff, cancellationToken);
         if (free.Recounting)

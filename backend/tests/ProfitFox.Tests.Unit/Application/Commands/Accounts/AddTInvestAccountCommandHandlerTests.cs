@@ -174,6 +174,6 @@ public sealed class AddTInvestAccountCommandHandlerTests
 
     private Task<ExchangeAccount> Handle(AddTInvestAccountCommand command)
     {
-        return new AddTInvestAccountCommandHandler(_accounts, _tinvest, _protector, _time).Handle(command, CancellationToken.None);
+        return new AddTInvestAccountCommandHandler(_accounts, new Lazy<ITInvestAccountReader>(() => _tinvest), _protector, _time).Handle(command, CancellationToken.None);
     }
 }

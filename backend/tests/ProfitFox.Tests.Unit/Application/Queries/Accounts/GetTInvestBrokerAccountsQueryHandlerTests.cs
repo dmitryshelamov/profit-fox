@@ -1,5 +1,6 @@
 using ProfitFox.Application.Contracts.Accounts;
 using ProfitFox.Application.Exceptions;
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Queries.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts.Enums;
@@ -73,6 +74,6 @@ public sealed class GetTInvestBrokerAccountsQueryHandlerTests
 
     private Task<IReadOnlyList<BrokerAccountInternal>> Handle(string token)
     {
-        return new GetTInvestBrokerAccountsQueryHandler(_tinvest).Handle(new GetTInvestBrokerAccountsQuery(token), CancellationToken.None);
+        return new GetTInvestBrokerAccountsQueryHandler(new Lazy<ITInvestAccountReader>(() => _tinvest)).Handle(new GetTInvestBrokerAccountsQuery(token), CancellationToken.None);
     }
 }

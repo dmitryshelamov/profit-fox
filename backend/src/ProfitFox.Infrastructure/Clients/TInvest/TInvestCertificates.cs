@@ -1,4 +1,5 @@
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace ProfitFox.Infrastructure.Clients.TInvest;
@@ -21,15 +22,41 @@ internal sealed class TInvestCertificates(X509Certificate2Collection roots)
     /// <summary>
     ///     The roots of <paramref name="file" />; none when there is no file: the system store is then the only trust.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The file is there and does not read.</exception>
     public static TInvestCertificates FromFile(string file)
     {
         var roots = new X509Certificate2Collection();
-        if (File.Exists(file))
+        if (ReadRoot(file) is { } root)
         {
-            roots.Add(X509CertificateLoader.LoadCertificateFromFile(file));
+            roots.Add(root);
         }
 
         return new TInvestCertificates(roots);
+    }
+
+    /// <summary>
+    ///     The certificate of <paramref name="file" />; null when there is no file.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    ///     The file is there and does not read — empty, of another format, not allowed to read —; the message names it.
+    /// </exception>
+    public static X509Certificate2? ReadRoot(string file)
+    {
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+
+        try
+        {
+            return X509CertificateLoader.LoadCertificateFromFile(file);
+        }
+        catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                $"The root certificate of T-Invest {file} does not read ({exception.GetType().Name}: {exception.Message}): put there the root «Russian Trusted Root CA» as a .cer file, or take the file away to trust the system store only.",
+                exception);
+        }
     }
 
     /// <summary>

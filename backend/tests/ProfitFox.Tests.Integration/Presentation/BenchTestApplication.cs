@@ -31,7 +31,8 @@ namespace ProfitFox.Tests.Integration.Presentation;
 ///     <paramref name="tinvest" /> when given — at its address, trusting the root of the tests, the address of this machine
 ///     taken as in development —, and otherwise a reader that never reaches the real one (change add-tinvest-accounts);
 ///     <paramref name="settings" /> are put over all other settings, and <paramref name="environment" /> is the environment
-///     of the host; with <paramref name="log" /> the journal of the host goes there too.
+///     of the host; with <paramref name="log" /> the journal of the host goes there too; <paramref name="overrides" /> registers
+///     services of the test after all others.
 /// </summary>
 internal sealed class BenchTestApplication(
     MarketDataServer market,
@@ -44,7 +45,8 @@ internal sealed class BenchTestApplication(
     FakeTInvest? tinvest = null,
     IReadOnlyDictionary<string, string?>? settings = null,
     string environment = "Testing",
-    ListLogger? log = null) : WebApplicationFactory<Program>
+    ListLogger? log = null,
+    Action<IServiceCollection>? overrides = null) : WebApplicationFactory<Program>
 {
     /// <summary>
     ///     The master key of the tests: the bytes 0 to 31 in base64. Not a secret of anything.
@@ -124,6 +126,8 @@ internal sealed class BenchTestApplication(
                 market.Data.Time = time;
                 services.AddSingleton(time);
             }
+
+            overrides?.Invoke(services);
         });
     }
 

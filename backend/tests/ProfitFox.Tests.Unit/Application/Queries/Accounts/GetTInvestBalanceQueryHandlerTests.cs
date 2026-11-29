@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 using ProfitFox.Application.Contracts.Accounts;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
@@ -133,8 +135,23 @@ public sealed class GetTInvestBalanceQueryHandlerTests
         Assert.That(_tinvest.Calls, Is.Empty);
     }
 
+    // Second round of the review, finding 1: the reader of T-Invest is built only for an account of T-Invest, so a reader that
+    // cannot be built — an unreadable root of its channel — breaks no account of Bybit.
+    [Test]
+    public async Task An_account_of_Bybit_is_read_without_building_the_reader_of_T_Invest()
+    {
+        _bybit.Free("key-main", 1250.40m);
+        var broken = new Lazy<ITInvestAccountReader>(() => throw new CryptographicException("The root does not read."));
+
+        AccountBalanceInternal balance = await new GetAccountBalanceQueryHandler(_accounts, _bybit, broken, _protector).Handle(new GetAccountBalanceQuery(_main.Id), CancellationToken.None);
+
+        Assert.That(balance.Free, Is.EqualTo(1250.40m));
+        Assert.That(broken.IsValueCreated, Is.False);
+        Assert.That(() => new GetAccountBalanceQueryHandler(_accounts, _bybit, broken, _protector).Handle(new GetAccountBalanceQuery(_stocks.Id), CancellationToken.None), Throws.InstanceOf<CryptographicException>());
+    }
+
     private Task<AccountBalanceInternal> Balance(Guid id)
     {
-        return new GetAccountBalanceQueryHandler(_accounts, _bybit, _tinvest, _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
+        return new GetAccountBalanceQueryHandler(_accounts, _bybit, new Lazy<ITInvestAccountReader>(() => _tinvest), _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
     }
 }

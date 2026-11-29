@@ -3,6 +3,7 @@ using Grpc.Net.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -16,15 +17,17 @@ internal static class TInvestRegistrar
     ///     The reader of T-Invest (change add-tinvest-accounts, design.md, decision 5): the settings <c>TInvest</c>, checked
     ///     against the rule of the address — strictly, as outside development, until <see cref="RequireAtStart" /> tells the
     ///     environment —, the roots of the file next to the application, one channel for the process to
-    ///     <c>TInvest:Endpoint</c> and the client on it. A test host replaces the roots or the port by registering its own
-    ///     afterwards.
+    ///     <c>TInvest:Endpoint</c> and the client on it. A handler takes the reader as <see cref="Lazy{T}" />, so it is built
+    ///     only for a call of T-Invest and nothing of Bybit depends on it. A test host replaces the roots or the port by
+    ///     registering its own afterwards.
     /// </summary>
     public static void Configure(IConfiguration configuration, IServiceCollection services)
     {
         services.TryAddSingleton(new TInvestEndpointPolicy(Development: false));
         services.AddOptions<TInvestSettings>().Bind(configuration.GetSection("TInvest"));
         services.AddSingleton<IValidateOptions<TInvestSettings>, TInvestSettingsValidator>();
-        services.AddSingleton(_ => TInvestCertificates.FromFile(TInvestCertificates.RootFile));
+        services.TryAddSingleton(new TInvestRootFile(TInvestCertificates.RootFile));
+        services.AddSingleton(provider => TInvestCertificates.FromFile(provider.GetRequiredService<TInvestRootFile>().Path));
         services.AddSingleton(provider => TInvestChannel.Open(
             provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
             provider.GetRequiredService<TInvestCertificates>()));
@@ -32,16 +35,54 @@ internal static class TInvestRegistrar
             provider.GetRequiredService<TInvestChannel>(),
             provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
             provider.GetService<ILogger<TInvestAccountClient>>()));
+        services.AddTransient(provider => new Lazy<ITInvestAccountReader>(provider.GetRequiredService<ITInvestAccountReader>));
     }
 
     /// <summary>
     ///     The check of the settings <c>TInvest</c> when the host starts, in the environment of the host: a refused address
-    ///     stops the start, and the message names the setting.
+    ///     stops the start, and the message names the setting; so does a root file that is there and does not read, and an
+    ///     absent one gives one warning (<see cref="TInvestRootCheck" />).
     /// </summary>
     public static void RequireAtStart(IServiceCollection services, bool development)
     {
         services.Replace(ServiceDescriptor.Singleton(new TInvestEndpointPolicy(development)));
         services.AddOptions<TInvestSettings>().ValidateOnStart();
+        services.AddHostedService<TInvestRootCheck>();
+    }
+}
+
+/// <summary>
+///     Where the root «Russian Trusted Root CA» of the channel to T-Invest is read from: <see cref="TInvestCertificates.RootFile" />
+///     next to the application; a test host gives another file.
+/// </summary>
+internal sealed record TInvestRootFile(string Path);
+
+/// <summary>
+///     The root file of T-Invest when the host starts (second round of the review, finding 1): read, its root is what the
+///     channel trusts besides the system store; there and unreadable — empty, of another format, not allowed to read —, the
+///     host does not start, and the message names the file; absent, the host starts with one warning, as T-Invest is then
+///     reachable only if the system store trusts its chain.
+/// </summary>
+internal sealed class TInvestRootCheck(TInvestRootFile root, ILogger<TInvestRootCheck> logger) : IHostedService
+{
+    /// <exception cref="InvalidOperationException">The root file is there and does not read.</exception>
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (TInvestCertificates.ReadRoot(root.Path) is { } read)
+        {
+            read.Dispose();
+        }
+        else
+        {
+            logger.LogWarning("The root certificate of T-Invest {File} is absent: T-Invest is reachable only if the system store trusts the chain of its certificate", root.Path);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
     }
 }
 

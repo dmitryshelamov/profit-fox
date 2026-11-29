@@ -17,11 +17,11 @@ namespace ProfitFox.Application.Commands.Accounts.AddTInvestAccount;
 ///     accounts the token sees, asked anew — the access may have changed since they were shown; the rules of the account; its
 ///     margin trading; the tariff; the encryption of the token; the write. A taken name or account at the broker is found by
 ///     the unique index at the write, so two additions of one account at once do not both pass. A refusal or a broker that did
-///     not answer saves nothing.
+///     not answer saves nothing. The reader of T-Invest is built once the fields pass.
 /// </summary>
 internal sealed class AddTInvestAccountCommandHandler(
     IExchangeAccountRepository accounts,
-    ITInvestAccountReader tinvest,
+    Lazy<ITInvestAccountReader> reader,
     ISecretProtector protector,
     TimeProvider time) : IRequestHandler<AddTInvestAccountCommand, ExchangeAccount>
 {
@@ -40,6 +40,7 @@ internal sealed class AddTInvestAccountCommandHandler(
         string name = request.Name!.Trim();
         string token = request.Token!.Trim();
         string number = request.BrokerAccount!.Trim();
+        ITInvestAccountReader tinvest = reader.Value;
 
         BrokerAccountInfo broker = (await tinvest.AccountsAsync(token, cancellationToken)).FirstOrDefault(account => account.Id == number)
                                    ?? throw new AccountRequestException([TInvestAccountRules.Unseen(number)]);

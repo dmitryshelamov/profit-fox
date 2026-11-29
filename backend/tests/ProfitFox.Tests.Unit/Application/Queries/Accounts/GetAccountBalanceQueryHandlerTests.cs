@@ -1,5 +1,6 @@
 using ProfitFox.Application.Contracts.Accounts;
 using ProfitFox.Application.Exceptions;
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Queries.Accounts;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Tests.Shared.Fakes.Exchange;
@@ -106,6 +107,6 @@ public sealed class GetAccountBalanceQueryHandlerTests
 
     private Task<AccountBalanceInternal> Balance(Guid id)
     {
-        return new GetAccountBalanceQueryHandler(_accounts, _bybit, new FakeTInvestReader(), _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
+        return new GetAccountBalanceQueryHandler(_accounts, _bybit, new Lazy<ITInvestAccountReader>(() => new FakeTInvestReader()), _protector).Handle(new GetAccountBalanceQuery(id), CancellationToken.None);
     }
 }

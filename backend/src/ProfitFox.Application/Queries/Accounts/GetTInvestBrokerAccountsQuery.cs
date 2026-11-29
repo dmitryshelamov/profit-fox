@@ -15,7 +15,8 @@ namespace ProfitFox.Application.Queries.Accounts;
 /// </summary>
 public sealed record GetTInvestBrokerAccountsQuery(string? Token) : IRequest<IReadOnlyList<BrokerAccountInternal>>;
 
-internal sealed class GetTInvestBrokerAccountsQueryHandler(ITInvestAccountReader tinvest) : IRequestHandler<GetTInvestBrokerAccountsQuery, IReadOnlyList<BrokerAccountInternal>>
+/// <remarks>The reader of T-Invest is built when a token is there to ask with.</remarks>
+internal sealed class GetTInvestBrokerAccountsQueryHandler(Lazy<ITInvestAccountReader> tinvest) : IRequestHandler<GetTInvestBrokerAccountsQuery, IReadOnlyList<BrokerAccountInternal>>
 {
     /// <exception cref="AccountRequestException">There is no token.</exception>
     /// <exception cref="ExchangeKeyRejectedException">T-Invest does not take the token.</exception>
@@ -28,7 +29,7 @@ internal sealed class GetTInvestBrokerAccountsQueryHandler(ITInvestAccountReader
             throw new AccountRequestException([new AccountProblem("Required", "нужен токен", "token")]);
         }
 
-        IReadOnlyList<BrokerAccountInfo> accounts = await tinvest.AccountsAsync(request.Token.Trim(), cancellationToken);
+        IReadOnlyList<BrokerAccountInfo> accounts = await tinvest.Value.AccountsAsync(request.Token.Trim(), cancellationToken);
         return [.. accounts.Select(account => new BrokerAccountInternal(account, TInvestAccountRules.Check(account)))];
     }
 }

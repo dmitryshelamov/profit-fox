@@ -1,0 +1,144 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+
+using ProfitFox.Application.Ports.Exchange;
+using ProfitFox.Infrastructure.Clients.TInvest;
+using ProfitFox.Presentation.Contracts.Accounts;
+using ProfitFox.Tests.Integration.Exchange;
+using ProfitFox.Tests.Integration.MarketData;
+using ProfitFox.Tests.Integration.Worker;
+using ProfitFox.Tests.Shared.Fakes.Exchange;
+using ProfitFox.Tests.Shared.Logging;
+
+namespace ProfitFox.Tests.Integration.Presentation;
+
+/// <summary>
+///     Change add-tinvest-accounts, second round of the review, finding 1 (design.md, decision 5): the root file of T-Invest
+///     at the start of the API and of the Worker — read and trusted when it reads, the start refused with the name of the file
+///     when it is there and does not read, one warning when it is absent —, and an account of Bybit that shows its balance
+///     whatever the reader of T-Invest does: the reader is built only for an account of T-Invest.
+/// </summary>
+[NonParallelizable]
+public sealed class TInvestRootFileTests
+{
+    private const string Absent = "T-Invest is reachable only if the system store trusts the chain of its certificate";
+    private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    private MarketDataServer _market = null!;
+    private string _folder = null!;
+
+    [SetUp]
+    public async Task Start()
+    {
+        await BenchDatabase.Reset();
+        _market = await MarketDataServer.Start();
+        _folder = Path.Combine(Path.GetTempPath(), $"tinvest-root-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_folder);
+    }
+
+    [TearDown]
+    public async Task Stop()
+    {
+        await _market.DisposeAsync();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    // The reader of T-Invest whose singleton cannot be built — as an unreadable root made it — breaks no account of Bybit.
+    [Test]
+    public async Task An_account_of_Bybit_shows_its_balance_while_the_reader_of_T_Invest_cannot_be_built()
+    {
+        FakeKeyInspector bybit = new FakeKeyInspector().Free("key-main", 1250.40m);
+        int built = 0;
+        await using var api = new BenchTestApplication(_market, exchange: bybit, overrides: services => services.AddSingleton<ITInvestAccountReader>(_ =>
+        {
+            Interlocked.Increment(ref built);
+            throw new CryptographicException("The root of the test does not read.");
+        }));
+
+        HttpResponseMessage added = await api.Http.PostAsJsonAsync("/api/accounts", new AddAccountRequest("Основной", "key-main", "s3cr3t-value"), Json);
+        AccountResponse account = (await added.Content.ReadFromJsonAsync<AccountResponse>(Json))!;
+        HttpResponseMessage first = await api.Http.GetAsync($"/api/accounts/{account.Id}/balance");
+        HttpResponseMessage second = await api.Http.GetAsync($"/api/accounts/{account.Id}/balance");
+
+        Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.OK), await first.Content.ReadAsStringAsync());
+        Assert.That(second.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await first.Content.ReadFromJsonAsync<AccountBalanceResponse>(Json))!.Free, Is.EqualTo(1250.40m));
+        Assert.That(built, Is.Zero, "the reader of T-Invest is not built for an account of Bybit");
+    }
+
+    [TestCase(new byte[0], TestName = "An empty root file stops the start of the API and the message names it")]
+    [TestCase(new byte[] { 0x6e, 0x6f, 0x74, 0x20, 0x61, 0x20, 0x63, 0x65, 0x72, 0x74 }, TestName = "A root file of another format stops the start of the API and the message names it")]
+    public async Task An_unreadable_root_file_stops_the_start_of_the_API(byte[] content)
+    {
+        string file = Root(content);
+        await using var api = new BenchTestApplication(_market, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file))));
+
+        Exception? refused = Assert.Catch(() => _ = api.Http);
+
+        Assert.That(refused!.ToString(), Does.Contain($"The root certificate of T-Invest {file} does not read"));
+    }
+
+    [Test]
+    public void An_unreadable_root_file_stops_the_start_of_the_Worker_and_the_message_names_it()
+    {
+        string file = Root([0x6e, 0x6f, 0x74]);
+
+        Exception? refused = Assert.CatchAsync(async () =>
+        {
+            await using WorkerHost worker = await WorkerHost.Start(_market, "w-root", runs: false, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file))));
+        });
+
+        Assert.That(refused!.ToString(), Does.Contain($"The root certificate of T-Invest {file} does not read"));
+    }
+
+    [Test]
+    public async Task Without_the_root_file_the_API_and_the_Worker_start_with_one_warning_each()
+    {
+        string file = Path.Combine(_folder, "russian_trusted_root_ca.cer");
+        var apiLog = new ListLogger();
+        var workerLog = new ListLogger();
+        await using var api = new BenchTestApplication(_market, log: apiLog, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file))));
+
+        Assert.That((await api.Http.GetAsync("/health")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        await using (await WorkerHost.Start(_market, "w-root", runs: false, log: workerLog, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file)))))
+        {
+        }
+
+        foreach (ListLogger log in new[] { apiLog, workerLog })
+        {
+            (LogLevel Level, string Message) warning = log.Entries.Single(entry => entry.Message.Contains(Absent, StringComparison.Ordinal));
+            Assert.That(warning.Level, Is.EqualTo(LogLevel.Warning));
+            Assert.That(warning.Message, Does.Contain(file));
+        }
+    }
+
+    [Test]
+    public async Task A_readable_root_file_is_trusted_by_the_channel_and_gives_no_warning()
+    {
+        X509Certificate2 root = TestCertificates.Instance.Root;
+        string file = Root(root.Export(X509ContentType.Cert));
+        var log = new ListLogger();
+        await using var api = new BenchTestApplication(_market, log: log, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file))));
+
+        Assert.That((await api.Http.GetAsync("/health")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        Assert.That(api.Services.GetRequiredService<TInvestCertificates>().Roots.Single().Thumbprint, Is.EqualTo(root.Thumbprint));
+        Assert.That(log.Entries.Select(entry => entry.Message), Has.None.Contains(Absent));
+        await using (await WorkerHost.Start(_market, "w-root", runs: false, overrides: services => services.Replace(ServiceDescriptor.Singleton(new TInvestRootFile(file)))))
+        {
+        }
+    }
+
+    private string Root(byte[] content)
+    {
+        string file = Path.Combine(_folder, "russian_trusted_root_ca.cer");
+        File.WriteAllBytes(file, content);
+        return file;
+    }
+}

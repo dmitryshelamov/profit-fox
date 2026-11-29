@@ -24,6 +24,8 @@
     <ItemGroup Label="Hosting">
         <!-- The host of the Worker. -->
         <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.13"/>
+        <!-- IHostedService for the check of the root file of T-Invest at the start of the API and of the Worker. -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.13"/>
     </ItemGroup>
 
     <ItemGroup Label="CLI">

@@ -88,6 +88,7 @@ internal sealed class WorkerHost : IAsyncDisposable
     /// <param name="trading">The settings <c>Trading</c> of the Worker; <see cref="FastTrading" /> when null.</param>
     /// <param name="masterKey">The master key of the secrets; that of the tests by default, empty for none.</param>
     /// <param name="log">The journal of the Worker, when the test reads it.</param>
+    /// <param name="overrides">Services of the test, registered after all others.</param>
     public static async Task<WorkerHost> Start(
         MarketDataServer server,
         string name,
@@ -99,7 +100,8 @@ internal sealed class WorkerHost : IAsyncDisposable
         FakeBybit? bybit = null,
         IReadOnlyDictionary<string, string?>? trading = null,
         string masterKey = Presentation.BenchTestApplication.TestMasterKey,
-        ListLogger? log = null)
+        ListLogger? log = null,
+        Action<IServiceCollection>? overrides = null)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -143,6 +145,7 @@ internal sealed class WorkerHost : IAsyncDisposable
             builder.Services.AddSingleton(time);
         }
 
+        overrides?.Invoke(builder.Services);
         IHost host = builder.Build();
         await host.StartAsync();
         return new WorkerHost(host, name);
