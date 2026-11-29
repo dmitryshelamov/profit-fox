@@ -51,7 +51,7 @@ public sealed record BacktestDesign(DateTimeOffset Start, DateTimeOffset End, Ti
     {
         DateTimeOffset start = Blocks.Start(block, Block);
         DateTimeOffset from = start > Start ? start : Start;
-        DateTimeOffset end = Venue.Calendar.AlwaysOpen ? start + BlockLength + longest : Venue.End(start + BlockLength, longest) ?? End;
+        DateTimeOffset end = Venue.Calendar.AlwaysOpen ? start + BlockLength + longest : Venue.PathEnd(start + BlockLength, longest) ?? End;
         return (from, end < End ? end : End);
     }
 }

@@ -82,7 +82,7 @@ public sealed class PairOrders
         DateTimeOffset weekStart = Blocks.Start(week, TimeBlock.Week);
         TimeSpan longest = _simulated[week].Max(order => order.After ?? TimeSpan.Zero);
         DateTimeOffset from = weekStart > _start ? weekStart : _start;
-        DateTimeOffset to = _venue.End(weekStart + Week, longest) ?? _end;
+        DateTimeOffset to = _venue.PathEnd(weekStart + Week, longest) ?? _end;
         return (from, to < _end ? to : _end);
     }
 

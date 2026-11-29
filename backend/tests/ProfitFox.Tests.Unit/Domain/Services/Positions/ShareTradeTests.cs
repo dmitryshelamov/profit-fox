@@ -55,6 +55,90 @@ public sealed class ShareTradeTests
         Assert.That(outcome.Fills[0].Price, Is.EqualTo(300 * (1 + Shares.Slippage)).Within(1e-9), "its open with the slippage");
     }
 
+    // Second round, finding 8: the entry of a share needs a minute of continuous trading; the closing auction is no entry.
+    [Test]
+    public void An_event_at_18_30_without_a_trade_to_the_closing_auction_enters_at_10_00_of_the_next_day_and_not_at_18_59()
+    {
+        DateTimeOffset tuesday = Msk(Monday.AddDays(1), 10);
+        MinutePath path = Path(Msk(Monday, 18), Msk(Monday.AddDays(1), 14), open => open >= tuesday ? 310m : 300m, quietFrom: Msk(Monday, 18, 30), quietUntil: Msk(Monday, 18, 59));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18, 30), new TradePlan(TradeSide.Long, TimeSpan.FromHours(1)), Shares, 100, calendar: Calendar);
+
+        Assert.That(outcome.Status, Is.EqualTo(TradeStatus.Ok));
+        Assert.That(outcome.Fills[0].Moment, Is.EqualTo(tuesday), "not the minute 18:59 of the closing auction");
+        Assert.That(outcome.Fills[0].Price, Is.EqualTo(310 * (1 + Shares.Slippage)).Within(1e-9));
+    }
+
+    [Test]
+    public void An_event_with_trades_only_in_the_closing_auction_within_its_horizon_gives_no_trade()
+    {
+        // The horizon of 30 minutes from 18:30 ends at 10:05 of Tuesday; the only trade in it is the minute 18:59.
+        DateTimeOffset auction = Msk(Monday, 18, 59);
+        MinutePath path = Path(Msk(Monday, 18), Msk(Monday.AddDays(1), 14), open => 300m, quiet: open => open >= Msk(Monday, 18, 30) && open != auction && open < Msk(Monday.AddDays(1), 10, 5));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18, 30), new TradePlan(TradeSide.Long, TimeSpan.FromMinutes(30)), Shares, 100, calendar: Calendar);
+
+        Assert.That(outcome.Status, Is.EqualTo(TradeStatus.NoTrade));
+    }
+
+    // Second round, finding 8: a deadline exit takes no price of the session before over the night.
+    [Test]
+    public void A_deadline_at_10_05_without_a_trade_that_morning_exits_at_the_open_of_the_first_trade_after_it()
+    {
+        DateTimeOffset tuesday = Msk(Monday.AddDays(1), 10);
+        MinutePath path = Path(Msk(Monday, 17), Msk(Monday.AddDays(1), 14), open => open >= tuesday ? 310m : 300m, quietFrom: tuesday, quietUntil: Msk(Monday.AddDays(1), 10, 20));
+        var plan = new TradePlan(TradeSide.Long, TimeSpan.FromMinutes(60));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18), plan, Shares, 100, calendar: Calendar);
+        TradeExit exit = CycleRun.Exit(path, Msk(Monday, 18), plan, Shares, Calendar);
+
+        Assert.That(outcome.ExitReason, Is.EqualTo(CycleExit.Time));
+        Assert.That(outcome.Fills[^1].Moment, Is.EqualTo(Msk(Monday.AddDays(1), 10, 20)), "not the close of 18:59 of Monday");
+        Assert.That(outcome.Fills[^1].Price, Is.EqualTo(310 * (1 - Shares.Slippage)).Within(1e-9), "its open less the slippage");
+        Assert.That(exit.Time, Is.EqualTo(Msk(Monday.AddDays(1), 10, 20)));
+    }
+
+    [Test]
+    public void A_deadline_after_a_trade_of_its_morning_exits_at_the_close_of_the_last_one_before_it()
+    {
+        DateTimeOffset tuesday = Msk(Monday.AddDays(1), 10);
+        MinutePath path = Path(Msk(Monday, 17), Msk(Monday.AddDays(1), 14), open => open >= tuesday ? 310m : 300m, quietFrom: Msk(Monday.AddDays(1), 10, 2), quietUntil: Msk(Monday.AddDays(1), 10, 20));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18), new TradePlan(TradeSide.Long, TimeSpan.FromMinutes(60)), Free, 100, calendar: Calendar);
+
+        Assert.That(outcome.Fills[^1].Moment, Is.EqualTo(Msk(Monday.AddDays(1), 10, 5)));
+        Assert.That(outcome.Fills[^1].Price, Is.EqualTo(310.1 + 0.001).Within(1e-9), "the close of 10:01");
+    }
+
+    [Test]
+    public void A_deadline_in_a_session_without_a_trade_gives_no_trade()
+    {
+        MinutePath path = Path(Msk(Monday, 17), Msk(Monday.AddDays(2), 14), open => 300m, quietFrom: Msk(Monday.AddDays(1), 0), quietUntil: Msk(Monday.AddDays(2), 0));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18), new TradePlan(TradeSide.Long, TimeSpan.FromMinutes(60)), Shares, 100, calendar: Calendar);
+
+        Assert.That(outcome.Status, Is.EqualTo(TradeStatus.NoTrade));
+    }
+
+    [Test]
+    public void A_deadline_whose_first_trade_after_it_is_past_the_path_is_left_out_on_coverage()
+    {
+        MinutePath path = Path(Msk(Monday, 17), Msk(Monday.AddDays(1), 10, 10), open => 300m, quietFrom: Msk(Monday.AddDays(1), 10));
+
+        CycleOutcome outcome = CycleRun.Simulate(path, Msk(Monday, 18), new TradePlan(TradeSide.Long, TimeSpan.FromMinutes(60)), Shares, 100, calendar: Calendar);
+
+        Assert.That(outcome.Status, Is.EqualTo(TradeStatus.Coverage));
+    }
+
+    [Test]
+    public void The_minutes_a_trade_of_a_share_may_read_reach_the_end_of_the_session_of_its_deadline()
+    {
+        var venue = new TradeVenue(Calendar);
+
+        Assert.That(venue.PathEnd(Msk(Monday, 18), TimeSpan.FromMinutes(60)), Is.EqualTo(Msk(Monday.AddDays(1), 19)));
+        Assert.That(TradeVenue.Bybit.PathEnd(Msk(Monday, 18), TimeSpan.FromMinutes(60)), Is.EqualTo(Msk(Monday, 19)));
+    }
+
     [Test]
     public void A_gap_past_the_stop_at_the_open_leaves_at_the_open_less_the_slippage()
     {
@@ -230,7 +314,7 @@ public sealed class ShareTradeTests
 
     // The minute path of a share from its minutes of every session, the evening ones too: the open is the price of the
     // minute, the high 0.5 above, the low 0.5 below or the one given, the close 0.1 above plus a thousandth for each minute of
-    // the hour; minutes in [quietFrom, quietUntil) have no trades.
+    // the hour; minutes in [quietFrom, quietUntil) and those quiet tells have no trades.
     private static MinutePath Path(
         DateTimeOffset from,
         DateTimeOffset to,
@@ -238,12 +322,13 @@ public sealed class ShareTradeTests
         DateTimeOffset? quietFrom = null,
         DateTimeOffset? quietUntil = null,
         Func<DateTimeOffset, decimal?>? low = null,
-        TradingCalendar? calendar = null)
+        TradingCalendar? calendar = null,
+        Func<DateTimeOffset, bool>? quiet = null)
     {
         List<HistoryCandle> minutes = [];
         for (DateTimeOffset open = from; open < to; open += TimeSpan.FromMinutes(1))
         {
-            if (open >= quietFrom && open < (quietUntil ?? DateTimeOffset.MaxValue))
+            if ((open >= quietFrom && open < (quietUntil ?? DateTimeOffset.MaxValue)) || quiet?.Invoke(open) == true)
             {
                 continue;
             }

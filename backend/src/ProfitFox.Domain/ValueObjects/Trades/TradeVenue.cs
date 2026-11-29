@@ -37,4 +37,19 @@ public sealed record TradeVenue(TradingCalendar Calendar, bool ShortAllowed = tr
     {
         return Calendar.Add(moment, after);
     }
+
+    /// <summary>
+    ///     How far the minutes of such a trade may be read: the end of its time, and for a share the end of the session of
+    ///     that end — a share that met no trade before the end of its time leaves at the first trade after it in that session
+    ///     (second round of add-moex-shares, finding 8). Null through a day the calendar does not know.
+    /// </summary>
+    public DateTimeOffset? PathEnd(DateTimeOffset moment, TimeSpan after)
+    {
+        if (End(moment, after) is not { } end)
+        {
+            return null;
+        }
+
+        return !Calendar.AlwaysOpen && Calendar.SessionOf(TradingCalendar.DayOf(end)) is { } session && session.ClosingAuctionEnd > end ? session.ClosingAuctionEnd : end;
+    }
 }
