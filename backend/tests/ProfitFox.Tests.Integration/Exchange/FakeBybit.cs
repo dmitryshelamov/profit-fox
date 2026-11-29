@@ -699,6 +699,34 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         }
     }
 
+    // As Bybit: the distance 0 takes the trailing stop away, the stop and the target of the position stay (fact 6).
+    public Task<ExchangeAnswer> ClearTrailingAsync(ExchangeCredentials credentials, string symbol, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Record("trailing-clear", credentials.ApiKey, symbol);
+            if (Write(credentials) is not { } account)
+            {
+                return Task.FromResult(NoAnswer);
+            }
+
+            if (account.Next("trailing-clear") is { } scripted)
+            {
+                return Task.FromResult(scripted);
+            }
+
+            if (!account.Positions.TryGetValue(symbol, out Position? position) || position.Size == 0)
+            {
+                return Task.FromResult(new ExchangeAnswer(ExchangeAnswerKind.Refused, "10001", "can not set tp/sl/ts for zero position"));
+            }
+
+            position.Trailing = null;
+            position.TrailingActive = null;
+            position.TrailingBest = null;
+            return Task.FromResult(ExchangeAnswer.Accepted);
+        }
+    }
+
     // ------------------------------------------------------------------ the streams
 
     public async Task<IExchangeSubscription> OpenAsync(ExchangeCredentials credentials, Action<ExchangeMessage> onMessage, Action<ExchangeStreamState> onState, CancellationToken cancellationToken)

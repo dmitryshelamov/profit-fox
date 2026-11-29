@@ -2,10 +2,13 @@ using MediatR;
 
 using Microsoft.AspNetCore.Mvc;
 
+using ProfitFox.Application.Commands.Trades.ChangeTradeIdeaStop;
+using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
 using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.ResolveTrade;
+using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Application.Queries.Trades;
@@ -117,11 +120,56 @@ public class TradesController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<TradeResponse>> Get(Guid id, CancellationToken cancellation)
     {
-        return await Answer<TradeResponse>(async () =>
+        return await Answer<TradeResponse>(async () => await Window(id, cancellation));
+    }
+
+    /// <summary>
+    ///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this open trade;
+    ///     its stop is counted anew and the trading Worker puts it on Bybit. A refusal answers 409 with its text.
+    /// </summary>
+    [HttpPut("{id:guid}/stop", Name = "ChangeTradeIdeaStop")]
+    [ProducesResponseType<TradeIdeaStopResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TradeIdeaStopResponse>> ChangeIdeaStop(Guid id, ChangeTradeIdeaStopRequest request, CancellationToken cancellation)
+    {
+        return await Answer<TradeIdeaStopResponse>(async () =>
         {
-            TradeListItem item = await sender.Send(new GetTradeQuery(id), cancellation);
-            return TradeResponses.Of(item.Trade, item.IdeaResult, item.Milestones);
+            TradeIdeaStopChange change = await sender.Send(new ChangeTradeIdeaStopCommand(id, request.IdeaStop), cancellation);
+            return new TradeIdeaStopResponse(await Window(id, cancellation), change.AtLimit);
         });
+    }
+
+    /// <summary>
+    ///     «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels and the trailing stop of this
+    ///     open trade. A state that refuses answers 409; a refused plan answers 422 with each problem at its row or field.
+    /// </summary>
+    [HttpPut("{id:guid}/plan", Name = "ChangeTradePlan")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<TradeResponse>> ChangePlan(Guid id, ChangeTradePlanRequest request, CancellationToken cancellation)
+    {
+        try
+        {
+            return await Answer<TradeResponse>(async () =>
+            {
+                await sender.Send(new ChangeTradePlanCommand(id, [.. request.Levels.Select(level => new ProfitLevel(level.Trigger, level.Share))], request.TrailingTrigger, request.TrailingDistance), cancellation);
+                return await Window(id, cancellation);
+            });
+        }
+        catch (TradeSettingsRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Problems.Select(problem => new RequestError(problem.Code, problem.Reason) { Field = problem.Field })]));
+        }
+    }
+
+    // The trade as its window shows it: its row of the list and the price of the limit of the loss now.
+    private async Task<TradeResponse> Window(Guid id, CancellationToken cancellation)
+    {
+        TradeWindowInternal window = await sender.Send(new GetTradeQuery(id), cancellation);
+        return TradeResponses.Of(window.Item.Trade, window.Item.IdeaResult, window.Item.Milestones, window.LimitStop, window.Breakeven);
     }
 
     /// <summary>

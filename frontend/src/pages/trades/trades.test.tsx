@@ -649,8 +649,24 @@ describe('the protection of the profit in «Сделки»', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const levels = [
-    { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
-    { level: 2, price: 242.15, quantity: 0.2, status: 'sent', refusal: null },
+    {
+      level: 1,
+      price: 239.77,
+      quantity: 0.2,
+      status: 'filled',
+      refusal: null,
+      trigger: null,
+      share: null,
+    },
+    {
+      level: 2,
+      price: 242.15,
+      quantity: 0.2,
+      status: 'sent',
+      refusal: null,
+      trigger: null,
+      share: null,
+    },
   ];
 
   // Scenario «Стоп в ноль».
@@ -661,6 +677,50 @@ describe('the protection of the profit in «Сделки»', () => {
     const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
     expect(cells(row)[6]).toBe('237.67в ноль');
     expect(within(row).getByText('в ноль')).toHaveClass('text-ok');
+  });
+
+  // Change edit-trade-stop-and-plan, task 7.4 (design.md, decision 11): the label comes from the source of the stop.
+  it('shows the stop of the idea in the profit nearer than the breakeven without «в ноль»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          stop: 240,
+          activeStop: 240,
+          stopSource: 'idea',
+          breakeven: false,
+          breakevenTrigger: 1,
+          breakevenPrice: 237.68,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[6]).toBe('240.00');
+    expect(within(row).queryByText(/в ноль|по пределу/)).toBeNull();
+  });
+
+  it('marks the breakeven in force «в ноль» and the stop at the limit «по пределу 3 %»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({ activeStop: 237.68, stop: 231.38, breakeven: true }),
+        trade({
+          id: 'trade-xrp',
+          symbol: 'XRPUSDT',
+          clickPrice: 237.4,
+          stop: 230.28,
+          activeStop: 230.28,
+          stopSource: 'limit',
+          breakeven: false,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const sol = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(sol)[6]).toBe('237.68в ноль');
+    const xrp = screen.getByRole('row', { name: 'XRPUSDT breakout-long 1h' });
+    expect(cells(xrp)[6]).toBe('230.28по пределу 3 %');
   });
 
   // Scenario «Рубеж исполнен».
@@ -696,6 +756,8 @@ describe('the protection of the profit in «Сделки»', () => {
               quantity: 0,
               status: 'rejected',
               refusal: 'меньше минимума пары 0.1',
+              trigger: null,
+              share: null,
             },
           ],
         }),
@@ -729,13 +791,23 @@ describe('the protection of the profit in «Сделки»', () => {
         trade({
           reason: 'Bybit: reduce-only order has same side with current position',
           levels: [
-            { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
+            {
+              level: 1,
+              price: 239.77,
+              quantity: 0.2,
+              status: 'filled',
+              refusal: null,
+              trigger: null,
+              share: null,
+            },
             {
               level: 2,
               price: 242.15,
               quantity: 0.1,
               status: 'cancelled',
               refusal: 'снят перед закрытием по рынку',
+              trigger: null,
+              share: null,
             },
           ],
         }),

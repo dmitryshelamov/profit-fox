@@ -29,14 +29,14 @@ internal static class TradeRows
         t.breakeven_trigger AS "BreakevenTrigger", t.profit_levels::text AS "ProfitLevels", t.trailing_trigger AS "TrailingTrigger",
         t.trailing_distance AS "TrailingDistance", t.breakeven_stop AS "BreakevenStop", t.breakeven_at AS "BreakevenAt",
         t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal",
-        t.idea_stop AS "IdeaStop", t.loss_limit AS "LossLimit", t.stop_moved AS "StopMoved"
+        t.idea_stop AS "IdeaStop", t.loss_limit AS "LossLimit", t.stop_moved AS "StopMoved", t.stop_refusal AS "StopRefusal"
         """;
 
     public const string OrderColumns =
         """
         trade_id AS "TradeId", number AS "Number", purpose AS "Purpose", reason AS "Reason", quantity AS "Quantity", status AS "Status",
         attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt",
-        price AS "Price", level AS "Level"
+        price AS "Price", level AS "Level", cancel_requested AS "CancelRequested"
         """;
 
     public const string FillColumns =
@@ -63,16 +63,21 @@ internal static class TradeRows
                           exit_price = @ExitPrice, fees = @Fees, funding = @Funding, result = @Result, stop_failures = @StopFailures,
                           unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt,
                           breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal,
-                          stop = @Stop, stop_source = @StopSource, loss_limit = @LossLimit, stop_moved = @StopMoved
+                          stop = @Stop, stop_source = @StopSource, loss_limit = @LossLimit, stop_moved = @StopMoved,
+                          idea_stop = @IdeaStop, stop_refusal = @StopRefusal, profit_levels = @ProfitLevels::jsonb,
+                          trailing_trigger = @TrailingTrigger, trailing_distance = @TrailingDistance
         WHERE id = @Id
         """;
 
     public const string UpsertOrder =
         """
-        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level)
-        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level)
+        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level,
+                                  cancel_requested)
+        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level,
+                @CancelRequested)
         ON CONFLICT (trade_id, number) DO UPDATE SET reason = EXCLUDED.reason, quantity = EXCLUDED.quantity, status = EXCLUDED.status,
-            attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal
+            attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal,
+            level = EXCLUDED.level, cancel_requested = EXCLUDED.cancel_requested
         """;
 
     public const string InsertFill =
@@ -151,7 +156,12 @@ internal static class TradeRows
             trade.Stop,
             StopSource = TradeNames.Of(trade.StopSource),
             trade.LossLimit,
-            trade.StopMoved
+            trade.StopMoved,
+            trade.IdeaStop,
+            trade.StopRefusal,
+            ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
+            trade.Plan.TrailingTrigger,
+            trade.Plan.TrailingDistance
         };
     }
 
@@ -171,7 +181,8 @@ internal static class TradeRows
             order.Refusal,
             order.CreatedAt,
             order.Price,
-            order.Level
+            order.Level,
+            order.CancelRequested
         };
     }
 
@@ -297,6 +308,8 @@ internal static class TradeRows
 
         public bool StopMoved { get; init; }
 
+        public string? StopRefusal { get; init; }
+
         public Trade ToDomain()
         {
             var trade = new Trade
@@ -336,7 +349,8 @@ internal static class TradeRows
                 TrailingRefusal = TrailingRefusal,
                 IdeaStop = IdeaStop,
                 LossLimit = LossLimit,
-                StopMoved = StopMoved
+                StopMoved = StopMoved,
+                StopRefusal = StopRefusal
             };
             var numbers = new TradeResult(Entered, Held, EntryPrice, ExitPrice, Fees, Funding, Result ?? 0m, false, null);
             return trade.Restore(TradeNames.State(State), Reason, TradeNames.Reason(CloseReason), numbers, Result, OpenedAt, ClosedAt);
@@ -371,9 +385,11 @@ internal static class TradeRows
 
         public int? Level { get; init; }
 
+        public bool CancelRequested { get; init; }
+
         public TradeOrder ToDomain()
         {
-            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level);
+            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested);
         }
     }
 

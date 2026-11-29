@@ -8,7 +8,8 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     exchange, so a repeat of the send carries the same one; its purpose and, for a close, the reason; its quantity; where it
 ///     is; how many sends were tried and when the next may go; the id the exchange gave it; and why the exchange refused it.
 ///     An order of a level of the plan (change add-profit-protection, design.md, decision 5) has its price — a limit order —
-///     and the number of its level; any other has neither: a market order.
+///     and the number of its level; any other has neither: a market order. An order of a level the owner took out of the plan
+///     is marked to be cancelled at the exchange (change edit-trade-stop-and-plan, design.md, decision 6).
 /// </summary>
 public sealed record TradeOrder(
     Guid TradeId,
@@ -23,7 +24,8 @@ public sealed record TradeOrder(
     string? Refusal,
     DateTimeOffset CreatedAt,
     decimal? Price = null,
-    int? Level = null)
+    int? Level = null,
+    bool CancelRequested = false)
 {
     /// <summary>
     ///     The <c>orderLinkId</c> of the order at Bybit.

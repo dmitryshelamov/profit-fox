@@ -50,7 +50,9 @@ internal sealed class PreviewLossLimitQueryHandler(ITradeRepository trades, ITra
 
             decimal? price = await PriceAsync(trade.Symbol, cancellationToken);
             int sign = (int)trade.Side;
-            bool closes = price is { } now && trade is { State: TradeState.Open, BreakevenStop: null } && (now - stop) * sign <= 0;
+            // A new stop farther than the breakeven in force does not act (change edit-trade-stop-and-plan, design.md, decision 3).
+            bool inForce = trade.BreakevenStop is not { } breakeven || (stop - breakeven) * sign > 0;
+            bool closes = price is { } now && trade.State == TradeState.Open && inForce && (now - stop) * sign <= 0;
             decimal? loss = price is { } current ? decimal.Round((current - trade.ClickPrice) * sign / trade.ClickPrice * 100m, 2) : null;
             rows.Add(new LossLimitPreviewRow(trade.Id, trade.Symbol, trade.Side, trade.Stop, stop, source, closes, loss, price is not null));
         }

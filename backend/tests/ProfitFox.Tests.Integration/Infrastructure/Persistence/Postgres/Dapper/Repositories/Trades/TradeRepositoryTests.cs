@@ -136,6 +136,36 @@ public sealed class TradeRepositoryTests
         Assert.That((back.Stop, back.StopSource, back.LossLimit, back.StopMoved), Is.EqualTo((90m, StopSource.Limit, (decimal?)10m, true)));
     }
 
+    // Change edit-trade-stop-and-plan, task 2.4 (design.md, decisions 2, 5, 6 and 8): the stop of the idea the owner set, the
+    // refusal of the exchange, the new plan, a trailing to clear and the mark of an order of a level to cancel read back.
+    [Test]
+    public async Task The_stop_of_the_idea_the_owner_set_the_refusal_the_new_plan_and_the_mark_to_cancel_read_back()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade written = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), ideaStop: 231.38m, lossLimit: 3m,
+            plan: new ProfitPlan { BreakevenTrigger = 1m, Levels = [new ProfitLevel(2m, 50m)], TrailingTrigger = 3m, TrailingDistance = 1m })))!;
+        await Apply(written.Id, Fill(written, "e-1", TradeSide.Long, 237.42m, FillKind.Entry, null));
+        await _trades.ChangeAsync(written.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, book.NextNumber, 1, 242.17m, 0.2m) with { CancelRequested = true });
+            book.Trade.Trailing = TrailingState.Placed;
+            book.Trade.ChangeIdeaStop(228.00m, 3m, 0.01m);
+            book.Trade.StopRefusal = "Bybit: нет";
+            book.Trade.ChangePlan([new ProfitLevel(3m, 30m)], null, null);
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeBook read = (await _trades.ChangeAsync(written.Id, null, _ => false, null, CancellationToken.None))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((read.Trade.IdeaStop, read.Trade.Stop, read.Trade.StopSource, read.Trade.StopMoved), Is.EqualTo(((decimal?)228.00m, 230.28m, StopSource.Limit, true)));
+            Assert.That(read.Trade.StopRefusal, Is.EqualTo("Bybit: нет"));
+            Assert.That(read.Trade.Plan, Is.EqualTo(new ProfitPlan { BreakevenTrigger = 1m, Levels = [new ProfitLevel(3m, 30m)] }));
+            Assert.That(read.Trade.Trailing, Is.EqualTo(TrailingState.Clearing));
+            Assert.That(read.Orders.Single(order => order.Purpose == TradeOrderPurpose.Milestone).CancelRequested, Is.True);
+        });
+    }
+
     // Spec idea-trades «Только закрытые сделки».
     [Test]
     public async Task The_closed_trades_of_a_removed_account_keep_its_name()

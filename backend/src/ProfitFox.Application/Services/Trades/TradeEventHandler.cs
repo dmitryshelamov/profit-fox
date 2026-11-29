@@ -97,9 +97,10 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
                 trade.StopFailures = 0;
                 // The stop counted anew by a new limit of the loss (change apply-loss-limit-to-open-trades, design.md,
                 // decision 4) is on the exchange once the guard put it there.
-                if (trade.StopMoved && request.Stop == trade.Stop && trade.BreakevenStop is null)
+                if (trade.StopMoved && request.Stop == trade.Stop && trade.StopInForce)
                 {
                     trade.StopMoved = false;
+                    trade.StopRefusal = null;
                 }
 
                 return true;

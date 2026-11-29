@@ -67,7 +67,7 @@ public sealed class Trader(
     private readonly Dictionary<Guid, DateTimeOffset> _restChecked = [];
 
     // The prices of the plans of the trades, counted once their entry ended (design.md, decision 3).
-    private readonly Dictionary<Guid, ProfitPlanPricing> _pricing = [];
+    private readonly Dictionary<Guid, (ProfitPlan Plan, ProfitPlanPricing Prices)> _pricing = [];
 
     // The pairs with an open trade whose stop waits to be moved to the breakeven: only their last prices read the base.
     private readonly HashSet<string> _breakevens = new HashSet<string>(StringComparer.Ordinal);
@@ -500,7 +500,7 @@ public sealed class Trader(
                         logger.LogInformation("Trade {Trade} on {Symbol} closes: {Reason}.", trade.Id, trade.Symbol, reason);
                     }
                 }
-                else if (!trade.Plan.Empty)
+                else if (!trade.Plan.Empty || trade.Trailing == TrailingState.Clearing || book.Orders.Any(Withdrawn))
                 {
                     await PlanAsync(book, feed, now, cancellationToken);
                 }
@@ -585,9 +585,10 @@ public sealed class Trader(
     private async Task<TradeBook> MovedStopAsync(TradeBook book, Feed feed, DateTimeOffset now, CancellationToken cancellationToken)
     {
         Trade trade = book.Trade;
-        if (trade.BreakevenStop is not null)
+        if (!trade.StopInForce)
         {
-            // A move to the breakeven not confirmed yet may still be refused, and then the stop of the trade goes.
+            // The breakeven is nearer than the stop of the trade (change edit-trade-stop-and-plan, design.md, decision 3). A move
+            // to the breakeven not confirmed yet may still be refused, and then the stop of the trade goes.
             if (trade.BreakevenAt is null)
             {
                 return book;
@@ -628,10 +629,12 @@ public sealed class Trader(
                 }
 
                 changed.Trade.StopMoved = false;
-                TradeEventHandler.AddClose(changed, TradeCloseReason.LossLimit, now);
+                // A stop of the idea the owner set closes «по стопу», one at the limit «по пределу потери» (change
+                // edit-trade-stop-and-plan, spec trade-risk «Стоп идеи сделки за ценой»).
+                TradeEventHandler.AddClose(changed, changed.Trade.StopSource == StopSource.Idea ? TradeCloseReason.Stop : TradeCloseReason.LossLimit, now);
                 return true;
             }, null, cancellationToken);
-            logger.LogWarning("Trade {Trade} on {Symbol}: the price {Price} is past its new stop {Stop}, it closes by the market by the limit of the loss.", trade.Id, trade.Symbol, known, stop);
+            logger.LogWarning("Trade {Trade} on {Symbol}: the price {Price} is past its new stop {Stop} ({Source}), it closes by the market.", trade.Id, trade.Symbol, known, stop, trade.StopSource);
             return closing ?? book;
         }
 
@@ -657,10 +660,12 @@ public sealed class Trader(
             {
                 current.StopMoved = false;
                 current.StopFailures = 0;
+                current.StopRefusal = null;
                 return true;
             }
 
             current.StopFailures++;
+            current.StopRefusal = $"Bybit: {answer.Reason}";
             logger.LogWarning("Bybit did not take the stop {Stop} of trade {Trade} on {Symbol} ({Failures} of {Attempts}): {Reason}", stop, current.Id, current.Symbol, current.StopFailures, current.StopAttempts, answer.Reason);
             if (current.StopFailures >= current.StopAttempts)
             {
@@ -673,10 +678,10 @@ public sealed class Trader(
         return answered ?? book;
     }
 
-    // The trade is open with the stop counted anew still to be sent, and no breakeven in force.
+    // The trade is open with the stop counted anew still to be sent, and it is in force rather than the breakeven.
     private static bool Moved(Trade trade, decimal stop)
     {
-        return trade is { State: TradeState.Open, StopMoved: true, BreakevenStop: null } && trade.Stop == stop;
+        return trade is { State: TradeState.Open, StopMoved: true, StopInForce: true } && trade.Stop == stop;
     }
 
     private static bool Unmark(Trade trade)
@@ -1008,21 +1013,41 @@ public sealed class Trader(
     private async Task PlanAsync(TradeBook book, Feed feed, DateTimeOffset now, CancellationToken cancellationToken)
     {
         Trade trade = book.Trade;
+        bool retrying = _trailingRetries.TryGetValue(trade.Id, out Retry? retry) && retry.At > now;
         bool levels = trade.Plan.Levels.Count > 0 && !book.Orders.Any(order => order.Purpose == TradeOrderPurpose.Milestone);
-        bool pending = book.Orders.Any(order => order.Purpose == TradeOrderPurpose.Milestone && order.Status == TradeOrderStatus.Pending && order.NextAttemptAt <= now);
-        bool trailing = trade.Plan.Trailing && trade.Trailing == TrailingState.None
-                        && (!_trailingRetries.TryGetValue(trade.Id, out Retry? retry) || retry.At <= now);
-        if (!levels && !pending && !trailing || !EntryEnded(book, now))
+        bool pending = book.Orders.Any(order => order is { Purpose: TradeOrderPurpose.Milestone, Status: TradeOrderStatus.Pending, CancelRequested: false } && order.NextAttemptAt <= now);
+        bool trailing = trade.Plan.Trailing && trade.Trailing == TrailingState.None && !retrying;
+        bool withdrawn = book.Orders.Any(Withdrawn);
+        bool clearing = trade.Trailing == TrailingState.Clearing && !retrying;
+        if (!levels && !pending && !trailing && !withdrawn && !clearing || !EntryEnded(book, now))
         {
             return;
+        }
+
+        IReadOnlyList<TradeOrder> orders = book.Orders;
+        if (withdrawn)
+        {
+            // The owner changed the plan (change edit-trade-stop-and-plan, design.md, decision 7): the orders taken out of it
+            // are cancelled first, and no new one goes until every one is, so the orders never sell more than the position.
+            if (!await CancelLevelsAsync(book, feed.Credentials, cancellationToken, "снят: план изменён", Withdrawn))
+            {
+                return;
+            }
+
+            // An order filled before it was cancelled stays a filled level: the fills are read again.
+            book = await trades.ChangeAsync(trade.Id, _worker, _ => false, null, cancellationToken) ?? book;
+            orders = book.Orders;
+        }
+
+        if (clearing)
+        {
+            await ClearTrailingAsync(book, feed, now, cancellationToken);
         }
 
         if (await PricingAsync(trade, cancellationToken) is not { } prices)
         {
             return;
         }
-
-        IReadOnlyList<TradeOrder> orders = book.Orders;
         if (levels)
         {
             // Every row before any send: an order that may have gone is never lost.
@@ -1058,8 +1083,28 @@ public sealed class Trader(
         }
 
         TradeSide exit = trade.Side == TradeSide.Long ? TradeSide.Short : TradeSide.Long;
-        foreach (TradeOrder level in orders.Where(order => order.Purpose == TradeOrderPurpose.Milestone && order.Status == TradeOrderStatus.Pending && order.NextAttemptAt <= now).ToList())
+        // What the orders of the levels standing sell, and those placed on this pass after them.
+        decimal standing = orders.Where(order => order is { Purpose: TradeOrderPurpose.Milestone, Status: TradeOrderStatus.Sent, CancelRequested: false }).Sum(order => order.Quantity);
+        foreach (TradeOrder level in orders.Where(order => order is { Purpose: TradeOrderPurpose.Milestone, Status: TradeOrderStatus.Pending, CancelRequested: false } && order.NextAttemptAt <= now).ToList())
         {
+            // A level that would sell more than is left — one taken away filled before it was cancelled — is not placed
+            // (spec trade-profit-protection «Рубеж исполнился при смене»).
+            if (standing + level.Quantity > book.Trade.Numbers.Held)
+            {
+                await trades.ChangeAsync(trade.Id, _worker, changed =>
+                {
+                    if (changed.Orders.FirstOrDefault(order => order.Number == level.Number) is not { Status: TradeOrderStatus.Pending } current)
+                    {
+                        return false;
+                    }
+
+                    changed.Put(current with { Status = TradeOrderStatus.Rejected, Refusal = "доля больше остатка" });
+                    return true;
+                }, null, cancellationToken);
+                logger.LogWarning("Trade {Trade}: the level {Level} would sell {Quantity} of {Held} left; it is not placed.", trade.Id, level.Level, level.Quantity, book.Trade.Numbers.Held);
+                continue;
+            }
+
             // The attempt is written before the send (finding 1): an order of a level that may have gone is cancelled at the
             // exchange, not only in the base.
             int attempts = level.Attempts + 1;
@@ -1072,6 +1117,7 @@ public sealed class Trader(
             logger.LogInformation("Trade {Trade}: the level {Level} goes to Bybit, {Quantity} {Symbol} at {Price}.", trade.Id, level.Level, level.Quantity, trade.Symbol, level.Price);
             ExchangeAnswer answer = await trading.PlaceOrderAsync(feed.Credentials, request, cancellationToken);
             await AnsweredAsync(trade, level, answer, now, "заявку рубежа", cancellationToken, counted: true);
+            standing += level.Quantity;
         }
 
         if (trailing && prices is { TrailingDistance: { } distance, TrailingActive: { } active })
@@ -1102,15 +1148,55 @@ public sealed class Trader(
         }
     }
 
+    // An order of a level the owner took out of the plan and not ended yet (change edit-trade-stop-and-plan, design.md,
+    // decision 7).
+    private static bool Withdrawn(TradeOrder order)
+    {
+        return order is { Purpose: TradeOrderPurpose.Milestone, CancelRequested: true, Status: TradeOrderStatus.Pending or TradeOrderStatus.Sent };
+    }
+
+    /// <summary>
+    ///     Takes away the trailing stop the owner took out of the plan of a trade while the exchange holds it (change
+    ///     edit-trade-stop-and-plan, design.md, decision 8): taken — none; refused — the trailing stop is kept with the reason;
+    ///     no answer — again after a pause that grows.
+    /// </summary>
+    private async Task ClearTrailingAsync(TradeBook book, Feed feed, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        Trade trade = book.Trade;
+        ExchangeAnswer answer = await trading.ClearTrailingAsync(feed.Credentials, trade.Symbol, cancellationToken);
+        if (answer.Kind == ExchangeAnswerKind.Temporary)
+        {
+            int failures = _trailingRetries.TryGetValue(trade.Id, out Retry? before) ? before.Failures + 1 : 1;
+            _trailingRetries[trade.Id] = new Retry(now + Backoff(failures), failures);
+            logger.LogWarning("Bybit did not answer the clear of the trailing stop of trade {Trade}: it goes again in {Pause}. {Reason}", trade.Id, Backoff(failures), answer.Reason);
+            return;
+        }
+
+        _trailingRetries.Remove(trade.Id);
+        await trades.ChangeAsync(trade.Id, _worker, changed =>
+        {
+            if (changed.Trade.Trailing != TrailingState.Clearing)
+            {
+                return false;
+            }
+
+            changed.Trade.Trailing = answer.Taken ? TrailingState.None : TrailingState.Refused;
+            changed.Trade.TrailingRefusal = answer.Taken ? null : $"Bybit не снял трейлинг: {answer.Reason}";
+            return true;
+        }, null, cancellationToken);
+        logger.LogInformation("Trade {Trade} on {Symbol}: the trailing stop is {State}.", trade.Id, trade.Symbol, answer.Taken ? "taken away" : $"not taken away: {answer.Reason}");
+    }
+
     /// <summary>
     ///     The prices of the plan of a trade, counted once from the mean price of its entry, the fee its fills paid and the rules
     ///     of the pair now (design.md, decision 3); null while the exchange does not give the rules.
     /// </summary>
     private async Task<ProfitPlanPricing?> PricingAsync(Trade trade, CancellationToken cancellationToken)
     {
-        if (_pricing.TryGetValue(trade.Id, out ProfitPlanPricing? known))
+        // A plan the owner changed is counted anew (change edit-trade-stop-and-plan, design.md, decision 7).
+        if (_pricing.TryGetValue(trade.Id, out (ProfitPlan Plan, ProfitPlanPricing Prices) known) && known.Plan == trade.Plan)
         {
-            return known;
+            return known.Prices;
         }
 
         if (trade.Numbers.EntryPrice is not { } entry || await market.RulesAsync(trade.Symbol, cancellationToken) is not { } rules)
@@ -1121,7 +1207,7 @@ public sealed class Trader(
         TradeFill[] entries = [.. (await trades.FillsAsync(trade.Id, cancellationToken)).Where(fill => fill.Kind == FillKind.Entry)];
         decimal fee = ProfitPlanPrices.EntryFee(entries.Sum(fill => fill.Fee), entries.Sum(fill => fill.Quantity * fill.Price));
         ProfitPlanPricing prices = ProfitPlanPrices.Of(trade.Plan, trade.Side, entry, fee, trade.Target, trade.Numbers.Entered, rules);
-        _pricing[trade.Id] = prices;
+        _pricing[trade.Id] = (trade.Plan, prices);
         return prices;
     }
 
@@ -1211,7 +1297,9 @@ public sealed class Trader(
                 continue;
             }
 
-            bool nearer = placed is { } stop && (stop - breakeven) * sign >= 0;
+            // The stop of the trade nearer than the breakeven — a stop of the idea the owner set on the side of the profit — is
+            // as good as a nearer stop on the exchange (change edit-trade-stop-and-plan, design.md, decision 3).
+            bool nearer = placed is { } stop && (stop - breakeven) * sign >= 0 || (trade.Stop - breakeven) * sign >= 0;
             TradeBook? moved = await trades.ChangeAsync(trade.Id, _worker, changed =>
             {
                 if (changed.Trade is not { State: TradeState.Open, BreakevenStop: null, BreakevenAt: null })
@@ -1255,11 +1343,11 @@ public sealed class Trader(
     ///     answer about or refused to cancel stays, with the refusal, and is tried again after a pause that grows. Returns
     ///     whether every order of a level is ended. <paramref name="reason" /> is kept with an order cancelled.
     /// </summary>
-    private async Task<bool> CancelLevelsAsync(TradeBook book, ExchangeCredentials? credentials, CancellationToken cancellationToken, string? reason = null)
+    private async Task<bool> CancelLevelsAsync(TradeBook book, ExchangeCredentials? credentials, CancellationToken cancellationToken, string? reason = null, Func<TradeOrder, bool>? only = null)
     {
         bool all = true;
         DateTimeOffset now = time.GetUtcNow();
-        foreach (TradeOrder level in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Milestone && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
+        foreach (TradeOrder level in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Milestone && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent && (only?.Invoke(order) ?? true)).ToList())
         {
             string? refusal = reason ?? level.Refusal;
             if (level.Status == TradeOrderStatus.Sent || level.Attempts > 0)

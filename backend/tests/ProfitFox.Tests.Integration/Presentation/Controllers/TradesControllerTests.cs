@@ -9,6 +9,7 @@ using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Presentation.Contracts.Errors;
@@ -293,11 +294,11 @@ public sealed class TradesControllerTests
 
         Assert.Multiple(() =>
         {
-            Assert.That((trade.Stop, trade.ActiveStop, trade.Breakeven), Is.EqualTo((231.38m, 237.67m, true)));
+            Assert.That((trade.Stop, trade.ActiveStop, trade.Breakeven, trade.BreakevenPrice), Is.EqualTo((231.38m, 237.67m, true, (decimal?)237.67m)));
             Assert.That(trade.Levels, Is.EqualTo(new[]
             {
-                new TradeLevelResponse(1, 239.77m, 0.2m, "filled", null),
-                new TradeLevelResponse(2, 242.15m, 0m, "rejected", "меньше минимума пары 0.1")
+                new TradeLevelResponse(1, 239.77m, 0.2m, "filled", null, null, null),
+                new TradeLevelResponse(2, 242.15m, 0m, "rejected", "меньше минимума пары 0.1", null, null)
             }));
             Assert.That((trade.Trailing, trade.TrailingRefusal), Is.EqualTo(((string?)"refused", (string?)"Bybit: TrailingStop set for Buy position should be lower")));
             Assert.That((trade.Held, trade.HeldShare), Is.EqualTo((0.2m, (decimal?)0.5m)));
@@ -371,6 +372,77 @@ public sealed class TradesControllerTests
             Assert.That((one.IdeaResult, one.CloseReason, one.State), Is.EqualTo((row.IdeaResult, row.CloseReason, "closed")));
             Assert.That(one.Levels, Is.EqualTo(row.Levels));
         });
+    }
+
+    // Change edit-trade-stop-and-plan, task 6.1 (design.md, decision 9): «Сохранить стоп» answers the trade and whether its
+    // stop stands at the limit, 409 with the refusal and 404; one trade tells the stop of its idea, the mark of the stop to
+    // send, the price of the limit now, and none without a limit.
+    [Test]
+    public async Task Changing_the_stop_of_the_idea_answers_the_trade_and_the_limit_409_and_404()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+
+        HttpResponseMessage pending = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new ChangeTradeIdeaStopRequest(233.00m));
+        await Opened(created.Id);
+        TradeResponse before = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+        HttpResponseMessage beyond = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new ChangeTradeIdeaStopRequest(228.00m));
+        HttpResponseMessage unknown = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/stop", new ChangeTradeIdeaStopRequest(233.00m));
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { MaxLossPercent = null }, CancellationToken.None);
+        TradeResponse without = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((pending.StatusCode, beyond.StatusCode, unknown.StatusCode), Is.EqualTo((HttpStatusCode.Conflict, HttpStatusCode.OK, HttpStatusCode.NotFound)));
+            Assert.That((await pending.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("detail").GetString(), Is.EqualTo("Стоп меняется только у открытой сделки: эта ещё ждёт входа."));
+            Assert.That((before.IdeaStop, before.StopMoved, before.LimitStop, before.StopRefusal), Is.EqualTo(((decimal?)231.38m, false, (decimal?)230.28m, (string?)null)));
+            TradeIdeaStopResponse answer = (await beyond.Content.ReadFromJsonAsync<TradeIdeaStopResponse>(Json))!;
+            Assert.That(answer.AtLimit, Is.True);
+            Assert.That((answer.Trade.Stop, answer.Trade.StopSource, answer.Trade.IdeaStop, answer.Trade.StopMoved, answer.Trade.LimitStop),
+                Is.EqualTo((230.28m, "limit", (decimal?)228.00m, true, (decimal?)230.28m)));
+            Assert.That(without.LimitStop, Is.Null);
+        });
+    }
+
+    // Change edit-trade-stop-and-plan, task 6.1: «Сохранить план» answers the trade with its levels and the numbers of its plan,
+    // and a refused plan 422 with the problem at its row.
+    [Test]
+    public async Task Changing_the_plan_answers_the_trade_with_its_levels_and_a_refusal_422_at_its_row()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        await Opened(created.Id);
+
+        HttpResponseMessage changed = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/plan", new ChangeTradePlanRequest([new TradeLevelRequest(2m, 50m)], 3m, 1m));
+        HttpResponseMessage refused = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/plan", new ChangeTradePlanRequest([new TradeLevelRequest(2m, 50m), new TradeLevelRequest(60m, 10m)], null, null));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((changed.StatusCode, refused.StatusCode), Is.EqualTo((HttpStatusCode.OK, HttpStatusCode.UnprocessableEntity)));
+            TradeResponse trade = (await changed.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+            Assert.That(trade.Levels, Is.EqualTo(new[] { new TradeLevelResponse(1, 242.15m, 0.2m, "pending", null, 2m, 50m) }));
+            Assert.That((trade.BreakevenTrigger, trade.TrailingTrigger, trade.TrailingDistance), Is.EqualTo(((decimal?)null, (decimal?)3m, (decimal?)1m)));
+            JsonElement error = (await refused.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("errors")[0];
+            Assert.That((error.GetProperty("field").GetString(), error.GetProperty("code").GetString()), Is.EqualTo(("levels[1]", "Range")));
+        });
+    }
+
+    // Change edit-trade-stop-and-plan, task 6.1: before the move one trade tells the price of its breakeven as the trading
+    // Worker counts it — from the mean price of the entry and its fee.
+    [Test]
+    public async Task One_trade_tells_the_price_of_its_breakeven_before_the_move()
+    {
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { ProfitProtection = true, Profit = new ProfitPlan { BreakevenTrigger = 1m } }, CancellationToken.None);
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        await Opened(created.Id);
+
+        TradeResponse one = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+
+        decimal fee = ProfitPlanPrices.EntryFee(0.05m, 0.4m * 237.40m);
+        decimal? expected = ProfitPlanPrices.Of(new ProfitPlan { BreakevenTrigger = 1m }, TradeSide.Long, 237.40m, fee, 245.54m, 0.4m, (await _bench.Bybit.RulesAsync("SOLUSDT", CancellationToken.None))!).Breakeven;
+        Assert.That((one.BreakevenTrigger, one.BreakevenPrice, one.Breakeven), Is.EqualTo(((decimal?)1m, expected, false)));
+        Assert.That(expected, Is.GreaterThan(237.40m));
     }
 
     private async Task Opened(Guid id)

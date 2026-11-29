@@ -12,6 +12,27 @@ public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount)
 public sealed record MoveTradeEndRequest(long Until);
 
 /// <summary>
+///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this trade, a price.
+/// </summary>
+public sealed record ChangeTradeIdeaStopRequest(decimal IdeaStop);
+
+/// <summary>
+///     The trade after «Сохранить стоп», and whether its stop stands at the limit of the loss rather than at the price typed.
+/// </summary>
+public sealed record TradeIdeaStopResponse(TradeResponse Trade, bool AtLimit);
+
+/// <summary>
+///     A level of the plan of a trade: the trigger and the share in percent.
+/// </summary>
+public sealed record TradeLevelRequest(decimal Trigger, decimal Share);
+
+/// <summary>
+///     «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels to stand, without the filled
+///     ones, and the trailing stop — both numbers or neither.
+/// </summary>
+public sealed record ChangeTradePlanRequest(IReadOnlyList<TradeLevelRequest> Levels, decimal? TrailingTrigger, decimal? TrailingDistance);
+
+/// <summary>
 ///     A check before the entry: its code, whether it passed, and what the dialog shows.
 /// </summary>
 public sealed record EntryCheckResponse(string Code, bool Passed, string Text);
@@ -87,7 +108,7 @@ public sealed record EntryRefusedResponse(IReadOnlyList<EntryCheckResponse> Chec
 ///     quantity, where it is (<c>pending</c>, <c>sent</c>, <c>filled</c>, <c>rejected</c>, <c>cancelled</c>) and why it was not
 ///     placed or was refused.
 /// </summary>
-public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quantity, string Status, string? Refusal);
+public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quantity, string Status, string? Refusal, decimal? Trigger, decimal? Share);
 
 /// <summary>
 ///     A trade by an idea (spec idea-trades «Раздел „Сделки“»): its idea as it was at the click, the account by id — empty once
@@ -145,7 +166,15 @@ public sealed record TradeResponse(
     IReadOnlyList<TradeLevelResponse> Levels,
     string? Trailing,
     string? TrailingRefusal,
-    decimal? HeldShare);
+    decimal? HeldShare,
+    decimal? IdeaStop,
+    bool StopMoved,
+    string? StopRefusal,
+    decimal? LimitStop,
+    decimal? BreakevenTrigger,
+    decimal? TrailingTrigger,
+    decimal? TrailingDistance,
+    decimal? BreakevenPrice);
 
 /// <summary>
 ///     A page of trades, the number of all of its tab, the page and its size, the numbers of the open and of the closed, and
