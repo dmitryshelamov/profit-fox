@@ -122,6 +122,11 @@ public static class TradeResponses
             Of(count.Profit));
     }
 
+    public static LossLimitPreviewResponse Of(LossLimitPreviewRow row)
+    {
+        return new LossLimitPreviewResponse(row.TradeId, row.Symbol, TradeNames.Of(row.Side), row.Stop, row.NewStop, TradeNames.Of(row.NewSource), row.Closes, row.LossPercent, row.PriceKnown);
+    }
+
     public static EntryCheckResponse Of(EntryCheck check)
     {
         return new EntryCheckResponse(check.Code, check.Passed, check.Text);

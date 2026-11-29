@@ -61,6 +61,53 @@ public sealed class TradesControllerTests
         Assert.That((preview.AccountName, preview.Free), Is.EqualTo(("Основной", (decimal?)1250.40m)));
     }
 
+    // Change apply-loss-limit-to-open-trades, task 6.2 (design.md, decision 6): the trades a new limit would give another
+    // stop, by the price of Bybit now; a trade waiting for its entry does not close.
+    [Test]
+    public async Task The_preview_of_a_new_limit_of_the_loss_tells_the_trades_whose_stop_would_change()
+    {
+        Trade trade = await _bench.Sender.Send(new ProfitFox.Application.Commands.Trades.OpenTrade.OpenTradeCommand((await _bench.Idea()).Id, null, null));
+
+        HttpResponseMessage answer = await _api.Http.GetAsync("/api/trades/settings/loss-limit-preview?percent=2");
+        LossLimitPreviewResponse[] rows = (await answer.Content.ReadFromJsonAsync<LossLimitPreviewResponse[]>(Json))!;
+        LossLimitPreviewResponse[] same = (await _api.Http.GetFromJsonAsync<LossLimitPreviewResponse[]>("/api/trades/settings/loss-limit-preview?percent=3", Json))!;
+
+        Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(rows, Is.EqualTo(new[] { new LossLimitPreviewResponse(trade.Id, "SOLUSDT", "long", 231.38m, 232.66m, "limit", false, 0m, true) }));
+        Assert.That(same, Is.Empty, "the stop of the idea stays within 3 %");
+        Assert.That((await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!.Stop, Is.EqualTo(231.38m), "nothing is written");
+    }
+
+    [Test]
+    public async Task A_limit_of_the_loss_out_of_the_rules_is_422_at_its_field()
+    {
+        HttpResponseMessage wide = await _api.Http.GetAsync("/api/trades/settings/loss-limit-preview?percent=17");
+        HttpResponseMessage none = await _api.Http.GetAsync("/api/trades/settings/loss-limit-preview?percent=0");
+
+        Assert.That((wide.StatusCode, none.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity)));
+        Assert.That((await wide.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Code, error.Field)), Is.EqualTo(new[] { ("TooWide", (string?)"maxLossPercent") }));
+        Assert.That((await none.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Code, error.Field)), Is.EqualTo(new[] { ("Positive", (string?)"maxLossPercent") }));
+    }
+
+    // The reason of a close by the limit of the loss in the answers.
+    [Test]
+    public async Task A_trade_closed_by_the_limit_of_the_loss_has_its_reason_in_the_answer()
+    {
+        Trade trade = await _bench.Sender.Send(new ProfitFox.Application.Commands.Trades.OpenTrade.OpenTradeCommand((await _bench.Idea()).Id, null, null));
+        DateTimeOffset at = DateTimeOffset.UtcNow;
+        await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(trade.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, at));
+            book.Fills.Add(new TradeFill("x1", book.Trade.Id, TradeSide.Short, 233m, 0.4m, 0.05m, FillKind.Exit, TradeCloseReason.LossLimit, at.AddSeconds(5)));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["e1", "x1"], CancellationToken.None);
+
+        TradeResponse read = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{trade.Id}", Json))!;
+
+        Assert.That((read.State, read.CloseReason), Is.EqualTo(("closed", "lossLimit")));
+    }
+
     [Test]
     public async Task An_idea_or_an_account_that_is_not_there_is_404_and_Bybit_that_does_not_answer_is_503()
     {

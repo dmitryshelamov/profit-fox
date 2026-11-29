@@ -69,6 +69,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
     public bool MarketUnavailable { get; set; }
 
     /// <summary>
+    ///     The pairs whose rules the exchange does not give, though it trades and prices them.
+    /// </summary>
+    public HashSet<string> RulesHidden { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
     ///     The calls so far, in their order.
     /// </summary>
     public IReadOnlyList<(string Call, string ApiKey, string? Symbol)> CallsNow()
@@ -399,7 +404,7 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         lock (_gate)
         {
             Record("instruments-info", "", symbol);
-            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) ? pair.Rules : null);
+            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) && !RulesHidden.Contains(symbol) ? pair.Rules : null);
         }
     }
 

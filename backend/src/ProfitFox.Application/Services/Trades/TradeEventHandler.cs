@@ -95,6 +95,13 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             if (placed)
             {
                 trade.StopFailures = 0;
+                // The stop counted anew by a new limit of the loss (change apply-loss-limit-to-open-trades, design.md,
+                // decision 4) is on the exchange once the guard put it there.
+                if (trade.StopMoved && request.Stop == trade.Stop && trade.BreakevenStop is null)
+                {
+                    trade.StopMoved = false;
+                }
+
                 return true;
             }
 
@@ -312,7 +319,9 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
                     trade.BreakevenAt = now;
                     changed = true;
                 }
-                else if (trade.StopFailures > 0)
+                // A stop counted anew and not taken yet is not the one on the exchange: its refusals stay counted (change
+                // apply-loss-limit-to-open-trades, design.md, decision 4).
+                else if (trade.StopFailures > 0 && !trade.StopMoved)
                 {
                     trade.StopFailures = 0;
                     changed = true;

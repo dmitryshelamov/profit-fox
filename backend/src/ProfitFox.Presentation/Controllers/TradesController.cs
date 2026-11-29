@@ -20,8 +20,8 @@ namespace ProfitFox.Presentation.Controllers;
 
 /// <summary>
 ///     <c>/api/trades</c> (change take-idea-trades, design.md, decision 13; spec idea-trades): the count of an entry, the entry,
-///     the lists of the open and the closed trades, one trade, «Сохранить срок» (change add-trade-window), «Закрыть по рынку»
-///     and «Разобрана». A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
+///     the lists of the open and the closed trades, one trade, «Сохранить срок» (change add-trade-window), «Закрыть по рынку»,
+///     «Разобрана», and what a new limit of the loss would do to the trades (change apply-loss-limit-to-open-trades). A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
 ///     a trade its state does not allow 409; Bybit that did not answer 503 and another refusal of Bybit 502. The API reads
 ///     Bybit and sends no order: the trading Worker does.
 /// </summary>
@@ -37,6 +37,26 @@ public class TradesController(ISender sender) : ControllerBase
     public async Task<ActionResult<EntryPreviewResponse>> Preview(EntryRequest request, CancellationToken cancellation)
     {
         return await Answer<EntryPreviewResponse>(async () => TradeResponses.Of(await sender.Send(new PreviewEntryQuery(request.IdeaId, request.AccountId, request.Amount), cancellation)));
+    }
+
+    /// <summary>
+    ///     What a limit of the loss of <paramref name="percent" /> would do to the trades waiting for their entry and open
+    ///     (change apply-loss-limit-to-open-trades, design.md, decision 6): the trades whose stop would change, and which of
+    ///     them would close by the market by the price now. A limit the rules of the settings refuse answers 422 at its field.
+    /// </summary>
+    [HttpGet("settings/loss-limit-preview", Name = "PreviewLossLimit")]
+    [ProducesResponseType<IReadOnlyList<LossLimitPreviewResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<IReadOnlyList<LossLimitPreviewResponse>>> PreviewLossLimit([FromQuery] decimal percent, CancellationToken cancellation)
+    {
+        try
+        {
+            return (await sender.Send(new PreviewLossLimitQuery(percent), cancellation)).Select(TradeResponses.Of).ToList();
+        }
+        catch (TradeSettingsRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Problems.Select(problem => new RequestError(problem.Code, problem.Reason) { Field = problem.Field })]));
+        }
     }
 
     [HttpPost(Name = "OpenTrade")]

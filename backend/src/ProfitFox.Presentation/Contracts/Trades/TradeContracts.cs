@@ -162,3 +162,20 @@ public sealed record TradePageResponse(
     decimal ClosedResult,
     decimal ClosedFees,
     decimal OpenUnrealised);
+
+/// <summary>
+///     A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision
+///     6): its pair and side, its stop now and the new one with its source (<c>idea</c>, <c>limit</c>), whether it would
+///     close by the market by the price now, the move of the price now from the price of the click in percent — below nought
+///     against the trade —, and whether Bybit gave the price.
+/// </summary>
+public sealed record LossLimitPreviewResponse(
+    Guid TradeId,
+    string Symbol,
+    string Side,
+    decimal Stop,
+    decimal NewStop,
+    string NewSource,
+    bool Closes,
+    decimal? LossPercent,
+    bool PriceKnown);
