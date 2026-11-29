@@ -14,8 +14,9 @@ internal static class MarketListQueries
         m.exchange AS "ExchangeName", m.uid AS "Uid", m.name AS "Name", m.lot AS "Lot", m.price_step AS "PriceStep", m.short_enabled AS "ShortEnabled"
         """;
 
-    // A part of the symbol, whatever the case; the text is a value, not a pattern.
-    public const string Search = "(@Search IS NULL OR strpos(upper(m.symbol), upper(@Search)) > 0)";
+    // A part of the symbol, or of the name of a share (change add-moex-shares), whatever the case; the text is a value, not a
+    // pattern. A pair has no name, so its search is the one it was.
+    public const string Search = "(@Search IS NULL OR strpos(upper(m.symbol), upper(@Search)) > 0 OR strpos(upper(coalesce(m.name, '')), upper(@Search)) > 0)";
 
     // The open ideas of a pair that match the choices of an idea and the conditions of an idea.
     public static string OpenIdea(string conditions)

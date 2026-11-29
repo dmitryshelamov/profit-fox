@@ -1,0 +1,258 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+using ProfitFox.Application.Services.MarketData;
+using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Market;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+using ProfitFox.Presentation.Contracts.Filters;
+using ProfitFox.Presentation.Contracts.Ideas;
+using ProfitFox.Presentation.Contracts.Market;
+using ProfitFox.Tests.Integration.MarketData;
+
+using static ProfitFox.Tests.Shared.Calendars.MoexDays;
+
+using MarketExchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange;
+
+namespace ProfitFox.Tests.Integration.Presentation.Controllers;
+
+/// <summary>
+///     Change add-moex-shares, tasks 8.2 and 8.3: spec market-overview «Список пар рынка», «Акции в списке рынка», «Страница
+///     акции», «График акции» and spec saved-filters «Поля рынка у акций» over the API with the shares on.
+/// </summary>
+[NonParallelizable]
+public sealed class MarketShareApiTests
+{
+    private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    private static readonly DateOnly Monday = new DateOnly(2026, 11, 30);
+    private static readonly TInvestSettings Shares = new TInvestSettings(Enabled: true, HistoryStart: new DateTimeOffset(2024, 11, 1, 0, 0, 0, TimeSpan.Zero));
+    private MarketDataServer _market = null!;
+
+    [SetUp]
+    public async Task Start()
+    {
+        await BenchDatabase.Reset();
+        _market = await MarketDataServer.Start();
+        _market.Data.Schedule.AddRange(Weekdays(new DateOnly(2024, 11, 1), Monday.AddDays(7)).Select(day => new FakeScheduleDay(day)));
+        _market.Data.CoveredFroms["sber"] = Msk(2024, 11, 4, 0);
+        await BenchServices.Get<IMarketPairRepository>().ReplaceAsync(
+            [
+                Pair("BTCUSDT", InstrumentKind.Crypto, turnover: 9_000_000_000m),
+                Pair("TSLAUSDT", InstrumentKind.Stock, turnover: 5_000_000m),
+                Share("SBER", "Сбер Банк", turnover: 12_400_000_000m),
+                Share("GAZP", "Газпром", turnover: 3_000_000_000m)
+            ],
+            CancellationToken.None);
+    }
+
+    [TearDown]
+    public async Task Stop()
+    {
+        await _market.DisposeAsync();
+    }
+
+    [Test]
+    public async Task The_kind_moex_gives_only_the_shares_with_the_exchange_tinvest_in_roubles_and_their_terms()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPageResponse page = await Market(api, "?kind=moex");
+
+        Assert.That(page.Items.Select(row => row.Symbol), Is.EquivalentTo(new[] { "SBER", "GAZP" }));
+        Assert.That(page.Items.Select(row => (row.Kind, row.Exchange, row.Currency)).Distinct(), Is.EqualTo(new[] { ("moex", "tinvest", "RUB") }));
+        MarketPairResponse sber = page.Items.Single(row => row.Symbol == "SBER");
+        Assert.That(sber.Share, Is.EqualTo(new ShareTermsResponse("uid-sber", "Сбер Банк", 10, 0.01, ShortEnabled: true)));
+        Assert.That((sber.OpenInterest, sber.FundingRate), Is.EqualTo(((double?)null, (double?)null)));
+    }
+
+    [Test]
+    public async Task A_row_of_a_pair_carries_bybit_and_USDT_and_the_kinds_count_apart()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPageResponse stock = await Market(api, "?kind=stock");
+        MarketPageResponse all = await Market(api, "");
+
+        Assert.That(stock.Items.Select(row => (row.Symbol, row.Exchange, row.Currency, row.Share)), Is.EqualTo(new[] { ("TSLAUSDT", "bybit", "USDT", (ShareTermsResponse?)null) }));
+        Assert.That(all.Total, Is.EqualTo(4));
+    }
+
+    [TestCase("asc")]
+    [TestCase("desc")]
+    public async Task By_open_interest_the_shares_stand_after_every_pair(string direction)
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPageResponse page = await Market(api, $"?sort=openInterest&direction={direction}");
+
+        Assert.That(page.Items.Select(row => row.Exchange).TakeLast(2), Is.All.EqualTo("tinvest"));
+    }
+
+    [Test]
+    public async Task By_turnover_roubles_and_USDT_are_sorted_as_numbers()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPageResponse page = await Market(api, "?sort=turnover24h&direction=desc");
+
+        Assert.That(page.Items.Select(row => row.Symbol), Is.EqualTo(new[] { "SBER", "BTCUSDT", "GAZP", "TSLAUSDT" }));
+    }
+
+    [TestCase("сбер", "SBER")]
+    [TestCase("СБЕР", "SBER")]
+    [TestCase("gaz", "GAZP")]
+    [TestCase("btc", "BTCUSDT")]
+    public async Task The_search_finds_a_share_by_a_part_of_its_ticker_or_of_its_name(string search, string symbol)
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPageResponse page = await Market(api, $"?search={Uri.EscapeDataString(search)}");
+
+        Assert.That(page.Items.Select(row => row.Symbol), Is.EqualTo(new[] { symbol }));
+    }
+
+    [Test]
+    public async Task An_unknown_kind_is_still_refused()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        HttpResponseMessage response = await api.Http.GetAsync("/api/market/pairs?kind=spot");
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("moex"));
+    }
+
+    [Test]
+    public async Task The_ideas_of_the_kind_moex_are_none_and_the_list_works()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        IdeaPageResponse ideas = (await api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?kind=moex", Json))!;
+
+        Assert.That(ideas.Total, Is.Zero);
+    }
+
+    [Test]
+    public async Task A_condition_on_the_turnover_compares_millions_of_roubles_and_one_on_funding_takes_no_share()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        FilterResponse turnover = await Filter(api, "Оборот", new FilterConditionDto("turnover24h", "gt", "100"));
+        FilterResponse funding = await Filter(api, "Фандинг", new FilterConditionDto("fundingRate", "ge", "0.03"));
+        MarketPageResponse big = await Market(api, $"?kind=moex&filter={turnover.Id}");
+        MarketPageResponse funded = await Market(api, $"?kind=moex&filter={funding.Id}");
+
+        Assert.That(big.Items.Select(row => row.Symbol), Is.EquivalentTo(new[] { "SBER", "GAZP" }), "12 400 and 3 000 million roubles");
+        Assert.That(funded.Items, Is.Empty);
+    }
+
+    [Test]
+    public async Task The_page_of_SBER_at_12_00_says_the_trading_goes()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        MarketPairResponse sber = await Page(api, "SBER");
+
+        Assert.That((sber.Kind, sber.Exchange, sber.Currency), Is.EqualTo(("moex", "tinvest", "RUB")));
+        Assert.That(sber.Share!.Name, Is.EqualTo("Сбер Банк"));
+        Assert.That(sber.Trading, Is.EqualTo(new TradingStateResponse(Open: true, NextOpen: null)));
+    }
+
+    [Test]
+    public async Task The_page_of_SBER_at_20_30_on_Monday_says_the_trading_opens_on_Tuesday_at_10_00()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 20, 30));
+
+        MarketPairResponse sber = await Page(api, "SBER");
+
+        Assert.That(sber.Trading, Is.EqualTo(new TradingStateResponse(Open: false, Msk(Monday.AddDays(1), 10).ToUnixTimeMilliseconds())));
+    }
+
+    [Test]
+    public async Task Without_the_next_day_in_the_schedule_the_page_says_only_that_the_trading_is_closed()
+    {
+        _market.Data.Schedule.RemoveAll(day => day.Day.Date > Monday);
+        await using BenchTestApplication api = Api(Msk(Monday, 20, 30));
+
+        MarketPairResponse sber = await Page(api, "SBER");
+
+        Assert.That(sber.Trading, Is.EqualTo(new TradingStateResponse(Open: false, NextOpen: null)));
+    }
+
+    [Test]
+    public async Task The_chart_of_SBER_on_4h_is_a_page_of_500_candles_of_the_sessions_and_the_page_before_another_500()
+    {
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairChartResponse first = await Chart(api, "SBER", "4h", before: null);
+        PairChartResponse second = await Chart(api, "SBER", "4h", before: first.Candles[0].OpenTime);
+
+        Assert.That(first.Candles, Has.Count.EqualTo(500));
+        Assert.That(second.Candles, Has.Count.EqualTo(500));
+        Assert.That(second.Candles[^1].OpenTime, Is.LessThan(first.Candles[0].OpenTime));
+        Assert.That(first.Candles.Select(candle => TimeOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(candle.OpenTime).UtcDateTime + TradingCalendar.Moscow)).Distinct().Order(), Is.EqualTo(new[] { new TimeOnly(10, 0), new TimeOnly(14, 0), new TimeOnly(18, 0) }), "no candle of the evening");
+        Assert.That(first.Funding, Is.Empty);
+        Assert.That(_market.Data.RestRequests, Has.None.StartsWith("funding"), "a share has no funding to read");
+    }
+
+    [Test]
+    public async Task The_chart_of_a_share_the_service_still_loads_says_it_loads()
+    {
+        _market.Data.Loading.Add("sber");
+        await using BenchTestApplication api = Api(Msk(Monday, 20));
+
+        PairChartResponse chart = await Chart(api, "SBER", "1h", before: null);
+
+        Assert.That(chart.Loading, Is.True);
+        Assert.That(chart.Candles, Is.Empty);
+    }
+
+    private BenchTestApplication Api(DateTimeOffset now)
+    {
+        return new BenchTestApplication(_market, time: new FixedTime(now), shares: Shares);
+    }
+
+    private static async Task<MarketPageResponse> Market(BenchTestApplication api, string query)
+    {
+        HttpResponseMessage response = await api.Http.GetAsync($"/api/market/pairs{query}");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<MarketPageResponse>(Json))!;
+    }
+
+    private static async Task<MarketPairResponse> Page(BenchTestApplication api, string symbol)
+    {
+        HttpResponseMessage response = await api.Http.GetAsync($"/api/market/pairs/{symbol}");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<MarketPairResponse>(Json))!;
+    }
+
+    private static async Task<PairChartResponse> Chart(BenchTestApplication api, string symbol, string timeframe, long? before)
+    {
+        HttpResponseMessage response = await api.Http.GetAsync($"/api/market/pairs/{symbol}/chart?timeframe={timeframe}{(before is { } at ? $"&before={at}" : "")}");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<PairChartResponse>(Json))!;
+    }
+
+    private static async Task<FilterResponse> Filter(BenchTestApplication api, string name, FilterConditionDto condition)
+    {
+        HttpResponseMessage created = await api.Http.PostAsJsonAsync("/api/filters", new SaveFilterRequest(name, "market", [condition]), Json);
+        Assert.That(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        return (await created.Content.ReadFromJsonAsync<FilterResponse>(Json))!;
+    }
+
+    private static MarketPair Pair(string symbol, InstrumentKind kind, decimal turnover)
+    {
+        return new MarketPair(symbol, 100, 0, 0, 0, turnover, 1000, 100_000, 0.0004m, null, DateTimeOffset.UtcNow, kind);
+    }
+
+    private static MarketPair Share(string symbol, string name, decimal turnover)
+    {
+        return new MarketPair(symbol, 301.5m, 0, 0, 0.01m, turnover, null, null, null, null, DateTimeOffset.UtcNow, InstrumentKind.Moex)
+        {
+            Exchange = MarketExchange.TInvest,
+            Share = new ShareTerms($"uid-{symbol.ToLowerInvariant()}", name, 10, 0.01m, ShortEnabled: true)
+        };
+    }
+}

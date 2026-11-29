@@ -25,16 +25,27 @@ public static class MarketResponses
             (double?)row.Pair.FundingRate,
             row.Pair.NextFunding?.ToUnixTimeMilliseconds(),
             row.Pair.UpdatedAt.ToUnixTimeMilliseconds(),
-            [.. row.Ideas.Select(idea => new IdeaBadgeResponse(idea.Strategy, idea.Timeframe, idea.Side))]);
+            [.. row.Ideas.Select(idea => new IdeaBadgeResponse(idea.Strategy, idea.Timeframe, idea.Side))],
+            Exchanges.Name(row.Pair.Exchange),
+            row.Pair.Currency,
+            Terms(row.Pair.Share));
+    }
+
+    private static ShareTermsResponse? Terms(ShareTerms? share)
+    {
+        return share is null ? null : new ShareTermsResponse(share.Uid, share.Name, (double)share.Lot, (double)share.PriceStep, share.ShortEnabled);
     }
 
     public static MarketPairResponse Of(MarketPairInternal pair)
     {
         // The kind of the pair page is the one of the catalog now, with a snapshot and before one.
+        // The terms of a share are those of the catalog now, as its kind (change add-moex-shares).
         string kind = InstrumentKinds.Name(pair.Pair.Kind);
-        return pair.Row is { } row
+        TradingStateResponse? trading = pair.Trading is { } state ? new TradingStateResponse(state.Open, state.NextOpen?.ToUnixTimeMilliseconds()) : null;
+        MarketPairResponse response = pair.Row is { } row
             ? Of(row) with { Kind = kind }
-            : new MarketPairResponse(pair.Pair.Symbol, kind, null, null, null, null, null, null, null, null, null, null, []);
+            : new MarketPairResponse(pair.Pair.Symbol, kind, null, null, null, null, null, null, null, null, null, null, [], Exchanges.Name(pair.Pair.Exchange), pair.Pair.Currency);
+        return response with { Exchange = Exchanges.Name(pair.Pair.Exchange), Currency = pair.Pair.Currency, Share = Terms(pair.Pair.Share), Trading = trading };
     }
 
     public static MarketPageResponse Of(MarketPairsResult result)

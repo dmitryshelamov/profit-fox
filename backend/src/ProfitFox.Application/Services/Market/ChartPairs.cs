@@ -118,7 +118,8 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
     {
         try
         {
-            return await _reads.Run("catalog", symbol, catalog.LinearUsdtPerpetuals, CancellationToken.None);
+            // The pairs and the shares of the set of shares (change add-moex-shares): a share has its page too.
+            return await _reads.Run("catalog", symbol, async token => (IReadOnlyList<Instrument>)[.. await catalog.LinearUsdtPerpetuals(token), .. await catalog.Shares(token)], CancellationToken.None);
         }
         catch (ReadTimedOutException exception)
         {

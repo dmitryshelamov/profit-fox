@@ -7,6 +7,7 @@ using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Application.Queries.Market;
 
@@ -22,7 +23,8 @@ internal sealed class GetPairChartQueryHandler(
     IRecentHistory history,
     TimeProvider time,
     ILogger<GetPairChartQueryHandler>? logger = null,
-    PageReads? reads = null) : IRequestHandler<GetPairChartQuery, PairChartInternal?>
+    PageReads? reads = null,
+    ITradingCalendarProvider? calendars = null) : IRequestHandler<GetPairChartQuery, PairChartInternal?>
 {
     public const int Page = 500;
 
@@ -42,6 +44,10 @@ internal sealed class GetPairChartQueryHandler(
         }
 
         TimeSpan catalogTook = time.GetElapsedTime(started);
+        if (pair.Exchange == Exchange.TInvest)
+        {
+            return await Share(pair, timeframe, request, cancellationToken);
+        }
 
         // The candles and the payments go together (task 20.9): the payments over the window of the candles, from its start
         // — the window ends at the boundary of the timeframe before `before`, 500 candles long.
@@ -82,6 +88,22 @@ internal sealed class GetPairChartQueryHandler(
             ? [.. funding.Items.Where(payment => payment.Time >= candles.Items[0].OpenTime)]
             : funding.Items;
         return new PairChartInternal(timeframe, funding.Loading, candles.Items, payments);
+    }
+
+    // The chart of a share (change add-moex-shares, spec market-overview «График акции»): the page of 500 candles of the main
+    // session counted back by the calendar, the current day included; a share has no funding to read.
+    private async Task<PairChartInternal> Share(Instrument share, TimeSpan timeframe, GetPairChartQuery request, CancellationToken cancellationToken)
+    {
+        if (calendars is null)
+        {
+            return new PairChartInternal(timeframe, Loading: true, [], []);
+        }
+
+        TradingCalendar calendar = await calendars.Get(Exchange.TInvest, cancellationToken);
+        DateTimeOffset before = request.Before ?? time.GetUtcNow();
+        IReadSteps steps = (reads ?? new PageReads(time)).Of(request.Symbol);
+        RecentRead<HistoryCandle> candles = await Within(steps, "candles", token => history.ShareCandles(share.Id, calendar, timeframe, before, Page, token), cancellationToken);
+        return candles.Loading ? new PairChartInternal(timeframe, Loading: true, [], []) : new PairChartInternal(timeframe, Loading: false, candles.Items, []);
     }
 
     // A read under the limit of the page: out of time, it is still loading (task 23.2).
