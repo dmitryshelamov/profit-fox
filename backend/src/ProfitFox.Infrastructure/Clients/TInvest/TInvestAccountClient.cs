@@ -236,7 +236,7 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     // Grpc.Net.Client writes for it, which no broker writes.
     private static bool NotOfTheBroker(Status status)
     {
-        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && status.Detail.StartsWith(NotGrpc, StringComparison.Ordinal);
+        return status.StatusCode is StatusCode.Unauthenticated or StatusCode.PermissionDenied && status.Detail is { } detail && detail.StartsWith(NotGrpc, StringComparison.Ordinal);
     }
 
     private static bool Unavailable(StatusCode status)
