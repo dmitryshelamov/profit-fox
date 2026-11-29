@@ -72,7 +72,7 @@ public sealed class EntryContextReader(
         try
         {
             ProtectedSecret secret = await accounts.SecretAsync(account.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no account {account.Id}.");
-            credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+            credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
         }
         catch (SecretUnreadableException)
         {

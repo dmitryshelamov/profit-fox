@@ -35,8 +35,8 @@ internal sealed class GetAccountBalanceQueryHandler(IExchangeAccountRepository a
         ProtectedSecret secret = await accounts.SecretAsync(account.Id, cancellationToken)
                                  ?? throw new KeyNotFoundException($"There is no account {request.Id}.");
         string revealed = protector.Reveal(account.Id, secret);
-        decimal free = await exchange.FreeAsync(account.ApiKey, revealed, cancellationToken);
-        string? mode = await exchange.MarginModeAsync(account.ApiKey, revealed, cancellationToken);
+        decimal free = await exchange.FreeAsync(account.BybitKey, revealed, cancellationToken);
+        string? mode = await exchange.MarginModeAsync(account.BybitKey, revealed, cancellationToken);
         await accounts.SetMarginModeAsync(account.Id, mode, cancellationToken);
         return new AccountBalanceInternal(free, mode);
     }

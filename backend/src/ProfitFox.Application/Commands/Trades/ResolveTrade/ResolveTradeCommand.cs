@@ -44,7 +44,7 @@ internal sealed class ResolveTradeCommandHandler(
         {
             try
             {
-                var credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+                var credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
                 IReadOnlyList<ExchangePosition> positions = await trading.PositionsAsync(credentials, trade.Symbol, cancellationToken);
                 if (positions.Any(position => position.Size > 0))
                 {

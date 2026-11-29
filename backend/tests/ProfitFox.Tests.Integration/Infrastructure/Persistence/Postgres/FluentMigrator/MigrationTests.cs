@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Npgsql;
 
+using NUnit.Framework.Constraints;
+
 using ProfitFox.Infrastructure.Persistence.Postgres;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
 using ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator;
@@ -65,7 +67,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611300101L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -410,16 +412,19 @@ public sealed class MigrationTests
             await ColumnsOf(connection, ["exchange_accounts"]),
             Is.EqualTo(new[]
             {
-                "exchange_accounts.id:uuid:NO", "exchange_accounts.name:text:NO", "exchange_accounts.api_key:text:NO",
+                "exchange_accounts.id:uuid:NO", "exchange_accounts.name:text:NO", "exchange_accounts.api_key:text:YES",
                 "exchange_accounts.secret_nonce:bytea:NO", "exchange_accounts.secret_ciphertext:bytea:NO", "exchange_accounts.secret_tag:bytea:NO",
-                "exchange_accounts.uid:bigint:NO", "exchange_accounts.created_at:timestamp with time zone:NO",
+                "exchange_accounts.uid:bigint:YES", "exchange_accounts.created_at:timestamp with time zone:NO",
                 "exchange_accounts.margin_mode:text:YES", "exchange_accounts.fills_cursor_at:timestamp with time zone:YES",
-                "exchange_accounts.feed:text:YES", "exchange_accounts.feed_changed_at:timestamp with time zone:YES"
+                "exchange_accounts.feed:text:YES", "exchange_accounts.feed_changed_at:timestamp with time zone:YES",
+                "exchange_accounts.exchange:text:NO", "exchange_accounts.broker_account:text:YES",
+                "exchange_accounts.broker_account_name:text:YES", "exchange_accounts.tariff:text:YES"
             }));
         Assert.That(
             await connection.QueryAsync<string>("SELECT indexdef FROM pg_indexes WHERE tablename = 'exchange_accounts' AND indexname LIKE '%_ux' ORDER BY indexname"),
             Is.EqualTo(new[]
             {
+                "CREATE UNIQUE INDEX exchange_accounts_broker_account_ux ON public.exchange_accounts USING btree (broker_account) WHERE (broker_account IS NOT NULL)",
                 "CREATE UNIQUE INDEX exchange_accounts_name_ux ON public.exchange_accounts USING btree (lower(name))",
                 "CREATE UNIQUE INDEX exchange_accounts_uid_ux ON public.exchange_accounts USING btree (uid)"
             }));
@@ -455,6 +460,60 @@ public sealed class MigrationTests
 
         Assert.That(await ColumnsOf(connection, ["exchange_accounts"]), Has.None.StartsWith("exchange_accounts.margin_mode:"));
         Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM exchange_accounts"), Is.EqualTo(1));
+    }
+
+    /// <summary>
+    ///     Change add-tinvest-accounts, task 2.3 (design.md, decision 1, «Migration Plan»): an account of before is read as one
+    ///     of bybit with its UID and key; the database refuses another exchange, an account of tinvest without its account at
+    ///     the broker, one of bybit without its UID or key, and a second account of one account at the broker; Down gives the
+    ///     columns of before back and keeps the accounts of Bybit.
+    /// </summary>
+    [Test]
+    public async Task The_exchange_of_an_account_comes_as_bybit_checks_the_row_by_it_and_goes_back()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290002);
+        string[] before = await ColumnsOf(connection, ["exchange_accounts"]);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at, margin_mode) VALUES (gen_random_uuid(), 'Основной', 'key', '\\x00', '\\x00', '\\x00', 104857321, now(), 'REGULAR_MARGIN')");
+
+        runner.MigrateUp(202611300101);
+
+        Assert.That(
+            await connection.QuerySingleAsync<(string, long?, string?, string?)>("SELECT exchange, uid, api_key, margin_mode FROM exchange_accounts"),
+            Is.EqualTo(("bybit", (long?)104857321, (string?)"key", (string?)"REGULAR_MARGIN")),
+            "spec «Прежние аккаунты»");
+        await connection.ExecuteAsync(Insert("Акции", "tinvest", "NULL", "NULL", "'2000123456'"));
+        await connection.ExecuteAsync(Insert("Акции 2", "tinvest", "NULL", "NULL", "'2000777777'"));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM exchange_accounts WHERE exchange = 'tinvest'"), Is.EqualTo(2));
+
+        Assert.That(() => connection.ExecuteAsync(Insert("Без счёта", "tinvest", "NULL", "NULL", "NULL")), Refused("23514"), "tinvest without its account at the broker");
+        Assert.That(() => connection.ExecuteAsync(Insert("Без UID", "bybit", "NULL", "'key-2'", "NULL")), Refused("23514"), "bybit without its UID");
+        Assert.That(() => connection.ExecuteAsync(Insert("Без ключа", "bybit", "104850011", "NULL", "NULL")), Refused("23514"), "bybit without its key");
+        Assert.That(() => connection.ExecuteAsync(Insert("Биржа", "binance", "104850011", "'key-3'", "NULL")), Refused("23514"), "another exchange");
+        Assert.That(() => connection.ExecuteAsync(Insert("Тот же счёт", "tinvest", "NULL", "NULL", "'2000123456'")), Refused("23505"), "a second account of one account at the broker");
+
+        Assert.That(() => runner.MigrateDown(202611290002), Throws.Exception, "Down stops on an account of tinvest");
+        await connection.ExecuteAsync("DELETE FROM exchange_accounts WHERE exchange = 'tinvest'");
+        runner.MigrateDown(202611290002);
+
+        Assert.That(await ColumnsOf(connection, ["exchange_accounts"]), Is.EqualTo(before));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM exchange_accounts"), Is.EqualTo(1));
+    }
+
+    private static string Insert(string name, string exchange, string uid, string apiKey, string brokerAccount)
+    {
+        return $"INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at, exchange, broker_account) VALUES (gen_random_uuid(), '{name}', {apiKey}, '\\x00', '\\x00', '\\x00', {uid}, now(), '{exchange}', {brokerAccount})";
+    }
+
+    private static IResolveConstraint Refused(string state)
+    {
+        return Throws.InstanceOf<PostgresException>().With.Property(nameof(PostgresException.SqlState)).EqualTo(state);
     }
 
     /// <summary>

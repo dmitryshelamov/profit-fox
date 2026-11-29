@@ -5,7 +5,7 @@ namespace ProfitFox.Presentation.Contracts.Accounts;
 ///     UID of Bybit, the API key in full, the margin mode last read — as Bybit names it, null when none — and when it was
 ///     added. There is no field of the secret.
 /// </summary>
-public sealed record AccountResponse(Guid Id, string Name, long Uid, string ApiKey, string? MarginMode, DateTimeOffset CreatedAt);
+public sealed record AccountResponse(Guid Id, string Name, long? Uid, string? ApiKey, string? MarginMode, DateTimeOffset CreatedAt);
 
 /// <summary>
 ///     What an account is added with: its name, the API key and its secret.

@@ -276,7 +276,7 @@ public sealed class Trader(
             ExchangeCredentials credentials;
             try
             {
-                credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+                credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
             }
             catch (SecretUnreadableException exception)
             {
@@ -1154,7 +1154,7 @@ public sealed class Trader(
             return null;
         }
 
-        return new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+        return new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
     }
 
     // ------------------------------------------------------------------ the prices and the loss of the day

@@ -22,17 +22,17 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 2. Домен и хранение
 
-- [ ] 2.1 Перечисление `Exchange` (`Bybit`, `TInvest`; если `add-moex-shares` уже применено — его же) и новые поля
+- [x] 2.1 Перечисление `Exchange` (`Bybit`, `TInvest`; если `add-moex-shares` уже применено — его же) и новые поля
   `ExchangeAccount` (`Exchange`, `BrokerAccount`, `BrokerAccountName`, `Tariff`;
   необязательные `Uid`, `ApiKey`). Проверить: тесты сущности и прежние тесты аккаунтов зелёные.
-- [ ] 2.2 `TInvestAccountRules.Check` в `Domain/Services/Accounts`: счёт открыт, брокерский, доступ полный; порядок
+- [x] 2.2 `TInvestAccountRules.Check` в `Domain/Services/Accounts`: счёт открыт, брокерский, доступ полный; порядок
   проверок и тексты причин. Проверить тестами `TInvestAccountRulesTests`: сценарии spec «Два счёта», «Токен только для
   чтения» и закрытый счёт.
-- [ ] 2.3 Миграция `exchange_accounts`: `exchange` с умолчанием `bybit` и проверкой значений, `broker_account`,
+- [x] 2.3 Миграция `exchange_accounts`: `exchange` с умолчанием `bybit` и проверкой значений, `broker_account`,
   `broker_account_name`, `tariff`, необязательные `uid` и `api_key`, проверка строки по бирже, уникальный индекс
   `broker_account`. Проверить интеграционным тестом миграции: прежняя строка читается как `bybit`; строка `tinvest` без
   `broker_account` и строка `bybit` без `uid` отклонены базой.
-- [ ] 2.4 `ExchangeAccountRepository`: запись и чтение новых полей; `AddAsync` различает занятое имя, UID и счёт
+- [x] 2.4 `ExchangeAccountRepository`: запись и чтение новых полей; `AddAsync` различает занятое имя, UID и счёт
   брокера; запоминание маржинальной торговли и тарифа. Проверить тестами репозитория: сценарии «Тот же счёт другим
   токеном», «Два счёта одного токена», «Тот же счёт после удаления», «Имя занято аккаунтом другой биржи».
 
