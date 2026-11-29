@@ -7,6 +7,11 @@ export type Halt = Schemas['HaltResponse'];
 /** The settings of the risk module (spec trade-risk «Настройки риска», «Сроки и попытки»). */
 export type RiskSettings = Schemas['TradeSettingsResponse'];
 export type RiskSettingsRequest = Schemas['TradeSettingsRequest'];
+/** A level of the plan of the protection of the profit (change add-profit-protection): the move in percent and the share. */
+export type ProfitLevel = Schemas['ProfitLevelRequest'];
+
+/** The most levels of a plan (spec trade-profit-protection «Параметры фиксации прибыли»). */
+export const maxProfitLevels = 5;
 
 /** The key of the state of the risk module. */
 export const riskStateKey = ['risk', 'state'] as const;

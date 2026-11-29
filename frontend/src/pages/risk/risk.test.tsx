@@ -301,4 +301,221 @@ describe('the section «Риск»', () => {
     );
     expect(screen.getByRole('region', { name: 'Баннер стоп-крана' })).toBeInTheDocument();
   });
+
+  // Change add-profit-protection, task 8.1: spec trade-risk «Раздел „Риск“» — the group «Фиксация прибыли».
+  describe('the group «Фиксация прибыли»', () => {
+    const planned = riskSettings({
+      profitProtection: true,
+      breakevenTrigger: 0.3,
+      profitLevels: [
+        { trigger: 1, share: 50 },
+        { trigger: 2, share: 25 },
+      ],
+      trailingTrigger: 1,
+      trailingDistance: 0.5,
+    });
+    const group = () => within(screen.getByRole('region', { name: 'Фиксация прибыли' }));
+
+    // Scenario «Параметры по группам».
+    it('has the switch, the trigger of the breakeven, the rows of the levels and the trailing', async () => {
+      routes({ 'GET /api/risk/settings': () => json(planned) });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await waitFor(() =>
+        expect(group().getByRole('switch', { name: 'Фиксация прибыли' })).toBeChecked(),
+      );
+      expect(group().getByLabelText('Перенести стоп в ноль после')).toHaveValue('0.3');
+      expect(group().getByLabelText('Цена прошла, рубеж 1')).toHaveValue('1');
+      expect(group().getByLabelText('Продать, рубеж 1')).toHaveValue('50');
+      expect(group().getByLabelText('Цена прошла, рубеж 2')).toHaveValue('2');
+      expect(group().getByLabelText('Продать, рубеж 2')).toHaveValue('25');
+      expect(group().getByLabelText('Включить после')).toHaveValue('1');
+      expect(group().getByLabelText('Расстояние от лучшей цены')).toHaveValue('0.5');
+      expect(
+        group().getByText(/цена прошла 100.30 — стоп всей позиции встаёт на 100.11/),
+      ).toBeInTheDocument();
+      expect(
+        group().getByText(/после 101.00 стоп идёт на 0.50 ниже лучшей цены/),
+      ).toBeInTheDocument();
+      const names = screen
+        .getAllByRole('region')
+        .map((region) => region.getAttribute('aria-label'));
+      expect(names.indexOf('Фиксация прибыли')).toBeGreaterThan(names.indexOf('Стоп-кран'));
+      expect(names.indexOf('Фиксация прибыли')).toBeLessThan(names.indexOf('Сроки и попытки'));
+    });
+
+    // Scenario «Фиксация выключена».
+    it('keeps the saved values editable while off and says they do not act on new trades', async () => {
+      routes({ 'GET /api/risk/settings': () => json({ ...planned, profitProtection: false }) });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await waitFor(() =>
+        expect(group().getByRole('switch', { name: 'Фиксация прибыли' })).not.toBeChecked(),
+      );
+      expect(group().getByText('Выключена')).toBeInTheDocument();
+      expect(
+        group().getByText(/не действуют: новые сделки ведутся как раньше/),
+      ).toBeInTheDocument();
+      const breakeven = group().getByLabelText('Перенести стоп в ноль после');
+      expect(breakeven).toHaveValue('0.3');
+      expect(breakeven).toBeEnabled();
+      await userEvent.clear(breakeven);
+      await userEvent.type(breakeven, '0.5');
+      expect(breakeven).toHaveValue('0.5');
+    });
+
+    // Scenario «Выключатель не сохранён».
+    it('marks the switch turned and not saved as an edit and sends nothing', async () => {
+      const requests = routes({ 'GET /api/risk/settings': () => json(planned) });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await userEvent.click(group().getByRole('switch', { name: 'Фиксация прибыли' }));
+
+      expect(group().getByRole('switch', { name: 'Фиксация прибыли' })).not.toBeChecked();
+      expect(
+        screen.getByText('1 несохранённая правка · вход считает по прежним'),
+      ).toBeInTheDocument();
+      expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+    });
+
+    // Scenario «Строка рубежа».
+    it('adds a row of a level with its trigger, share and removal, not acting before «Сохранить»', async () => {
+      const requests = routes({
+        'PUT /api/risk/settings': async (request) =>
+          json({
+            ...riskSettings(),
+            ...(await request.json()),
+            savedAt: Date.UTC(2026, 10, 28, 12, 0),
+          }),
+      });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await userEvent.click(group().getByRole('button', { name: '+ Добавить рубеж' }));
+      await userEvent.type(group().getByLabelText('Цена прошла, рубеж 1'), '1');
+      await userEvent.type(group().getByLabelText('Продать, рубеж 1'), '50');
+
+      expect(group().getByRole('button', { name: 'Удалить рубеж 1' })).toBeInTheDocument();
+      expect(screen.getByText(/1 несохранённая правка/)).toBeInTheDocument();
+      expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+      await waitFor(async () =>
+        expect(await bodiesOf(requests, 'PUT', '/api/risk/settings')).toEqual([
+          expect.objectContaining({
+            profitProtection: false,
+            breakevenTrigger: null,
+            profitLevels: [{ trigger: 1, share: 50 }],
+            trailingTrigger: null,
+            trailingDistance: null,
+          }),
+        ]),
+      );
+    });
+
+    it('removes a row of a level by its button', async () => {
+      routes({ 'GET /api/risk/settings': () => json(planned) });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Удалить рубеж 1' }));
+
+      expect(group().getByLabelText('Цена прошла, рубеж 1')).toHaveValue('2');
+      expect(group().queryByLabelText('Цена прошла, рубеж 2')).toBeNull();
+    });
+
+    // Scenario «Пятый рубеж».
+    it('makes «Добавить рубеж» unavailable at five levels', async () => {
+      routes({
+        'GET /api/risk/settings': () =>
+          json(
+            riskSettings({
+              profitLevels: [1, 2, 3, 4, 5].map((trigger) => ({ trigger, share: 10 })),
+            }),
+          ),
+      });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await waitFor(() =>
+        expect(group().getByRole('button', { name: '+ Добавить рубеж' })).toBeDisabled(),
+      );
+      expect(group().getByText('рубежей пять — больше добавить нельзя')).toBeInTheDocument();
+    });
+
+    // Scenario «Подсказка к процентам».
+    it('hints that the percents are moves of the price, +5 % to the margin at 5×', async () => {
+      routes();
+      renderApp('/risk');
+
+      await userEvent.clear(await field('Плечо'));
+      await userEvent.type(await field('Плечо'), '5');
+
+      expect(
+        await screen.findByText(
+          'Проценты — движение цены от цены входа, без плеча: +1 % цены при плече 5× — это +5 % к залогу.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    // Scenario «Отказ под рубежами».
+    it('tells a refusal of the levels under their list and keeps the other edits', async () => {
+      routes({
+        'PUT /api/risk/settings': () =>
+          json(
+            {
+              status: 422,
+              errors: [
+                {
+                  code: 'Total',
+                  field: 'profitLevels',
+                  reason: 'сумма долей не больше 100 %: сейчас 120 %',
+                },
+              ],
+            },
+            422,
+          ),
+      });
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await userEvent.click(group().getByRole('button', { name: '+ Добавить рубеж' }));
+      await userEvent.type(group().getByLabelText('Цена прошла, рубеж 1'), '0.5');
+      await userEvent.type(group().getByLabelText('Продать, рубеж 1'), '60');
+      await userEvent.click(group().getByRole('button', { name: '+ Добавить рубеж' }));
+      await userEvent.type(group().getByLabelText('Цена прошла, рубеж 2'), '1');
+      await userEvent.type(group().getByLabelText('Продать, рубеж 2'), '60');
+      await userEvent.clear(await field('Плечо'));
+      await userEvent.type(await field('Плечо'), '4');
+      await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+      const list = await screen.findByRole('group', { name: 'Рубежи' });
+      expect(await within(list).findByRole('alert')).toHaveTextContent(
+        'сумма долей не больше 100 %: сейчас 120 %',
+      );
+      expect(group().getByLabelText('Продать, рубеж 1')).toHaveAttribute('aria-invalid', 'true');
+      expect(group().getByLabelText('Продать, рубеж 2')).toHaveValue('60');
+      expect(await field('Плечо')).toHaveValue('4');
+      expect(screen.getByText(/2 несохранённые правки/)).toBeInTheDocument();
+    });
+
+    it('tells a half-filled row of a level at the levels and sends nothing', async () => {
+      const requests = routes();
+      renderApp('/risk');
+
+      await screen.findByRole('region', { name: 'Фиксация прибыли' });
+      await userEvent.click(group().getByRole('button', { name: '+ Добавить рубеж' }));
+      await userEvent.type(group().getByLabelText('Цена прошла, рубеж 1'), '1');
+      await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+      const list = await screen.findByRole('group', { name: 'Рубежи' });
+      expect(await within(list).findByRole('alert')).toHaveTextContent(
+        'Введите порог и долю рубежа',
+      );
+      expect(requests.filter((request) => request.method === 'PUT')).toHaveLength(0);
+    });
+  });
 });

@@ -133,4 +133,35 @@ export const closeReasons: Readonly<Record<string, string>> = {
   liquidation: 'ликвидирована',
   adl: 'закрыта биржей (ADL)',
   exchange: 'на бирже',
+  breakeven: 'в безубыток',
+  trailing: 'по трейлингу',
+  milestone: 'по рубежу',
 };
+
+/**
+ * What a trade of a plan did not place (change add-profit-protection, spec trade-profit-protection «Фиксация прибыли в
+ * „Сделках“»): each level refused or skipped, and the trailing stop refused, as the lines under the table say them.
+ */
+export function notPlaced(trade: Trade): readonly string[] {
+  const coin = trade.symbol.replace(/USDT$/, '');
+  const lines = trade.levels
+    .filter((level) => level.status === 'rejected')
+    .map((level) => {
+      const reason = level.refusal ?? 'Bybit отклонил заявку';
+      return `${trade.symbol} · рубеж ${String(level.level)} не поставлен: ${reason}${reason.startsWith('меньше минимума') ? ` ${coin}` : ''}`;
+    });
+  // Cancelled before a close that Bybit refused (review of the main session, finding 7): the trade is open without them.
+  for (const level of trade.levels.filter((one) => one.status === 'cancelled')) {
+    lines.push(
+      `${trade.symbol} · рубеж ${String(level.level)} не стоит: ${level.refusal ?? 'заявка снята'}`,
+    );
+  }
+
+  if (trade.trailing === 'refused') {
+    lines.push(
+      `${trade.symbol} · трейлинг не поставлен: ${trade.trailingRefusal ?? 'Bybit отклонил запрос'}. Стоп сделки стоит.`,
+    );
+  }
+
+  return lines;
+}

@@ -41,6 +41,12 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
     openedAt: Date.UTC(2026, 10, 28, 11, 1),
     closedAt: null,
     ideaResult: null,
+    activeStop: 231.38,
+    breakeven: false,
+    levels: [],
+    trailing: null,
+    trailingRefusal: null,
+    heldShare: null,
     ...overrides,
   };
 }
@@ -99,6 +105,7 @@ export function riskSettings(overrides: Partial<RiskSettings> = {}): RiskSetting
     entryWaitSeconds: 30,
     stopAttempts: 3,
     savedAt: Date.UTC(2026, 10, 28, 11, 20),
+    profitProtection: false,
     ...overrides,
   };
 }
@@ -157,6 +164,17 @@ export function preview(overrides: Partial<EntryPreview> = {}): EntryPreview {
       passed('liquidation', 'Стоп ближе ликвидации (≈ 159.5)'),
     ],
     passed: true,
+    profitPlan: {
+      state: 'off',
+      breakevenTrigger: null,
+      breakevenTriggerPrice: null,
+      breakevenPrice: null,
+      levels: [],
+      trailingTrigger: null,
+      trailingDistance: null,
+      trailingActivePrice: null,
+      trailingDistancePrice: null,
+    },
     ...overrides,
   };
 }

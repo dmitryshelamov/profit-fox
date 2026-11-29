@@ -392,3 +392,142 @@ describe('the entry dialog', () => {
     expect(await dialog.findByText('Расчёт не получен: Bybit не отвечает')).toBeInTheDocument();
   });
 });
+
+// Change add-profit-protection, task 8.2: spec trade-profit-protection «План в расчёте входа».
+describe('the block «Фиксация прибыли» of the entry dialog', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const block = async (dialog: ReturnType<typeof within>) =>
+    within(await dialog.findByRole('region', { name: 'Фиксация прибыли' }));
+
+  // Scenario «План в диалоге».
+  it('shows the stop to nought, every level with its quantity and the trailing, from the price now', async () => {
+    routes({
+      'POST /api/trades/preview': () =>
+        json(
+          preview({
+            profitPlan: {
+              state: 'planned',
+              breakevenTrigger: 0.3,
+              breakevenTriggerPrice: 238.11,
+              breakevenPrice: 237.67,
+              levels: [
+                { number: 1, trigger: 1, share: 50, price: 239.77, quantity: 0.2, skip: null },
+                { number: 2, trigger: 2, share: 25, price: 242.15, quantity: 0.1, skip: null },
+              ],
+              trailingTrigger: 1,
+              trailingDistance: 0.5,
+              trailingActivePrice: 239.77,
+              trailingDistancePrice: 1.19,
+            },
+          }),
+        ),
+    });
+    renderApp('/ideas');
+    const dialog = await openDialog();
+
+    const plan = await block(dialog);
+    expect(plan.getByText('Стоп в ноль').nextSibling).toHaveTextContent(
+      '237.67 после 238.11 (+0.3 %)',
+    );
+    expect(plan.getByText('Рубеж 1 · +1 %').nextSibling).toHaveTextContent(
+      '0.2 SOL по 239.77 · 50 %',
+    );
+    expect(plan.getByText('Рубеж 2 · +2 %').nextSibling).toHaveTextContent(
+      '0.1 SOL по 242.15 · 25 %',
+    );
+    expect(plan.getByText('Трейлинг').nextSibling).toHaveTextContent(
+      '1.19 от лучшей цены после 239.77',
+    );
+    expect(plan.getByText('из настроек риска · оценка от текущей цены')).toBeInTheDocument();
+    expect(plan.queryByRole('textbox')).toBeNull();
+  });
+
+  // Scenario «Рубеж не будет поставлен».
+  it('says which levels will not be placed and keeps the entry possible', async () => {
+    routes({
+      'POST /api/trades/preview': () =>
+        json(
+          preview({
+            profitPlan: {
+              state: 'planned',
+              breakevenTrigger: null,
+              breakevenTriggerPrice: null,
+              breakevenPrice: null,
+              levels: [
+                { number: 1, trigger: 1, share: 50, price: 239.77, quantity: 0.2, skip: null },
+                {
+                  number: 2,
+                  trigger: 2,
+                  share: 10,
+                  price: 242.15,
+                  quantity: 0,
+                  skip: 'меньше минимума пары 0.1',
+                },
+                {
+                  number: 3,
+                  trigger: 5,
+                  share: 25,
+                  price: 249.27,
+                  quantity: 0.1,
+                  skip: 'дальше цели 245.54',
+                },
+              ],
+              trailingTrigger: null,
+              trailingDistance: null,
+              trailingActivePrice: null,
+              trailingDistancePrice: null,
+            },
+          }),
+        ),
+    });
+    renderApp('/ideas');
+    const dialog = await openDialog();
+
+    const plan = await block(dialog);
+    expect(plan.getByText('Рубеж 2 · +2 %').nextSibling).toHaveTextContent(
+      'меньше минимума пары 0.1 SOL',
+    );
+    expect(plan.getByText('Рубеж 3 · +5 %').nextSibling).toHaveTextContent('дальше цели 245.54');
+    expect(plan.getByText(/Вход возможен: такие рубежи не ставятся/)).toBeInTheDocument();
+    expect(plan.queryByText('Стоп в ноль')).toBeNull();
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: 'Купить на 100 USDT' })).toBeEnabled(),
+    );
+  });
+
+  // Scenario «Фиксация выключена».
+  it('says the protection is off and leads to «Риск»', async () => {
+    routes();
+    renderApp('/ideas');
+    const dialog = await openDialog();
+
+    const plan = await block(dialog);
+    expect(
+      plan.getByText(/Выключена в «Риске»: сделку закроют стоп, цель или срок\./),
+    ).toBeInTheDocument();
+    expect(plan.getByRole('link', { name: /Настроить в «Риске»/ })).toHaveAttribute(
+      'href',
+      '/risk',
+    );
+  });
+
+  // Scenario «Фиксация не задана».
+  it('says the protection is not set and leads to «Риск»', async () => {
+    routes({
+      'POST /api/trades/preview': () =>
+        json(preview({ profitPlan: { ...preview().profitPlan, state: 'empty' } })),
+    });
+    renderApp('/ideas');
+    const dialog = await openDialog();
+
+    const plan = await block(dialog);
+    expect(
+      plan.getByText(/Не задана в «Риске»: сделку закроют стоп, цель или срок\./),
+    ).toBeInTheDocument();
+    expect(plan.getByRole('link', { name: /Настроить в «Риске»/ })).toHaveAttribute(
+      'href',
+      '/risk',
+    );
+  });
+});

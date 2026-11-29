@@ -4,7 +4,14 @@ import { useState } from 'react';
 
 import { riskStateKey } from '@/api/risk';
 import { riskRefreshMs } from '@/api/risk';
-import { closeTrade, listTrades, resolveTrade, type Trade, tradesKey } from '@/api/trades';
+import {
+  closeTrade,
+  listTrades,
+  notPlaced,
+  resolveTrade,
+  type Trade,
+  tradesKey,
+} from '@/api/trades';
 import { HaltBanner, RiskStrip } from '@/pages/risk/RiskStrip';
 import { useRiskState } from '@/pages/risk/useRiskState';
 import { localClock } from '@/shared/time';
@@ -98,6 +105,7 @@ export function TradesPage({
     });
   const rows = open.data?.items ?? [];
   const errored = rows.filter((trade) => trade.state === 'error' && trade.reason);
+  const unplaced = rows.flatMap(notPlaced);
   const polled = risk.data?.polled ?? [];
 
   return (
@@ -246,6 +254,12 @@ export function TradesPage({
             errored.map((trade) => (
               <p key={trade.id} role="alert" className="text-err">
                 Ошибка · {trade.symbol}: {trade.reason}
+              </p>
+            ))}
+          {tab === 'open' &&
+            unplaced.map((line) => (
+              <p key={line} role="alert" className="text-warn">
+                {line}
               </p>
             ))}
           {refusal !== null && (
