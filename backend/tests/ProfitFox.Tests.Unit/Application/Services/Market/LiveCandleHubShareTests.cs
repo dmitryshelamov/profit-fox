@@ -96,16 +96,120 @@ public sealed class LiveCandleHubShareTests
         }
     }
 
-    // Change add-moex-shares, second round, finding 2: the minute 18:59 of the closing auction comes seconds after the clock
-    // closed the window 18:00–19:00; it opens no window again and no second closed candle of one minute goes.
+    // Change add-moex-shares, second round, finding 2, and third round, finding N2: the minute 18:59 of the closing auction
+    // comes seconds after the clock closed the window 18:00–19:00. It opens no window again and no closed candle of that one
+    // minute ever goes; the closed candle of 18:00 goes again, built from all its minutes with the late one, once for each
+    // update of the late minute that changes it.
     [Test]
-    public async Task The_minute_18_59_after_19_00_sends_no_second_closed_candle()
+    public async Task The_minute_18_59_after_19_00_sends_the_candle_of_18_00_again_with_the_auction_price_and_never_a_candle_of_one_minute()
     {
         (LiveCandleHub hub, Feed feed, FakeTimeProvider time) = Hub(At(Monday, 18, 59, 30), _ => [.. Enumerable.Range(0, 59).Select(minute => Candle(Msk(Monday, 18, minute), "300"))]);
         using var stop = new CancellationTokenSource();
         await using IAsyncEnumerator<LiveCandle> candles = hub.Listen("SBER", Hour, stop.Token).GetAsyncEnumerator(stop.Token);
         Assert.That(await candles.MoveNextAsync(), Is.True);
         await Until(() => feed.Active == 1);
+        Assert.That(await Next(candles, time), Is.True);
+        Assert.That((candles.Current.OpenTime, candles.Current.Closed, candles.Current.Close, candles.Current.Volume), Is.EqualTo((Msk(Monday, 18), true, 300m, 590m)));
+
+        List<LiveCandle> sent = [];
+        Task<bool> after = candles.MoveNextAsync().AsTask();
+        // Two updates of the late minute, the second one told twice: the same minute again changes nothing.
+        foreach (int volume in new[] { 5, 6, 6 })
+        {
+            feed.Push(new LiveMinute("SBER", Msk(Monday, 18, 59), 301, 302, 301, 301, volume, 301 * volume, Closed: true, null));
+            for (int step = 0; step < 10; step++)
+            {
+                time.Advance(TimeSpan.FromSeconds(1));
+                await Task.WhenAny(after, Task.Delay(10));
+                if (after.IsCompleted)
+                {
+                    Assert.That(await after, Is.True);
+                    sent.Add(candles.Current);
+                    after = candles.MoveNextAsync().AsTask();
+                }
+            }
+        }
+
+        Assert.That(
+            sent.Select(candle => (candle.OpenTime, candle.Closed, candle.Open, candle.High, candle.Close, candle.Volume)),
+            Is.EqualTo(new[] { (Msk(Monday, 18), true, 300m, 302m, 301m, 595m), (Msk(Monday, 18), true, 300m, 302m, 301m, 596m) }),
+            "the same window from all its minutes, one correction for each update that changes the minute");
+        await End(stop, after);
+    }
+
+    // Third round, finding N2: a page that began to listen after the close holds no minute of the window 18:00–19:00, and a
+    // candle built from the late minute alone would be wrong — none goes.
+    [Test]
+    public async Task A_page_opened_after_19_00_gets_no_candle_from_the_late_minute_18_59()
+    {
+        (LiveCandleHub hub, Feed feed, FakeTimeProvider time) = Hub(At(Monday, 19, 0, 5), _ => [.. Enumerable.Range(0, 59).Select(minute => Candle(Msk(Monday, 18, minute), "300"))]);
+        using var stop = new CancellationTokenSource();
+        await using IAsyncEnumerator<LiveCandle> candles = hub.Listen("SBER", Hour, stop.Token).GetAsyncEnumerator(stop.Token);
+        Task<bool> after = candles.MoveNextAsync().AsTask();
+        await Until(() => feed.Active == 1);
+
+        feed.Push(new LiveMinute("SBER", Msk(Monday, 18, 59), 301, 301, 301, 301, 5, 1505, Closed: true, null));
+        for (int step = 0; step < 10; step++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(after, Task.Delay(10));
+        }
+
+        Assert.That(after.IsCompleted, Is.False, after.IsCompletedSuccessfully && after.Result ? $"a candle went: {candles.Current}" : "the candles ended");
+        await End(stop, after);
+    }
+
+    // Third round, finding N2: a window that closed without a minute held — a quiet hour, or a seed still loading — gets
+    // no candle of the late minute alone either.
+    [Test]
+    public async Task A_window_closed_without_a_minute_gets_no_candle_from_the_late_minute_alone()
+    {
+        (LiveCandleHub hub, Feed feed, FakeTimeProvider time) = Hub(At(Monday, 18, 59, 30), _ => []);
+        using var stop = new CancellationTokenSource();
+        await using IAsyncEnumerator<LiveCandle> candles = hub.Listen("SBER", Hour, stop.Token).GetAsyncEnumerator(stop.Token);
+        Task<bool> after = candles.MoveNextAsync().AsTask();
+        await Until(() => feed.Active == 1);
+        for (int step = 0; step < 40; step++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(after, Task.Delay(10));
+        }
+
+        feed.Push(new LiveMinute("SBER", Msk(Monday, 18, 59), 301, 301, 301, 301, 5, 1505, Closed: true, null));
+        for (int step = 0; step < 10; step++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(after, Task.Delay(10));
+        }
+
+        Assert.That(after.IsCompleted, Is.False, after.IsCompletedSuccessfully && after.Result ? $"a candle went: {candles.Current}" : "the candles ended");
+        await End(stop, after);
+    }
+
+    // Third round, finding N2: in the middle of the session the next window is open already, and a late minute of the
+    // window before it is dropped as the late minute of a pair is — the page would take the old candle for the live one.
+    [Test]
+    public async Task A_late_minute_of_a_window_closed_in_the_middle_of_the_session_is_not_sent_again()
+    {
+        (LiveCandleHub hub, Feed feed, FakeTimeProvider time) = Hub(At(Monday, 12, 59, 30), _ => [.. Enumerable.Range(0, 59).Select(minute => Candle(Msk(Monday, 12, minute), "300"))]);
+        using var stop = new CancellationTokenSource();
+        await using IAsyncEnumerator<LiveCandle> candles = hub.Listen("SBER", Hour, stop.Token).GetAsyncEnumerator(stop.Token);
+        Assert.That(await candles.MoveNextAsync(), Is.True);
+        await Until(() => feed.Active == 1);
+        Assert.That(await Next(candles, time), Is.True);
+        Assert.That((candles.Current.OpenTime, candles.Current.Closed), Is.EqualTo((Msk(Monday, 12), true)));
+
+        feed.Push(new LiveMinute("SBER", Msk(Monday, 12, 59), 301, 301, 301, 301, 5, 1505, Closed: true, null));
+        feed.Push(new LiveMinute("SBER", Msk(Monday, 13, 0), 302, 302, 302, 302, 7, 2114, Closed: false, null));
+        Assert.That(await Next(candles, time), Is.True);
+
+        Assert.That((candles.Current.OpenTime, candles.Current.Closed, candles.Current.Volume), Is.EqualTo((Msk(Monday, 13), false, 7m)));
+        await stop.CancelAsync();
+    }
+
+    // Moves to the next candle while the clock goes a second at a time.
+    private static async Task<bool> Next(IAsyncEnumerator<LiveCandle> candles, FakeTimeProvider time)
+    {
         Task<bool> next = candles.MoveNextAsync().AsTask();
         for (int step = 0; step < 500 && !next.IsCompleted; step++)
         {
@@ -113,25 +217,17 @@ public sealed class LiveCandleHubShareTests
             await Task.WhenAny(next, Task.Delay(20));
         }
 
-        Assert.That(await next, Is.True);
-        Assert.That((candles.Current.OpenTime, candles.Current.Closed, candles.Current.Volume), Is.EqualTo((Msk(Monday, 18), true, 590m)));
+        return await next;
+    }
 
-        Task<bool> after = candles.MoveNextAsync().AsTask();
-        for (int update = 0; update < 3; update++)
-        {
-            feed.Push(new LiveMinute("SBER", Msk(Monday, 18, 59), 301, 301, 301, 301, 5 + update, 1505, Closed: true, null));
-            for (int step = 0; step < 10; step++)
-            {
-                time.Advance(TimeSpan.FromSeconds(1));
-                await Task.WhenAny(after, Task.Delay(10));
-            }
-        }
-
-        Assert.That(after.IsCompleted, Is.False, after.IsCompletedSuccessfully && after.Result ? $"a candle went: {candles.Current}" : "the candles ended");
+    // The move under way ends with the cancellation before the enumerator is disposed: an async iterator may not be disposed
+    // while it moves.
+    private static async Task End(CancellationTokenSource stop, Task<bool> move)
+    {
         await stop.CancelAsync();
         try
         {
-            Assert.That(await after, Is.False, "the candles end with the page");
+            Assert.That(await move, Is.False, "the candles end with the page");
         }
         catch (OperationCanceledException)
         {

@@ -194,7 +194,8 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
     ///     The live candles of a share (change add-moex-shares, spec market-overview «Живая свеча акции»): in the main session
     ///     the candle of the window of the calendar, closed at the end of the window; out of it no live candle at all. The seed
     ///     of a window without a trade yet is the close of the last minute with trades of the hour of the session before —
-    ///     counted back by the calendar, not the minute 09:59.
+    ///     counted back by the calendar, not the minute 09:59. A minute of the last window of the session that comes after
+    ///     the clock closed it — the closing auction — sends the closed candle of that window again with it.
     /// </summary>
     private async IAsyncEnumerable<LiveCandle> ListenShare(Instrument share, TimeSpan timeframe, TradingCalendar calendar, [EnumeratorCancellation] CancellationToken cancellation)
     {
@@ -232,9 +233,13 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
 
             DateTimeOffset sent = DateTimeOffset.MinValue;
             bool changed = false;
-            // The end of the last window whose closed candle went: a minute opened before it — the minute 18:59 of the closing
-            // auction that comes after the clock closed the window at 19:00 — opens no window again (second round, finding 2).
-            DateTimeOffset? closedUntil = null;
+            // The last window whose closed candle went, with its minutes: a minute opened before its end — the minute 18:59
+            // of the closing auction that comes after the clock closed the window at 19:00 — opens no window again (second
+            // round, finding 2). After the last window of the session such a minute goes into the minutes of that window
+            // instead, and its closed candle goes again, built from all of them (third round, finding N2): the price of the
+            // auction is the close of the day.
+            TimeRange? shut = null;
+            var shutHeld = new SortedDictionary<DateTimeOffset, LiveMinute>();
             Task<bool>? waiting = null;
             while (!cancellation.IsCancellationRequested)
             {
@@ -250,10 +255,20 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                     throw new InvalidOperationException("The live feed of the market-data service ended.");
                 }
 
+                bool late = false;
                 while (minutes.Reader.TryRead(out LiveMinute? minute))
                 {
-                    if (closedUntil is { } closedAt && minute.OpenTime < closedAt)
+                    if (shut is { } before && minute.OpenTime < before.Until)
                     {
+                        // Only while no window is open — the session is over — and only into a window that closed with
+                        // minutes: a candle of the late minute alone is never built, and in the middle of the session the
+                        // late minute is dropped as that of a pair is. The same minute told again changes nothing.
+                        if (window is null && shutHeld.Count > 0 && minute.OpenTime >= before.From && !(shutHeld.TryGetValue(minute.OpenTime, out LiveMinute? known) && known == minute))
+                        {
+                            shutHeld[minute.OpenTime] = minute;
+                            late = true;
+                        }
+
                         continue;
                     }
 
@@ -264,9 +279,9 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                             yield return last;
                         }
 
-                        closedUntil = open.Until;
+                        shut = open;
+                        (shutHeld, held) = (held, []);
                         window = null;
-                        held.Clear();
                     }
 
                     // The feed gives the minutes of the session alone; a minute opens the window it is in, unless the clock
@@ -279,6 +294,12 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                     }
                 }
 
+                // One closed candle of the window for what was read at once, however many updates of the late minute it held.
+                if (late && shut is { } again && Candle(again.From, shutHeld, closed: true) is { } corrected)
+                {
+                    yield return corrected;
+                }
+
                 now = time.GetUtcNow();
                 if (window is { } ending && now >= ending.Until)
                 {
@@ -287,10 +308,10 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
                         yield return last;
                     }
 
-                    closedUntil = ending.Until;
+                    shut = ending;
+                    (shutHeld, held) = (held, []);
                     // After the close of the session no window opens until its first minute.
                     window = calendar.WindowOf(now, timeframe);
-                    held.Clear();
                     changed = false;
                 }
 

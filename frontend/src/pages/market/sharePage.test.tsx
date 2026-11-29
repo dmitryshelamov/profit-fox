@@ -147,6 +147,36 @@ describe('the page of a share of MOEX', () => {
       'остановилось',
     );
   });
+
+  // Third round, finding N2: the minute of the closing auction comes after 19:00, and the closed candle of 18:00 is sent
+  // again with it — the chart keeps one candle of the window, with the close of the auction.
+  it('takes a closed candle of the same window sent again as that candle, not as one more', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    await waitFor(() => expect(FakeEventSource.opened.length).toBeGreaterThan(0));
+    const tail = { openTime: mondayAt(18), open: 300, high: 301, low: 299, volume: 5, closed: true };
+
+    act(() =>
+      FakeEventSource.last().send('candle', { ...tail, close: 300.5, updatedAt: mondayAt(19) }),
+    );
+    await waitFor(() => expect(drawn.candles).toHaveLength(10));
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        ...tail,
+        high: 301.2,
+        close: 301.2,
+        volume: 9,
+        updatedAt: mondayAt(19) + 4000,
+      }),
+    );
+
+    await waitFor(() =>
+      expect((drawn.candles as { close: number }[]).at(-1)).toMatchObject({ close: 301.2 }),
+    );
+    expect(drawn.candles).toHaveLength(10);
+    expect(screen.getByRole('status', { name: 'Живая свеча' })).toHaveTextContent('Торги закрыты');
+  });
 });
 
 describe('the words of the state of the trading', () => {
