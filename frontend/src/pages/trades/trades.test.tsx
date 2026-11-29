@@ -194,16 +194,132 @@ describe('the section «Сделки»', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/ideas'));
   });
 
-  // Scenario «Клик по сделке».
-  it('opens the page of the pair on the timeframe of the idea with the idea chosen on a click on the row', async () => {
-    routes();
+  // Change add-trade-window, task 5.2: scenario «Клик по сделке» on both tabs — the window of the trade over «Сделки».
+  it('opens the window of the trade over «Сделки» on a click on a row of either tab', async () => {
+    const closed = trade({
+      id: 'trade-xrp',
+      symbol: 'XRPUSDT',
+      state: 'closed',
+      closeReason: 'target',
+      result: 1,
+      resultShare: 0.01,
+      unrealised: null,
+    });
+    routes({
+      'GET /api/trades': (request) =>
+        new URL(request.url).searchParams.get('state') === 'closed'
+          ? tradePage([closed], { open: 1, closed: 1 })(request)
+          : tradePage([trade()], { closed: 1 })(request),
+      'GET /api/trades/trade-sol': () => json(trade()),
+      'GET /api/trades/trade-xrp': () => json(closed),
+    });
     const app = renderApp('/trades');
 
     await userEvent.click(await screen.findByRole('row', { name: /SOLUSDT/ }));
 
+    expect(await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    expect(app.history.location.pathname).toBe('/trades');
+    expect(app.history.location.search).toContain('trade=trade-sol');
+    expect(
+      screen.getByRole('table', { name: 'Открытые сделки', hidden: true }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Готово' }),
+    );
+    await userEvent.click(screen.getByRole('tab', { name: /Закрытые/ }));
+    await userEvent.click(await screen.findByRole('row', { name: /XRPUSDT/ }));
+
+    expect(await screen.findByRole('dialog', { name: 'Сделка XRPUSDT' })).toBeInTheDocument();
+    expect(app.history.location.search).toContain('tab=closed');
+    expect(app.history.location.search).toContain('trade=trade-xrp');
+  });
+
+  // Scenario «Окно после перезагрузки» on both tabs.
+  it('opens the window of the trade named by the address after a reload', async () => {
+    const closed = trade({
+      state: 'closed',
+      closeReason: 'stop',
+      result: -2,
+      resultShare: -0.02,
+      unrealised: null,
+    });
+    routes({ 'GET /api/trades/trade-sol': () => json(trade()) });
+    const open = renderApp('/trades?trade=trade-sol');
+    expect(await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    open.unmount();
+    vi.unstubAllGlobals();
+
+    routes({
+      'GET /api/trades': tradePage([closed], { open: 0, closed: 1 }),
+      'GET /api/trades/trade-sol': () => json(closed),
+    });
+    renderApp('/trades?tab=closed&trade=trade-sol');
+    const dialog = await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' });
+    expect(dialog).toHaveTextContent('по стопу');
+  });
+
+  // Scenario «Возврат с графика».
+  it('opens «Сделки» with the window of the same trade on «Назад» from the chart', async () => {
+    routes({ 'GET /api/trades/trade-sol': () => json(trade()) });
+    const app = renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('row', { name: /SOLUSDT/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' });
+    await userEvent.click(within(dialog).getByRole('link', { name: 'График пары →' }));
+    await waitFor(() => expect(app.history.location.pathname).toBe('/market/SOLUSDT'));
+
+    act(() => app.history.back());
+
+    expect(await screen.findByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
+    expect(app.history.location.pathname).toBe('/trades');
+    expect(app.history.location.search).toContain('trade=trade-sol');
+  });
+
+  // Change add-trade-window, task 5.6: scenario «Клик по названию пары».
+  it('opens the page of the pair on the timeframe of the idea with the idea chosen on a click on the name of the pair', async () => {
+    const requests = routes();
+    const app = renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: /SOLUSDT/ });
+    await userEvent.click(within(row).getByRole('link', { name: 'SOLUSDT' }));
+
     await waitFor(() => expect(app.history.location.pathname).toBe('/market/SOLUSDT'));
     expect(app.history.location.search).toContain('timeframe=1h');
     expect(app.history.location.search).toContain('idea=idea-sol');
+    expect(app.history.location.search).not.toContain('trade=');
+    expect(
+      requests.some((request) => new URL(request.url).pathname === '/api/trades/trade-sol'),
+    ).toBe(false);
+  });
+
+  // Scenario «Срок изменён»: only an open trade whose end is not the end of its idea.
+  it('marks «срок изменён» under the time left of an open trade whose end is not the end of its idea', async () => {
+    const until = Date.now() + 3 * 60 * 60_000;
+    routes({
+      'GET /api/trades': tradePage([
+        trade({ until, ideaUntil: until - 2 * 60 * 60_000 }),
+        trade({ id: 't2', symbol: 'XRPUSDT' }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const moved = await screen.findByRole('row', { name: /SOLUSDT/ });
+    expect(within(moved).getByText('срок изменён')).toHaveClass('text-warn');
+    expect(
+      within(screen.getByRole('row', { name: /XRPUSDT/ })).queryByText('срок изменён'),
+    ).toBeNull();
+  });
+
+  it('says in the hint of the page that the bench closes a trade at its end', async () => {
+    routes();
+    renderApp('/trades');
+
+    expect(
+      await screen.findByText(
+        'Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок сделку закрывает стенд.',
+      ),
+    ).toBeInTheDocument();
   });
 
   // Scenario «Итог идеи рядом».

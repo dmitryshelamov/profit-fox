@@ -756,6 +756,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/{id}/until": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["MoveTradeEnd"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades/{id}/close": {
         parameters: {
             query?: never;
@@ -1268,6 +1284,10 @@ export interface components {
             updatedAt: null | number | string;
             ideas: components["schemas"]["IdeaBadgeResponse"][];
         };
+        MoveTradeEndRequest: {
+            /** Format: int64 */
+            until: number | string;
+        };
         NodeKindResponse: {
             kind: string;
             title: string;
@@ -1751,6 +1771,8 @@ export interface components {
             ideaMoment: number | string;
             /** Format: int64 */
             until: number | string;
+            /** Format: int64 */
+            ideaUntil: number | string;
             /** Format: double */
             ideaEntry: number | string;
             /** Format: uuid */
@@ -4444,6 +4466,58 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    MoveTradeEnd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveTradeEndRequest"];
+                "text/json": components["schemas"]["MoveTradeEndRequest"];
+                "application/*+json": components["schemas"]["MoveTradeEndRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

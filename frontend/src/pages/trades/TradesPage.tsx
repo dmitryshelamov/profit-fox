@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { riskStateKey } from '@/api/risk';
@@ -26,24 +26,30 @@ import { useNow } from '@/shared/ui/useNow';
 
 import { amountWords, signedUsdt } from './format';
 import { closedTradeColumns, openTradeColumns } from './tradeColumns';
+import { TradeWindow } from './TradeWindow';
 
 export type TradesTab = 'open' | 'closed';
 
 /**
  * «Сделки» (change take-idea-trades, spec idea-trades «Раздел „Сделки“», «Связь с биржей на экране», «Закрытие вручную»,
  * «Ошибку разбирает владелец»; spec trade-risk «Риск в „Сделках“»): the strip of the risk, the open and the closed trades
- * a page at a time, a row opens the page of its pair. The open ones are read again every 5 s.
+ * a page at a time. A row opens the window of its trade, named by the address (change add-trade-window, design.md,
+ * decision 6); the name of the pair leads to its page. The open ones are read again every 5 s.
  */
 export function TradesPage({
   tab,
   page,
+  trade,
+  onTrade,
   onPlace,
 }: {
   readonly tab: TradesTab;
   readonly page: number;
+  /** The trade whose window is open. */
+  readonly trade: string | null;
+  readonly onTrade: (id: string | null) => void;
   readonly onPlace: (tab: TradesTab, page: number) => void;
 }) {
-  const navigate = useNavigate();
   const client = useQueryClient();
   const now = useNow(15_000);
   const risk = useRiskState();
@@ -72,9 +78,11 @@ export function TradesPage({
 
   const [asked, setAsked] = useState<Trade | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const refresh = () => {
-    void client.invalidateQueries({ queryKey: tradesKey });
-    void client.invalidateQueries({ queryKey: riskStateKey });
+  const refresh = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: tradesKey }),
+      client.invalidateQueries({ queryKey: riskStateKey }),
+    ]);
   };
   const [unchecked, setUnchecked] = useState<{ trade: Trade; reason: string } | null>(null);
   const resolve = useMutation({
@@ -84,7 +92,7 @@ export function TradesPage({
       setUnchecked(null);
       if (result.ok) {
         setRefusal(null);
-        refresh();
+        void refresh();
       } else if (result.canSkipCheck) {
         // Bybit cannot be asked about the position: the owner is asked instead (review R1).
         setRefusal(null);
@@ -97,12 +105,7 @@ export function TradesPage({
   });
   const resolving = resolve.isPending ? resolve.variables.trade.id : null;
 
-  const openPair = (trade: Trade) =>
-    void navigate({
-      to: '/market/$symbol',
-      params: { symbol: trade.symbol },
-      search: { timeframe: trade.timeframe, idea: trade.ideaId },
-    });
+  const openWindow = (row: Trade) => onTrade(row.id);
   const rows = open.data?.items ?? [];
   const errored = rows.filter((trade) => trade.state === 'error' && trade.reason);
   const unplaced = rows.flatMap(notPlaced);
@@ -112,7 +115,7 @@ export function TradesPage({
     <Page>
       <PageTitle
         title="Сделки"
-        hint="Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок идеи сделку закрывает стенд."
+        hint="Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок сделку закрывает стенд."
       >
         <Link to="/risk" className={buttonLook('ghost')}>
           Риск →
@@ -214,7 +217,7 @@ export function TradesPage({
                   openList.setSort(sort);
                   onPlace('open', 1);
                 }}
-                onOpen={openPair}
+                onOpen={openWindow}
               />
               {open.data.items.length === 0 && <p className="text-muted">Открытых сделок нет.</p>}
               <Pager
@@ -243,7 +246,7 @@ export function TradesPage({
                   closedList.setSort(sort);
                   onPlace('closed', 1);
                 }}
-                onOpen={openPair}
+                onOpen={openWindow}
               />
               {closed.data.items.length === 0 && <p className="text-muted">Закрытых сделок нет.</p>}
               <Pager
@@ -302,6 +305,24 @@ export function TradesPage({
           </span>
         </Dialog>
       )}
+      {trade !== null && asked === null && (
+        <TradeWindow
+          key={trade}
+          id={trade}
+          initial={
+            open.data?.items.find((row) => row.id === trade) ??
+            closed.data?.items.find((row) => row.id === trade)
+          }
+          onClose={() => onTrade(null)}
+          onCloseTrade={(row) => {
+            // The question of the row takes the place of the window, which does not come back after it (design.md,
+            // decision 9).
+            onTrade(null);
+            setAsked(row);
+          }}
+          onRefresh={refresh}
+        />
+      )}
       {asked !== null && (
         <CloseDialog
           trade={asked}
@@ -309,7 +330,7 @@ export function TradesPage({
           onDone={(reason) => {
             setAsked(null);
             setRefusal(reason === null ? null : `${asked.symbol}: ${reason}`);
-            refresh();
+            void refresh();
           }}
         />
       )}
