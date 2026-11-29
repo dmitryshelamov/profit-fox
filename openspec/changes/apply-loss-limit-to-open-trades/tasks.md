@@ -55,7 +55,7 @@
 ## 8. Проверка
 
 - [ ] 8.1 `dotnet build`, `dotnet test`, `dotnet format --verify-no-changes`, `npm run lint`, `npm test` — всё зелёное
-- [ ] 8.2 `openspec validate apply-loss-limit-to-open-trades --strict` в копии с архивированными `take-idea-trades`,
+- [x] 8.2 `openspec validate apply-loss-limit-to-open-trades --strict` в копии с архивированными `take-idea-trades`,
   `add-profit-protection` и `add-trade-window` — valid
 - [ ] 8.3 Локальный стенд: сделка на `FakeBybit` со стопом по пределу 10 %, сохранить 3 % — предупреждение в «Риске», в
   «Сделках» «по пределу 3 %» после прохода Worker'а; снимок экрана в отчёт
