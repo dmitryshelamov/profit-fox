@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
@@ -228,6 +229,102 @@ public sealed class InstrumentCatalogTests
         IReadOnlyList<Instrument> read = await catalog.Shares(CancellationToken.None);
 
         Assert.That(read.Single(share => share.Symbol == "SBER").Share!.Lot, Is.EqualTo(100m));
+    }
+
+    // Third round, finding N4: an answer of the catalog of shares the client cannot read is the catalog that did not answer,
+    // and one item that cannot be read is left out with a warning — neither is an error of the bench.
+    [Test]
+    public async Task A_share_without_an_id_is_left_out_with_a_warning()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        string noId = Share("x", "NOID", "\"tickSize\": 0.01, \"quantityStep\": 1").Replace("\"id\": \"x\", ", "", StringComparison.Ordinal);
+        string nullId = Share("x", "NULLID", "\"tickSize\": 0.01, \"quantityStep\": 1").Replace("\"id\": \"x\"", "\"id\": null", StringComparison.Ordinal);
+        string numberId = Share("x", "NUMID", "\"tickSize\": 0.01, \"quantityStep\": 1").Replace("\"id\": \"x\"", "\"id\": 7", StringComparison.Ordinal);
+        server.Data.SharesCatalog = $"[ {noId}, {nullId}, {numberId}, {Share("sber", "SBER", "\"tickSize\": 0.01, \"quantityStep\": 10")} ]";
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "SBER" }));
+        string[] warnings = [.. log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message)];
+        Assert.That(warnings, Has.Some.Contains("NOID").And.Some.Contains("NULLID").And.Some.Contains("NUMID"));
+        Assert.That(warnings, Has.All.Contains("id"));
+    }
+
+    [Test]
+    public async Task An_item_of_the_catalog_of_shares_that_is_not_an_object_or_has_numbers_out_of_range_is_left_out()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog = $"[ 7, null, \"text\", [], {{ \"listing\": 5 }}, {Share("huge", "HUGE", "\"tickSize\": 1e400, \"quantityStep\": 1")}, {Share("sber", "SBER", "\"tickSize\": 0.01, \"quantityStep\": 10")} ]";
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> shares = await new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true), log).Shares(CancellationToken.None);
+
+        Assert.That(shares.Select(share => share.Symbol), Is.EqualTo(new[] { "SBER" }));
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("HUGE"));
+    }
+
+    [TestCase("{ \"items\": [] }", TestName = "An_answer_of_the_catalog_of_shares_that_is_an_object_is_the_catalog_that_did_not_answer")]
+    [TestCase("[ { \"id\": \"sber\", ", TestName = "An_answer_of_the_catalog_of_shares_cut_short_is_the_catalog_that_did_not_answer")]
+    [TestCase("<html>bad gateway</html>", TestName = "An_answer_of_the_catalog_of_shares_that_is_not_JSON_is_the_catalog_that_did_not_answer")]
+    [TestCase("", TestName = "An_empty_answer_of_the_catalog_of_shares_is_the_catalog_that_did_not_answer")]
+    [TestCase("null", TestName = "An_answer_null_of_the_catalog_of_shares_is_the_catalog_that_did_not_answer")]
+    public async Task A_malformed_answer_of_the_catalog_of_shares_is_unavailable(string answer)
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SharesCatalog = answer;
+        var catalog = new InstrumentCatalog(server.Http, new TInvestSettings(Enabled: true));
+
+        Assert.That(async () => await catalog.Shares(["BTCUSDT"], CancellationToken.None), Throws.TypeOf<HistoryUnavailableException>());
+    }
+
+    [TestCase("{ \"items\": [] }", TestName = "An_answer_of_the_catalog_of_Bybit_that_is_an_object_is_the_catalog_that_did_not_answer")]
+    [TestCase("[ { \"id\": \"btc\", ", TestName = "An_answer_of_the_catalog_of_Bybit_cut_short_is_the_catalog_that_did_not_answer")]
+    [TestCase("<html>bad gateway</html>", TestName = "An_answer_of_the_catalog_of_Bybit_that_is_not_JSON_is_the_catalog_that_did_not_answer")]
+    public async Task A_malformed_answer_of_the_catalog_of_Bybit_is_unavailable(string answer)
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.Catalog = answer;
+        var catalog = new InstrumentCatalog(server.Http);
+
+        Assert.That(async () => await catalog.LinearUsdtPerpetuals(CancellationToken.None), Throws.TypeOf<HistoryUnavailableException>());
+    }
+
+    [Test]
+    public async Task An_item_of_the_catalog_of_Bybit_that_cannot_be_read_is_left_out_and_the_pairs_are_as_before()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        string good = Answer.Trim()[1..^1];
+        server.Data.Catalog =
+            $$"""
+            [
+              7,
+              { "id": "no-listing", "delistedAt": null },
+              { "listing": { "category": "Linear", "symbol": "NOIDUSDT", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
+              { "id": "no-symbol", "listing": { "category": "Linear", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
+              {{good}}
+            ]
+            """;
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> pairs = await new InstrumentCatalog(server.Http, logger: log).LinearUsdtPerpetuals(CancellationToken.None);
+
+        Assert.That(pairs, Is.EqualTo(InstrumentCatalog.Parse(Answer)), "the good items give the pairs they gave");
+        string[] warnings = [.. log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message)];
+        Assert.That(warnings, Has.Some.Contains("NOIDUSDT").And.Some.Contains("no-symbol"));
+    }
+
+    [Test]
+    public async Task A_good_answer_of_the_catalog_of_Bybit_writes_no_warning()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.Catalog = Answer;
+        var log = new ListLogger();
+
+        IReadOnlyList<Instrument> pairs = await new InstrumentCatalog(server.Http, logger: log).LinearUsdtPerpetuals(CancellationToken.None);
+
+        Assert.That(pairs.Select(pair => (pair.Id, pair.Symbol)), Is.EqualTo(new[] { ("linear-btc", "BTCUSDT"), ("linear-eth", "ETHUSDT") }));
+        Assert.That(log.Entries, Is.Empty);
     }
 
     // An item of GET api/instruments/tinvest in the shape of the real service with the given rules.

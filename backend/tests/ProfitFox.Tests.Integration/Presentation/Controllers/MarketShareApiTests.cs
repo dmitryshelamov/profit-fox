@@ -320,6 +320,29 @@ public sealed class MarketShareApiTests
         Assert.That(chartAfter.StatusCode, Is.EqualTo(HttpStatusCode.OK), "the failure of the shares is not remembered for the pairs");
     }
 
+    // Third round, finding N4: an answer of the catalog of shares that cannot be read is the catalog that did not answer —
+    // an unknown symbol is not found, not an error of the bench.
+    [TestCase("{ \"items\": [] }", TestName = "With_the_catalog_of_shares_answering_an_object_an_unknown_symbol_is_not_found")]
+    [TestCase("[ { \"id\": \"sber\", ", TestName = "With_the_catalog_of_shares_cut_short_an_unknown_symbol_is_not_found")]
+    [TestCase("[ { \"listing\": { \"exchange\": \"tinvest\", \"uid\": \"u\", \"ticker\": \"NOID\", \"rules\": { \"tickSize\": 0.01, \"quantityStep\": 1 } }, \"delistedAt\": null } ]", TestName = "With_an_item_of_the_catalog_of_shares_without_an_id_an_unknown_symbol_is_not_found")]
+    public async Task With_a_malformed_catalog_of_shares_a_pair_answers_and_an_unknown_symbol_is_not_found(string catalog)
+    {
+        _market.Data.SharesCatalog = catalog;
+        await using BenchTestApplication api = Api(Msk(Monday, 12));
+
+        HttpResponseMessage unknown = await api.Http.GetAsync("/api/market/pairs/NOSUCH");
+        HttpResponseMessage unknownChart = await api.Http.GetAsync("/api/market/pairs/NOSUCH/chart?timeframe=1h");
+        HttpResponseMessage unknownLive = await api.Http.GetAsync("/api/market/pairs/NOSUCH/live?timeframe=1h");
+        HttpResponseMessage noId = await api.Http.GetAsync("/api/market/pairs/NOID");
+        HttpResponseMessage pair = await api.Http.GetAsync("/api/market/pairs/BTCUSDT");
+
+        Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await unknown.Content.ReadAsStringAsync());
+        Assert.That(unknownChart.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await unknownChart.Content.ReadAsStringAsync());
+        Assert.That(unknownLive.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), await unknownLive.Content.ReadAsStringAsync());
+        Assert.That(noId.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "a share without an id is not in the set");
+        Assert.That(pair.StatusCode, Is.EqualTo(HttpStatusCode.OK), await pair.Content.ReadAsStringAsync());
+    }
+
     [Test]
     public async Task The_page_and_the_chart_of_a_share_read_the_catalog_of_Bybit_once_each()
     {

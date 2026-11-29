@@ -14,12 +14,24 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///     now, from <c>GET api/instruments/bybit</c> of the market-data service. Delisted pairs are not there, so every report
 ///     warns about survivors. The set of shares (change add-moex-shares, design.md, decision 1) comes from
 ///     <c>GET api/instruments/tinvest</c> when the shares are on, and is empty without asking the service when they are off.
+///     <para>
+///         An answer that cannot be read — not JSON, or not an array — is the catalog that did not answer
+///         (<see cref="HistoryUnavailableException" />), and an item that cannot be read — not an object, without an id — is left
+///         out with a warning (third round of add-moex-shares, finding N4): neither is an error of the bench. A good answer
+///         gives what it gave.
+///     </para>
 /// </summary>
 public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest = null, ILogger? logger = null) : IInstrumentCatalog
 {
     public async Task<IReadOnlyList<Instrument>> LinearUsdtPerpetuals(CancellationToken cancellation)
     {
-        return Parse(await Answer("api/instruments/bybit", cancellation));
+        (IReadOnlyList<Instrument> pairs, IReadOnlyList<string> left) = ParsePairs(await Answer("api/instruments/bybit", cancellation));
+        foreach (string reason in left)
+        {
+            logger?.LogWarning("{Reason}", reason);
+        }
+
+        return pairs;
     }
 
     public async Task<IReadOnlyList<Instrument>> Shares(CancellationToken cancellation)
@@ -47,24 +59,45 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
     ///     The bench pairs of a catalog answer, ordered by symbol, each with the kind of its Bybit type <c>listing.symbolType</c>
     ///     (change add-instrument-kind-filter, design.md, decision 2); without the field a pair is crypto.
     /// </summary>
+    /// <exception cref="HistoryUnavailableException">The answer is not a JSON array.</exception>
     public static IReadOnlyList<Instrument> Parse(string json)
     {
-        using var document = JsonDocument.Parse(json);
+        return ParsePairs(json).Pairs;
+    }
+
+    /// <summary>
+    ///     The bench pairs of a catalog answer as <see cref="Parse" /> gives them, and why an item that is a bench pair by its
+    ///     listing was left out: it has no id or no symbol. An item that is not an object or has no listing is no pair.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The answer is not a JSON array.</exception>
+    public static (IReadOnlyList<Instrument> Pairs, IReadOnlyList<string> Left) ParsePairs(string json)
+    {
+        using JsonDocument document = Document(json, "pairs");
         List<Instrument> instruments = [];
+        List<string> left = [];
         foreach (JsonElement item in document.RootElement.EnumerateArray())
         {
-            JsonElement listing = item.GetProperty("listing");
-            if (!Delisted(item)
-                && Text(listing, "category") == "Linear"
-                && Text(listing, "contractType") == "LinearPerpetual"
-                && Text(listing, "quoteAsset") == "USDT"
-                && Text(listing, "status") == "Trading")
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("listing", out JsonElement listing)
+                || Delisted(item)
+                || Text(listing, "category") != "Linear"
+                || Text(listing, "contractType") != "LinearPerpetual"
+                || Text(listing, "quoteAsset") != "USDT"
+                || Text(listing, "status") != "Trading")
             {
-                instruments.Add(new Instrument(item.GetProperty("id").GetString()!, Text(listing, "symbol")!, InstrumentKinds.Of(Text(listing, "symbolType"))));
+                continue;
             }
+
+            if (Text(item, "id") is not { Length: > 0 } id || Text(listing, "symbol") is not { Length: > 0 } symbol)
+            {
+                left.Add($"The pair {Text(listing, "symbol") ?? Text(item, "id") ?? "without a symbol"} is left out of the set of pairs: the catalog gives no id or no symbol.");
+                continue;
+            }
+
+            instruments.Add(new Instrument(id, symbol, InstrumentKinds.Of(Text(listing, "symbolType"))));
         }
 
-        return [.. instruments.OrderBy(instrument => instrument.Symbol, StringComparer.Ordinal)];
+        return ([.. instruments.OrderBy(instrument => instrument.Symbol, StringComparer.Ordinal)], left);
     }
 
     /// <summary>
@@ -73,19 +106,22 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
     ///     minAmount }, name, shortEnabled }, firstSeenAt, delistedAt }</c>: everything but the id and the dates is inside
     ///     <c>listing</c>. Every listed item of <c>tinvest</c> is a share under <c>listing.ticker</c> with <c>listing.uid</c>, the
     ///     name (empty without one), the lot <c>rules.quantityStep</c>, the step of the price <c>rules.tickSize</c> and
-    ///     <c>shortEnabled</c> (false without it). A share with a date of delisting is not there. A share without a uid, without
-    ///     a positive lot or without a positive step of the price is left out and never given a default, nor is one whose
-    ///     ticker is the symbol of a pair of <paramref name="pairs" />: each of those is given apart with the reason.
+    ///     <c>shortEnabled</c> (false without it). A share with a date of delisting is not there. A share without an id, without
+    ///     a uid, without a positive lot or without a positive step of the price is left out and never given a default, nor is
+    ///     one whose ticker is the symbol of a pair of <paramref name="pairs" />: each of those is given apart with the reason.
+    ///     An item that is not an object is no share.
     /// </summary>
+    /// <exception cref="HistoryUnavailableException">The answer is not a JSON array.</exception>
     public static (IReadOnlyList<Instrument> Shares, IReadOnlyList<string> Left) ParseShares(string json, IEnumerable<string> pairs)
     {
         var symbols = new HashSet<string>(pairs, StringComparer.Ordinal);
-        using var document = JsonDocument.Parse(json);
+        using JsonDocument document = Document(json, "shares");
         List<Instrument> shares = [];
         List<string> left = [];
         foreach (JsonElement item in document.RootElement.EnumerateArray())
         {
-            if (Delisted(item)
+            if (item.ValueKind != JsonValueKind.Object
+                || Delisted(item)
                 || !item.TryGetProperty("listing", out JsonElement listing)
                 || Text(listing, "exchange") != "tinvest"
                 || Text(listing, "ticker") is not { Length: > 0 } ticker)
@@ -100,6 +136,12 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
             }
 
             JsonElement rules = listing.TryGetProperty("rules", out JsonElement found) ? found : default;
+            if (Text(item, "id") is not { Length: > 0 })
+            {
+                left.Add($"The share {ticker} is left out of the set of shares: the catalog gives no id.");
+                continue;
+            }
+
             string? missing = Text(listing, "uid") is not { Length: > 0 } ? "the uid"
                 : Number(rules, "quantityStep") is not > 0 ? "the lot (listing.rules.quantityStep)"
                 : Number(rules, "tickSize") is not > 0 ? "the step of the price (listing.rules.tickSize)"
@@ -116,10 +158,33 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
                 Number(rules, "quantityStep")!.Value,
                 Number(rules, "tickSize")!.Value,
                 Flag(listing, "shortEnabled") ?? false);
-            shares.Add(Instrument.ShareOf(item.GetProperty("id").GetString()!, ticker, terms));
+            shares.Add(Instrument.ShareOf(Text(item, "id")!, ticker, terms));
         }
 
         return ([.. shares.OrderBy(share => share.Symbol, StringComparer.Ordinal)], left);
+    }
+
+    // The answer of a catalog as a JSON array; one that is not JSON or not an array is the catalog that did not answer.
+    private static JsonDocument Document(string json, string what)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException exception)
+        {
+            throw new HistoryUnavailableException($"The catalog of {what} of the market-data service gave an answer that is not JSON.", exception);
+        }
+
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            JsonValueKind kind = document.RootElement.ValueKind;
+            document.Dispose();
+            throw new HistoryUnavailableException($"The catalog of {what} of the market-data service gave {kind} instead of an array of instruments.");
+        }
+
+        return document;
     }
 
     private async Task<string> Answer(string path, CancellationToken cancellation)
@@ -146,7 +211,10 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
 
     private static decimal? Number(JsonElement element, string name)
     {
-        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetDecimal() : null;
+        // A number a decimal does not hold is no number.
+        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out decimal number)
+            ? number
+            : null;
     }
 
     private static bool? Flag(JsonElement element, string name)
