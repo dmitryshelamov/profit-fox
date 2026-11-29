@@ -731,7 +731,12 @@ public sealed class IdeaScanner
             return;
         }
 
-        bool replayed = session.ClosingAuctionEnd > _started - CatchUp && LiveSince is null;
+        if (session.ClosingAuctionEnd > _started - CatchUp && LiveSince is null)
+        {
+            // The feed is still catching up the 24 hours the session ended in: what it brings is looked at once it is live.
+            return;
+        }
+
         foreach ((string symbol, ShareClose close) in _closes)
         {
             if (close.State != CloseState.Waiting || close.RetryAt > now)
@@ -742,15 +747,14 @@ public sealed class IdeaScanner
             if (Book.HoldsMinute(symbol, session.Start, session.ClosingAuctionEnd))
             {
                 close.State = CloseState.Settled;
+                continue;
             }
-            else if (!replayed)
+
+            close.State = CloseState.Reading;
+            Task read = ReadCloseAsync(symbol, close.Instrument, calendar, session, cancellationToken);
+            lock (_fetching)
             {
-                close.State = CloseState.Reading;
-                Task read = ReadCloseAsync(symbol, close.Instrument, calendar, session, cancellationToken);
-                lock (_fetching)
-                {
-                    _fetching.Add(read);
-                }
+                _fetching.Add(read);
             }
         }
     }

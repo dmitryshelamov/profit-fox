@@ -155,7 +155,14 @@ describe('the page of a share of MOEX', () => {
     renderApp('/market/SBER?timeframe=4h');
     await waitFor(() => expect(drawn.candles).toHaveLength(9));
     await waitFor(() => expect(FakeEventSource.opened.length).toBeGreaterThan(0));
-    const tail = { openTime: mondayAt(18), open: 300, high: 301, low: 299, volume: 5, closed: true };
+    const tail = {
+      openTime: mondayAt(18),
+      open: 300,
+      high: 301,
+      low: 299,
+      volume: 5,
+      closed: true,
+    };
 
     act(() =>
       FakeEventSource.last().send('candle', { ...tail, close: 300.5, updatedAt: mondayAt(19) }),
