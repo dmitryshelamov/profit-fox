@@ -25,7 +25,7 @@ namespace ProfitFox.Presentation.Controllers;
 ///     Bybit, an exchange that did not answer 503, another refusal of Bybit 502, a secret that does not decrypt 409. The
 ///     accounts of T-Invest (change add-tinvest-accounts, design.md, decision 3) have their own addition and the accounts of a
 ///     token, with the token in the body; a token T-Invest does not take is 422 at <c>token</c>, and a balance while the broker
-///     counts the limits anew 503.
+///     counts the limits anew 503; a certificate of T-Invest the bench does not trust 502 with the root file to put in place.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -213,6 +213,12 @@ public class AccountsController(ISender sender) : ControllerBase
         catch (ExchangeKeyRejectedException exception)
         {
             return UnprocessableEntity(new ErrorResponse([new RequestError("KeyRejected", exception.Message) { Field = "apiKey" }]));
+        }
+        catch (ExchangeUntrustedException)
+        {
+            return Problem(
+                "Стенд не доверяет сертификату Т-Инвест: положите корневой сертификат russian_trusted_root_ca.cer в Clients/TInvest/Certificates рядом с приложением.",
+                statusCode: StatusCodes.Status502BadGateway);
         }
         catch (ExchangeUnavailableException exception)
         {

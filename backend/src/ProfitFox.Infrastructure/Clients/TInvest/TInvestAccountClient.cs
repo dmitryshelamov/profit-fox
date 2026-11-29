@@ -1,3 +1,5 @@
+using System.Security.Authentication;
+
 using Grpc.Core;
 
 using Microsoft.Extensions.Logging;
@@ -32,6 +34,11 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     ///     account of the owner by task 7.2).
     /// </summary>
     public const string MarginUnavailable = "30051";
+
+    /// <summary>
+    ///     The name of the root file the journal points to when the certificate of the server is not trusted.
+    /// </summary>
+    public const string RootFileName = "Clients/TInvest/Certificates/russian_trusted_root_ca.cer";
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly UsersService.UsersServiceClient _users = new UsersService.UsersServiceClient(channel.Channel);
@@ -136,11 +143,23 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
     private ExchangeException Refusal(string call, RpcException exception)
     {
         string code = Code(exception.Status);
+        if (Untrusted(exception.Status.DebugException) is { } certificate)
+        {
+            // A chain or a name the channel does not take (second round of the review, finding 2): not a broker that does not
+            // answer, and a repeat does not help until the root is trusted.
+            _logger.LogWarning(
+                "T-Invest is not trusted for {Call}: the TLS connection failed on the certificate of the server, {Cause}; the channel trusts the system store and the root file {RootFile}",
+                call,
+                Cause(certificate),
+                RootFileName);
+            return new ExchangeUntrustedException("T-Invest is not trusted: the TLS connection failed on the certificate of the server", certificate) { Exchange = Exchange.TInvest };
+        }
+
         if (Unavailable(exception.StatusCode))
         {
-            // The reason of a channel that did not answer — the connection, the certificate — is the text of the exception of
-            // the channel, which has no header of the call.
-            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status}, code {Code}, {Reason}", call, exception.StatusCode, code, exception.Status.DebugException?.Message ?? "no answer");
+            // The reason of a channel that did not answer — the connection — is the innermost exception of the channel, which
+            // has no header of the call.
+            _logger.LogWarning("T-Invest is unavailable for {Call}: {Status}, code {Code}, {Reason}", call, exception.StatusCode, code, exception.Status.DebugException is { } debug ? Cause(debug) : "no answer");
             return new ExchangeUnavailableException($"T-Invest is unavailable: {exception.StatusCode}") { Exchange = Exchange.TInvest };
         }
 
@@ -148,6 +167,32 @@ internal sealed class TInvestAccountClient(TInvestChannel channel, TInvestSettin
         return Rejected(exception.StatusCode)
             ? new ExchangeKeyRejectedException($"Т-Инвест не принимает токен (код {code})") { Exchange = Exchange.TInvest }
             : new ExchangeException($"Т-Инвест отказал в {call}: {exception.StatusCode}, код {code}") { Exchange = Exchange.TInvest };
+    }
+
+    // The failure of the handshake on the certificate of the server, somewhere within the exception of the channel.
+    private static AuthenticationException? Untrusted(Exception? exception)
+    {
+        for (Exception? inner = exception; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is AuthenticationException certificate)
+            {
+                return certificate;
+            }
+        }
+
+        return null;
+    }
+
+    // The innermost exception as its type and its text: «see inner exception» tells nothing in the journal.
+    private static string Cause(Exception exception)
+    {
+        Exception innermost = exception;
+        while (innermost.InnerException is { } inner)
+        {
+            innermost = inner;
+        }
+
+        return $"{innermost.GetType().Name}: {innermost.Message}";
     }
 
     private static bool Rejected(StatusCode status)

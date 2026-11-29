@@ -122,6 +122,24 @@ public sealed class TInvestAccountsControllerTests
         Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
     }
 
+    // Second round of the review, finding 2: a certificate the bench does not trust is told as such, with the root file, not
+    // as a broker that does not answer.
+    [Test]
+    public async Task A_certificate_the_bench_does_not_trust_is_told_with_the_root_file()
+    {
+        await using FakeTInvest untrusted = await FakeTInvest.Start(TestCertificates.Instance.SelfSigned);
+        var log = new ListLogger();
+        await using var api = new BenchTestApplication(_market, tinvest: untrusted, log: log);
+
+        HttpResponseMessage answer = await api.Http.PostAsJsonAsync("/api/accounts/tinvest/brokers", new TInvestBrokersRequest(Token), Json);
+
+        Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway), await answer.Content.ReadAsStringAsync());
+        Assert.That(await Detail(answer), Is.EqualTo("Стенд не доверяет сертификату Т-Инвест: положите корневой сертификат russian_trusted_root_ca.cer в Clients/TInvest/Certificates рядом с приложением."));
+        Assert.That(log.Entries.Select(entry => entry.Message), Has.Some.Contains("T-Invest is not trusted for GetAccounts"));
+        Assert.That(log.Entries.Select(entry => entry.Message), Has.None.Contains(Token));
+        Assert.That(untrusted.Calls, Is.Empty);
+    }
+
     [Test]
     public async Task No_token_is_refused_at_the_token_without_a_call_of_T_Invest()
     {

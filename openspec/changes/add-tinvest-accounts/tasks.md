@@ -20,6 +20,27 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `Infrastructure/Clients/TInvest/Certificates` с копированием в выходной каталог. Проверить: сборка Release без
   предупреждений; файл есть в `bin` API и Worker'а и в образах (`docker build` обоих Dockerfile).
 
+  Пакет подключён, файла нет (см. «Открыто после применения»). Без файла уже проверено: `TInvestRootOutputTests`
+  копирует исходники бэкенда во временную папку с пустышкой `Fixtures/TInvest/dummy-root.cer` в этой папке и
+  публикует API и Worker — файл доходит до `bin` и до вывода `dotnet publish` обоих по пути, который читает
+  `TInvestCertificates.RootFile`; `.dockerignore` (отбрасывает только `bin`, `obj` и прочее не из `src`) и оба Dockerfile
+  (`COPY backend/`, `dotnet publish`, `COPY --from=build /app .`) его не отбрасывают.
+
+  **Владельцу — с настоящим файлом:**
+  1. Взять корень «Russian Trusted Root CA» Минцифры — тот же `russian_trusted_root_ca.cer`, что в
+     `profit-fox-market-data`, или с официальной страницы Минцифры/Госуслуг; сверить его отпечаток SHA-256 с
+     опубликованным там. Формат — DER или PEM: читаются оба.
+  2. Положить его ровно в `backend/src/ProfitFox.Infrastructure/Clients/TInvest/Certificates/russian_trusted_root_ca.cer`
+     (имя и папка — те, что читает стенд) и закоммитить вместе с отметкой этой задачи.
+  3. `dotnet build backend/ProfitFox.slnx --configuration Release`: файл есть в
+     `src/ProfitFox.Presentation/bin/Release/net10.0/Clients/TInvest/Certificates/` и в том же месте у
+     `src/ProfitFox.Worker`.
+  4. `docker build` обоих Dockerfile из корня репозитория: файл есть в `/app/Clients/TInvest/Certificates/` обоих образов
+     (`docker run --rm --entrypoint ls <образ> /app/Clients/TInvest/Certificates`).
+  5. Запустить API и Worker: в журнале нет предупреждения «The root certificate of T-Invest … is absent». Если файл не
+     читается, процесс не стартует и называет файл — значит, положен не тот файл.
+  6. Отметить 1.2 и записать отпечаток в «Итог»; затем — задача 7.2.
+
 ## 2. Домен и хранение
 
 - [x] 2.1 Перечисление `Exchange` (`Bybit`, `TInvest`; если `add-moex-shares` уже применено — его же) и новые поля

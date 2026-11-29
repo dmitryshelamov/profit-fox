@@ -30,29 +30,51 @@ public sealed class TInvestCertificatesTests
         Assert.That(accounts.Single().Id, Is.EqualTo("2000123456"));
     }
 
+    // Second round of the review, finding 2: a certificate the channel does not trust is its own outcome, not «не отвечает»,
+    // and the journal names the cause of the certificate — the type and the text of the inner exception —, never the token.
     [Test]
-    public async Task A_self_signed_certificate_is_not_taken_and_the_reason_is_in_the_journal()
+    public async Task A_self_signed_certificate_is_not_taken_and_the_cause_of_the_certificate_is_in_the_journal()
     {
         await using FakeTInvest broker = await FakeTInvest.Start(Certificates.SelfSigned);
         var log = new ListLogger();
 
-        Assert.That(
-            () => Client(broker, new TInvestCertificates([Certificates.Root]), log).AccountsAsync("t.token-value", CancellationToken.None),
-            Throws.InstanceOf<ExchangeUnavailableException>());
+        ExchangeUntrustedException refused = Assert.ThrowsAsync<ExchangeUntrustedException>(
+            () => Client(broker, new TInvestCertificates([Certificates.Root]), log).AccountsAsync("t.token-value", CancellationToken.None))!;
 
         Assert.That(broker.Calls, Is.Empty, "no call went over the channel");
-        Assert.That(log.Entries.Single().Message, Does.Contain("T-Invest is unavailable for GetAccounts"));
+        Assert.That(refused.Exchange, Is.EqualTo(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest));
+        string record = log.Entries.Single().Message;
+        Assert.That(record, Does.StartWith("T-Invest is not trusted for GetAccounts: the TLS connection failed on the certificate of the server"));
+        Assert.That(record, Does.Contain("AuthenticationException").And.Contain("RemoteCertificateValidationCallback").And.Contain("russian_trusted_root_ca.cer"));
+        Assert.That(record, Does.Not.Contain("see inner exception"));
+        Assert.That(record + refused, Does.Not.Contain("t.token-value"));
     }
 
     [Test]
-    public async Task Without_the_root_of_the_file_the_chain_of_the_test_is_not_taken()
+    public async Task Without_the_root_of_the_file_the_chain_of_the_test_is_not_trusted()
     {
         await using FakeTInvest broker = await FakeTInvest.Start();
 
         Assert.That(
             () => Client(broker, TInvestCertificates.FromFile(Path.Combine(TestContext.CurrentContext.WorkDirectory, "no-such-root.cer"))).AccountsAsync("t.token-value", CancellationToken.None),
-            Throws.InstanceOf<ExchangeUnavailableException>());
+            Throws.InstanceOf<ExchangeUntrustedException>());
         Assert.That(broker.Calls, Is.Empty);
+    }
+
+    [Test]
+    public async Task A_broker_that_is_not_there_is_unavailable_not_untrusted()
+    {
+        await using FakeTInvest broker = await FakeTInvest.Start();
+        string endpoint = broker.Endpoint;
+        await broker.DisposeAsync();
+        var settings = new TInvestSettings { Endpoint = endpoint };
+        var log = new ListLogger();
+        var client = new TInvestAccountClient(TInvestChannel.Open(settings, new TInvestCertificates([Certificates.Root])), settings, new ListLogger<TInvestAccountClient>(log));
+
+        ExchangeUnavailableException refused = Assert.ThrowsAsync<ExchangeUnavailableException>(() => client.AccountsAsync("t.token-value", CancellationToken.None))!;
+
+        Assert.That(refused, Is.Not.InstanceOf<ExchangeUntrustedException>());
+        Assert.That(log.Entries.Single().Message, Does.StartWith("T-Invest is unavailable for GetAccounts: Unavailable").And.Contain("SocketException"));
     }
 
     [Test]
