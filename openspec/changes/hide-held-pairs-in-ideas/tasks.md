@@ -1,0 +1,37 @@
+# Tasks
+
+## 1. API: выбор `hideHeld`
+
+- [ ] 1.1 Тесты первыми в `backend/tests/ProfitFox.Tests.Integration/Presentation/Controllers/IdeasApiTests.cs` и
+  `IdeaStrategiesTests.cs` (сделки заводить как в `TradesControllerTests.cs`): сценарии spec strategy-ideas «Скрыть пары
+  в сделке» — «Все идеи пары в сделке», «Без выбора», «Сделка на другом аккаунте», «Сделка ждёт входа или в ошибке»,
+  «Закрытая сделка», «Числа по стратегиям». Проверка: тесты падают до 1.2.
+- [ ] 1.2 `HideHeld` в `IdeaListQuery`, `GetIdeasQuery`, `GetIdeaStrategiesQuery` и их обработчиках; параметр
+  `[FromQuery] bool? hideHeld` с XML-описанием в `IdeasController` у списка и у `strategies`; в
+  `IdeaRepository.Where` условие `NOT EXISTS (… trades t WHERE t.symbol = i.symbol AND t.state IN {TradeRows.Holding})`
+  (design.md, решения 1–3). Проверка: тесты 1.1 зелёные, `dotnet build` без предупреждений, `dotnet format
+  --verify-no-changes` чистый.
+
+## 2. Фронтенд: галочка «Скрыть пары в сделке»
+
+- [ ] 2.1 Пересобрать `frontend/src/api/generated/schema.d.ts` из OpenAPI (тем же скриптом, что прежде); `hideHeld` в
+  `IdeaChoices` (`api/ideas.ts`) с комментарием. Проверка: `npm run typecheck` (или `tsc`) проходит.
+- [ ] 2.2 Тесты первыми в `frontend/src/pages/ideas/ideas.test.tsx` по образцу «Только со стопом», сценарии spec
+  strategy-ideas «Галочка „Скрыть пары в сделке“»: галочка во вкладке
+  «Открытые» отправляет `hideHeld=true` и показывает первую страницу; снятая — параметра нет; значение помнится
+  (`storedIdeaChoices` берёт `hideHeld`); в «Журнале» и в таблице страницы пары галочки нет. Проверка: тесты падают до
+  2.3.
+- [ ] 2.3 `Check` «Скрыть пары в сделке» в `IdeaChoiceRow` рядом с «Только со стопом» (только `kind === 'open'`),
+  `hideHeld` в `flagChoices`; обновить комментарий `IdeaChoiceRow`. Проверка: тесты 2.2 зелёные, `npm test`, `npm run
+  lint` и сборка фронта проходят.
+
+## 3. Проверка целиком
+
+- [ ] 3.1 Весь бэкенд (`dotnet test`) и фронт (`npm test`) зелёные; `openspec validate hide-held-pairs-in-ideas
+  --strict` проходит.
+- [ ] 3.2 (владелец) На деве или проде: войти в идею, поставить галочку — все идеи этой пары пропали, ряд стратегий
+  уменьшился; снять — вернулись.
+
+## Workflow follow-up
+
+- Ревью в основной сессии, PR в `main`, архив изменения — после согласия владельца.
