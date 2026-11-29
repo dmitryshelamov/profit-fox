@@ -521,3 +521,120 @@ describe('the section «Риск»', () => {
     });
   });
 });
+
+// Change apply-loss-limit-to-open-trades, task 7.2 (design.md, decision 7; spec trade-risk «Предупреждение о смене предела»):
+// while the loss limit is edited and not saved, the trades whose stop would change and those that would close by the market.
+describe('the warning of a new loss limit', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const rows = [
+    {
+      tradeId: 't-xpin',
+      symbol: 'XPINUSDT',
+      side: 'long',
+      stop: 90,
+      newStop: 97,
+      newSource: 'limit',
+      closes: false,
+      lossPercent: 0,
+      priceKnown: true,
+    },
+    {
+      tradeId: 't-lab',
+      symbol: 'LABUSDT',
+      side: 'short',
+      stop: 110,
+      newStop: 103,
+      newSource: 'limit',
+      closes: false,
+      lossPercent: 4,
+      priceKnown: true,
+    },
+    {
+      tradeId: 't-nes',
+      symbol: 'NESUSDT',
+      side: 'short',
+      stop: 0.3446,
+      newStop: 0.3226,
+      newSource: 'limit',
+      closes: true,
+      lossPercent: -5.01,
+      priceKnown: true,
+    },
+  ];
+
+  const previews = (requests: readonly Request[]) =>
+    requests
+      .filter(
+        (request) => new URL(request.url).pathname === '/api/trades/settings/loss-limit-preview',
+      )
+      .map((request) => new URL(request.url).searchParams.get('percent'));
+
+  // Scenario «Две сделки подтянутся, одна закроется».
+  it('tells under the field the stops that change and the trades that close by the market', async () => {
+    const requests = routes({
+      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/trades/settings/loss-limit-preview': () => json(rows),
+    });
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Потеря на сделку не больше'));
+    await userEvent.type(await field('Потеря на сделку не больше'), '3');
+
+    const group = within(screen.getByRole('region', { name: 'Защита сделки' }));
+    expect(
+      await group.findByText('Стоп сменится: XPINUSDT 90 → 97, LABUSDT 110 → 103'),
+    ).toBeInTheDocument();
+    const closes = group.getByText('Закроются по рынку: NESUSDT, −5.0 %');
+    expect(closes).toHaveClass('text-warn');
+    expect(previews(requests)).toEqual(['3']);
+  });
+
+  it('marks a pair whose price Bybit did not give', async () => {
+    routes({
+      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/trades/settings/loss-limit-preview': () =>
+        json([{ ...rows[2], closes: false, lossPercent: null, priceKnown: false }]),
+    });
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Потеря на сделку не больше'));
+    await userEvent.type(await field('Потеря на сделку не больше'), '3');
+
+    expect(
+      await screen.findByText('Стоп сменится: NESUSDT 0.3446 → 0.3226 (цена неизвестна)'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Закроются по рынку/)).toBeNull();
+  });
+
+  // Scenario «Предел не меняли».
+  it('shows nothing and asks nothing when only the leverage is edited', async () => {
+    const requests = routes({
+      'GET /api/trades/settings/loss-limit-preview': () => json(rows),
+    });
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Плечо'));
+    await userEvent.type(await field('Плечо'), '5');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(screen.queryByText(/Стоп сменится/)).toBeNull();
+    expect(screen.queryByText(/Закроются по рынку/)).toBeNull();
+    expect(previews(requests)).toEqual([]);
+  });
+
+  it('shows nothing when no trade would change', async () => {
+    const requests = routes({
+      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/trades/settings/loss-limit-preview': () => json([]),
+    });
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Потеря на сделку не больше'));
+    await userEvent.type(await field('Потеря на сделку не больше'), '3');
+    await waitFor(() => expect(previews(requests)).toEqual(['3']));
+
+    expect(screen.queryByText(/Стоп сменится/)).toBeNull();
+    expect(screen.queryByText(/Закроются по рынку/)).toBeNull();
+  });
+});

@@ -724,6 +724,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/settings/loss-limit-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PreviewLossLimit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades": {
         parameters: {
             query?: never;
@@ -1246,6 +1262,21 @@ export interface components {
             closed: boolean;
             /** Format: int64 */
             updatedAt: number | string;
+        };
+        LossLimitPreviewResponse: {
+            /** Format: uuid */
+            tradeId: string;
+            symbol: string;
+            side: string;
+            /** Format: double */
+            stop: number | string;
+            /** Format: double */
+            newStop: number | string;
+            newSource: string;
+            closes: boolean;
+            /** Format: double */
+            lossPercent: null | number | string;
+            priceKnown: boolean;
         };
         MarketPageResponse: {
             items: components["schemas"]["MarketPairResponse"][];
@@ -4327,6 +4358,41 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    PreviewLossLimit: {
+        parameters: {
+            query?: {
+                percent?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["LossLimitPreviewResponse"][];
+                    "application/json": components["schemas"]["LossLimitPreviewResponse"][];
+                    "text/json": components["schemas"]["LossLimitPreviewResponse"][];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

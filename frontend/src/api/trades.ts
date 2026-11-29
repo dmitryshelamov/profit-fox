@@ -7,6 +7,8 @@ export type TradePage = Schemas['TradePageResponse'];
 /** The count of an entry for the dialog (spec idea-trades «Расчёт перед входом»). */
 export type EntryPreview = Schemas['EntryPreviewResponse'];
 export type EntryCheck = Schemas['EntryCheckResponse'];
+/** A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision 6). */
+export type LossLimitPreview = Schemas['LossLimitPreviewResponse'];
 
 /** The key of everything about trades: the lists, the count of an entry. */
 export const tradesKey = ['trades'] as const;
@@ -30,6 +32,17 @@ export async function getTrade(id: string): Promise<Trade | null> {
   }
 
   return unwrap(result);
+}
+
+/**
+ * What a limit of the loss of `percent` would do to the trades waiting for their entry and open (change
+ * apply-loss-limit-to-open-trades, design.md, decision 6): the trades whose stop would change, and which would close by the
+ * market by the price now. Nothing is written.
+ */
+export async function previewLossLimit(percent: number): Promise<readonly LossLimitPreview[]> {
+  return unwrap(
+    await api.GET('/api/trades/settings/loss-limit-preview', { params: { query: { percent } } }),
+  );
 }
 
 /** What the entry asks for: the idea, and the account and the amount — empty ones from the settings of «Риск». */
@@ -158,6 +171,7 @@ export const closeReasons: Readonly<Record<string, string>> = {
   breakeven: 'в безубыток',
   trailing: 'по трейлингу',
   milestone: 'по рубежу',
+  lossLimit: 'по пределу потери',
 };
 
 /**
