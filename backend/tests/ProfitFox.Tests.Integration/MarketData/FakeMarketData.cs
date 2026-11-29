@@ -112,6 +112,12 @@ public sealed class FakeMarketData
     /// </summary>
     public Dictionary<string, string> Closes { get; } = [];
 
+    /// <summary>
+    ///     The close of a candle of the history of an instrument by its id and open time, when it gives one (change
+    ///     add-moex-shares): a test makes the prices of a share move with it.
+    /// </summary>
+    public Func<string, DateTimeOffset, string?>? CloseAt { get; set; }
+
     private int _drops;
 
     /// <summary>

@@ -4,6 +4,7 @@ using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.ValueObjects.Backtests;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Strategies.Enums;
+using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Backtests.ExecuteBacktest;
 
@@ -60,6 +61,46 @@ public static class PairBacktestRun
     }
 
     /// <summary>
+    ///     The sets of a backtest on one share (change add-moex-shares, spec strategy-backtest «Прогон по акциям»): the candles
+    ///     of each timeframe in the windows of the main session, the minutes of the session only, no funding and no open
+    ///     interest; the trades in the trading time of <paramref name="calendar" />, with the flag of a short the share has
+    ///     today.
+    /// </summary>
+    public static async Task<IReadOnlyList<PairSetResult>> RunShareAsync(
+        MarketHistory history,
+        TradingCalendar calendar,
+        Instrument share,
+        StrategyKind kind,
+        IReadOnlyList<BacktestPlan> plans,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<TimeSpan, IReadOnlyDictionary<string, IReadOnlyList<HistoryCandle>>>? named = null)
+    {
+        if (plans.Count == 0)
+        {
+            return [];
+        }
+
+        var venue = new TradeVenue(calendar, share.Share?.ShortEnabled ?? false);
+        BacktestPlan[] onShare = [.. plans.Select(plan => plan with { Design = plan.Design with { Venue = venue } })];
+        DateTimeOffset end = plans[0].Design.End;
+        Dictionary<TimeSpan, IReadOnlyList<HistoryCandle>> candles = [];
+        foreach (TimeSpan timeframe in plans.Select(plan => plan.Design.Timeframe).Distinct())
+        {
+            candles[timeframe] = (await history.CandlesOfShare(share.Id, calendar, timeframe, HistoryPeriod.DataStart, end, cancellationToken)).Items;
+        }
+
+        return await PairBacktest.RunAsync(
+            share.Symbol,
+            kind,
+            onShare,
+            candles,
+            new HistoryRead<HistoryPayment>([], []),
+            (from, to, token) => history.MinutesOfShare(share.Id, calendar, from, to, token),
+            cancellationToken,
+            named);
+    }
+
+    /// <summary>
     ///     The candles of the pairs the graph names, of each timeframe of the sets, read once for the whole backtest and added
     ///     to its hash (change add-ideas-and-market, spec market-history «Свечи названной пары»); null when the graph names
     ///     none. A named pair that is no longer listed has no candles.
@@ -69,7 +110,8 @@ public static class PairBacktestRun
         IReadOnlyList<string> named,
         IReadOnlyList<Instrument> listed,
         IReadOnlyList<BacktestPlan> plans,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TradingCalendar? calendar = null)
     {
         if (named.Count == 0 || plans.Count == 0)
         {
@@ -84,7 +126,10 @@ public static class PairBacktestRun
             var byPair = new Dictionary<string, IReadOnlyList<HistoryCandle>>(StringComparer.Ordinal);
             foreach (Instrument pair in pairs)
             {
-                byPair[pair.Symbol] = (await history.Candles(pair.Id, timeframe, HistoryPeriod.DataStart, end, cancellationToken)).Items;
+                // A share a graph on shares names has the candles of its main session (change add-moex-shares).
+                byPair[pair.Symbol] = calendar is null
+                    ? (await history.Candles(pair.Id, timeframe, HistoryPeriod.DataStart, end, cancellationToken)).Items
+                    : (await history.CandlesOfShare(pair.Id, calendar, timeframe, HistoryPeriod.DataStart, end, cancellationToken)).Items;
             }
 
             candles[timeframe] = byPair;

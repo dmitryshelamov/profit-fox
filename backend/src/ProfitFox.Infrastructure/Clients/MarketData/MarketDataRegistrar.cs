@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.MarketData;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
 
 namespace ProfitFox.Infrastructure.Clients.MarketData;
@@ -32,6 +33,7 @@ internal static class MarketDataRegistrar
         History(services, HistoryCache(configuration), provider => new GrpcHistorySource(provider.GetRequiredService<GrpcChannel>()));
         TInvestSettings tinvest = TInvest(configuration);
         services.AddSingleton(tinvest);
+        services.AddSingleton(ShareCostsOf(configuration));
         services.AddSingleton<IInstrumentCatalog>(provider => new InstrumentCatalog(
             new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
             provider.GetRequiredService<TInvestSettings>(),
@@ -95,6 +97,30 @@ internal static class MarketDataRegistrar
         }
 
         return new TInvestSettings(enabled, start);
+    }
+
+    /// <summary>
+    ///     The default costs of a run of shares (change add-moex-shares, design.md, decision 7): <c>Costs:TInvest:Fee</c>,
+    ///     <c>Costs:TInvest:Slippage</c> and <c>Costs:TInvest:ShortNightFee</c>, fractions; <c>0.0005</c>, <c>0.0005</c> and
+    ///     <c>0.0007</c> when not set.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A setting is not a fraction from 0 to below 1.</exception>
+    internal static ShareCosts ShareCostsOf(IConfiguration configuration)
+    {
+        double Rate(string name, double fallback)
+        {
+            string key = $"Costs:TInvest:{name}";
+            if (configuration[key] is not { Length: > 0 } text)
+            {
+                return fallback;
+            }
+
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value is >= 0 and < 1
+                ? value
+                : throw new InvalidOperationException($"The setting {key} is {text}, not a fraction from 0 to below 1.");
+        }
+
+        return new ShareCosts(Rate("Fee", ShareCosts.Default.Fee), Rate("Slippage", ShareCosts.Default.Slippage), Rate("ShortNightFee", ShareCosts.Default.ShortNightFee));
     }
 
     /// <summary>

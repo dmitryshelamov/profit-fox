@@ -91,7 +91,10 @@ public static class BacktestResponses
             Date(settings.End),
             settings.Pairs,
             settings.TakerFee,
-            settings.MakerFee);
+            settings.MakerFee,
+            Exchanges.Name(settings.Exchange),
+            Currencies.Of(settings.Exchange),
+            settings.ShortNightFee);
     }
 
     private static string Date(DateTimeOffset moment)

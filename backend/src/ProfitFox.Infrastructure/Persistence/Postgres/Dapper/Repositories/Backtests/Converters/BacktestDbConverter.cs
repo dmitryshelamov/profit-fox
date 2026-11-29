@@ -6,6 +6,8 @@ using ProfitFox.Domain.Entities.Backtests;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.ValueObjects.Backtests;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Strategies;
 using ProfitFox.Domain.ValueObjects.Strategies.Enums;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Backtests.Contracts;
@@ -34,7 +36,12 @@ internal static class BacktestDbConverter
             Date(settings.End),
             settings.Pairs,
             settings.TakerFee,
-            settings.MakerFee);
+            settings.MakerFee)
+        {
+            Exchange = settings.Exchange == Exchange.TInvest ? Exchanges.Name(settings.Exchange) : null,
+            ShortNightFee = settings.Exchange == Exchange.TInvest ? settings.ShortNightFee : null,
+            Slippage = settings.Exchange == Exchange.TInvest ? settings.Slippage : null
+        };
         return JsonSerializer.Serialize(stored, Json);
     }
 
@@ -146,7 +153,12 @@ internal static class BacktestDbConverter
             ReadDate(stored.End),
             stored.Pairs,
             stored.TakerFee,
-            stored.MakerFee);
+            stored.MakerFee)
+        {
+            Exchange = Exchanges.TryParse(stored.Exchange, out Exchange exchange) ? exchange : Exchange.Bybit,
+            ShortNightFee = stored.ShortNightFee ?? 0,
+            Slippage = stored.Slippage ?? TradeCosts.Default.Slippage
+        };
     }
 
     private static string Date(DateTimeOffset moment)
@@ -166,7 +178,19 @@ internal static class BacktestDbConverter
         string End,
         IReadOnlyList<string>? Pairs,
         double TakerFee,
-        double MakerFee);
+        double MakerFee)
+    {
+        // The exchange of a run of shares and its costs (change add-moex-shares): not written for a run of pairs, whose
+        // settings stay as they were; a run saved before is of Bybit.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Exchange { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? ShortNightFee { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? Slippage { get; init; }
+    }
 
     private sealed record ParameterJson(string Name, IReadOnlyList<string> Values);
 

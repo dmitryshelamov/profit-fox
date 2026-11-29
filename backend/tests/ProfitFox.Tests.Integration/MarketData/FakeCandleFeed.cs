@@ -57,6 +57,11 @@ public sealed class FakeCandleFeed(FakeMarketData data) : CandleFeed.CandleFeedB
                     candle.Close = close;
                 }
 
+                if (data.CloseAt?.Invoke(instrument, open) is { } changing)
+                {
+                    candle.Close = changing;
+                }
+
                 await responseStream.WriteAsync(new CandleHistoryItem { Candle = candle });
                 if (drop)
                 {
