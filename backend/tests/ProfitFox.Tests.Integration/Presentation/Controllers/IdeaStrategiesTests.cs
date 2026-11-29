@@ -11,6 +11,7 @@ using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Signals;
+using ProfitFox.Tests.Integration.Application.Commands.Trades;
 using ProfitFox.Tests.Integration.MarketData;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
 
@@ -116,6 +117,24 @@ public sealed class IdeaStrategiesTests
         Assert.That(counts.Total, Is.Zero);
     }
 
+    // Change hide-held-pairs-in-ideas: spec strategy-ideas «Скрыть пары в сделке», «Числа по стратегиям».
+    [Test]
+    public async Task The_ideas_of_a_pair_in_a_trade_do_not_count_with_the_choice()
+    {
+        Idea btc = Next("breakout", EntrySide.Long, "BTCUSDT");
+        await BenchServices.Get<IIdeaRepository>().AddAsync(btc, CancellationToken.None);
+        await BenchServices.Get<IIdeaRepository>().AddAsync(Next("breakout", EntrySide.Long, "ETHUSDT"), CancellationToken.None);
+        await BenchServices.Get<IIdeaRepository>().AddAsync(Next("false-breakout", EntrySide.Short, "BTCUSDT"), CancellationToken.None);
+        IServiceProvider services = BenchServices.Get<IServiceProvider>();
+        await TradeBench.Hold(services, btc, await TradeBench.AddAccount(services, "Основной", "key-main", 104857321), "open");
+
+        IdeaStrategyCountsResponse hidden = await Counts("?hideHeld=true");
+        IdeaStrategyCountsResponse all = await Counts("");
+
+        Assert.That(Rows(hidden), Is.EqualTo(new[] { ("accumulation", 0), ("breakout", 1), ("false-breakout", 0) }));
+        Assert.That((hidden.Total, all.Total), Is.EqualTo((1, 3)));
+    }
+
     [TestCase("?side=up", "side")]
     [TestCase("?state=paused", "state")]
     [TestCase("?exitReason=stops", "exitReason")]
@@ -166,10 +185,10 @@ public sealed class IdeaStrategiesTests
     }
 
     // An idea on a candle of its own: a strategy has one idea on a pair, a timeframe and a candle.
-    private Idea Next(string strategy, EntrySide side)
+    private Idea Next(string strategy, EntrySide side, string symbol = "BTCUSDT")
     {
         _moments++;
-        return IdeaGenerator.Generate(name: strategy, side: side, moment: IdeaGenerator.Noon.AddHours(-4 * _moments));
+        return IdeaGenerator.Generate(name: strategy, symbol: symbol, side: side, moment: IdeaGenerator.Noon.AddHours(-4 * _moments));
     }
 
     private async Task<Guid> CreateSignal()

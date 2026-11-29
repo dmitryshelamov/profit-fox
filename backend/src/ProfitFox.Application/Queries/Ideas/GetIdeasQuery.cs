@@ -11,7 +11,8 @@ namespace ProfitFox.Application.Queries.Ideas;
 ///     touch and the idea whose page is wanted (task 18.22). <see cref="PairKind" />: the kind of the pair, <c>crypto</c> or
 ///     <c>stock</c> (change add-instrument-kind-filter, decision 4); the ideas of a pair take none. <see cref="MinScore" />: the
 ///     least score, a number with at most two digits after the point (change add-idea-score; change
-///     decimal-label-weights).
+///     decimal-label-weights). <see cref="HideHeld" />: no open idea of a pair in a trade on any account (change
+///     hide-held-pairs-in-ideas).
 /// </summary>
 public sealed record GetIdeasQuery(
     IdeaListKind Kind,
@@ -31,7 +32,8 @@ public sealed record GetIdeasQuery(
     DateTimeOffset? To = null,
     Guid? Around = null,
     string? PairKind = null,
-    string? MinScore = null) : IRequest<IdeaListResult>;
+    string? MinScore = null,
+    bool HideHeld = false) : IRequest<IdeaListResult>;
 
 /// <summary>
 ///     The outcomes of the closed ideas by score with the choices, the period and the saved filter of the journal (change
