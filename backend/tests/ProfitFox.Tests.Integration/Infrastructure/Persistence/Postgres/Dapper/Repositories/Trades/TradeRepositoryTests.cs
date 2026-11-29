@@ -107,6 +107,35 @@ public sealed class TradeRepositoryTests
         Assert.That(result, Is.EqualTo(3.256m));
     }
 
+    // Change apply-loss-limit-to-open-trades, task 3.2 (design.md, decisions 1 and 2): the stop of the idea and the limit
+    // written at the entry read back; a stop counted anew is written with its source, its limit and its mark to be sent.
+    [Test]
+    public async Task The_stop_of_the_idea_and_the_limit_read_back_and_a_stop_counted_anew_is_written()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade written = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), clickPrice: 100m, stop: 90m, stopSource: StopSource.Limit, ideaStop: 85.004m, lossLimit: 10m)))!;
+        Trade read = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.That((read.IdeaStop, read.LossLimit, read.StopMoved), Is.EqualTo(((decimal?)85.004m, (decimal?)10m, false)));
+
+        await Apply(written.Id, Fill(written, "e-1", TradeSide.Long, 100m, FillKind.Entry, null));
+        await _trades.ChangeAsync(written.Id, null, book => book.Trade.Recount(3m, 0.01m), null, CancellationToken.None);
+
+        Trade counted = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((counted.State, counted.Stop, counted.StopSource), Is.EqualTo((TradeState.Open, 97m, StopSource.Limit)));
+            Assert.That((counted.IdeaStop, counted.LossLimit, counted.StopMoved), Is.EqualTo(((decimal?)85.004m, (decimal?)3m, true)));
+        });
+
+        await _trades.ChangeAsync(written.Id, null, book =>
+        {
+            book.Trade.StopMoved = false;
+            return book.Trade.Recount(10m, 0.01m);
+        }, null, CancellationToken.None);
+        Trade back = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.That((back.Stop, back.StopSource, back.LossLimit, back.StopMoved), Is.EqualTo((90m, StopSource.Limit, (decimal?)10m, true)));
+    }
+
     // Spec idea-trades «Только закрытые сделки».
     [Test]
     public async Task The_closed_trades_of_a_removed_account_keep_its_name()

@@ -8,7 +8,8 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 ///     The rows of <c>trades</c>, <c>trade_orders</c> and <c>trade_fills</c> and their columns: states, sides, reasons and
 ///     kinds as words, the timeframe by its name; the plan of the protection of the profit as in
 ///     <see cref="ProfitPlanColumns" />. Every change writes the end of the trade back, since the owner may move it (change
-///     add-trade-window, design.md, decision 2).
+///     add-trade-window, design.md, decision 2), and its stop with its source, the limit it was counted by and its mark to be
+///     sent, since a new limit of the loss counts the stop anew (change apply-loss-limit-to-open-trades, design.md, decision 2).
 /// </summary>
 internal static class TradeRows
 {
@@ -27,7 +28,8 @@ internal static class TradeRows
         t.created_at AS "CreatedAt", t.opened_at AS "OpenedAt", t.closed_at AS "ClosedAt",
         t.breakeven_trigger AS "BreakevenTrigger", t.profit_levels::text AS "ProfitLevels", t.trailing_trigger AS "TrailingTrigger",
         t.trailing_distance AS "TrailingDistance", t.breakeven_stop AS "BreakevenStop", t.breakeven_at AS "BreakevenAt",
-        t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal"
+        t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal",
+        t.idea_stop AS "IdeaStop", t.loss_limit AS "LossLimit", t.stop_moved AS "StopMoved"
         """;
 
     public const string OrderColumns =
@@ -47,10 +49,12 @@ internal static class TradeRows
         """
         INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, idea_until, until, idea_entry,
                             account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, target, state, reason,
-                            entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
+                            entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance,
+                            idea_stop, loss_limit, stop_moved)
         VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @IdeaUntil, @Until, @IdeaEntry,
                 @AccountId, @AccountName, @Amount, @Leverage, @ClickPrice, @Quantity, @Stop, @StopSource, @Target, @State, @Reason,
-                @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
+                @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance,
+                @IdeaStop, @LossLimit, @StopMoved)
         """;
 
     public const string UpdateTrade =
@@ -58,7 +62,8 @@ internal static class TradeRows
         UPDATE trades SET until = @Until, state = @State, reason = @Reason, close_reason = @CloseReason, entered = @Entered, held = @Held, entry_price = @EntryPrice,
                           exit_price = @ExitPrice, fees = @Fees, funding = @Funding, result = @Result, stop_failures = @StopFailures,
                           unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt,
-                          breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal
+                          breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal,
+                          stop = @Stop, stop_source = @StopSource, loss_limit = @LossLimit, stop_moved = @StopMoved
         WHERE id = @Id
         """;
 
@@ -110,7 +115,10 @@ internal static class TradeRows
             trade.Plan.BreakevenTrigger,
             ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
             trade.Plan.TrailingTrigger,
-            trade.Plan.TrailingDistance
+            trade.Plan.TrailingDistance,
+            trade.IdeaStop,
+            trade.LossLimit,
+            trade.StopMoved
         };
     }
 
@@ -139,7 +147,11 @@ internal static class TradeRows
             trade.BreakevenStop,
             trade.BreakevenAt,
             TrailingState = TradeNames.Of(trade.Trailing),
-            trade.TrailingRefusal
+            trade.TrailingRefusal,
+            trade.Stop,
+            StopSource = TradeNames.Of(trade.StopSource),
+            trade.LossLimit,
+            trade.StopMoved
         };
     }
 
@@ -279,6 +291,12 @@ internal static class TradeRows
 
         public string? TrailingRefusal { get; init; }
 
+        public decimal? IdeaStop { get; init; }
+
+        public decimal? LossLimit { get; init; }
+
+        public bool StopMoved { get; init; }
+
         public Trade ToDomain()
         {
             var trade = new Trade
@@ -315,7 +333,10 @@ internal static class TradeRows
                 BreakevenStop = BreakevenStop,
                 BreakevenAt = BreakevenAt,
                 Trailing = TradeNames.Trailing(TrailingState),
-                TrailingRefusal = TrailingRefusal
+                TrailingRefusal = TrailingRefusal,
+                IdeaStop = IdeaStop,
+                LossLimit = LossLimit,
+                StopMoved = StopMoved
             };
             var numbers = new TradeResult(Entered, Held, EntryPrice, ExitPrice, Fees, Funding, Result ?? 0m, false, null);
             return trade.Restore(TradeNames.State(State), Reason, TradeNames.Reason(CloseReason), numbers, Result, OpenedAt, ClosedAt);
