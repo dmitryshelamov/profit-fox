@@ -41,19 +41,19 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 3. Команды и Worker
 
-- [ ] 3.1 `SetTradeHandStopCommand` вместо `ChangeTradeIdeaStopCommand`, граница ликвидации при любом пределе (design,
+- [x] 3.1 `SetTradeHandStopCommand` вместо `ChangeTradeIdeaStopCommand`, граница ликвидации при любом пределе (design,
   решение 5). Проверить тестами `Tests.Integration/Application/Commands/Trades`: сценарии требования «Проверка стопа
   идеи сделки» — все четыре; «Стоп идеи сменили»; цена пары неизвестна — отказ; тот же стоп — без записи; на биржу
   команда не ходит.
-- [ ] 3.2 `DropTradeHandStopCommand` (design, решение 4). Проверить тестами: сценарии «Вернули к пределу», «Стопа руками
+- [x] 3.2 `DropTradeHandStopCommand` (design, решение 4). Проверить тестами: сценарии «Вернули к пределу», «Стопа руками
   нет», «Цена за стопом риска»; сделки нет — `KeyNotFoundException`; на биржу команда не ходит.
-- [ ] 3.3 `Trader`: смена предела не трогает стоп руками, причина закрытия «по стопу» для стопа руками (design, решения 3
+- [x] 3.3 `Trader`: смена предела не трогает стоп руками, причина закрытия «по стопу» для стопа руками (design, решения 3
   и 7). Проверить тестами `TraderWorkerTests`: «Стоп руками» требования «Смена предела потери у открытых сделок» —
   запроса на биржу нет; «Цена прошла стоп до постановки» — причина `Stop`; стоп руками дальше прежнего ставится на Bybit;
   после возврата к «Риску» новый стоп ставится на Bybit; сценарии spec `trade-profit-protection` «Стоп руками дальше
   предела и безубыток», «Безубыток после смены стопа идеи»; прежние тесты смены предела и безубытка зелёные без правок
   ожиданий.
-- [ ] 3.4 `PreviewLossLimitQuery` без сделок со стопом руками. Проверить тестом `PreviewLossLimitQueryHandlerTests`:
+- [x] 3.4 `PreviewLossLimitQuery` без сделок со стопом руками. Проверить тестом `PreviewLossLimitQueryHandlerTests`:
   сценарий «Сделка со стопом руками»; прежние тесты зелёные без правок ожиданий.
 
 ## 4. API
@@ -118,8 +118,9 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   во втором убрана ссылка «(требование «Стоп идеи сделки»)» у стопа руками. Сценарии не менялись.
 - **Порядок «сначала тест».** Тесты каждой задачи написаны до кода; красный прогон — это сборка, которая без кода задачи не
   компилируется (новые `StopSource.Hand`, `SetHandStop`, `DropHandStop`, миграция в списке версий), отдельно не снимался.
-- **`ChangeIdeaStop` удалён не в 2.2, а в 3.1.** Чтобы прогон после группы 2 был зелёным, старый метод оставался, пока его
-  звала прежняя команда; удалён вместе с ней в 3.1.
+- **`ChangeIdeaStop` и `ChangeTradeIdeaStopCommand` удалены не в 2.2 и 3.1, а в 4.1.** Чтобы прогон после каждой группы
+  был зелёным, старый метод и старая команда жили, пока их звал `PUT /api/trades/{id}/stop` (его тест ждал `atLimit` до
+  4.1); `SetTradeHandStopCommand` появился в 3.1 рядом с ними, а удалены они вместе с прежним ответом в 4.1.
 - **2.2 — переписанные тесты `TradeIdeaStopTests`** (звали `ChangeIdeaStop` и проверяли перезапись `IdeaStop` окном или
   стоп на пределе): `A_nearer_stop_of_the_idea_is_the_stop_of_the_trade_and_goes_to_the_exchange` →
   `A_nearer_stop_set_by_hand_is_the_stop_of_the_trade_and_goes_to_the_exchange`;
@@ -148,3 +149,32 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `MigrationTests.After_the_start_the_strategy_tables_are_there_and_the_database_has_every_migration` получил
   `202611300001` (по устройству, не по ожиданиям). Ограничение — `trades_stop_source_check` (имя Postgres по умолчанию,
   проверено в `pg_constraint`).
+- **3.1 — `ChangeTradeIdeaStopTests` переименован в `SetTradeHandStopTests`.** Переписаны (ожидание было «стоп идеи» или «на
+  пределе», стало «руками»): `A_nearer_stop_of_the_idea_is_the_stop_of_the_trade_marked_to_send_and_nothing_goes_to_Bybit` →
+  `A_nearer_stop_set_by_hand_is_the_stop_of_the_trade_marked_to_send_and_nothing_goes_to_Bybit`;
+  `A_stop_of_the_idea_beyond_the_limit_stands_at_the_limit_and_the_answer_says_so` →
+  `A_stop_set_by_hand_beyond_the_limit_stands_as_typed`; `The_idea_and_its_stop_do_not_change` →
+  `The_idea_its_other_trade_and_the_stop_of_the_idea_at_the_click_do_not_change` (вторая сделка по идее — на втором аккаунте,
+  записана через `TradeBench.Hold`); `Without_a_limit_a_stop_half_the_way_to_the_liquidation_is_refused_and_a_nearer_one_stands`
+  (источник `Idea` → `Hand`); `The_same_stop_of_the_idea_is_taken_and_writes_nothing` →
+  `The_same_stop_set_by_hand_is_taken_and_writes_nothing`. У `A_stop_of_a_long_at_or_above_the_price_is_refused_and_nothing_changes`,
+  `Without_the_price_of_the_pair_the_stop_is_refused`, `A_trade_waiting_for_its_entry_refuses_and_an_unknown_one_is_not_found`
+  сменилась только команда (плюс проверка, что источник прежний). Новый — «Предел есть, стоп у ликвидации» на паре с кликом `100`.
+  Команда возвращает `Trade`, а не `TradeIdeaStopChange`.
+- **3.2 — тексты отказов «Вернуть к риску»**, которых нет в спеке: «У сделки нет стопа руками.» и (без предела и без стопа
+  идеи) «Предел потери не задан, а у идеи нет стопа: стоп вернуть не к чему.»; «Стоп по «Риску» 97 уже за ценой 96.» —
+  по design, решение 4. Проверка цены идёт под замком сделки: `DropHandStop` считается на прочитанной сделке, и при отказе
+  ничего не пишется. Общие для двух команд отказ «не открыта», цена и шаг цены вынесены в `TradeStops` (папка
+  `SetTradeHandStop`).
+- **3.3 — `TraderWorkerTests.IdeaStop.cs`.** Переписаны по источнику: `A_farther_stop_of_the_idea_goes_to_Bybit_though_the_stop_there_is_nearer`
+  → `A_farther_stop_set_by_hand_goes_to_Bybit_though_the_stop_there_is_nearer` (`Idea` → `Hand`);
+  `A_stop_of_the_idea_the_price_passed_before_the_send_closes_the_trade_by_the_stop` →
+  `A_stop_set_by_hand_the_price_passed_before_the_send_closes_the_trade_by_the_stop` (причина та же — `Stop`; без правки
+  `Trader` он падает, проверено). У `A_stop_set_while_the_Worker_does_not_run_waits_marked_and_goes_once_it_runs`,
+  `A_refusal_of_Bybit_is_kept_with_its_reason_the_stop_there_stays_and_it_is_tried_again`,
+  `The_stop_of_the_idea_taken_away_on_Bybit_is_put_back`, `A_trade_that_closes_before_the_send_does_not_send_the_new_stop`,
+  `A_stop_of_the_idea_nearer_than_the_breakeven_goes_to_Bybit_and_is_in_force`,
+  `A_stop_of_the_idea_farther_than_the_breakeven_is_kept_and_nothing_goes`, `The_breakeven_moves_after_the_stop_of_the_idea_changed`
+  сменилась только команда, ожидания прежние. `TraderWorkerTests.LossLimit.cs` и тесты безубытка не правились.
+- **3.4 — кода нет**: `PreviewLossLimitQuery` пропускает сделку со стопом руками через `StopBy` (2.3), как и задумано в
+  решении 3; тест `A_trade_with_a_stop_set_by_hand_is_not_told` поэтому без 2.3 падает, а без правки запроса — нет.
