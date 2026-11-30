@@ -14,7 +14,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База
 
-- [ ] 1.1 Снять базу до правок: `openspec validate hand-stop-over-loss-limit --strict`, сборка Release, тесты бэкенда и
+- [x] 1.1 Снять базу до правок: `openspec validate hand-stop-over-loss-limit --strict`, сборка Release, тесты бэкенда и
   фронтенда, SHA-256 `/openapi/v1.json`. Проверить: числа и хэш записаны в разделе «База»; имена сценариев требований,
   которые дельты меняют, совпадают с `openspec/specs`.
 - [ ] 1.2 Спросить владельца, сохранял ли он «Сохранить стоп» у открытых сделок на проде, и если да — у каких (design,
@@ -23,19 +23,19 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 2. Домен и хранение
 
-- [ ] 2.1 `StopSource.Hand`, `TradeNames` с явным `hand` и исключением на неизвестное имя (design, решение 1). Проверить
+- [x] 2.1 `StopSource.Hand`, `TradeNames` с явным `hand` и исключением на неизвестное имя (design, решение 1). Проверить
   тестами `TradeNames`: `hand` ↔ `Hand`, `idea`, `limit` как раньше, `foo` — исключение.
-- [ ] 2.2 `Trade.SetHandStop` вместо `ChangeIdeaStop` (design, решение 2). Проверить тестами `TradeIdeaStopTests`:
+- [x] 2.2 `Trade.SetHandStop` вместо `ChangeIdeaStop` (design, решение 2). Проверить тестами `TradeIdeaStopTests`:
   сценарии spec `trade-risk` «Стоп ближе», «Стоп дальше, в пределе», «Стоп дальше предела», «Стоп в прибыли», «Стоп
   шорта», «Идея не меняется» (`IdeaStop` прежний); приведение к шагу цены; изменившийся стоп ставит `StopMoved` и
   очищает `StopRefusal`; тот же стоп — `false` без `StopMoved`; не `Open` — бросает.
-- [ ] 2.3 `StopBy` и `Recount` пропускают стоп руками (design, решение 3). Проверить тестами `TradeRecountTests`:
+- [x] 2.3 `StopBy` и `Recount` пропускают стоп руками (design, решение 3). Проверить тестами `TradeRecountTests`:
   сценарии «Стоп руками», «Предел сменили в настройках», «Предел расширили после стопа на пределе»; `Recount` у сделки
   со стопом руками пишет `LossLimit` и не ставит `StopMoved`; прежние тесты `Recount` зелёные без правок ожиданий.
-- [ ] 2.4 `Trade.DropHandStop` (design, решение 4). Проверить тестами: сценарии «Вернули к пределу», «Вернули к стопу
+- [x] 2.4 `Trade.DropHandStop` (design, решение 4). Проверить тестами: сценарии «Вернули к пределу», «Вернули к стопу
   идеи», «Предел после возврата»; без предела — `IdeaStop`; без предела и без стопа идеи — бросает; стоп не руками или
   не `Open` — бросает.
-- [ ] 2.5 Миграция `202611300001_add_trade_hand_stop`, `Up` и `Down` (design, решение 8). Проверить тестами
+- [x] 2.5 Миграция `202611300001_add_trade_hand_stop`, `Up` и `Down` (design, решение 8). Проверить тестами
   `MigrationTests` и `TradeRepositoryTests`: сделка со стопом руками пишется и читается такой же; `Down` превращает
   `hand` в `idea`; запись `foo` в `stop_source` отклоняется базой.
 
@@ -88,4 +88,63 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## База
 
+Снята 2026-11-30 в облачной сессии на ветке `feat/hand-stop-over-loss-limit` (94ec57a = `main` 8900da9 и предложение), до
+правок кода. В контейнере не было .NET и OpenSpec: поставлены `dotnet-sdk-10.0` 10.0.115 (Ubuntu) и `@fission-ai/openspec`
+2.2.0; Docker запущен локально, `postgres:17` взят с `mirror.gcr.io` (Docker Hub отвечал 429), Ryuk Testcontainers отключён
+(`TESTCONTAINERS_RYUK_DISABLED=true`).
+
+- `openspec validate hand-stop-over-loss-limit --strict` — **не valid**: два предупреждения «Requirement text is very long
+  (>500 characters)» у MODIFIED «Защита в окне сделки» (`idea-trades`, 576 знаков) и «Защитный стоп» (`trade-risk`, 576).
+  Тексты этих двух требований сокращены без смены смысла (см. «Открыто после применения»), после чего — valid. Имена
+  всех шести изменённых требований `trade-risk`, «Защита в окне сделки» и «Стоп идеи сделки и безубыток» совпадают с
+  `openspec/specs`; ни один прежний сценарий изменённых требований из дельт не выпал.
+- `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок.
+- `dotnet test ProfitFox.slnx -c Release`: Unit — 1202 из 1202; Integration — 888 из 888.
+- `npm test` (после `npm ci`): 45 файлов, 656 тестов, все пройдены; `typecheck`, `lint`, `format:check`, `build` — чисто.
+- SHA-256 `/openapi/v1.json` (API этой копии, Release, Development, порт 5240, временная база в контейнере на порту 5435):
+  `1d3afaefff1c71c4e815ec620d1c6e982edaec595934258d5d700eb85af1baea`; `openapi-typescript` из этого ответа даёт
+  `schema.d.ts`, равный лежащему в репозитории.
+
 ## Открыто после применения
+
+Применено 2026-11-30 в облачной сессии (без владельца, без настоящего Bybit и прода).
+
+- **1.2 — не сделана: владельца нет.** Сессия шла без владельца; вопрос, сохранял ли он «Сохранить стоп» у открытых сделок
+  на проде и у каких пар, остаётся ему. Пока ответа нет, такие сделки (если есть) ведутся по старому правилу — см.
+  proposal.md, «Мои решения».
+- **Дельты спецификаций сокращены (1.1).** `openspec validate --strict` (OpenSpec 2.2.0) отклонял тексты требований длиннее
+  500 знаков. «Защита в окне сделки» (`idea-trades`) и «Защитный стоп» (`trade-risk`) переписаны короче без смены смысла:
+  в первом перечисление защиты через «;» и «защита не открытой сделки» вместо «защита сделки в любом другом состоянии»,
+  во втором убрана ссылка «(требование «Стоп идеи сделки»)» у стопа руками. Сценарии не менялись.
+- **Порядок «сначала тест».** Тесты каждой задачи написаны до кода; красный прогон — это сборка, которая без кода задачи не
+  компилируется (новые `StopSource.Hand`, `SetHandStop`, `DropHandStop`, миграция в списке версий), отдельно не снимался.
+- **`ChangeIdeaStop` удалён не в 2.2, а в 3.1.** Чтобы прогон после группы 2 был зелёным, старый метод оставался, пока его
+  звала прежняя команда; удалён вместе с ней в 3.1.
+- **2.2 — переписанные тесты `TradeIdeaStopTests`** (звали `ChangeIdeaStop` и проверяли перезапись `IdeaStop` окном или
+  стоп на пределе): `A_nearer_stop_of_the_idea_is_the_stop_of_the_trade_and_goes_to_the_exchange` →
+  `A_nearer_stop_set_by_hand_is_the_stop_of_the_trade_and_goes_to_the_exchange`;
+  `A_farther_stop_of_the_idea_within_the_limit_stands` → `A_farther_stop_set_by_hand_within_the_limit_stands`;
+  `A_stop_of_the_idea_beyond_the_limit_stands_at_the_limit_and_is_kept` →
+  `A_stop_set_by_hand_beyond_the_limit_stands_as_typed_and_the_limit_is_kept` (клик `100`, предел 3 %, стоп `95`, как в
+  спеке); `A_stop_of_the_idea_on_the_side_of_the_profit_from_the_click_stands_as_it_is` →
+  `A_stop_set_by_hand_on_the_side_of_the_profit_from_the_click_stands_as_it_is`;
+  `The_stop_of_the_idea_of_a_short_is_above_the_price_of_the_click` → `A_stop_set_by_hand_of_a_short_stands_as_typed`;
+  `Without_a_limit_the_stop_is_the_stop_of_the_idea_on_the_step_of_the_price` → `A_stop_set_by_hand_is_on_the_step_of_the_price`;
+  `The_same_stop_of_the_idea_changes_nothing` → `The_same_stop_set_by_hand_changes_nothing`;
+  `The_stop_of_the_idea_changes_only_while_the_trade_is_open` → `A_stop_is_set_by_hand_only_while_the_trade_is_open`;
+  `The_stop_of_the_idea_of_the_trade_stays_with_it_when_the_limit_changes` и
+  `A_wider_limit_takes_the_stop_to_the_price_the_owner_typed` перенесены в `TradeRecountTests` как
+  `A_stop_set_by_hand_stays_with_the_trade_when_the_limit_changes` и
+  `A_stop_set_by_hand_beyond_the_limit_stands_before_and_after_a_wider_limit` (2.3). У
+  `A_new_stop_forgets_the_last_refusal_of_the_exchange`, `A_stop_nearer_than_the_breakeven_is_the_one_in_force`,
+  `A_stop_farther_than_the_breakeven_leaves_the_breakeven_in_force`, `For_a_short_the_lower_of_the_stop_and_the_breakeven_is_in_force`
+  сменился только вызов (`SetHandStop` вместо `ChangeIdeaStop`), ожидания прежние; первому из безубыточных добавлена
+  проверка источника `Hand`.
+- **2.2 — стоп руками по цене прежнего стопа** (`The_price_of_the_stop_of_the_idea_set_by_hand_makes_the_stop_one_by_hand`):
+  по решению 2 смена одного источника — тоже изменение, сделка получает `StopMoved` и Worker ставит ту же цену ещё раз.
+- **2.5 — переписан `TradeRepositoryTests.The_stop_of_the_idea_the_owner_set_the_refusal_the_new_plan_and_the_mark_to_cancel_read_back`**
+  → `The_stop_set_by_hand_the_refusal_the_new_plan_and_the_mark_to_cancel_read_back`: ожидание было «`IdeaStop` 228,
+  стоп 230.28 по пределу», стало «`IdeaStop` 231.38, стоп 228 руками, `LossLimit` 3». Список версий в
+  `MigrationTests.After_the_start_the_strategy_tables_are_there_and_the_database_has_every_migration` получил
+  `202611300001` (по устройству, не по ожиданиям). Ограничение — `trades_stop_source_check` (имя Postgres по умолчанию,
+  проверено в `pg_constraint`).

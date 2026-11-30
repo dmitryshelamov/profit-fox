@@ -88,14 +88,31 @@ public static class TradeNames
         throw new InvalidOperationException($"{name} is not a reason of a close.");
     }
 
+    /// <summary>
+    ///     The source of a stop: <c>idea</c>, <c>limit</c> or <c>hand</c> (change hand-stop-over-loss-limit, design.md,
+    ///     decision 1).
+    /// </summary>
     public static string Of(StopSource source)
     {
-        return source == StopSource.Idea ? "idea" : "limit";
+        return source switch
+        {
+            StopSource.Idea => "idea",
+            StopSource.Limit => "limit",
+            StopSource.Hand => "hand",
+            _ => throw new InvalidOperationException($"{source} is not a source of a stop.")
+        };
     }
 
+    /// <exception cref="InvalidOperationException">The word is no source of a stop.</exception>
     public static StopSource Source(string name)
     {
-        return name == "idea" ? StopSource.Idea : StopSource.Limit;
+        return name switch
+        {
+            "idea" => StopSource.Idea,
+            "limit" => StopSource.Limit,
+            "hand" => StopSource.Hand,
+            _ => throw new InvalidOperationException($"{name} is not a source of a stop.")
+        };
     }
 
     public static string Of(TradeOrderPurpose purpose)

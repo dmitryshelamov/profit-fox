@@ -68,7 +68,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -596,6 +596,45 @@ public sealed class MigrationTests
 
         Assert.That(await ColumnsOf(connection, ["trades"]), Has.None.Matches<string>(column => column.StartsWith("trades.idea_stop:") || column.StartsWith("trades.loss_limit:") || column.StartsWith("trades.stop_moved:")));
         Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades"), Is.EqualTo(5));
+    }
+
+    /// <summary>
+    ///     Change hand-stop-over-loss-limit, task 2.5 (design.md, decision 8): the source of a stop may be <c>hand</c>, a word
+    ///     that is no source is refused, and down reads a stop set by hand as the stop of the idea.
+    /// </summary>
+    [Test]
+    public async Task A_stop_set_by_hand_comes_as_a_source_of_the_stop_and_down_reads_it_as_the_stop_of_the_idea()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290005);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now())");
+        Guid byLimit = await AddTrade(connection, "ETHUSDT", "open", "limit", 97m, Guid.NewGuid(), "long", 100m);
+        Assert.That(() => AddTrade(connection, "BTCUSDT", "open", "hand", 95m, Guid.NewGuid(), "long", 100m),
+            Throws.InstanceOf<PostgresException>().With.Property(nameof(PostgresException.SqlState)).EqualTo("23514"), "no stop by hand before the migration");
+
+        runner.MigrateUp(202611300001);
+
+        Guid byHand = await AddTrade(connection, "BTCUSDT", "open", "hand", 95m, Guid.NewGuid(), "long", 100m);
+        Assert.That(() => AddTrade(connection, "LABUSDT", "open", "foo", 95m, Guid.NewGuid(), "long", 100m),
+            Throws.InstanceOf<PostgresException>().With.Property(nameof(PostgresException.SqlState)).EqualTo("23514"));
+        Assert.That(await connection.ExecuteScalarAsync<string>("SELECT stop_source FROM trades WHERE id = @Id", new { Id = byHand }), Is.EqualTo("hand"));
+
+        runner.MigrateDown(202611290005);
+
+        var sources = (await connection.QueryAsync<(Guid Id, string Source, decimal Stop)>("SELECT id, stop_source, stop FROM trades")).ToDictionary(row => row.Id, row => (row.Source, row.Stop));
+        Assert.Multiple(() =>
+        {
+            Assert.That(sources[byHand], Is.EqualTo(("idea", 95m)));
+            Assert.That(sources[byLimit], Is.EqualTo(("limit", 97m)));
+        });
+        Assert.That(() => AddTrade(connection, "LABUSDT", "open", "hand", 95m, Guid.NewGuid(), "long", 100m),
+            Throws.InstanceOf<PostgresException>().With.Property(nameof(PostgresException.SqlState)).EqualTo("23514"), "down gives the former check back");
     }
 
     private static Task<int> AddIdea(NpgsqlConnection connection, string id, string side, double stop, double? entry)
