@@ -13,6 +13,8 @@ namespace ProfitFox.Domain.ValueObjects.Lists;
 ///     <see cref="PairKind" />: the kind of the pair of the idea in the snapshot of the market, every idea when null; an idea
 ///     of a pair out of the snapshot is of no kind (change add-instrument-kind-filter, decision 3). <see cref="MinScore" />:
 ///     only ideas with a score of at least it (change add-idea-score, spec idea-score «Балл в списках идей»).
+///     <see cref="HideHeld" />: for open ones none of a pair a trade of any account holds (change hide-held-pairs-in-ideas,
+///     spec strategy-ideas «Скрыть пары в сделке»).
 /// </summary>
 public sealed record IdeaListQuery(
     IdeaListKind Kind,
@@ -33,4 +35,5 @@ public sealed record IdeaListQuery(
     DateTimeOffset? To = null,
     Guid? Around = null,
     InstrumentKind? PairKind = null,
-    decimal? MinScore = null);
+    decimal? MinScore = null,
+    bool HideHeld = false);

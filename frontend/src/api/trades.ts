@@ -7,6 +7,8 @@ export type TradePage = Schemas['TradePageResponse'];
 /** The count of an entry for the dialog (spec idea-trades «Расчёт перед входом»). */
 export type EntryPreview = Schemas['EntryPreviewResponse'];
 export type EntryCheck = Schemas['EntryCheckResponse'];
+/** A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision 6). */
+export type LossLimitPreview = Schemas['LossLimitPreviewResponse'];
 
 /** The key of everything about trades: the lists, the count of an entry. */
 export const tradesKey = ['trades'] as const;
@@ -18,6 +20,29 @@ export async function listTrades(
 ): Promise<TradePage> {
   const query = { ...pageQuery(request), state };
   return pageOf(await api.GET('/api/trades', { params: { query } }));
+}
+
+/**
+ * One trade as its row of the list gives it (change add-trade-window, design.md, decision 7): null when there is none (404).
+ */
+export async function getTrade(id: string): Promise<Trade | null> {
+  const result = await api.GET('/api/trades/{id}', { params: { path: { id } } });
+  if (result.response.status === 404) {
+    return null;
+  }
+
+  return unwrap(result);
+}
+
+/**
+ * What a limit of the loss of `percent` would do to the trades waiting for their entry and open (change
+ * apply-loss-limit-to-open-trades, design.md, decision 6): the trades whose stop would change, and which would close by the
+ * market by the price now. Nothing is written.
+ */
+export async function previewLossLimit(percent: number): Promise<readonly LossLimitPreview[]> {
+  return unwrap(
+    await api.GET('/api/trades/settings/loss-limit-preview', { params: { query: { percent } } }),
+  );
 }
 
 /** What the entry asks for: the idea, and the account and the amount — empty ones from the settings of «Риск». */
@@ -63,6 +88,75 @@ export async function openTrade(ask: EntryAsk): Promise<Entered> {
 export type Acted =
   | { readonly ok: true; readonly trade: Trade }
   | { readonly ok: false; readonly reason: string; readonly canSkipCheck: boolean };
+
+/**
+ * «Сохранить срок» (change add-trade-window, design.md, decision 8): the end of an open trade moves to `until`, a moment in
+ * milliseconds; the server refuses an end nearer than a minute and a trade not open with 409 and its text.
+ */
+export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
+  return acted(
+    await api.PUT('/api/trades/{id}/until', { params: { path: { id } }, body: { until } }),
+  );
+}
+
+/** The answer to «Сохранить стоп»: the trade, and whether the stop of the trade stands at the loss limit instead of the typed one. */
+export type StopChanged =
+  | { readonly ok: true; readonly trade: Trade; readonly atLimit: boolean }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decisions 4 and 9): the stop of the idea of an open trade
+ * becomes `ideaStop`, a price; the server refuses a trade not open with 409 and its text.
+ */
+export async function changeTradeIdeaStop(id: string, ideaStop: number): Promise<StopChanged> {
+  const result = await api.PUT('/api/trades/{id}/stop', {
+    params: { path: { id } },
+    body: { ideaStop },
+  });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data.trade, atLimit: result.data.atLimit };
+  }
+
+  return { ok: false, reason: reasonsOf(result.error, result.response).join('; ') };
+}
+
+/** The plan the window sends: the levels that should stand — not the filled ones — and the trailing stop, or none. */
+export interface TradePlan {
+  readonly levels: readonly { readonly trigger: number; readonly share: number }[];
+  readonly trailingTrigger: number | null;
+  readonly trailingDistance: number | null;
+}
+
+/** A refusal of one field of the plan: `levels[n]` (n is the index in the levels sent), `levels`, `trailingTrigger`, `trailingDistance`. */
+export interface PlanError {
+  readonly field: string | null;
+  readonly reason: string;
+}
+
+/** The answer to «Сохранить план»: the trade, or the reason and the errors of the rows (422). */
+export type PlanChanged =
+  | { readonly ok: true; readonly trade: Trade }
+  | { readonly ok: false; readonly reason: string; readonly errors: readonly PlanError[] };
+
+/**
+ * «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels and the trailing stop of an open
+ * trade. A state the plan cannot change in is a 409 with its text; the checks of the rows fail with 422 and their fields.
+ */
+export async function changeTradePlan(id: string, plan: TradePlan): Promise<PlanChanged> {
+  const result = await api.PUT('/api/trades/{id}/plan', {
+    params: { path: { id } },
+    body: { ...plan, levels: [...plan.levels] },
+  });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data };
+  }
+
+  const body = (result.error ?? {}) as { errors?: { field?: string | null; reason: string }[] };
+  const errors = Array.isArray(body.errors)
+    ? body.errors.map((one) => ({ field: one.field ?? null, reason: one.reason }))
+    : [];
+  return { ok: false, reason: reasonsOf(result.error, result.response).join('; '), errors };
+}
 
 /** «Закрыть по рынку»: the close order is written, and the trading Worker sends it. */
 export async function closeTrade(id: string): Promise<Acted> {
@@ -136,6 +230,7 @@ export const closeReasons: Readonly<Record<string, string>> = {
   breakeven: 'в безубыток',
   trailing: 'по трейлингу',
   milestone: 'по рубежу',
+  lossLimit: 'по пределу потери',
 };
 
 /**

@@ -69,6 +69,12 @@ public interface ITradeRepository
     Task<ListPage<TradeListItem>> ListAsync(TradeListQuery query, CancellationToken cancellationToken);
 
     /// <summary>
+    ///     One trade as its row of the list: the outcome of its idea and the orders of its levels (change add-trade-window,
+    ///     design.md, decision 5); null when there is no trade of the id.
+    /// </summary>
+    Task<TradeListItem?> ItemAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
     ///     How many trades hold their pairs and how many are closed or cancelled, and over the closed ones the sum of their
     ///     outcomes — net of fees, with funding — and the sum of their fees; over the ones that hold their pairs the sum of
     ///     their results now, as the trading Worker wrote them last.

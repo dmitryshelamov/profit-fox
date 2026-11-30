@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { accountsKey, listAccounts } from '@/api/accounts';
 import type { RequestError } from '@/api/client';
@@ -15,6 +15,7 @@ import {
   riskStateKey,
   saveRiskSettings,
 } from '@/api/risk';
+import { type LossLimitPreview, previewLossLimit, tradesKey } from '@/api/trades';
 import { momentText } from '@/pages/market/format';
 import { plural } from '@/pages/trades/format';
 import { Button } from '@/shared/ui/Button';
@@ -190,7 +191,7 @@ export function RiskPage() {
     <Page>
       <PageTitle
         title="Риск"
-        hint="Пределы и защита сделок по идеям. Параметры действуют на следующие входы; открытые сделки они не меняют."
+        hint="Пределы и защита сделок по идеям. Параметры действуют на следующие входы; открытые сделки они не меняют — кроме предела потери: он пересчитывает их стопы."
       >
         {settings.data?.savedAt != null && (
           <span className="text-xs text-muted">Сохранено {momentText(settings.data.savedAt)}</span>
@@ -286,6 +287,76 @@ function Group({
       </div>
       {children}
     </section>
+  );
+}
+
+/** How long after the last keystroke the preview of a new loss limit is asked for (design.md, decision 7). */
+const previewDelayMs = 300;
+
+/** A move of the price in percent with its sign and one digit after the point: `−5.0 %`. */
+const signedPercent = (value: number) =>
+  `${value < 0 ? '−' : value > 0 ? '+' : ''}${Math.abs(value).toFixed(1)} %`;
+
+const stopMove = (row: LossLimitPreview) =>
+  `${row.symbol} ${String(row.stop)} → ${String(row.newStop)}${row.priceKnown ? '' : ' (цена неизвестна)'}`;
+
+const closeText = (row: LossLimitPreview) =>
+  row.lossPercent === null || row.lossPercent === undefined
+    ? row.symbol
+    : `${row.symbol}, ${signedPercent(Number(row.lossPercent))}`;
+
+/**
+ * Under the loss limit, while the draft differs from the saved limit and is a number above nought (change
+ * apply-loss-limit-to-open-trades, design.md, decision 7; spec trade-risk «Предупреждение о смене предела»): the trades the
+ * new limit gives another stop, and those it closes by the market by the price now. Asked for a moment after the last
+ * keystroke; an empty line is not shown, and nothing is shown while the answer is not there.
+ */
+function LossLimitWarning({
+  draft,
+  saved,
+}: {
+  readonly draft: string;
+  readonly saved: number | string | null | undefined;
+}) {
+  const percent = numberOf(draft);
+  const wanted =
+    draft.trim() !== '' &&
+    Number.isFinite(percent) &&
+    percent > 0 &&
+    (saved === null || saved === undefined || percent !== Number(saved))
+      ? percent
+      : null;
+  const [asked, setAsked] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(wanted), previewDelayMs);
+    return () => clearTimeout(timer);
+  }, [wanted]);
+  const preview = useQuery({
+    queryKey: [...tradesKey, 'loss-limit-preview', asked],
+    queryFn: () => previewLossLimit(asked ?? 0),
+    enabled: asked !== null && asked === wanted,
+    retry: false,
+  });
+
+  if (wanted === null || asked !== wanted || !preview.data) {
+    return null;
+  }
+
+  const moves = preview.data.filter((row) => !row.closes);
+  const closes = preview.data.filter((row) => row.closes);
+  if (moves.length === 0 && closes.length === 0) {
+    return null;
+  }
+
+  return (
+    <div role="status" aria-label="Смена предела потери" className="flex flex-col gap-1 text-xs">
+      {moves.length > 0 && (
+        <p className="text-muted">Стоп сменится: {moves.map(stopMove).join(', ')}</p>
+      )}
+      {closes.length > 0 && (
+        <p className="text-warn">Закроются по рынку: {closes.map(closeText).join('; ')}</p>
+      )}
+    </div>
   );
 }
 
@@ -462,6 +533,7 @@ function RiskForm({ saved }: { readonly saved: RiskSettings }) {
               меньше {halfWayText(leverage)} % при плече {leverage}× — половина пути до ликвидации
             </p>
           )}
+          <LossLimitWarning draft={value('maxLossPercent')} saved={saved.maxLossPercent} />
           <p className="text-xs text-muted">
             Стоп идеи ближе предела — действует стоп идеи. Стопа нет или он дальше — стоп встаёт на
             заданный процент от цены в момент клика.

@@ -3,6 +3,8 @@ using Dapper;
 using Npgsql;
 
 using ProfitFox.Domain.Entities.Accounts;
+using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
@@ -10,6 +12,7 @@ using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
@@ -102,6 +105,65 @@ public sealed class TradeRepositoryTests
         Trade closed = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
         Assert.That((closed.State, closed.CloseReason, closed.Result), Is.EqualTo((TradeState.Closed, (TradeCloseReason?)TradeCloseReason.Target, result)));
         Assert.That(result, Is.EqualTo(3.256m));
+    }
+
+    // Change apply-loss-limit-to-open-trades, task 3.2 (design.md, decisions 1 and 2): the stop of the idea and the limit
+    // written at the entry read back; a stop counted anew is written with its source, its limit and its mark to be sent.
+    [Test]
+    public async Task The_stop_of_the_idea_and_the_limit_read_back_and_a_stop_counted_anew_is_written()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade written = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), clickPrice: 100m, stop: 90m, stopSource: StopSource.Limit, ideaStop: 85.004m, lossLimit: 10m)))!;
+        Trade read = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.That((read.IdeaStop, read.LossLimit, read.StopMoved), Is.EqualTo(((decimal?)85.004m, (decimal?)10m, false)));
+
+        await Apply(written.Id, Fill(written, "e-1", TradeSide.Long, 100m, FillKind.Entry, null));
+        await _trades.ChangeAsync(written.Id, null, book => book.Trade.Recount(3m, 0.01m), null, CancellationToken.None);
+
+        Trade counted = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((counted.State, counted.Stop, counted.StopSource), Is.EqualTo((TradeState.Open, 97m, StopSource.Limit)));
+            Assert.That((counted.IdeaStop, counted.LossLimit, counted.StopMoved), Is.EqualTo(((decimal?)85.004m, (decimal?)3m, true)));
+        });
+
+        await _trades.ChangeAsync(written.Id, null, book =>
+        {
+            book.Trade.StopMoved = false;
+            return book.Trade.Recount(10m, 0.01m);
+        }, null, CancellationToken.None);
+        Trade back = (await _trades.FindAsync(written.Id, CancellationToken.None))!;
+        Assert.That((back.Stop, back.StopSource, back.LossLimit, back.StopMoved), Is.EqualTo((90m, StopSource.Limit, (decimal?)10m, true)));
+    }
+
+    // Change edit-trade-stop-and-plan, task 2.4 (design.md, decisions 2, 5, 6 and 8): the stop of the idea the owner set, the
+    // refusal of the exchange, the new plan, a trailing to clear and the mark of an order of a level to cancel read back.
+    [Test]
+    public async Task The_stop_of_the_idea_the_owner_set_the_refusal_the_new_plan_and_the_mark_to_cancel_read_back()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade written = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), ideaStop: 231.38m, lossLimit: 3m,
+            plan: new ProfitPlan { BreakevenTrigger = 1m, Levels = [new ProfitLevel(2m, 50m)], TrailingTrigger = 3m, TrailingDistance = 1m })))!;
+        await Apply(written.Id, Fill(written, "e-1", TradeSide.Long, 237.42m, FillKind.Entry, null));
+        await _trades.ChangeAsync(written.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, book.NextNumber, 1, 242.17m, 0.2m) with { CancelRequested = true });
+            book.Trade.Trailing = TrailingState.Placed;
+            book.Trade.ChangeIdeaStop(228.00m, 3m, 0.01m);
+            book.Trade.StopRefusal = "Bybit: нет";
+            book.Trade.ChangePlan([new ProfitLevel(3m, 30m)], null, null);
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeBook read = (await _trades.ChangeAsync(written.Id, null, _ => false, null, CancellationToken.None))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((read.Trade.IdeaStop, read.Trade.Stop, read.Trade.StopSource, read.Trade.StopMoved), Is.EqualTo(((decimal?)228.00m, 230.28m, StopSource.Limit, true)));
+            Assert.That(read.Trade.StopRefusal, Is.EqualTo("Bybit: нет"));
+            Assert.That(read.Trade.Plan, Is.EqualTo(new ProfitPlan { BreakevenTrigger = 1m, Levels = [new ProfitLevel(3m, 30m)] }));
+            Assert.That(read.Trade.Trailing, Is.EqualTo(TrailingState.Clearing));
+            Assert.That(read.Orders.Single(order => order.Purpose == TradeOrderPurpose.Milestone).CancelRequested, Is.True);
+        });
     }
 
     // Spec idea-trades «Только закрытые сделки».
@@ -341,6 +403,88 @@ public sealed class TradeRepositoryTests
         }, null, CancellationToken.None);
 
         Assert.That((await _trades.UnsettledAsync(CancellationToken.None)).Select(book => book.Trade.Id), Is.EqualTo(new[] { failed.Id }));
+    }
+
+    // Change add-trade-window, task 2.2 (design.md, decision 2): a moved end is kept, the end of the idea stays.
+    [Test]
+    public async Task A_trade_with_a_moved_end_reads_with_the_new_end_and_the_end_of_its_idea()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        DateTimeOffset idea = trade.Until;
+        DateTimeOffset moved = idea.AddHours(2);
+        moved = moved.AddTicks(-(moved.Ticks % TimeSpan.TicksPerSecond));
+
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Trade.Apply([Fill(book.Trade, "e1", TradeSide.Long, 237.40m, FillKind.Entry, null)]);
+            return book.Trade.MoveEnd(moved, Now());
+        }, null, CancellationToken.None);
+
+        Trade found = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
+        Trade holding = (await _trades.HoldingAsync(CancellationToken.None)).Single().Trade;
+        Trade listed = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single().Trade;
+        Assert.Multiple(() =>
+        {
+            foreach (Trade read in new[] { found, holding, listed })
+            {
+                Assert.That((read.State, read.Until, read.IdeaUntil), Is.EqualTo((TradeState.Open, moved, idea)));
+            }
+        });
+    }
+
+    // «До срока» sorts by the end of the trade, not of its idea.
+    [Test]
+    public async Task The_list_sorted_by_the_time_left_goes_by_the_end_of_the_trade()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        DateTimeOffset now = Now();
+        Trade first = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "AUSDT", created: now, until: now.AddHours(1))))!;
+        await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "BUSDT", created: now, until: now.AddHours(2)));
+        await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "CUSDT", created: now, until: now.AddHours(3)));
+        await _trades.ChangeAsync(first.Id, null, book =>
+        {
+            book.Trade.Apply([Fill(book.Trade, "e1", TradeSide.Long, 237.40m, FillKind.Entry, null)]);
+            return book.Trade.MoveEnd(now.AddHours(4), now);
+        }, null, CancellationToken.None);
+
+        ListPage<TradeListItem> page = await _trades.ListAsync(new TradeListQuery(true, new ListOrder("left", false, 1, 50)), CancellationToken.None);
+
+        Assert.That(page.Items.Select(item => item.Trade.Symbol), Is.EqualTo(new[] { "BUSDT", "CUSDT", "AUSDT" }));
+    }
+
+    // Change add-trade-window, task 3.3 (design.md, decision 5): one trade reads as its row of the list — the outcome of its
+    // closed idea and the orders of its levels; a trade that is not there is none.
+    [Test]
+    public async Task One_trade_reads_as_its_row_of_the_list()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Idea idea = IdeaGenerator.Generate(symbol: "SOLUSDT", moment: Now().AddHours(-1));
+        IIdeaRepository ideas = BenchServices.Get<IIdeaRepository>();
+        await ideas.AddAsync(idea, CancellationToken.None);
+        idea.State = IdeaState.Closed;
+        idea.Result = 0.0213;
+        await ideas.SaveAsync(idea, CancellationToken.None);
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now(), idea: idea.Id)))!;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m));
+            book.Put(TradeGenerator.Milestone(book.Trade, 3, 2, 242.15m, 0m, TradeOrderStatus.Rejected, "меньше минимума пары 0.1"));
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeListItem? item = await _trades.ItemAsync(trade.Id, CancellationToken.None);
+        TradeListItem row = (await _trades.ListAsync(new TradeListQuery(true, new ListOrder("symbol", false, 1, 50)), CancellationToken.None)).Items.Single();
+
+        Assert.That(item, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That((item!.Trade.Id, item.IdeaResult), Is.EqualTo((trade.Id, row.IdeaResult)));
+            Assert.That(item.IdeaResult, Is.EqualTo(0.0213).Within(1e-9));
+            Assert.That(item.Milestones, Is.EqualTo(row.Milestones));
+            Assert.That(item.Milestones.Select(order => order.Level), Is.EqualTo(new int?[] { 1, 2 }));
+        });
+        Assert.That(await _trades.ItemAsync(Guid.NewGuid(), CancellationToken.None), Is.Null);
     }
 
     private static TradeFill Fill(Trade trade, string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason)

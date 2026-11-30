@@ -48,7 +48,8 @@ internal sealed class GetIdeaStrategiesQueryHandler(IIdeaRepository ideas, ISave
             PeriodDays: request.PeriodDays,
             Conditions: conditions,
             PairKind: pairKind,
-            MinScore: minScore);
+            MinScore: minScore,
+            HideHeld: request.HideHeld);
         var counts = (await ideas.StrategyCountsAsync(query, cancellationToken)).ToDictionary(row => row.Strategy, row => row.Ideas, StringComparer.Ordinal);
         foreach (string name in await IdeaStrategiesAsync(cancellationToken))
         {

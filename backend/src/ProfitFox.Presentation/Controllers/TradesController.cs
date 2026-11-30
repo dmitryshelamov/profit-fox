@@ -2,13 +2,18 @@ using MediatR;
 
 using Microsoft.AspNetCore.Mvc;
 
+using ProfitFox.Application.Commands.Trades.ChangeTradeIdeaStop;
+using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
+using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.ResolveTrade;
+using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Application.Queries.Trades;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Errors.Converters;
 using ProfitFox.Presentation.Contracts.Trades;
@@ -18,9 +23,10 @@ namespace ProfitFox.Presentation.Controllers;
 
 /// <summary>
 ///     <c>/api/trades</c> (change take-idea-trades, design.md, decision 13; spec idea-trades): the count of an entry, the entry,
-///     the lists of the open and the closed trades, «Закрыть по рынку» and «Разобрана». A refused entry answers 422 with the
-///     checks that did not pass; a trade or an idea that is not there 404; a trade its state does not allow 409; Bybit that did
-///     not answer 503 and another refusal of Bybit 502. The API reads Bybit and sends no order: the trading Worker does.
+///     the lists of the open and the closed trades, one trade, «Сохранить срок» (change add-trade-window), «Закрыть по рынку»,
+///     «Разобрана», and what a new limit of the loss would do to the trades (change apply-loss-limit-to-open-trades). A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
+///     a trade its state does not allow 409; Bybit that did not answer 503 and another refusal of Bybit 502. The API reads
+///     Bybit and sends no order: the trading Worker does.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -34,6 +40,26 @@ public class TradesController(ISender sender) : ControllerBase
     public async Task<ActionResult<EntryPreviewResponse>> Preview(EntryRequest request, CancellationToken cancellation)
     {
         return await Answer<EntryPreviewResponse>(async () => TradeResponses.Of(await sender.Send(new PreviewEntryQuery(request.IdeaId, request.AccountId, request.Amount), cancellation)));
+    }
+
+    /// <summary>
+    ///     What a limit of the loss of <paramref name="percent" /> would do to the trades waiting for their entry and open
+    ///     (change apply-loss-limit-to-open-trades, design.md, decision 6): the trades whose stop would change, and which of
+    ///     them would close by the market by the price now. A limit the rules of the settings refuse answers 422 at its field.
+    /// </summary>
+    [HttpGet("settings/loss-limit-preview", Name = "PreviewLossLimit")]
+    [ProducesResponseType<IReadOnlyList<LossLimitPreviewResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<IReadOnlyList<LossLimitPreviewResponse>>> PreviewLossLimit([FromQuery] decimal percent, CancellationToken cancellation)
+    {
+        try
+        {
+            return (await sender.Send(new PreviewLossLimitQuery(percent), cancellation)).Select(TradeResponses.Of).ToList();
+        }
+        catch (TradeSettingsRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Problems.Select(problem => new RequestError(problem.Code, problem.Reason) { Field = problem.Field })]));
+        }
     }
 
     [HttpPost(Name = "OpenTrade")]
@@ -94,7 +120,69 @@ public class TradesController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<TradeResponse>> Get(Guid id, CancellationToken cancellation)
     {
-        return await Answer<TradeResponse>(async () => TradeResponses.Of(await sender.Send(new GetTradeQuery(id), cancellation)));
+        return await Answer<TradeResponse>(async () => await Window(id, cancellation));
+    }
+
+    /// <summary>
+    ///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this open trade;
+    ///     its stop is counted anew and the trading Worker puts it on Bybit. A refusal answers 409 with its text.
+    /// </summary>
+    [HttpPut("{id:guid}/stop", Name = "ChangeTradeIdeaStop")]
+    [ProducesResponseType<TradeIdeaStopResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TradeIdeaStopResponse>> ChangeIdeaStop(Guid id, ChangeTradeIdeaStopRequest request, CancellationToken cancellation)
+    {
+        return await Answer<TradeIdeaStopResponse>(async () =>
+        {
+            TradeIdeaStopChange change = await sender.Send(new ChangeTradeIdeaStopCommand(id, request.IdeaStop), cancellation);
+            return new TradeIdeaStopResponse(await Window(id, cancellation), change.AtLimit);
+        });
+    }
+
+    /// <summary>
+    ///     «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels and the trailing stop of this
+    ///     open trade. A state that refuses answers 409; a refused plan answers 422 with each problem at its row or field.
+    /// </summary>
+    [HttpPut("{id:guid}/plan", Name = "ChangeTradePlan")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<TradeResponse>> ChangePlan(Guid id, ChangeTradePlanRequest request, CancellationToken cancellation)
+    {
+        try
+        {
+            return await Answer<TradeResponse>(async () =>
+            {
+                await sender.Send(new ChangeTradePlanCommand(id, [.. request.Levels.Select(level => new ProfitLevel(level.Trigger, level.Share))], request.TrailingTrigger, request.TrailingDistance), cancellation);
+                return await Window(id, cancellation);
+            });
+        }
+        catch (TradeSettingsRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Problems.Select(problem => new RequestError(problem.Code, problem.Reason) { Field = problem.Field })]));
+        }
+    }
+
+    // The trade as its window shows it: its row of the list and the price of the limit of the loss now.
+    private async Task<TradeResponse> Window(Guid id, CancellationToken cancellation)
+    {
+        TradeWindowInternal window = await sender.Send(new GetTradeQuery(id), cancellation);
+        return TradeResponses.Of(window.Item.Trade, window.Item.IdeaResult, window.Item.Milestones, window.LimitStop, window.Breakeven);
+    }
+
+    /// <summary>
+    ///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the end of an open trade moves earlier or later
+    ///     than the end of its idea, not nearer than a minute from now. A refusal answers 409 with its text.
+    /// </summary>
+    [HttpPut("{id:guid}/until", Name = "MoveTradeEnd")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TradeResponse>> MoveEnd(Guid id, MoveTradeEndRequest request, CancellationToken cancellation)
+    {
+        return await Answer<TradeResponse>(async () => TradeResponses.Of(await sender.Send(new MoveTradeEndCommand(id, DateTimeOffset.FromUnixTimeMilliseconds(request.Until)), cancellation)));
     }
 
     /// <summary>

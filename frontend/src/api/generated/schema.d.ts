@@ -740,6 +740,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/settings/loss-limit-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PreviewLossLimit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades": {
         parameters: {
             query?: never;
@@ -765,6 +781,54 @@ export interface paths {
         };
         get: operations["GetTrade"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trades/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ChangeTradeIdeaStop"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trades/{id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ChangeTradePlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trades/{id}/until": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["MoveTradeEnd"];
         post?: never;
         delete?: never;
         options?: never;
@@ -903,6 +967,17 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             kind: string;
+        };
+        ChangeTradeIdeaStopRequest: {
+            /** Format: double */
+            ideaStop: number | string;
+        };
+        ChangeTradePlanRequest: {
+            levels: components["schemas"]["TradeLevelRequest"][];
+            /** Format: double */
+            trailingTrigger: null | number | string;
+            /** Format: double */
+            trailingDistance: null | number | string;
         };
         ChartCandle: {
             /** Format: int64 */
@@ -1258,6 +1333,21 @@ export interface components {
             /** Format: int64 */
             updatedAt: number | string;
         };
+        LossLimitPreviewResponse: {
+            /** Format: uuid */
+            tradeId: string;
+            symbol: string;
+            side: string;
+            /** Format: double */
+            stop: number | string;
+            /** Format: double */
+            newStop: number | string;
+            newSource: string;
+            closes: boolean;
+            /** Format: double */
+            lossPercent: null | number | string;
+            priceKnown: boolean;
+        };
         MarketPageResponse: {
             items: components["schemas"]["MarketPairResponse"][];
             /** Format: int32 */
@@ -1298,6 +1388,10 @@ export interface components {
             currency: string;
             share?: null | components["schemas"]["ShareTermsResponse"];
             trading?: null | components["schemas"]["TradingStateResponse"];
+        };
+        MoveTradeEndRequest: {
+            /** Format: int64 */
+            until: number | string;
         };
         NodeKindResponse: {
             kind: string;
@@ -1761,6 +1855,16 @@ export interface components {
             errors: components["schemas"]["RequestError"][];
             signals: components["schemas"]["SignalUseResponse"][];
         };
+        TradeIdeaStopResponse: {
+            trade: components["schemas"]["TradeResponse"];
+            atLimit: boolean;
+        };
+        TradeLevelRequest: {
+            /** Format: double */
+            trigger: number | string;
+            /** Format: double */
+            share: number | string;
+        };
         TradeLevelResponse: {
             /** Format: int32 */
             level: number | string;
@@ -1770,6 +1874,10 @@ export interface components {
             quantity: number | string;
             status: string;
             refusal: null | string;
+            /** Format: double */
+            trigger: null | number | string;
+            /** Format: double */
+            share: null | number | string;
         };
         TradePageResponse: {
             items: components["schemas"]["TradeResponse"][];
@@ -1805,6 +1913,8 @@ export interface components {
             ideaMoment: number | string;
             /** Format: int64 */
             until: number | string;
+            /** Format: int64 */
+            ideaUntil: number | string;
             /** Format: double */
             ideaEntry: number | string;
             /** Format: uuid */
@@ -1860,6 +1970,20 @@ export interface components {
             trailingRefusal: null | string;
             /** Format: double */
             heldShare: null | number | string;
+            /** Format: double */
+            ideaStop: null | number | string;
+            stopMoved: boolean;
+            stopRefusal: null | string;
+            /** Format: double */
+            limitStop: null | number | string;
+            /** Format: double */
+            breakevenTrigger: null | number | string;
+            /** Format: double */
+            trailingTrigger: null | number | string;
+            /** Format: double */
+            trailingDistance: null | number | string;
+            /** Format: double */
+            breakevenPrice: null | number | string;
         };
         TradeSettingsRequest: {
             /** Format: uuid */
@@ -2685,6 +2809,7 @@ export interface operations {
                 label?: string;
                 positive?: boolean;
                 withStop?: boolean;
+                hideHeld?: boolean;
                 exitReason?: string;
                 period?: number | string;
                 filter?: string;
@@ -2824,6 +2949,7 @@ export interface operations {
                 label?: string;
                 positive?: boolean;
                 withStop?: boolean;
+                hideHeld?: boolean;
                 exitReason?: string;
                 period?: number | string;
                 filter?: string;
@@ -4401,6 +4527,41 @@ export interface operations {
             };
         };
     };
+    PreviewLossLimit: {
+        parameters: {
+            query?: {
+                percent?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["LossLimitPreviewResponse"][];
+                    "application/json": components["schemas"]["LossLimitPreviewResponse"][];
+                    "text/json": components["schemas"]["LossLimitPreviewResponse"][];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     ListTrades: {
         parameters: {
             query?: {
@@ -4536,6 +4697,173 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ChangeTradeIdeaStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeTradeIdeaStopRequest"];
+                "text/json": components["schemas"]["ChangeTradeIdeaStopRequest"];
+                "application/*+json": components["schemas"]["ChangeTradeIdeaStopRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeIdeaStopResponse"];
+                    "application/json": components["schemas"]["TradeIdeaStopResponse"];
+                    "text/json": components["schemas"]["TradeIdeaStopResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ChangeTradePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeTradePlanRequest"];
+                "text/json": components["schemas"]["ChangeTradePlanRequest"];
+                "application/*+json": components["schemas"]["ChangeTradePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    MoveTradeEnd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveTradeEndRequest"];
+                "text/json": components["schemas"]["MoveTradeEndRequest"];
+                "application/*+json": components["schemas"]["MoveTradeEndRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -12,7 +12,7 @@ namespace ProfitFox.Presentation.Contracts.Trades.Converters;
 /// </summary>
 public static class TradeResponses
 {
-    public static TradeResponse Of(Trade trade, double? ideaResult = null, IReadOnlyList<TradeOrder>? milestones = null)
+    public static TradeResponse Of(Trade trade, double? ideaResult = null, IReadOnlyList<TradeOrder>? milestones = null, decimal? limitStop = null, decimal? breakevenPrice = null)
     {
         return new TradeResponse(
             trade.Id,
@@ -24,6 +24,7 @@ public static class TradeResponses
             Timeframes.Name(trade.Timeframe),
             trade.IdeaMoment.ToUnixTimeMilliseconds(),
             trade.Until.ToUnixTimeMilliseconds(),
+            trade.IdeaUntil.ToUnixTimeMilliseconds(),
             trade.IdeaEntry,
             trade.AccountId,
             trade.AccountName,
@@ -51,11 +52,36 @@ public static class TradeResponses
             trade.ClosedAt?.ToUnixTimeMilliseconds(),
             ideaResult,
             trade.ActiveStop,
-            trade.BreakevenAt is not null,
-            [.. (milestones ?? []).Where(order => order.Purpose == TradeOrderPurpose.Milestone).OrderBy(order => order.Level).Select(order => new TradeLevelResponse(order.Level ?? 0, order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal))],
+            // «в ноль»: the breakeven taken and in force — a stop of the trade nearer than it is the one that acts (change
+            // edit-trade-stop-and-plan, design.md, decision 11).
+            trade.BreakevenAt is not null && !trade.StopInForce,
+            [.. Levels(trade, milestones ?? [])],
             TradeNames.Of(trade.Trailing),
             trade.TrailingRefusal,
-            trade.Numbers.Entered > 0 ? trade.Numbers.Held / trade.Numbers.Entered : null);
+            trade.Numbers.Entered > 0 ? trade.Numbers.Held / trade.Numbers.Entered : null,
+            trade.IdeaStop,
+            trade.StopMoved,
+            trade.StopRefusal,
+            limitStop,
+            trade.Plan.BreakevenTrigger,
+            trade.Plan.Trailing ? trade.Plan.TrailingTrigger : null,
+            trade.Plan.Trailing ? trade.Plan.TrailingDistance : null,
+            breakevenPrice ?? trade.BreakevenStop);
+    }
+
+    // The orders of the levels of the plan as it is: the ones the owner took out of it are not told (change
+    // edit-trade-stop-and-plan, design.md, decision 10), each with the trigger and the share of its level.
+    private static IEnumerable<TradeLevelResponse> Levels(Trade trade, IReadOnlyList<TradeOrder> milestones)
+    {
+        IReadOnlyList<ProfitLevel> plan = trade.Plan.Levels;
+        return milestones
+            .Where(order => order is { Purpose: TradeOrderPurpose.Milestone, CancelRequested: false })
+            .OrderBy(order => order.Level)
+            .Select(order =>
+            {
+                ProfitLevel? level = order.Level is { } number && number >= 1 && number <= plan.Count ? plan[number - 1] : null;
+                return new TradeLevelResponse(order.Level ?? 0, order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal, level?.Trigger, level?.Share);
+            });
     }
 
     public static EntryProfitPlanResponse Of(EntryProfitPlan profit)
@@ -119,6 +145,11 @@ public static class TradeResponses
             [.. count.Checks.Select(Of)],
             count.Passed,
             Of(count.Profit));
+    }
+
+    public static LossLimitPreviewResponse Of(LossLimitPreviewRow row)
+    {
+        return new LossLimitPreviewResponse(row.TradeId, row.Symbol, TradeNames.Of(row.Side), row.Stop, row.NewStop, TradeNames.Of(row.NewSource), row.Closes, row.LossPercent, row.PriceKnown);
     }
 
     public static EntryCheckResponse Of(EntryCheck check)

@@ -165,6 +165,77 @@ public sealed class TradeTests
         Assert.That((entry.Price, entry.Level), Is.EqualTo(((decimal?)null, (int?)null)));
     }
 
+    // Change add-trade-window, task 2.1: the end of a trade moves (design.md, decision 1; spec idea-trades «Смена срока сделки»).
+    [Test]
+    public void An_open_trade_takes_an_end_later_and_earlier_than_the_end_of_its_idea()
+    {
+        Trade trade = Opened();
+        DateTimeOffset idea = trade.Until;
+        DateTimeOffset now = At.AddMinutes(30);
+        Assert.Multiple(() =>
+        {
+            Assert.That(trade.IdeaUntil, Is.EqualTo(idea));
+            Assert.That(trade.MoveEnd(idea.AddHours(2), now), Is.True);
+            Assert.That((trade.Until, trade.IdeaUntil), Is.EqualTo((idea.AddHours(2), idea)));
+            Assert.That(trade.MoveEnd(idea.AddMinutes(-15), now), Is.True);
+            Assert.That((trade.Until, trade.IdeaUntil), Is.EqualTo((idea.AddMinutes(-15), idea)));
+            Assert.That(trade.MoveEnd(idea.AddDays(1).AddHours(18), now), Is.True);
+            Assert.That(trade.Until, Is.EqualTo(idea.AddDays(1).AddHours(18)));
+        });
+    }
+
+    [Test]
+    public void An_end_nearer_than_a_minute_or_past_is_not_taken_and_the_end_stays()
+    {
+        Trade trade = Opened();
+        DateTimeOffset before = trade.Until;
+        DateTimeOffset now = At.AddMinutes(30);
+        Assert.Multiple(() =>
+        {
+            Assert.That(trade.MoveEnd(now.AddSeconds(30), now), Is.False);
+            Assert.That(trade.MoveEnd(now.AddSeconds(59), now), Is.False);
+            Assert.That(trade.MoveEnd(now.AddMinutes(-30), now), Is.False);
+            Assert.That(trade.Until, Is.EqualTo(before));
+            Assert.That(Trade.EndMargin, Is.EqualTo(TimeSpan.FromMinutes(1)));
+            Assert.That(trade.MoveEnd(now.Add(Trade.EndMargin), now), Is.True);
+            Assert.That(trade.Until, Is.EqualTo(now.AddMinutes(1)));
+        });
+    }
+
+    [Test]
+    public void The_end_moves_only_while_the_trade_is_open()
+    {
+        DateTimeOffset now = At.AddMinutes(30);
+        DateTimeOffset later = At.AddHours(5);
+        Trade pending = TradeGenerator.Long();
+        Trade closing = Opened();
+        closing.StartClosing();
+        Trade error = Opened();
+        error.Fail("позиция другой стороны");
+        Trade closed = Opened();
+        closed.Close(TradeCloseReason.Target, now, 3m);
+        Trade cancelled = TradeGenerator.Long();
+        cancelled.Cancel("вход не ушёл вовремя", now);
+        Assert.Multiple(() =>
+        {
+            foreach (Trade trade in new[] { pending, closing, error, closed, cancelled })
+            {
+                DateTimeOffset before = trade.Until;
+                Assert.Throws<InvalidOperationException>(() => trade.MoveEnd(later, now), trade.State.ToString());
+                Assert.That(trade.Until, Is.EqualTo(before), trade.State.ToString());
+            }
+        });
+    }
+
+    [Test]
+    public void A_moved_end_is_cut_to_a_whole_second()
+    {
+        Trade trade = Opened();
+        DateTimeOffset later = At.AddHours(5);
+        Assert.That(trade.MoveEnd(later.AddMilliseconds(999).AddTicks(7), At), Is.True);
+        Assert.That(trade.Until, Is.EqualTo(later));
+    }
+
     private static Trade Opened()
     {
         Trade trade = TradeGenerator.Long();
