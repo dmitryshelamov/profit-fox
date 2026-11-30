@@ -70,6 +70,27 @@ public sealed class CliTests
         Assert.That((read.Start, read.End, read.Pairs), Is.EqualTo(("2026-01-05", Backtests.End, "BTCUSDT,ETHUSDT")));
     }
 
+    /// <summary>
+    ///     Change add-moex-shares, task 6.4: spec bench-run-queue «CLI» — a run of shares queued from the command line with the
+    ///     exchange tinvest, as from the form.
+    /// </summary>
+    [Test]
+    public async Task A_run_with_the_exchange_tinvest_is_queued_on_the_shares()
+    {
+        await using var api = new BenchTestApplication(_market, shares: new ProfitFox.Application.Services.MarketData.TInvestSettings(Enabled: true, HistoryStart: FakeMarketData.CoveredFrom));
+        await Backtests.SaveStrategy(api.Http, "close-long", System.Text.Json.Nodes.JsonNode.Parse(ProfitFox.Tests.Shared.Generators.Domain.Entities.Backtests.ShareStrategies.CloseLong)!.AsObject(), "idea");
+
+        Result result = await Command(api.Http, "run", "close-long", "--exchange", "tinvest", "--timeframe", "1h", "--pairs", "SBER", "--until", Backtests.End);
+        Result refused = await Command(api.Http, "run", "close-long", "--exchange", "tinvest", "--timeframe", "1d", "--pairs", "SBER");
+
+        Assert.That(result.Code, Is.Zero, result.Error);
+        ProfitFox.Presentation.Contracts.Backtests.BacktestResponse backtest = await Backtests.Read(api.Http, QueuedId(result.Output));
+        Assert.That((backtest.Settings.Exchange, backtest.Settings.Currency, string.Join(",", backtest.Settings.Pairs ?? [])), Is.EqualTo(("tinvest", "RUB", "SBER")));
+        Assert.That(backtest.Settings.Start, Is.EqualTo(FakeMarketData.CoveredFrom.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)), "the start of the history of shares");
+        Assert.That(refused.Code, Is.EqualTo(1));
+        Assert.That(refused.Error + refused.Output, Does.Contain("1d"));
+    }
+
     [Test]
     public async Task A_queued_backtest_is_cancelled_and_a_second_cancel_is_refused()
     {

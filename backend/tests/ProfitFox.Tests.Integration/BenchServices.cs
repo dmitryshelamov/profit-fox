@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 
 using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Infrastructure;
 using ProfitFox.Infrastructure.Clients.MarketData;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
@@ -45,7 +46,11 @@ internal static class BenchServices
     ///     a pause. With <paramref name="log" /> the journal of the services goes there too. With <paramref name="bybit" /> the
     ///     ports of Bybit are that fake (change take-idea-trades); without it they go to an address no request reaches.
     /// </summary>
-    public static ServiceProvider Start(MarketDataServer? market = null, string? connectionString = null, TimeProvider? time = null, string? cache = null, ListLogger? log = null, FakeBybit? bybit = null)
+    /// <remarks>
+    ///     With <paramref name="shares" /> the shares of T-Invest are on (change add-moex-shares): their catalog and their
+    ///     trading schedule come from <paramref name="market" />.
+    /// </remarks>
+    public static ServiceProvider Start(MarketDataServer? market = null, string? connectionString = null, TimeProvider? time = null, string? cache = null, ListLogger? log = null, FakeBybit? bybit = null, TInvestSettings? shares = null)
     {
         var services = new ServiceCollection();
         services.AddLogging(logging =>
@@ -65,8 +70,14 @@ internal static class BenchServices
                 services,
                 cache is null ? null : new HistoryCacheSettings(cache, 1L << 40),
                 _ => new GrpcHistorySource(market.Channel));
-            services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(market.Http));
+            services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(market.Http, shares));
             services.AddSingleton<IRecentHistory>(provider => new RestRecentHistory(market.Http, market.Channel, provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            if (shares is not null)
+            {
+                services.AddSingleton(shares);
+                services.AddSingleton<ITradingCalendarProvider>(provider => new TradingScheduleClient(market.Http, shares, provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            }
+
             services.AddSingleton<IMarketFeed>(provider => new GrpcMarketFeed(market.Channel, new InstrumentCatalog(market.Http), provider.GetService<TimeProvider>() ?? TimeProvider.System, new MarketFeedSettings { RetryDelay = TimeSpan.FromMilliseconds(50) }));
         }
 

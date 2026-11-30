@@ -1,8 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
@@ -12,6 +17,7 @@ using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
+using ProfitFox.Presentation;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Trades;
@@ -374,20 +380,21 @@ public sealed class TradesControllerTests
         });
     }
 
-    // Change edit-trade-stop-and-plan, task 6.1 (design.md, decision 9): «Сохранить стоп» answers the trade and whether its
-    // stop stands at the limit, 409 with the refusal and 404; one trade tells the stop of its idea, the mark of the stop to
-    // send, the price of the limit now, and none without a limit.
+    // Change edit-trade-stop-and-plan, task 6.1 (design.md, decision 9), as change hand-stop-over-loss-limit, task 4.1,
+    // rewrote it (design.md, decision 6): «Сохранить стоп» answers the trade with its stop set by hand as typed, 409 with the
+    // refusal and 404; one trade tells the stop of its idea, the mark of the stop to send, the price of the limit now, and
+    // none without a limit.
     [Test]
-    public async Task Changing_the_stop_of_the_idea_answers_the_trade_and_the_limit_409_and_404()
+    public async Task Setting_the_stop_by_hand_answers_the_trade_409_and_404()
     {
         Idea idea = await _bench.Idea();
         TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
 
-        HttpResponseMessage pending = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new ChangeTradeIdeaStopRequest(233.00m));
+        HttpResponseMessage pending = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new SetTradeHandStopRequest(233.00m));
         await Opened(created.Id);
         TradeResponse before = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
-        HttpResponseMessage beyond = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new ChangeTradeIdeaStopRequest(228.00m));
-        HttpResponseMessage unknown = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/stop", new ChangeTradeIdeaStopRequest(233.00m));
+        HttpResponseMessage beyond = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new SetTradeHandStopRequest(228.00m));
+        HttpResponseMessage unknown = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/stop", new SetTradeHandStopRequest(233.00m));
         await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { MaxLossPercent = null }, CancellationToken.None);
         TradeResponse without = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
 
@@ -396,11 +403,68 @@ public sealed class TradesControllerTests
             Assert.That((pending.StatusCode, beyond.StatusCode, unknown.StatusCode), Is.EqualTo((HttpStatusCode.Conflict, HttpStatusCode.OK, HttpStatusCode.NotFound)));
             Assert.That((await pending.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("detail").GetString(), Is.EqualTo("Стоп меняется только у открытой сделки: эта ещё ждёт входа."));
             Assert.That((before.IdeaStop, before.StopMoved, before.LimitStop, before.StopRefusal), Is.EqualTo(((decimal?)231.38m, false, (decimal?)230.28m, (string?)null)));
-            TradeIdeaStopResponse answer = (await beyond.Content.ReadFromJsonAsync<TradeIdeaStopResponse>(Json))!;
-            Assert.That(answer.AtLimit, Is.True);
-            Assert.That((answer.Trade.Stop, answer.Trade.StopSource, answer.Trade.IdeaStop, answer.Trade.StopMoved, answer.Trade.LimitStop),
-                Is.EqualTo((230.28m, "limit", (decimal?)228.00m, true, (decimal?)230.28m)));
-            Assert.That(without.LimitStop, Is.Null);
+            TradeResponse answer = (await beyond.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+            Assert.That((answer.Stop, answer.StopSource, answer.IdeaStop, answer.StopMoved, answer.LimitStop),
+                Is.EqualTo((228.00m, "hand", (decimal?)231.38m, true, (decimal?)230.28m)));
+            Assert.That((without.LimitStop, without.StopSource), Is.EqualTo(((decimal?)null, "hand")));
+        });
+    }
+
+    // Change hand-stop-over-loss-limit, task 4.1 (design.md, decision 6): «Вернуть к риску» answers the trade with its stop
+    // back at the limit, 409 for a trade without a stop by hand and 404; the stop by hand is «hand» in the window and the list.
+    [Test]
+    public async Task Dropping_the_stop_by_hand_answers_the_trade_at_the_limit_409_and_404_and_the_list_tells_hand()
+    {
+        // The stop of the idea 225 is beyond the limit 3 %, 230.28: the stop of the trade is at the limit.
+        Idea idea = await _bench.Idea(stop: 225);
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        await Opened(created.Id);
+
+        HttpResponseMessage notByHand = await _api.Http.DeleteAsync($"/api/trades/{created.Id}/stop");
+        await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/stop", new SetTradeHandStopRequest(228.00m));
+        TradeResponse one = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+        TradeResponse row = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open", Json))!.Items.Single();
+        HttpResponseMessage back = await _api.Http.DeleteAsync($"/api/trades/{created.Id}/stop");
+        HttpResponseMessage unknown = await _api.Http.DeleteAsync($"/api/trades/{Guid.NewGuid()}/stop");
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((notByHand.StatusCode, back.StatusCode, unknown.StatusCode), Is.EqualTo((HttpStatusCode.Conflict, HttpStatusCode.OK, HttpStatusCode.NotFound)));
+            Assert.That((await notByHand.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("detail").GetString(), Is.EqualTo("У сделки нет стопа руками."));
+            Assert.That((one.Stop, one.StopSource, row.Stop, row.StopSource), Is.EqualTo((228.00m, "hand", 228.00m, "hand")));
+            TradeResponse answer = (await back.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+            Assert.That((answer.Stop, answer.StopSource, answer.StopMoved, answer.LimitStop), Is.EqualTo((230.28m, "limit", true, (decimal?)230.28m)));
+        });
+    }
+
+    // Change hand-stop-over-loss-limit, task 4.1 (design.md, decision 6): the document has «Сохранить стоп» and «Вернуть к
+    // риску» on one path, the request of the stop is a price, and nothing tells whether a stop stands at the limit.
+    [Test]
+    public async Task The_OpenAPI_document_has_the_stop_by_hand_and_no_answer_at_the_limit()
+    {
+        await using WebApplicationFactory<Program> development = _api.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Development);
+            builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Bench"] = BenchDatabase.ConnectionString,
+                ["ExchangeAccounts:MasterKey"] = BenchTestApplication.TestMasterKey
+            }));
+        });
+        using HttpClient http = development.CreateClient();
+
+        string text = await http.GetStringAsync("/openapi/v1.json");
+        JsonNode document = JsonNode.Parse(text)!;
+
+        JsonObject schemas = document["components"]!["schemas"]!.AsObject();
+        JsonNode stop = document["paths"]!["/api/trades/{id}/stop"]!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)stop["put"]!["operationId"], Is.EqualTo("SetTradeHandStop"));
+            Assert.That((string?)stop["delete"]!["operationId"], Is.EqualTo("DropTradeHandStop"));
+            Assert.That(schemas["SetTradeHandStopRequest"]!["properties"]!.AsObject().Select(property => property.Key), Is.EqualTo(new[] { "stop" }));
+            Assert.That(schemas.Select(schema => schema.Key), Has.None.EqualTo("TradeIdeaStopResponse").And.None.EqualTo("ChangeTradeIdeaStopRequest"));
+            Assert.That(text, Does.Not.Contain("atLimit"));
         });
     }
 

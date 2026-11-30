@@ -69,11 +69,36 @@ internal static class FakeRecentHistory
             return Results.Json(new { loading = true, candles = Array.Empty<object>(), covered = Array.Empty<object>() }, statusCode: StatusCodes.Status202Accepted);
         }
 
-        DateTimeOffset now = data.Time.GetUtcNow();
+        // The service has synced up to the boundary of the interval not later than its clock less the lag of the instrument.
+        DateTimeOffset now = data.Time.GetUtcNow() - data.CoveredLags.GetValueOrDefault(id, TimeSpan.Zero);
         decimal close = decimal.Parse(data.Closes.GetValueOrDefault(id, "100.25"), CultureInfo.InvariantCulture);
         List<object> candles = [];
-        for (DateTimeOffset open = Max(from, FakeMarketData.CoveredFrom); open < to && open + step <= now; open += step)
+        DateTimeOffset coveredFrom = data.CoveredFroms.GetValueOrDefault(id, FakeMarketData.CoveredFrom);
+        List<(DateTimeOffset From, DateTimeOffset Until)> holes = data.Holes.GetValueOrDefault(id, []);
+        List<object> covered = [];
+        DateTimeOffset? run = null;
+        DateTimeOffset open = Max(from, coveredFrom);
+        for (; open < to && open + step <= now; open += step)
         {
+            // The service covers what it has synced, whether a window had trades or not; a candle that touches a hole is
+            // neither covered nor given.
+            if (holes.Any(hole => hole.From < open + step && open < hole.Until))
+            {
+                if (run is { } start)
+                {
+                    covered.Add(new { from = Text(start), until = Text(open) });
+                    run = null;
+                }
+
+                continue;
+            }
+
+            run ??= open;
+            if (data.QuietAt?.Invoke(id, open) == true)
+            {
+                continue;
+            }
+
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
             candles.Add(new
             {
@@ -84,11 +109,15 @@ internal static class FakeRecentHistory
                 close,
                 volume,
                 turnover = volume * close,
-                buyVolume = (decimal?)null
+                buyVolume = volume * 0.48m
             });
         }
 
-        object[] covered = candles.Count > 0 ? [new { from = Text(Max(from, FakeMarketData.CoveredFrom)), to = Text(Min(to, Floor(now, step))) }] : [];
+        if (run is { } last)
+        {
+            covered.Add(new { from = Text(last), until = Text(open) });
+        }
+
         return Results.Json(new { loading = false, candles, covered });
     }
 

@@ -7,6 +7,7 @@ using ProfitFox.Application.Contracts.Backtests;
 using ProfitFox.Application.Contracts.Backtests.Converters;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Domain.Entities.Backtests;
 using ProfitFox.Domain.Entities.Strategies;
 using ProfitFox.Domain.Exceptions;
@@ -15,6 +16,10 @@ using ProfitFox.Domain.Services.Backtests;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.Services.Signals;
 using ProfitFox.Domain.ValueObjects.Backtests;
+using ProfitFox.Domain.ValueObjects.Graph;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Backtests.EnqueueBacktest;
 
@@ -28,7 +33,9 @@ internal sealed class EnqueueBacktestCommandHandler(
     ISignalRepository signals,
     IInstrumentCatalog instruments,
     IBacktestRepository backtests,
-    TimeProvider time) : IRequestHandler<EnqueueBacktestCommand, BacktestInternal>
+    TimeProvider time,
+    TInvestSettings? tinvest = null,
+    ShareCosts? shareCosts = null) : IRequestHandler<EnqueueBacktestCommand, BacktestInternal>
 {
     /// <exception cref="StrategyLibraryException">There is no such strategy or version, or it does not read.</exception>
     /// <exception cref="BacktestRequestException">The graph of the version or a setting has an error.</exception>
@@ -40,12 +47,18 @@ internal sealed class EnqueueBacktestCommandHandler(
         StrategyGraphCheck check = await StrategyChecks.CheckAsync(signals, graph.RootElement, strategy.Kind, cancellationToken);
         List<BacktestError> errors = [.. check.Errors.Select(error => BacktestError.Of(error) with { Field = error.Field ?? "graph" })];
         string[] listed = [.. (await instruments.LinearUsdtPerpetuals(cancellationToken)).Select(pair => pair.Symbol)];
+        // A run of shares (change add-moex-shares) checks its tickers and its graph against the set of shares.
+        bool ofShares = request.Request.Exchange == Exchanges.Name(Exchange.TInvest) && tinvest is { Enabled: true };
+        string[] shares = ofShares ? [.. (await instruments.Shares(cancellationToken)).Select(share => share.Symbol)] : [];
         if (check.Strategy is { } checkedStrategy)
         {
-            errors.AddRange(StrategyGraph.CheckNamedPairs(checkedStrategy.Graph, listed).Select(error => BacktestError.Of(error) with { Field = error.Field ?? "graph" }));
+            List<GraphError> graphErrors = ofShares ? ShareGraphs.Check(checkedStrategy.Graph, shares) : StrategyGraph.CheckNamedPairs(checkedStrategy.Graph, listed);
+            errors.AddRange(graphErrors.Select(error => BacktestError.Of(error) with { Field = error.Field ?? "graph" }));
         }
 
-        BacktestCheck settings = BacktestRules.Check(request.Request, strategy.Graph, strategy.Kind, listed, time.GetUtcNow());
+        DateTimeOffset now = time.GetUtcNow();
+        var market = new BacktestMarket(tinvest is { Enabled: true }, shares, shareCosts ?? ShareCosts.Default, (tinvest ?? new TInvestSettings()).HistoryStartAt(now));
+        BacktestCheck settings = BacktestRules.Check(request.Request, strategy.Graph, strategy.Kind, listed, now, market);
         errors.AddRange(settings.Errors);
         if (errors.Count > 0 || check.Strategy is null || settings.Settings is null)
         {

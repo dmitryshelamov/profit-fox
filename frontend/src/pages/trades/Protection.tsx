@@ -2,16 +2,17 @@ import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useRef, useState } from 'react';
 
 import {
-  changeTradeIdeaStop,
   changeTradePlan,
+  dropTradeHandStop,
   type PlanError,
+  setTradeHandStop,
+  type StopChanged,
   type Trade,
   type TradePlan,
 } from '@/api/trades';
 import { priceWords } from '@/pages/market/format';
 import { Button } from '@/shared/ui/Button';
 
-import { plainPercent } from './format';
 import { limitPercent } from './tradeColumns';
 
 type Level = Trade['levels'][number];
@@ -92,13 +93,21 @@ function Row({
   );
 }
 
-/** The stop of the trade in force with where it comes from: «стоп идеи», «по пределу N %» or «в ноль». */
+/** A stop set by hand in the window (change hand-stop-over-loss-limit, design.md, decision 1). */
+const byHand = (trade: Trade) => trade.stopSource === 'hand';
+
+/** The stop of the field «Стоп идеи»: the stop set by hand, or else the stop of the idea at the click (decision 9). */
+const fieldStop = (trade: Trade) => (byHand(trade) ? trade.stop : trade.ideaStop);
+
+/** The stop of the trade in force with where it comes from: «стоп идеи», «по пределу N %», «руками» or «в ноль». */
 function ActiveStop({ trade }: { readonly trade: Trade }) {
   const note = trade.breakeven
     ? 'в ноль'
-    : limitPercent(trade) === null
-      ? 'стоп идеи'
-      : `по пределу ${limitPercent(trade) ?? ''} %`;
+    : byHand(trade)
+      ? 'руками'
+      : limitPercent(trade) === null
+        ? 'стоп идеи'
+        : `по пределу ${limitPercent(trade) ?? ''} %`;
   return (
     <>
       {priceWords(trade.activeStop)} · <span className="font-sans text-muted">{note}</span>
@@ -132,9 +141,6 @@ export function Protection({
           только эта сделка: идея и «Риск» не меняются
         </span>
       </h3>
-      <Row label="Стоп сделки">
-        <ActiveStop trade={trade} />
-      </Row>
       {open ? (
         <>
           <StopEditor trade={trade} onRefresh={onRefresh} />
@@ -147,15 +153,22 @@ export function Protection({
           <PlanEditor trade={trade} onRefresh={onRefresh} />
         </>
       ) : (
-        <PlanText trade={trade} />
+        <>
+          <Row label="Стоп сделки">
+            <ActiveStop trade={trade} />
+          </Row>
+          <PlanText trade={trade} />
+        </>
       )}
     </section>
   );
 }
 
 /**
- * The stop of the idea of an open trade: a field with «Сохранить стоп». The line under it warns that a stop farther than the
- * loss limit stands at the limit, says the stop is being set at Bybit, or gives the refusal of Bybit; the server decides.
+ * The stop of an open trade (change hand-stop-over-loss-limit, design.md, decision 9): the stop in force with «Вернуть к
+ * риску» while it is set by hand, and the field «Стоп идеи» — the stop by hand, or else the stop of the idea at the click —
+ * with «Сохранить стоп», which sets the price typed as the stop by hand. The line under the field says the stop is being
+ * set at Bybit or gives the refusal of Bybit; a refusal of the server to either button stands under it.
  */
 function StopEditor({
   trade,
@@ -166,17 +179,14 @@ function StopEditor({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const saved = fieldText(trade.ideaStop);
+  const current = fieldStop(trade);
+  const saved = fieldText(current);
   const text = draft ?? saved;
   const value = typed(text);
   const valid = value !== null && value > 0;
-  const same = valid && isNumber(trade.ideaStop) && value === Number(trade.ideaStop);
-  const limit = isNumber(trade.limitStop) ? Number(trade.limitStop) : null;
-  const beyond = valid && limit !== null && (trade.side === 'long' ? value < limit : value > limit);
-  const reference = Number(trade.clickPrice);
-  const save = useMutation({
-    mutationFn: (price: number) => changeTradeIdeaStop(trade.id, price),
-    onSuccess: async (result) => {
+  const same = valid && isNumber(current) && value === Number(current);
+  const answered = {
+    onSuccess: async (result: StopChanged) => {
       if (result.ok) {
         setRefusal(null);
         await onRefresh();
@@ -185,63 +195,84 @@ function StopEditor({
         setRefusal(result.reason);
       }
     },
-    onError: (failure) => setRefusal(failure.message),
+    onError: (failure: Error) => setRefusal(failure.message),
+  };
+  const save = useMutation({
+    mutationFn: (price: number) => setTradeHandStop(trade.id, price),
+    ...answered,
   });
+  const drop = useMutation({ mutationFn: () => dropTradeHandStop(trade.id), ...answered });
 
   return (
-    <div className="grid grid-cols-[110px_1fr] items-start gap-3">
-      <label htmlFor="trade-idea-stop" className="pt-1.5 text-muted">
-        Стоп идеи
-      </label>
-      <div className="flex flex-col gap-1.5">
+    <>
+      <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+        <span className="text-muted">Стоп сделки</span>
         <span className="flex items-center gap-2">
-          <input
-            id="trade-idea-stop"
-            type="text"
-            inputMode="decimal"
-            value={text}
-            onChange={(event) => {
-              setRefusal(null);
-              setDraft(event.target.value);
-            }}
-            className={`h-8 w-32 rounded-md border bg-app px-2 font-mono ${text !== '' && !valid ? 'border-err' : 'border-line'}`}
-          />
-          {isNumber(trade.ideaStop) && (
-            <span className="text-xs text-muted">сейчас {priceWords(trade.ideaStop)}</span>
-          )}
+          <span className="font-mono">
+            <ActiveStop trade={trade} />
+          </span>
           <span className="flex-1" />
-          <Button
-            variant="primary"
-            disabled={!valid || same || save.isPending}
-            onClick={() => {
-              if (value !== null) {
-                save.mutate(value);
-              }
-            }}
-          >
-            Сохранить стоп
-          </Button>
+          {byHand(trade) && (
+            <Button
+              disabled={drop.isPending || save.isPending}
+              onClick={() => {
+                setRefusal(null);
+                drop.mutate();
+              }}
+            >
+              Вернуть к риску
+            </Button>
+          )}
         </span>
-        <span data-testid="stop-state" className="text-xs">
-          {beyond && !same && limit !== null ? (
-            <span className="text-warn">
-              {priceWords(value)} дальше предела{' '}
-              {plainPercent((Math.abs(limit - reference) / reference) * 100)} % — стоп сделки
-              встанет на {priceWords(limit)}
-            </span>
-          ) : trade.stopMoved ? (
-            <span className="text-warn">ставится на бирже</span>
-          ) : trade.stopRefusal ? (
-            <span className="text-err">{trade.stopRefusal}</span>
-          ) : null}
-        </span>
-        {refusal !== null && (
-          <p role="alert" className="text-err">
-            {refusal}
-          </p>
-        )}
       </div>
-    </div>
+      <div className="grid grid-cols-[110px_1fr] items-start gap-3">
+        <label htmlFor="trade-idea-stop" className="pt-1.5 text-muted">
+          Стоп идеи
+        </label>
+        <div className="flex flex-col gap-1.5">
+          <span className="flex items-center gap-2">
+            <input
+              id="trade-idea-stop"
+              type="text"
+              inputMode="decimal"
+              value={text}
+              onChange={(event) => {
+                setRefusal(null);
+                setDraft(event.target.value);
+              }}
+              className={`h-8 w-32 rounded-md border bg-app px-2 font-mono ${text !== '' && !valid ? 'border-err' : 'border-line'}`}
+            />
+            {isNumber(current) && (
+              <span className="text-xs text-muted">сейчас {priceWords(current)}</span>
+            )}
+            <span className="flex-1" />
+            <Button
+              variant="primary"
+              disabled={!valid || same || save.isPending || drop.isPending}
+              onClick={() => {
+                if (value !== null) {
+                  save.mutate(value);
+                }
+              }}
+            >
+              Сохранить стоп
+            </Button>
+          </span>
+          <span data-testid="stop-state" className="text-xs">
+            {trade.stopMoved ? (
+              <span className="text-warn">ставится на бирже</span>
+            ) : trade.stopRefusal ? (
+              <span className="text-err">{trade.stopRefusal}</span>
+            ) : null}
+          </span>
+          {refusal !== null && (
+            <p role="alert" className="text-err">
+              {refusal}
+            </p>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -595,7 +626,8 @@ function RowWithError({
 
 /** The plan of a trade that is not open, as text with no buttons. */
 function PlanText({ trade }: { readonly trade: Trade }) {
-  const ideaStop = isNumber(trade.ideaStop) ? priceWords(trade.ideaStop) : '—';
+  const shown = fieldStop(trade);
+  const ideaStop = isNumber(shown) ? priceWords(shown) : '—';
   const levels = trade.levels.map((level) => {
     const head = isNumber(level.trigger)
       ? `+${String(Number(level.trigger))} %${isNumber(level.share) ? ` → ${String(Number(level.share))} %` : ''}`

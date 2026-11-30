@@ -5,7 +5,9 @@ namespace ProfitFox.Presentation.Contracts.Market;
 ///     over 1, 4 and 24 hours as fractions, the turnover of 24 hours in USDT, the open interest in coins and in USDT, the
 ///     funding rate as a fraction, the next payment and the time of the snapshot in milliseconds, and its open ideas. A value
 ///     the scanner has not counted is null. <see cref="Kind" /> — the kind of the pair, <c>crypto</c> or <c>stock</c> (change
-///     add-instrument-kind-filter, decision 4).
+///     add-instrument-kind-filter, decision 4), or <c>moex</c> for a share (change add-moex-shares). <see cref="Exchange" /> —
+///     <c>bybit</c> or <c>tinvest</c>, <see cref="Currency" /> of the price and the turnover — <c>USDT</c> or <c>RUB</c>,
+///     <see cref="Share" /> — the terms of a share, and <see cref="Trading" /> — the state of its trading on its page.
 /// </summary>
 public sealed record MarketPairResponse(
     string Symbol,
@@ -20,7 +22,24 @@ public sealed record MarketPairResponse(
     double? FundingRate,
     long? NextFunding,
     long? UpdatedAt,
-    IReadOnlyList<IdeaBadgeResponse> Ideas);
+    IReadOnlyList<IdeaBadgeResponse> Ideas,
+    string Exchange,
+    string Currency,
+    ShareTermsResponse? Share = null,
+    TradingStateResponse? Trading = null);
+
+/// <summary>
+///     The terms of a share (change add-moex-shares, spec market-history «Условия акции»): its <c>uid</c> at T-Invest, the name
+///     of the company (empty when the catalog has none), the lot in pieces, the step of the price and whether a short is
+///     allowed.
+/// </summary>
+public sealed record ShareTermsResponse(string Uid, string Name, double Lot, double PriceStep, bool ShortEnabled);
+
+/// <summary>
+///     The state of the trading of a share: whether the main session goes, and the start of the next one in milliseconds
+///     when it does not and the schedule knows it.
+/// </summary>
+public sealed record TradingStateResponse(bool Open, long? NextOpen);
 
 /// <summary>
 ///     An open idea as a row of the market shows it.

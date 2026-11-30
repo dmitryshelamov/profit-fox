@@ -1,3 +1,5 @@
+import type { UTCTimestamp } from 'lightweight-charts';
+
 import type { Idea } from '@/api/ideas';
 import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
 import { lengthOf } from '@/preview/preview';
@@ -124,20 +126,29 @@ export function ideaLines(selected: Idea | null, timeframe: string): IdeaLine[] 
 }
 
 /** The height of the chart of a pair in pixels. */
-export const chartHeight = 600;
+export const chartHeight = 780;
+
+/** The height of the chart of a share of MOEX: the candles and the volume only (change add-moex-shares). */
+export const shareChartHeight = 600;
 
 /**
- * How the height of the chart goes to its panes (task 19.14): the candles, then the open interest and the funding about 90
- * pixels each, as in the mockup. Stretch factors, not heights: a height set before the chart is laid out is lost.
+ * How the height of the chart goes to its panes (task 19.14): the candles, then the volume, the buys less the sells, the
+ * open interest and the funding about 90 pixels each, as in the mockup. Stretch factors, not heights: a height set before the chart is laid out is lost.
  */
 export const paneStretch = { candles: 4.5, panel: 1 } as const;
+
+/** The panels under the candles: the volume, the buys less the sells, the open interest and the funding. */
+export const panelCount = 4;
 
 /** The margins of the scales of the panels: their marks stay inside the panel, off the edges it shares (task 19.14). */
 export const panelMargins = { top: 0.25, bottom: 0.15 } as const;
 
 /** The height in pixels a panel gets of a chart of `height` with a time scale of `timeScale` pixels. */
 export function panelHeight(height = chartHeight, timeScale = 28): number {
-  return ((height - timeScale) * paneStretch.panel) / (paneStretch.candles + 2 * paneStretch.panel);
+  return (
+    ((height - timeScale) * paneStretch.panel) /
+    (paneStretch.candles + panelCount * paneStretch.panel)
+  );
 }
 
 /** A price on the scale of the chart, written as the bench writes prices: with a point (task 19.14). */
@@ -160,6 +171,11 @@ export function scaleAmount(value: number): string {
   const [amount, unit] =
     size >= 1e9 ? [value / 1e9, 'млрд'] : size >= 1e6 ? [value / 1e6, 'млн'] : [value / 1e3, 'тыс'];
   return `${Number(amount.toPrecision(3))} ${unit}`;
+}
+
+/** A volume in coins on its scale: three significant digits, in thousands, millions or billions past a thousand. */
+export function scaleVolume(value: number): string {
+  return Math.abs(value) >= 1e3 ? scaleAmount(value) : String(Number(value.toPrecision(3)));
 }
 
 /** A payment of funding on its scale: in percent with four digits — `0.0300 %`, not the share. */
@@ -311,13 +327,66 @@ export function withLive(candles: readonly ChartCandle[], live: LiveCandle | nul
     low: live.low,
     close: live.close,
     volume: live.volume,
+    // The live candle tells no buy volume: a closed candle it stands on keeps its own.
+    buyVolume: null,
   };
   const last = candles.at(-1);
   if (last !== undefined && Number(last.openTime) === Number(live.openTime)) {
-    return [...candles.slice(0, -1), bar];
+    return [...candles.slice(0, -1), { ...bar, buyVolume: last.buyVolume }];
   }
 
   return last === undefined || Number(live.openTime) > Number(last.openTime)
     ? [...candles, bar]
     : [...candles];
+}
+
+/** A bar of a panel of the chart: its time in seconds, its value and its color. */
+export interface PanelBar {
+  readonly time: UTCTimestamp;
+  readonly value: number;
+  readonly color: string;
+}
+
+/** The colors of the bars of the volume and of the buys less the sells: those of the candles, dimmed. */
+export const barColors = { up: 'rgba(63, 179, 127, 0.5)', down: 'rgba(229, 72, 77, 0.5)' } as const;
+
+/** The volume of a candle as a bar, green when the candle closed up or level, red when it closed down. */
+export function volumeBar(candle: {
+  readonly openTime: number | string;
+  readonly open: number | string;
+  readonly close: number | string;
+  readonly volume: number | string;
+}): PanelBar {
+  return {
+    time: (Number(candle.openTime) / 1000) as UTCTimestamp,
+    value: Number(candle.volume),
+    color: Number(candle.close) >= Number(candle.open) ? barColors.up : barColors.down,
+  };
+}
+
+/**
+ * The buys less the sells of the candles that tell their buy volume: the volume the buyers started less that the sellers
+ * started, green above zero, red below. A candle without its buy volume has no bar.
+ */
+export function deltaBars(
+  candles: readonly {
+    readonly openTime: number | string;
+    readonly volume: number | string;
+    readonly buyVolume?: number | string | null;
+  }[],
+): PanelBar[] {
+  return candles.flatMap((candle) => {
+    if (candle.buyVolume === null || candle.buyVolume === undefined) {
+      return [];
+    }
+
+    const value = 2 * Number(candle.buyVolume) - Number(candle.volume);
+    return [
+      {
+        time: (Number(candle.openTime) / 1000) as UTCTimestamp,
+        value,
+        color: value < 0 ? barColors.down : barColors.up,
+      },
+    ];
+  });
 }

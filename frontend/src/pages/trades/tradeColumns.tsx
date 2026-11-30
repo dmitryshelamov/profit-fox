@@ -135,7 +135,10 @@ export function limitPercent(trade: Trade): string | null {
     : null;
 }
 
-/** The stop in force: the breakeven marked «в ноль», or the stop of the click with «по пределу N %» when the limit gave it. */
+/**
+ * The stop in force: the breakeven marked «в ноль», or the stop of the trade with «по пределу N %» when the limit gave it and
+ * «руками» when the owner set it in the window (change hand-stop-over-loss-limit, design.md, decision 9).
+ */
 export function stopCell(trade: Trade) {
   const limit = limitPercent(trade);
   return (
@@ -146,6 +149,9 @@ export function stopCell(trade: Trade) {
       {trade.breakeven && <span className="font-sans text-[11px] text-ok">в ноль</span>}
       {limit !== null && (
         <span className="font-sans text-[11px] text-warn">по пределу {limit} %</span>
+      )}
+      {!trade.breakeven && trade.stopSource === 'hand' && (
+        <span className="font-sans text-[11px] text-warn">руками</span>
       )}
     </span>
   );

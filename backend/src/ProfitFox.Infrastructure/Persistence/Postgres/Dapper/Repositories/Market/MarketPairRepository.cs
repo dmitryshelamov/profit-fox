@@ -37,6 +37,13 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
         command.Parameters.Add(Array("NextFunding", NpgsqlDbType.TimestampTz, pairs.Select(pair => (object?)pair.NextFunding)));
         command.Parameters.Add(Array("UpdatedAt", NpgsqlDbType.TimestampTz, pairs.Select(pair => (object?)pair.UpdatedAt)));
         command.Parameters.Add(Array("Kind", NpgsqlDbType.Text, pairs.Select(pair => (object?)InstrumentKinds.Name(pair.Kind))));
+        command.Parameters.Add(Array("Exchange", NpgsqlDbType.Text, pairs.Select(pair => (object?)Exchanges.Name(pair.Exchange))));
+        command.Parameters.Add(Array("Currency", NpgsqlDbType.Text, pairs.Select(pair => (object?)pair.Currency)));
+        command.Parameters.Add(Array("Uid", NpgsqlDbType.Text, pairs.Select(pair => (object?)pair.Share?.Uid)));
+        command.Parameters.Add(Array("Name", NpgsqlDbType.Text, pairs.Select(pair => (object?)pair.Share?.Name)));
+        command.Parameters.Add(Array("Lot", NpgsqlDbType.Numeric, pairs.Select(pair => (object?)pair.Share?.Lot)));
+        command.Parameters.Add(Array("PriceStep", NpgsqlDbType.Numeric, pairs.Select(pair => (object?)pair.Share?.PriceStep)));
+        command.Parameters.Add(Array("ShortEnabled", NpgsqlDbType.Boolean, pairs.Select(pair => (object?)pair.Share?.ShortEnabled)));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -140,10 +147,30 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
 
         public string Kind { get; init; } = "crypto";
 
+        public string ExchangeName { get; init; } = "bybit";
+
+        public string? Uid { get; init; }
+
+        public string? Name { get; init; }
+
+        public decimal? Lot { get; init; }
+
+        public decimal? PriceStep { get; init; }
+
+        public bool? ShortEnabled { get; init; }
+
         public MarketPair ToDomain()
         {
             InstrumentKind kind = InstrumentKinds.TryParse(Kind, out InstrumentKind known) ? known : InstrumentKind.Crypto;
-            return new MarketPair(Symbol, Price, Change1h, Change4h, Change24h, Turnover24h, OpenInterest, OpenInterestUsdt, FundingRate, NextFunding, UpdatedAt, kind);
+            Exchange exchange = Exchanges.TryParse(ExchangeName, out Exchange parsed) ? parsed : Exchange.Bybit;
+            ShareTerms? share = exchange == Exchange.TInvest
+                ? new ShareTerms(Uid ?? "", Name ?? "", Lot ?? 1, PriceStep ?? 0, ShortEnabled ?? false)
+                : null;
+            return new MarketPair(Symbol, Price, Change1h, Change4h, Change24h, Turnover24h, OpenInterest, OpenInterestUsdt, FundingRate, NextFunding, UpdatedAt, kind)
+            {
+                Exchange = exchange,
+                Share = share
+            };
         }
     }
 

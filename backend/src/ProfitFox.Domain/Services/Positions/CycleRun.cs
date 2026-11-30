@@ -1,4 +1,5 @@
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Positions;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
@@ -216,31 +217,45 @@ public sealed class CycleRun
     ///         <item>the target fills at its price without slippage, also on a gap through it;</item>
     ///         <item>otherwise the cycle closes at the end of the horizon at the close of its last minute with trades;</item>
     ///         <item>the fee is taken on both sides, funding on the payments at <c>entry &lt; t ≤ exit</c>;</item>
-    ///         <item>coverage of candles and of funding is judged on the whole horizon, not up to the exit.</item>
+    ///         <item>coverage of candles and of funding is judged on the whole horizon, not up to the exit;</item>
+    ///         <item>
+    ///             the horizon ends in the trading time of <paramref name="calendar" /> (change add-moex-shares, design.md,
+    ///             decision 4): it stands while the main session is closed, and through a day the calendar does not know the
+    ///             trade is left out on coverage; round the clock when none is given;
+    ///         </item>
+    ///         <item>a short pays the fee of a night for every midnight of Moscow it holds over;</item>
+    ///         <item>
+    ///             a share (second round of add-moex-shares, finding 8) enters only at a minute of continuous trading — not
+    ///             in the closing auction — and leaves by its time at the close of the last minute with trades before the end of
+    ///             the horizon in the session of that end; when that session had no trade before it, at the open of the first
+    ///             minute with trades at or after it in the same session, worse by the slippage; with none, the trade is left
+    ///             out as one without trades.
+    ///         </item>
     ///     </list>
     ///     <paramref name="node" /> is the node of the order that opened the cycle; null for a cycle opened outside the graph.
     /// </summary>
-    public static CycleOutcome Simulate(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, double amount, string? node = null)
+    public static CycleOutcome Simulate(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, double amount, string? node = null, TradingCalendar? calendar = null)
     {
         EntrySide side = plan.Side == TradeSide.Long ? EntrySide.Long : EntrySide.Short;
-        (TradeStatus status, int start, int entryStep, int lastTraded) = Prepare(path, moment, plan, costs);
+        (TradeStatus status, int start, int entryStep, int lastTraded, int horizon, int timeStep) = Prepare(path, moment, plan, costs, calendar ?? TradingCalendar.Always);
         if (status != TradeStatus.Ok)
         {
             return CycleOutcome.Excluded(status, side);
         }
 
-        CycleRun cycle = Enter(path, moment, plan, costs, amount, node, start, entryStep);
-        (int hitStep, bool stopHit, bool targetHit) = cycle.Walk(start, entryStep, plan.HorizonMinutes);
+        CycleRun cycle = Enter(path, moment, plan, costs, amount, node, start, entryStep, horizon);
+        (int hitStep, bool stopHit, bool targetHit) = cycle.Walk(start, entryStep, horizon);
         CycleExit reason = stopHit ? CycleExit.Stop : targetHit ? CycleExit.Target : CycleExit.Time;
         double exitRaw = reason switch
         {
             CycleExit.Stop => StopExit(cycle.IsLong, cycle.StopLevel, path.Open(start + hitStep)),
             CycleExit.Target => cycle.TargetLevel,
+            _ when timeStep > horizon => path.Open(start + timeStep),
             _ => path.Close(start + lastTraded)
         };
         double exitSlippage = reason == CycleExit.Target ? 0 : costs.Slippage;
         double exitFill = exitRaw * (1 - cycle._side * exitSlippage);
-        int exitStep = reason == CycleExit.Time ? plan.HorizonMinutes : hitStep;
+        int exitStep = reason == CycleExit.Time ? timeStep : hitStep;
         cycle.Ambiguous = stopHit && targetHit;
         cycle.Close(moment + TimeSpan.FromMinutes(exitStep), exitRaw, exitFill, reason);
         return cycle.Outcome();
@@ -252,17 +267,33 @@ public sealed class CycleRun
     ///     may know of an event before it is allowed to read its outcome, and what a position needs to know when the pair is
     ///     free again (spec strategy-position).
     /// </summary>
-    public static TradeExit Exit(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs)
+    public static TradeExit Exit(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, TradingCalendar? calendar = null)
     {
-        (TradeStatus status, int start, int entryStep, _) = Prepare(path, moment, plan, costs);
+        (TradeStatus status, int start, int entryStep, _, int horizon, int timeStep) = Prepare(path, moment, plan, costs, calendar ?? TradingCalendar.Always);
         if (status != TradeStatus.Ok)
         {
             return new TradeExit(status, Time: null);
         }
 
-        CycleRun cycle = Enter(path, moment, plan, costs, amount: 1, node: null, start, entryStep);
-        (int hitStep, _, _) = cycle.Walk(start, entryStep, plan.HorizonMinutes);
-        return new TradeExit(TradeStatus.Ok, moment + TimeSpan.FromMinutes(hitStep >= 0 ? hitStep : plan.HorizonMinutes));
+        CycleRun cycle = Enter(path, moment, plan, costs, amount: 1, node: null, start, entryStep, horizon);
+        (int hitStep, _, _) = cycle.Walk(start, entryStep, horizon);
+        return new TradeExit(TradeStatus.Ok, moment + TimeSpan.FromMinutes(hitStep >= 0 ? hitStep : timeStep));
+    }
+
+    /// <summary>
+    ///     The number of steps of the path the horizon of <paramref name="plan" /> from <paramref name="moment" /> takes
+    ///     (change add-moex-shares, design.md, decision 4): the wall minutes to the end of the horizon in the trading time of
+    ///     <paramref name="calendar" />, the minutes of the horizon round the clock; null when the horizon goes through a day
+    ///     the calendar does not know.
+    /// </summary>
+    public static int? HorizonSteps(DateTimeOffset moment, TradePlan plan, TradingCalendar calendar)
+    {
+        if (calendar.AlwaysOpen)
+        {
+            return plan.HorizonMinutes;
+        }
+
+        return calendar.Add(moment, plan.Horizon) is { } end ? (int)((end - moment).Ticks / TimeSpan.TicksPerMinute) : null;
     }
 
     /// <summary>
@@ -295,7 +326,7 @@ public sealed class CycleRun
         return double.IsNaN(open) ? level : isLong ? Math.Min(level, open) : Math.Max(level, open);
     }
 
-    private static CycleRun Enter(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, double amount, string? node, int start, int entryStep)
+    private static CycleRun Enter(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, double amount, string? node, int start, int entryStep, int horizon)
     {
         EntrySide side = plan.Side == TradeSide.Long ? EntrySide.Long : EntrySide.Short;
         double entryRaw = path.Open(start + entryStep);
@@ -311,7 +342,7 @@ public sealed class CycleRun
             node,
             plan.Stop,
             plan.Target,
-            moment + plan.Horizon);
+            moment + TimeSpan.FromMinutes(horizon));
     }
 
     // The path from the entry minute to the end of the horizon, until the stop or the target.
@@ -334,49 +365,106 @@ public sealed class CycleRun
         return (-1, false, false);
     }
 
-    // The checks of coverage, trades and funding on the whole horizon, and where the entry and the last trade are.
-    private static (TradeStatus Status, int Start, int EntryStep, int LastTraded) Prepare(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs)
+    // The checks of coverage, trades and funding on the whole horizon, and where the entry, the last trade and the exit by
+    // the time are: the exit by the time is at the horizon (the close of the last trade) unless a share leaves later, at the
+    // open of the minute of its step.
+    private static (TradeStatus Status, int Start, int EntryStep, int LastTraded, int Horizon, int TimeStep) Prepare(MinutePath path, DateTimeOffset moment, TradePlan plan, TradeCosts costs, TradingCalendar calendar)
     {
         if (moment.UtcTicks % TimeSpan.TicksPerMinute != 0)
         {
             throw new ArgumentException("An entry moment is on a minute.", nameof(moment));
         }
 
-        int horizon = plan.HorizonMinutes;
+        // A horizon through a day the calendar does not know has no end: the trade is left out on coverage.
+        if (HorizonSteps(moment, plan, calendar) is not { } horizon)
+        {
+            return (TradeStatus.Coverage, 0, -1, -1, 0, 0);
+        }
+
         long first = path.MinuteIndex(moment);
         if (first < 0 || first + horizon > path.Minutes)
         {
-            return (TradeStatus.Coverage, 0, -1, -1);
+            return (TradeStatus.Coverage, 0, -1, -1, horizon, horizon);
         }
 
         int start = (int)first;
         int entryStep = -1;
         int lastTraded = -1;
+        bool share = !calendar.AlwaysOpen;
         for (int step = 0; step < horizon; step++)
         {
             if (!path.Covered(start + step))
             {
-                return (TradeStatus.Coverage, start, -1, -1);
+                return (TradeStatus.Coverage, start, -1, -1, horizon, horizon);
             }
 
             if (!double.IsNaN(path.Open(start + step)))
             {
-                entryStep = entryStep < 0 ? step : entryStep;
+                // A share enters in continuous trading only: a minute of the closing auction is no entry (finding 8).
+                entryStep = entryStep < 0 && (!share || Continuous(calendar, moment + TimeSpan.FromMinutes(step))) ? step : entryStep;
                 lastTraded = step;
             }
         }
 
         if (entryStep < 0)
         {
-            return (TradeStatus.NoTrade, start, -1, -1);
+            return (TradeStatus.NoTrade, start, -1, -1, horizon, horizon);
         }
 
-        if (costs.Funding && path.FundingFrom is { } fundingFrom && !(moment >= fundingFrom && moment + plan.Horizon < path.FundingUntil))
+        if (costs.Funding && path.FundingFrom is { } fundingFrom && !(moment >= fundingFrom && moment + TimeSpan.FromMinutes(horizon) < path.FundingUntil))
         {
-            return (TradeStatus.Funding, start, -1, -1);
+            return (TradeStatus.Funding, start, -1, -1, horizon, horizon);
         }
 
-        return (TradeStatus.Ok, start, entryStep, lastTraded);
+        return share ? ShareExit(path, moment, calendar, start, entryStep, horizon) : (TradeStatus.Ok, start, entryStep, lastTraded, horizon, horizon);
+    }
+
+    // Where a share leaves by its time (second round of add-moex-shares, finding 8): no price of the session before over the
+    // night. The last minute with trades before the end of the horizon counts only in the session of that end; without one,
+    // the first minute with trades at or after the end, to the end of that session, at its open; without either, no trade.
+    private static (TradeStatus Status, int Start, int EntryStep, int LastTraded, int Horizon, int TimeStep) ShareExit(MinutePath path, DateTimeOffset moment, TradingCalendar calendar, int start, int entryStep, int horizon)
+    {
+        DateTimeOffset deadline = moment + TimeSpan.FromMinutes(horizon);
+        if (calendar.SessionOf(TradingCalendar.DayOf(deadline)) is not { } session)
+        {
+            return (TradeStatus.Coverage, start, -1, -1, horizon, horizon);
+        }
+
+        int from = Math.Max(entryStep, Steps(moment, session.Start));
+        for (int step = horizon - 1; step >= from; step--)
+        {
+            if (!double.IsNaN(path.Open(start + step)))
+            {
+                return (TradeStatus.Ok, start, entryStep, step, horizon, horizon);
+            }
+        }
+
+        int until = Steps(moment, session.ClosingAuctionEnd);
+        for (int step = horizon; step < until; step++)
+        {
+            if (start + step >= path.Minutes || !path.Covered(start + step))
+            {
+                return (TradeStatus.Coverage, start, -1, -1, horizon, horizon);
+            }
+
+            if (!double.IsNaN(path.Open(start + step)))
+            {
+                return (TradeStatus.Ok, start, entryStep, -1, horizon, step);
+            }
+        }
+
+        return (TradeStatus.NoTrade, start, -1, -1, horizon, horizon);
+    }
+
+    // A minute of the continuous trading of its day: in the main session and before the closing auction.
+    private static bool Continuous(TradingCalendar calendar, DateTimeOffset minute)
+    {
+        return calendar.SessionOf(TradingCalendar.DayOf(minute)) is { } session && minute >= session.Start && minute < session.End;
+    }
+
+    private static int Steps(DateTimeOffset moment, DateTimeOffset to)
+    {
+        return (int)((to - moment).Ticks / TimeSpan.TicksPerMinute);
     }
 
     private void Add(DateTimeOffset moment, double raw, double fill, double amount, string? node, FillAction action, bool maker)
@@ -414,7 +502,12 @@ public sealed class CycleRun
         double funding = _costs.Funding && _path.FundingFrom is not null
             ? Sum(portions.Select(portion => Weight(portion) * (-_side * _path.FundingPaid(_lots[portion.Lot].Time, portion.Time) / _lots[portion.Lot].Fill)))
             : 0;
-        double net = traded - fees + funding;
+        // The fee of a night of a short (change add-moex-shares, design.md, decision 7): the rate of the amount for every
+        // midnight of Moscow at entry < t ≤ exit; a long and a rate of zero pay none and have no such part.
+        double? carry = !IsLong && _costs.ShortNightFee > 0
+            ? Sum(portions.Select(portion => Weight(portion) * _costs.ShortNightFee * Nights(_lots[portion.Lot].Time, portion.Time)))
+            : null;
+        double net = traded - fees + funding - (carry ?? 0);
         double? r = Stop is { } stop && _lots.Count == 1 ? net / stop : null;
         return new CycleOutcome(
             TradeStatus.Ok,
@@ -431,7 +524,16 @@ public sealed class CycleRun
             net,
             net * largest,
             r,
-            open);
+            open) { Carry = carry };
+    }
+
+    /// <summary>
+    ///     The midnights of Moscow at <paramref name="entry" /> &lt; t ≤ <paramref name="exit" />: the nights a position held
+    ///     over, the weekends and the holidays counted.
+    /// </summary>
+    public static int Nights(DateTimeOffset entry, DateTimeOffset exit)
+    {
+        return Math.Max(0, TradingCalendar.DayOf(exit).DayNumber - TradingCalendar.DayOf(entry).DayNumber);
     }
 
     // A sum that starts from its first term, so that one term of -0 stays -0 as the expression of one entry gives it.

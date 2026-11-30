@@ -97,7 +97,8 @@ public sealed class Trade
     public required decimal Quantity { get; init; }
 
     /// <summary>
-    ///     The stop of the loss and where it comes from: counted at the click, and anew only by <see cref="Recount" />.
+    ///     The stop of the loss and where it comes from: counted at the click, anew by <see cref="Recount" />, set by hand by
+    ///     <see cref="SetHandStop" /> and back to the limit by <see cref="DropHandStop" />.
     /// </summary>
     public required decimal Stop
     {
@@ -268,9 +269,52 @@ public sealed class Trade
 
     /// <summary>
     ///     The stop <see cref="Recount" /> would give the trade by the limit <paramref name="percent" />, and where it comes
-    ///     from; the trade does not change.
+    ///     from; the trade does not change. A stop set by hand stays as it is (change hand-stop-over-loss-limit, design.md,
+    ///     decision 3).
     /// </summary>
     public (decimal Stop, StopSource Source) StopBy(decimal percent, decimal tickSize)
+    {
+        return _stopSource == StopSource.Hand ? (_stop, StopSource.Hand) : RiskStop(percent, tickSize);
+    }
+
+    /// <summary>
+    ///     Takes the stop set by hand of this open trade back to «Риск» (change hand-stop-over-loss-limit, design.md, decision
+    ///     4; spec trade-risk «Вернуть стоп к риску»): with the limit <paramref name="percent" />, the stop of the trade by the
+    ///     rule of the entry — the nearer of the stop of the idea at the click and the limit from the price of the click — and
+    ///     the limit kept; without one, the stop of the idea on the step of the price. The new stop is marked to be sent and
+    ///     forgets the last refusal.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    ///     The trade is not open, its stop is not set by hand, or there is neither a limit nor a stop of the idea.
+    /// </exception>
+    public void DropHandStop(decimal? percent, decimal tickSize)
+    {
+        if (State != TradeState.Open || _stopSource != StopSource.Hand)
+        {
+            throw new InvalidOperationException($"Only the stop set by hand of an open trade goes back to the limit of the loss, not one from {_stopSource} of a trade {State}.");
+        }
+
+        if (percent is { } limit)
+        {
+            (_stop, _stopSource) = RiskStop(limit, tickSize);
+            _lossLimit = limit;
+        }
+        else if (_ideaStop is { } idea)
+        {
+            _stop = ProtectiveStop.ToStep(idea, tickSize, MidpointRounding.AwayFromZero);
+            _stopSource = StopSource.Idea;
+        }
+        else
+        {
+            throw new InvalidOperationException("Without a limit of the loss and a stop of the idea the stop of a trade has nothing to go back to.");
+        }
+
+        StopMoved = true;
+        StopRefusal = null;
+    }
+
+    // The stop by the rule of the entry from the stop of the idea at the click and the limit, as if none were set by hand.
+    private (decimal Stop, StopSource Source) RiskStop(decimal percent, decimal tickSize)
     {
         // A stop of the idea on the side of the profit from the price of the click is nearer than any limit (change
         // edit-trade-stop-and-plan, design.md, decision 2): only the owner sets one, and it stands as it is.
@@ -301,37 +345,28 @@ public sealed class Trade
     }
 
     /// <summary>
-    ///     Sets the stop of the idea of this open trade only (change edit-trade-stop-and-plan, design.md, decision 2; spec
-    ///     trade-risk «Стоп идеи сделки»): the price on the step of the pair, and the stop of the trade counted anew by the rule
-    ///     of the entry — the nearer of the stop of the idea and the limit <paramref name="percent" /> from the price of the
-    ///     click —, or the stop of the idea itself without a limit. A stop that changed is marked to be sent and forgets the last
-    ///     refusal. Whether anything changed.
+    ///     Sets the stop of this open trade by hand (change hand-stop-over-loss-limit, design.md, decision 2; spec trade-risk
+    ///     «Стоп идеи сделки»): the price on the step of the pair is the stop of the trade as it is, from
+    ///     <see cref="StopSource.Hand" />; no limit of the loss cuts it or counts it anew. The stop of the idea at the click and
+    ///     the limit stay. A stop or a source that changed is marked to be sent and forgets the last refusal. Whether anything
+    ///     changed.
     /// </summary>
     /// <exception cref="InvalidOperationException">The trade is not open.</exception>
-    public bool ChangeIdeaStop(decimal ideaStop, decimal? percent, decimal tickSize)
+    public bool SetHandStop(decimal stop, decimal tickSize)
     {
         if (State != TradeState.Open)
         {
-            throw new InvalidOperationException($"The stop of the idea of a trade changes only while it is open, not {State}.");
+            throw new InvalidOperationException($"The stop of a trade is set by hand only while it is open, not {State}.");
         }
 
-        decimal rounded = ProtectiveStop.ToStep(ideaStop, tickSize, MidpointRounding.AwayFromZero);
-        bool changed = _ideaStop != rounded;
-        _ideaStop = rounded;
-        (decimal price, StopSource source) = percent is { } limit ? StopBy(limit, tickSize) : (rounded, StopSource.Idea);
-        if (percent is not null && _lossLimit != percent)
+        decimal rounded = ProtectiveStop.ToStep(stop, tickSize, MidpointRounding.AwayFromZero);
+        if (rounded == _stop && _stopSource == StopSource.Hand)
         {
-            _lossLimit = percent;
-            changed = true;
+            return false;
         }
 
-        if (price == _stop && source == _stopSource)
-        {
-            return changed;
-        }
-
-        _stop = price;
-        _stopSource = source;
+        _stop = rounded;
+        _stopSource = StopSource.Hand;
         StopMoved = true;
         StopRefusal = null;
         return true;

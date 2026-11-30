@@ -3,6 +3,7 @@ import {
   ColorType,
   createChart,
   createSeriesMarkers,
+  createTextWatermark,
   HistogramSeries,
   type IChartApi,
   type ISeriesApi,
@@ -22,6 +23,7 @@ import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { LineLabels } from './lineLabels';
 import {
   chartHeight,
+  deltaBars,
   type IdeaLine,
   type IdeaMark,
   type LineLabel,
@@ -33,6 +35,9 @@ import {
   scaleAmount,
   scalePrice,
   scaleRate,
+  scaleVolume,
+  shareChartHeight,
+  volumeBar,
 } from './pairSeries';
 
 /** A rate of funding at or above this share, by its size, is lit in the panel (spec «OI и фандинг под графиком»). */
@@ -45,6 +50,14 @@ const lineColors: Record<IdeaLine['kind'], string> = {
   target: chartColors.up,
 };
 
+/** The names written in the top left corner of the panes under the candles, from the top. */
+export const paneLabels = [
+  'Объём',
+  'Покупки − продажи',
+  'Открытый интерес, USDT',
+  'Фандинг, %',
+] as const;
+
 /** The color of the open interest: the token `run` of the theme. */
 const interestColor = '#7AA7FF';
 
@@ -54,8 +67,14 @@ export const edgeBars = 10;
 interface Drawn {
   readonly chart: IChartApi;
   readonly candles: ISeriesApi<'Candlestick'>;
-  readonly interest: ISeriesApi<'Line'>;
-  readonly funding: ISeriesApi<'Histogram'>;
+  readonly volume: ISeriesApi<'Histogram'>;
+  /**
+   * The panes of the buys less the sells, of the open interest and of funding; none for a share of MOEX (change
+   * add-moex-shares), whose candles tell no buy volume.
+   */
+  readonly delta: ISeriesApi<'Histogram'> | null;
+  readonly interest: ISeriesApi<'Line'> | null;
+  readonly funding: ISeriesApi<'Histogram'> | null;
   /** The empty points of the time scale after the last candle up to the term of the open ideas (task 20.2). */
   readonly slots: ISeriesApi<'Line'>;
   readonly markers: ISeriesMarkersPluginApi<Time>;
@@ -109,9 +128,12 @@ function distanceOf(chart: IChartApi, laid: Laid): { distance: number; bars: num
  * The chart of a pair (spec market-overview «График пары», «Живая свеча», «Идеи на графике», «OI и фандинг под
  * графиком»): the candles with the live one updated in place, the marks of the ideas, the lines of the chosen open idea,
  * and under the candles the panes of the open interest in USDT and of the payments of funding on the same time scale.
- * Scrolled to its left edge it asks for the page before by `onEdge` and keeps the part in view when the page comes.
+ * Scrolled to its left edge it asks for the page before by `onEdge` and keeps the part in view when the page comes. A
+ * share of MOEX (change add-moex-shares) has no open interest and no funding: without `panels` the chart has only its
+ * candles, one after another without room for the nights and the weekends.
  */
 export function PairChart({
+  panels = true,
   candles,
   live,
   interest,
@@ -123,6 +145,8 @@ export function PairChart({
   onPick,
   timeframe,
 }: {
+  /** Whether the panes of the open interest and of funding are drawn; read when the chart is made. */
+  readonly panels?: boolean;
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly ChartPoint[];
@@ -175,25 +199,52 @@ export function PairChart({
       wickDownColor: chartColors.down,
       priceFormat: { type: 'custom', formatter: scalePrice, minMove: minMoveOf(undefined) },
     });
-    const interestSeries = chart.addSeries(
-      LineSeries,
-      {
-        color: interestColor,
-        lineWidth: 2,
-        priceFormat: { type: 'custom', formatter: scaleAmount },
-      },
+    const volumeSeries = chart.addSeries(
+      HistogramSeries,
+      { priceFormat: { type: 'custom', formatter: scaleVolume }, priceLineVisible: false },
       1,
     );
-    const fundingSeries = chart.addSeries(
-      HistogramSeries,
-      { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
-      2,
-    );
+    const deltaSeries = panels
+      ? chart.addSeries(
+          HistogramSeries,
+          { priceFormat: { type: 'custom', formatter: scaleVolume }, priceLineVisible: false },
+          2,
+        )
+      : null;
+    const interestSeries = panels
+      ? chart.addSeries(
+          LineSeries,
+          {
+            color: interestColor,
+            lineWidth: 2,
+            priceFormat: { type: 'custom', formatter: scaleAmount },
+          },
+          3,
+        )
+      : null;
+    const fundingSeries = panels
+      ? chart.addSeries(
+          HistogramSeries,
+          { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
+          4,
+        )
+      : null;
     // The panels about 90 pixels each, as in the mockup, their marks off the edges they share (task 19.14).
     chart
       .panes()
       .forEach((pane, index) =>
         pane.setStretchFactor(index === 0 ? paneStretch.candles : paneStretch.panel),
+      );
+    // The name of each panel in its top left corner, so the line and the bars under the candles say what they are.
+    chart
+      .panes()
+      .slice(1)
+      .forEach((pane, index) =>
+        createTextWatermark(pane, {
+          horzAlign: 'left',
+          vertAlign: 'top',
+          lines: [{ text: paneLabels[index], color: chartColors.text, fontSize: 11 }],
+        }),
       );
     // Nothing to draw: only the empty points of the time scale the lines of the open ideas end on (task 20.2).
     const slotsSeries = chart.addSeries(LineSeries, {
@@ -201,8 +252,10 @@ export function PairChart({
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    interestSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
-    fundingSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
+    deltaSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
+    interestSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
+    fundingSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
 
     const click = (param: { time?: Time }) => {
       const mark = latest.current.marks.find(
@@ -222,6 +275,8 @@ export function PairChart({
     drawn.current = {
       chart,
       candles: series,
+      volume: volumeSeries,
+      delta: deltaSeries,
       interest: interestSeries,
       funding: fundingSeries,
       slots: slotsSeries,
@@ -234,6 +289,7 @@ export function PairChart({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(scroll);
       chart.remove();
     };
+    // The panes are those of the chart when it is made: the page of a share and that of a pair are other charts.
   }, []);
 
   // Before this render gives the chart anything (task 23.1): a range in view moved since the library last showed one is
@@ -290,6 +346,8 @@ export function PairChart({
         close: Number(candle.close),
       })),
     );
+    current.volume.setData(candles.map(volumeBar));
+    current.delta?.setData(deltaBars(candles));
     if (added > 0 && range !== null) {
       current.chart
         .timeScale()
@@ -309,17 +367,19 @@ export function PairChart({
         low: Number(live.low),
         close: Number(live.close),
       });
+      // The live candle tells no buy volume: its bar of the buys less the sells comes when it closes.
+      drawn.current.volume.update(volumeBar(live));
     }
   }, [live, candles.length]);
 
   useEffect(() => {
-    drawn.current?.interest.setData(
+    drawn.current?.interest?.setData(
       interest.map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
     );
   }, [interest]);
 
   useEffect(() => {
-    drawn.current?.funding.setData(
+    drawn.current?.funding?.setData(
       funding.map((point) => {
         const rate = Number(point.value);
         return {
@@ -499,7 +559,12 @@ export function PairChart({
   });
 
   return (
-    <div ref={container} className="w-full" style={{ height: chartHeight }} data-testid="chart" />
+    <div
+      ref={container}
+      className="w-full"
+      style={{ height: panels ? chartHeight : shareChartHeight }}
+      data-testid="chart"
+    />
   );
 }
 

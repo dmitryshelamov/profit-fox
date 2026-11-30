@@ -14,7 +14,7 @@ namespace ProfitFox.Application.Services.Market;
 ///     window read from the REST of the service when the page starts listening, then the live ones — no more than once a
 ///     second, and the closed candle when the clock passes the end of the window. With the last page the subscription ends.
 /// </summary>
-public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IInstrumentCatalog catalog, TimeProvider time)
+public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IInstrumentCatalog catalog, TimeProvider time, ITradingCalendarProvider? calendars = null)
 {
     private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Throttle = TimeSpan.FromSeconds(1);
@@ -44,7 +44,22 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
     /// </summary>
     public async Task<bool> IsListed(string symbol, CancellationToken cancellation)
     {
-        return (await catalog.LinearUsdtPerpetuals(cancellation)).Any(pair => pair.Symbol == symbol);
+        IReadOnlyList<Instrument> pairs = await catalog.LinearUsdtPerpetuals(cancellation);
+        return pairs.Any(pair => pair.Symbol == symbol) || await ShareOf(pairs, symbol, cancellation) is not null;
+    }
+
+    // The share of a symbol that is not a pair (second round, finding 3): only the catalog of shares is read, with the pairs
+    // read already; when it does not answer, the symbol is not listed.
+    private async Task<Instrument?> ShareOf(IReadOnlyList<Instrument> pairs, string symbol, CancellationToken cancellation)
+    {
+        try
+        {
+            return (await catalog.Shares([.. pairs.Select(pair => pair.Symbol)], cancellation)).FirstOrDefault(share => share.Symbol == symbol);
+        }
+        catch (Exceptions.HistoryUnavailableException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -53,8 +68,18 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
     /// </summary>
     public async IAsyncEnumerable<LiveCandle> Listen(string symbol, TimeSpan timeframe, [EnumeratorCancellation] CancellationToken cancellation)
     {
-        if ((await catalog.LinearUsdtPerpetuals(cancellation)).FirstOrDefault(pair => pair.Symbol == symbol) is not { } pair)
+        IReadOnlyList<Instrument> pairs = await catalog.LinearUsdtPerpetuals(cancellation);
+        if (pairs.FirstOrDefault(pair => pair.Symbol == symbol) is not { } pair)
         {
+            // A share (change add-moex-shares) has its live candle in the windows of its main session.
+            if (calendars is not null && await ShareOf(pairs, symbol, cancellation) is { } share)
+            {
+                await foreach (LiveCandle candle in ListenShare(share, timeframe, await calendars.Get(Domain.ValueObjects.MarketData.Enums.Exchange.TInvest, cancellation), cancellation))
+                {
+                    yield return candle;
+                }
+            }
+
             yield break;
         }
 
@@ -162,6 +187,145 @@ public sealed class LiveCandleHub(IMarketFeed feed, IRecentHistory history, IIns
         finally
         {
             Remove(symbol, minutes);
+        }
+    }
+
+    /// <summary>
+    ///     The live candles of a share (change add-moex-shares, spec market-overview «Живая свеча акции»): in the main session
+    ///     the candle of the window of the calendar, closed at the end of the window; out of it no live candle at all. The seed
+    ///     of a window without a trade yet is the close of the last minute with trades of the hour of the session before —
+    ///     counted back by the calendar, not the minute 09:59. A minute of the last window of the session that comes after
+    ///     the clock closed it — the closing auction — sends the closed candle of that window again with it.
+    /// </summary>
+    private async IAsyncEnumerable<LiveCandle> ListenShare(Instrument share, TimeSpan timeframe, TradingCalendar calendar, [EnumeratorCancellation] CancellationToken cancellation)
+    {
+        Channel<LiveMinute> minutes = Add(share.Symbol);
+        try
+        {
+            DateTimeOffset now = time.GetUtcNow();
+            TimeRange? window = calendar.WindowOf(now, timeframe);
+            var held = new SortedDictionary<DateTimeOffset, LiveMinute>();
+            if (window is { } current)
+            {
+                DateTimeOffset end = Floor(now, OneMinute);
+                int count = (int)((end - current.From) / OneMinute);
+                decimal? price = null;
+                if (count > 0)
+                {
+                    RecentRead<HistoryCandle> seed = await history.ShareCandles(share.Id, calendar, OneMinute, end, count, cancellation);
+                    foreach (HistoryCandle candle in seed.Items.Where(candle => candle.OpenTime >= current.From && candle.OpenTime < end))
+                    {
+                        held[candle.OpenTime] = Minute(share.Symbol, candle);
+                    }
+                }
+
+                if (held.Count == 0)
+                {
+                    RecentRead<HistoryCandle> before = await history.ShareCandles(share.Id, calendar, OneMinute, current.From, 60, cancellation);
+                    price = before.Items.Where(candle => candle.OpenTime < current.From).Select(candle => (decimal?)candle.ToClosedCandle(OneMinute).Close).LastOrDefault();
+                }
+
+                if ((Candle(current.From, held, closed: false) ?? Flat(current.From, price)) is { } first)
+                {
+                    yield return first;
+                }
+            }
+
+            DateTimeOffset sent = DateTimeOffset.MinValue;
+            bool changed = false;
+            // The last window whose closed candle went, with its minutes: a minute opened before its end — the minute 18:59
+            // of the closing auction that comes after the clock closed the window at 19:00 — opens no window again (second
+            // round, finding 2). After the last window of the session such a minute goes into the minutes of that window
+            // instead, and its closed candle goes again, built from all of them (third round, finding N2): the price of the
+            // auction is the close of the day.
+            TimeRange? shut = null;
+            var shutHeld = new SortedDictionary<DateTimeOffset, LiveMinute>();
+            Task<bool>? waiting = null;
+            while (!cancellation.IsCancellationRequested)
+            {
+                waiting = waiting is { IsCompleted: false } ? waiting : minutes.Reader.WaitToReadAsync(cancellation).AsTask();
+                await Task.WhenAny(waiting, Task.Delay(Throttle, time, cancellation));
+                if (waiting.IsFaulted)
+                {
+                    await waiting;
+                }
+
+                if (waiting.IsCompletedSuccessfully && !waiting.Result)
+                {
+                    throw new InvalidOperationException("The live feed of the market-data service ended.");
+                }
+
+                bool late = false;
+                while (minutes.Reader.TryRead(out LiveMinute? minute))
+                {
+                    if (shut is { } before && minute.OpenTime < before.Until)
+                    {
+                        // Only while no window is open — the session is over — and only into a window that closed with
+                        // minutes: a candle of the late minute alone is never built, and in the middle of the session the
+                        // late minute is dropped as that of a pair is. The same minute told again changes nothing.
+                        if (window is null && shutHeld.Count > 0 && minute.OpenTime >= before.From && !(shutHeld.TryGetValue(minute.OpenTime, out LiveMinute? known) && known == minute))
+                        {
+                            shutHeld[minute.OpenTime] = minute;
+                            late = true;
+                        }
+
+                        continue;
+                    }
+
+                    if (window is { } open && minute.OpenTime >= open.Until)
+                    {
+                        if (Candle(open.From, held, closed: true) is { } last)
+                        {
+                            yield return last;
+                        }
+
+                        shut = open;
+                        (shutHeld, held) = (held, []);
+                        window = null;
+                    }
+
+                    // The feed gives the minutes of the session alone; a minute opens the window it is in, unless the clock
+                    // has passed its end already.
+                    window ??= calendar.WindowOf(minute.OpenTime, timeframe) is { } of && of.Until > time.GetUtcNow() ? of : null;
+                    if (window is { } into && minute.OpenTime >= into.From)
+                    {
+                        held[minute.OpenTime] = minute;
+                        changed = true;
+                    }
+                }
+
+                // One closed candle of the window for what was read at once, however many updates of the late minute it held.
+                if (late && shut is { } again && Candle(again.From, shutHeld, closed: true) is { } corrected)
+                {
+                    yield return corrected;
+                }
+
+                now = time.GetUtcNow();
+                if (window is { } ending && now >= ending.Until)
+                {
+                    if (Candle(ending.From, held, closed: true) is { } last)
+                    {
+                        yield return last;
+                    }
+
+                    shut = ending;
+                    (shutHeld, held) = (held, []);
+                    // After the close of the session no window opens until its first minute.
+                    window = calendar.WindowOf(now, timeframe);
+                    changed = false;
+                }
+
+                if (window is { } live && changed && now - sent >= Throttle && Candle(live.From, held, closed: false) is { } candle)
+                {
+                    sent = now;
+                    changed = false;
+                    yield return candle;
+                }
+            }
+        }
+        finally
+        {
+            Remove(share.Symbol, minutes);
         }
     }
 

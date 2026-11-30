@@ -10,4 +10,5 @@ internal sealed record CreateBacktestDto(
     string[]? Timeframes,
     string? Start,
     string? End,
-    string[]? Pairs);
+    string[]? Pairs,
+    string? Exchange = null);

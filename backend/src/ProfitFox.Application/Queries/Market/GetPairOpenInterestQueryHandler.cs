@@ -31,6 +31,12 @@ internal sealed class GetPairOpenInterestQueryHandler(ChartPairs pairs, IRecentH
             return null;
         }
 
+        // A share of MOEX has no open interest (change add-moex-shares): nothing is asked of the service.
+        if (pair.Exchange == Domain.ValueObjects.MarketData.Enums.Exchange.TInvest)
+        {
+            return new PairOpenInterestInternal(timeframe, Loading: false, []);
+        }
+
         RecentRead<OpenInterestPoint> interest;
         try
         {

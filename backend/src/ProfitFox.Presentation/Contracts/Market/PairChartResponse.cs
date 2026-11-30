@@ -3,14 +3,17 @@ namespace ProfitFox.Presentation.Contracts.Market;
 /// <summary>
 ///     A page of the chart of a pair (spec market-overview «График пары», «OI и фандинг под графиком»): the closed candles of
 ///     the timeframe and the funding payments with their rates as fractions, all in milliseconds; <see cref="Loading" />
-///     while the service loads the history of the pair. The open interest is <see cref="PairOpenInterestResponse" />.
+///     while the service loads the history of the pair; <see cref="HistoryEnd" /> when there is no page before this one (a
+///     page of a quiet share may be shorter than 500 candles and still have history before it). The open interest is
+///     <see cref="PairOpenInterestResponse" />.
 /// </summary>
 public sealed record PairChartResponse(
     string Symbol,
     string Timeframe,
     bool Loading,
     IReadOnlyList<ChartCandle> Candles,
-    IReadOnlyList<ChartPoint> Funding);
+    IReadOnlyList<ChartPoint> Funding,
+    bool HistoryEnd);
 
 /// <summary>
 ///     The open interest of a page of the chart of a pair (task 19.7): in coins, one point a candle at its open, in
@@ -18,7 +21,11 @@ public sealed record PairChartResponse(
 /// </summary>
 public sealed record PairOpenInterestResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> OpenInterest);
 
-public sealed record ChartCandle(long OpenTime, double Open, double High, double Low, double Close, double Volume);
+/// <summary>
+///     A closed candle of the chart of a pair. <see cref="BuyVolume" />: the volume the buyers started, null when the history
+///     did not tell it.
+/// </summary>
+public sealed record ChartCandle(long OpenTime, double Open, double High, double Low, double Close, double Volume, double? BuyVolume);
 
 public sealed record ChartPoint(long Time, double Value);
 

@@ -23,6 +23,19 @@ public sealed class ScannerSettings
 
     public TimeSpan WarmupRetry { get; init; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    ///     The longest pause before the close of the session before of a share is asked again (change add-moex-shares,
+    ///     fourth round, finding N7): the pause starts at <see cref="WarmupRetry" /> and doubles after every read that is
+    ///     still loading or fails, up to this.
+    /// </summary>
+    public TimeSpan ShareCloseRetryLimit { get; init; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    ///     After how many failed reads of the close of the session before of a share the scanner gives that share up until
+    ///     the set of shares changes (fourth round, finding N7), with one warning. A read that is still loading is no failure.
+    /// </summary>
+    public int ShareCloseFailures { get; init; } = 5;
+
     public TimeSpan ReconcileInterval { get; init; } = TimeSpan.FromSeconds(5);
 
     public TimeSpan ExitWait { get; init; } = TimeSpan.FromSeconds(90);

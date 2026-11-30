@@ -157,6 +157,117 @@ public sealed class TradeRecountTests
         });
     }
 
+    // Change hand-stop-over-loss-limit, task 2.3 (design.md, decision 3); spec «Стоп руками».
+    [Test]
+    public void A_stop_set_by_hand_is_not_counted_anew_and_only_the_limit_is_kept()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: null, stop: 97m, source: StopSource.Limit, lossLimit: 3m);
+        trade.SetHandStop(95m, Tick);
+        trade.StopMoved = false;
+        Assert.Multiple(() =>
+        {
+            Assert.That(trade.StopBy(2m, Tick), Is.EqualTo((95m, StopSource.Hand)));
+            Assert.That(trade.Recount(2m, Tick), Is.True);
+            Assert.That((trade.Stop, trade.StopSource, trade.LossLimit, trade.StopMoved), Is.EqualTo((95m, StopSource.Hand, (decimal?)2m, false)));
+            Assert.That(trade.Recount(2m, Tick), Is.False);
+        });
+    }
+
+    // Spec trade-risk «Предел сменили в настройках».
+    [Test]
+    public void A_stop_set_by_hand_stays_with_the_trade_when_the_limit_changes()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: 85m, stop: 90m, source: StopSource.Limit, lossLimit: 10m);
+        trade.SetHandStop(95m, Tick);
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((95m, StopSource.Hand)));
+        trade.Recount(3m, Tick);
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((95m, StopSource.Hand)));
+        trade.Recount(20m, Tick);
+        Assert.That((trade.Stop, trade.StopSource, trade.IdeaStop), Is.EqualTo((95m, StopSource.Hand, (decimal?)85m)));
+    }
+
+    // Spec trade-risk «Предел расширили после стопа на пределе».
+    [Test]
+    public void A_stop_set_by_hand_beyond_the_limit_stands_before_and_after_a_wider_limit()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: 85m, stop: 90m, source: StopSource.Limit, lossLimit: 10m);
+        trade.SetHandStop(88m, Tick);
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((88m, StopSource.Hand)));
+        trade.Recount(20m, Tick);
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((88m, StopSource.Hand)));
+    }
+
+    // Change hand-stop-over-loss-limit, task 2.4 (design.md, decision 4); spec trade-risk «Вернули к пределу».
+    [Test]
+    public void A_stop_set_by_hand_goes_back_to_the_limit_nearer_than_the_stop_of_the_idea()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: 95m, stop: 97m, source: StopSource.Limit, lossLimit: 3m);
+        trade.SetHandStop(93m, Tick);
+        trade.StopMoved = false;
+        trade.StopRefusal = "Bybit: нет";
+        trade.DropHandStop(3m, Tick);
+        Assert.Multiple(() =>
+        {
+            Assert.That((trade.Stop, trade.StopSource, trade.LossLimit), Is.EqualTo((97m, StopSource.Limit, (decimal?)3m)));
+            Assert.That((trade.StopMoved, trade.StopRefusal), Is.EqualTo((true, (string?)null)));
+        });
+    }
+
+    // Spec trade-risk «Вернули к стопу идеи».
+    [Test]
+    public void A_stop_set_by_hand_goes_back_to_the_stop_of_the_idea_nearer_than_the_limit()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: 98m, stop: 98m, source: StopSource.Idea, lossLimit: 3m);
+        trade.SetHandStop(95m, Tick);
+        trade.DropHandStop(3m, Tick);
+        Assert.That((trade.Stop, trade.StopSource, trade.StopMoved), Is.EqualTo((98m, StopSource.Idea, true)));
+    }
+
+    // Spec trade-risk «Предел после возврата».
+    [Test]
+    public void A_stop_back_at_the_limit_is_counted_anew_by_the_next_limit()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: null, stop: 97m, source: StopSource.Limit, lossLimit: 3m);
+        trade.SetHandStop(93m, Tick);
+        trade.DropHandStop(3m, Tick);
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((97m, StopSource.Limit)));
+        trade.Recount(2m, Tick);
+        Assert.That((trade.Stop, trade.StopSource, trade.LossLimit), Is.EqualTo((98m, StopSource.Limit, (decimal?)2m)));
+    }
+
+    [Test]
+    public void Without_a_limit_a_stop_set_by_hand_goes_back_to_the_stop_of_the_idea_on_the_step_of_the_price()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: 98.004m, stop: 98m, source: StopSource.Idea, lossLimit: 3m);
+        trade.SetHandStop(95m, Tick);
+        trade.DropHandStop(null, Tick);
+        Assert.That((trade.Stop, trade.StopSource, trade.LossLimit), Is.EqualTo((98m, StopSource.Idea, (decimal?)3m)));
+    }
+
+    [Test]
+    public void Without_a_limit_and_a_stop_of_the_idea_a_stop_set_by_hand_stays()
+    {
+        Trade trade = Opened(TradeSide.Long, ideaStop: null, stop: 97m, source: StopSource.Limit, lossLimit: 3m);
+        trade.SetHandStop(95m, Tick);
+        Assert.Throws<InvalidOperationException>(() => trade.DropHandStop(null, Tick));
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((95m, StopSource.Hand)));
+    }
+
+    [Test]
+    public void Only_a_stop_set_by_hand_of_an_open_trade_goes_back()
+    {
+        Trade notByHand = Opened(TradeSide.Long, ideaStop: 85m, stop: 90m, source: StopSource.Limit, lossLimit: 10m);
+        Trade closing = Opened(TradeSide.Long, ideaStop: 85m, stop: 90m, source: StopSource.Limit, lossLimit: 10m);
+        closing.SetHandStop(95m, Tick);
+        closing.StartClosing();
+        Assert.Multiple(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => notByHand.DropHandStop(3m, Tick));
+            Assert.Throws<InvalidOperationException>(() => closing.DropHandStop(3m, Tick));
+            Assert.That((notByHand.Stop, notByHand.StopSource, closing.Stop, closing.StopSource), Is.EqualTo((90m, StopSource.Limit, 95m, StopSource.Hand)));
+        });
+    }
+
     private static Trade Opened(TradeSide side, decimal? ideaStop, decimal stop, StopSource source, decimal lossLimit, int leverage = 3)
     {
         Trade trade = TradeGenerator.Long(side: side, clickPrice: 100m, stop: stop, stopSource: source, ideaStop: ideaStop, lossLimit: lossLimit, leverage: leverage, target: null);
