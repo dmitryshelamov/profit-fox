@@ -146,8 +146,16 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
                     return Task.FromException<Listed>(failed.Error.SourceException);
                 }
 
-                _reading = Run(read);
-                return _reading;
+                // A read that has ended by now — the catalog answered before this line — has kept its list or its failure
+                // under this very lock, which the same thread enters again: it is not the read under way, or it would stay
+                // one for good. A read that ends later clears itself after this lock is left.
+                Task<Listed> started = Run(read);
+                if (!started.IsCompleted)
+                {
+                    _reading = started;
+                }
+
+                return started;
             }
         }
 
