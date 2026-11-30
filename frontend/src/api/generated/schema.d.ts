@@ -780,9 +780,9 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["ChangeTradeIdeaStop"];
+        put: operations["SetTradeHandStop"];
         post?: never;
-        delete?: never;
+        delete: operations["DropTradeHandStop"];
         options?: never;
         head?: never;
         patch?: never;
@@ -947,10 +947,6 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             kind: string;
-        };
-        ChangeTradeIdeaStopRequest: {
-            /** Format: double */
-            ideaStop: number | string;
         };
         ChangeTradePlanRequest: {
             levels: components["schemas"]["TradeLevelRequest"][];
@@ -1678,6 +1674,10 @@ export interface components {
             values: string[];
             default: null | string;
         };
+        SetTradeHandStopRequest: {
+            /** Format: double */
+            stop: number | string;
+        };
         SignalInUseResponse: {
             errors: components["schemas"]["RequestError"][];
             strategies: string[];
@@ -1800,10 +1800,6 @@ export interface components {
         StrategyValidationResponse: {
             errors: components["schemas"]["RequestError"][];
             signals: components["schemas"]["SignalUseResponse"][];
-        };
-        TradeIdeaStopResponse: {
-            trade: components["schemas"]["TradeResponse"];
-            atLimit: boolean;
         };
         TradeLevelRequest: {
             /** Format: double */
@@ -4616,7 +4612,7 @@ export interface operations {
             };
         };
     };
-    ChangeTradeIdeaStop: {
+    SetTradeHandStop: {
         parameters: {
             query?: never;
             header?: never;
@@ -4627,9 +4623,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChangeTradeIdeaStopRequest"];
-                "text/json": components["schemas"]["ChangeTradeIdeaStopRequest"];
-                "application/*+json": components["schemas"]["ChangeTradeIdeaStopRequest"];
+                "application/json": components["schemas"]["SetTradeHandStopRequest"];
+                "text/json": components["schemas"]["SetTradeHandStopRequest"];
+                "application/*+json": components["schemas"]["SetTradeHandStopRequest"];
             };
         };
         responses: {
@@ -4639,9 +4635,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": components["schemas"]["TradeIdeaStopResponse"];
-                    "application/json": components["schemas"]["TradeIdeaStopResponse"];
-                    "text/json": components["schemas"]["TradeIdeaStopResponse"];
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    DropTradeHandStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
                 };
             };
             /** @description Not Found */

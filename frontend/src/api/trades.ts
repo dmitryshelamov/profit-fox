@@ -99,22 +99,33 @@ export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
   );
 }
 
-/** The answer to «Сохранить стоп»: the trade, and whether the stop of the trade stands at the loss limit instead of the typed one. */
+/** The answer to «Сохранить стоп» and «Вернуть к риску»: the trade, or why the server refused. */
 export type StopChanged =
-  | { readonly ok: true; readonly trade: Trade; readonly atLimit: boolean }
-  | { readonly ok: false; readonly reason: string };
+  { readonly ok: true; readonly trade: Trade } | { readonly ok: false; readonly reason: string };
 
 /**
- * «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decisions 4 and 9): the stop of the idea of an open trade
- * becomes `ideaStop`, a price; the server refuses a trade not open with 409 and its text.
+ * «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decisions 6 and 9): the stop of an open trade is set by
+ * hand to `stop`, a price, as typed; the server refuses a trade not open, a stop past the price or half the way to the
+ * liquidation with 409 and its text.
  */
-export async function changeTradeIdeaStop(id: string, ideaStop: number): Promise<StopChanged> {
-  const result = await api.PUT('/api/trades/{id}/stop', {
-    params: { path: { id } },
-    body: { ideaStop },
-  });
+export async function setTradeHandStop(id: string, stop: number): Promise<StopChanged> {
+  return stopChanged(
+    await api.PUT('/api/trades/{id}/stop', { params: { path: { id } }, body: { stop } }),
+  );
+}
+
+/**
+ * «Вернуть к риску» (change hand-stop-over-loss-limit, design.md, decisions 4 and 6): the stop set by hand goes back to the
+ * stop of the idea and the loss limit of «Риск»; the server refuses a trade without one or whose new stop the price has
+ * passed with 409 and its text.
+ */
+export async function dropTradeHandStop(id: string): Promise<StopChanged> {
+  return stopChanged(await api.DELETE('/api/trades/{id}/stop', { params: { path: { id } } }));
+}
+
+function stopChanged(result: { data?: Trade; error?: unknown; response: Response }): StopChanged {
   if (result.response.ok && result.data) {
-    return { ok: true, trade: result.data.trade, atLimit: result.data.atLimit };
+    return { ok: true, trade: result.data };
   }
 
   return { ok: false, reason: reasonsOf(result.error, result.response).join('; ') };

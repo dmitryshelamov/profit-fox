@@ -65,12 +65,12 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 5. Фронтенд
 
-- [ ] 5.1 `npm run generate:api`; `setTradeHandStop`, `dropTradeHandStop` в `api/trades.ts`. Проверить: `typecheck`
+- [x] 5.1 `npm run generate:api`; `setTradeHandStop`, `dropTradeHandStop` в `api/trades.ts`. Проверить: `typecheck`
   зелёный; тестами — 409 отдаёт `{ ok: false, reason }` у обеих.
-- [ ] 5.2 `StopEditor` (design, решение 9). Проверить тестами `window.test.tsx`: сценарии требования «Защита в окне
+- [x] 5.2 `StopEditor` (design, решение 9). Проверить тестами `window.test.tsx`: сценарии требования «Защита в окне
   сделки» — «Открытая сделка с планом», «Стоп дальше предела», «Сохранить стоп», «Стоп не меняли», «Идея без стопа»,
   «Биржа отказала», «Сделка не открыта», «Вернуть к риску», «Без стопа руками»; отказ «Вернуть к риску» стоит под полем.
-- [ ] 5.3 Пометка «руками» в `stopCell` и в окне. Проверить тестами `trades.test.tsx`: сценарий «Пометка в списке»;
+- [x] 5.3 Пометка «руками» в `stopCell` и в окне. Проверить тестами `trades.test.tsx`: сценарий «Пометка в списке»;
   стоп руками в безубытке — «в ноль»; прежние тесты строки зелёные без правок ожиданий.
 
 ## 6. Проверка
@@ -185,3 +185,23 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   идеи стенда со стопом `231.38` возврат даёт стоп идеи. Тест схемы читает `/openapi/v1.json` так же, как
   `AccountsControllerTests`. `TradeIdeaStopChange`, `TradeIdeaStopResponse`, `ChangeTradeIdeaStopRequest`,
   `ChangeTradeIdeaStopCommand` и `Trade.ChangeIdeaStop` удалены.
+- **5.1.** `schema.d.ts` пересобран `npm run generate:api` из `/openapi/v1.json` API этой копии (Debug, порт 5240) и
+  отформатирован Prettier. В `api/trades.test.ts` переписаны `changes the stop of the idea and gives the trade with atLimit`
+  → `sets the stop by hand and gives the trade` (тело `{ stop }`, ответ — сделка) и `gives the refusal of the stop on 409` →
+  `gives the refusal of the stop by hand on 409`; добавлены два теста `dropTradeHandStop`.
+- **5.2 — переписанные тесты `window.test.tsx`:** `tells a saved stop beyond the limit as going to Bybit, not as a warning`
+  → `tells a saved stop by hand beyond the limit as «руками» going to Bybit, its price in the field`;
+  `warns before saving that a stop farther than the limit stands at the limit` → `does not write about the limit for a
+  stop beyond it and shows it «руками» once saved`; `does not warn about a stop nearer than the limit, and warns the other
+  way for a short` → `does not write about the limit for a short either`; `saves the stop, stays open and says the stop is
+  being set at Bybit` (тело `{ stop: 233 }`, «233.00 · руками» вместо «стоп идеи»); `leaves the field empty for an idea
+  without a stop and takes the price typed as its stop` (тело `{ stop: 232 }`, ответ — сделка). В `shows the protection as
+  text without the buttons for a trade not open` добавлена проверка, что «Вернуть к риску» нет; ожидания прежние.
+- **5.2 — окно и макет.** «Стоп сделки» у открытой сделки рисует теперь `StopEditor` (строка с источником и кнопкой
+  «Вернуть к риску» справа, как на макете 24), у неоткрытой — прежний текст. Подсказку макета под полем «стоп руками: предел
+  3 % (230.28) его не режет и не пересчитывает» не делал: сценарий «Стоп дальше предела» требует, чтобы окно не писало о
+  пределе, а решение 9 подсказки не называет. Отказ «Вернуть к риску» — текст сервера как есть, без хвоста макета «стоп
+  руками остаётся». «на Bybit пока стоит 231.38» в строке состояния по-прежнему нет: цену стопа на бирже API не отдаёт.
+  `limitStop` окно больше не читает (решение 6).
+- **5.3.** Пометка «руками» — `text-warn`, как «по пределу N %»; при безубытке — только «в ноль». Прежние тесты строки не
+  правились.
