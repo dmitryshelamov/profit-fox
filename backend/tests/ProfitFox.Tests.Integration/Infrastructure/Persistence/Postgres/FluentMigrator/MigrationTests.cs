@@ -9,8 +9,11 @@ using Npgsql;
 using NUnit.Framework.Constraints;
 
 using ProfitFox.Infrastructure.Persistence.Postgres;
+using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 using ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.FluentMigrator;
 
@@ -67,7 +70,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611300101L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300101L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -563,6 +566,122 @@ public sealed class MigrationTests
         Assert.That(await TablesOf(connectionString), Is.EqualTo(tables));
     }
 
+    /// <summary>
+    ///     Change add-trade-window, task 2.2 (design.md, decision 2): the end of the idea of a trade written before comes as its
+    ///     end and may not be empty; Down removes only the column and keeps the trades.
+    /// </summary>
+    [Test]
+    public async Task The_end_of_the_idea_of_a_trade_comes_from_its_end_and_down_removes_only_it()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290002);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now())");
+        await AddTrade(connection, "00000000-0000-0000-0000-00000000000a", "BTCUSDT", "open");
+
+        runner.MigrateUp(202611290003);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Does.Contain("trades.idea_until:timestamp with time zone:NO"));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades WHERE idea_until = until"), Is.EqualTo(1));
+        // The repository reads the columns of the later migrations too.
+        runner.MigrateUp();
+        await using (var source = NpgsqlDataSource.Create(connectionString))
+        {
+            Trade read = (await new TradeRepository(source).HoldingAsync(CancellationToken.None)).Single().Trade;
+            Assert.That(read.IdeaUntil, Is.EqualTo(read.Until));
+        }
+
+        runner.MigrateDown(202611290002);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Has.None.StartsWith("trades.idea_until:"));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades"), Is.EqualTo(1));
+    }
+
+    /// <summary>
+    ///     Change apply-loss-limit-to-open-trades, task 3.1 (design.md, decision 8): a trade waiting for its entry or open gets
+    ///     the stop of its idea — its own stop when it is the stop of the idea, the stop of its idea counted from the entry of
+    ///     the click when the idea is still there, none otherwise —; no trade knows the limit its stop was counted by, so the
+    ///     Worker counts every one anew; no stop waits to be sent. Down removes only the columns and keeps the trades.
+    /// </summary>
+    [Test]
+    public async Task The_stop_of_the_idea_of_an_open_trade_comes_from_its_stop_or_its_idea_and_down_removes_only_it()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290003);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now())");
+        const string longIdea = "00000000-0000-0000-0000-0000000000b1";
+        const string shortIdea = "00000000-0000-0000-0000-0000000000b2";
+        await AddIdea(connection, longIdea, "long", 0.15, entry: 99.5);
+        await AddIdea(connection, shortIdea, "short", 0.08, entry: null);
+        Guid byIdea = await AddTrade(connection, "BTCUSDT", "open", "idea", 0.9m, Guid.NewGuid(), "long", 1m);
+        Guid byLimit = await AddTrade(connection, "ETHUSDT", "open", "limit", 97m, Guid.Parse(longIdea), "long", 100m);
+        Guid shortByLimit = await AddTrade(connection, "LABUSDT", "pending", "limit", 103m, Guid.Parse(shortIdea), "short", 100m);
+        Guid ideaGone = await AddTrade(connection, "XPINUSDT", "open", "limit", 97m, Guid.NewGuid(), "long", 100m);
+        Guid closed = await AddTrade(connection, "LRCUSDT", "closed", "idea", 0.9m, Guid.NewGuid(), "long", 1m);
+
+        runner.MigrateUp(202611290004);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Is.SupersetOf(new[] { "trades.idea_stop:numeric:YES", "trades.loss_limit:numeric:YES", "trades.stop_moved:boolean:NO" }));
+        var rows = (await connection.QueryAsync<(Guid Id, decimal? IdeaStop, decimal? LossLimit, bool StopMoved)>("SELECT id, idea_stop, loss_limit, stop_moved FROM trades"))
+            .ToDictionary(row => row.Id, row => (row.IdeaStop, row.LossLimit, row.StopMoved));
+        Assert.Multiple(() =>
+        {
+            Assert.That(rows[byIdea], Is.EqualTo(((decimal?)0.9m, (decimal?)null, false)));
+            Assert.That(rows[byLimit].IdeaStop, Is.EqualTo(85m), "the entry of the click 100 and the stop of the idea 15 %");
+            Assert.That(rows[shortByLimit].IdeaStop, Is.EqualTo(108m), "a short: 8 % above the entry of the click");
+            Assert.That(rows[ideaGone], Is.EqualTo(((decimal?)null, (decimal?)null, false)));
+            Assert.That(rows[closed].IdeaStop, Is.Null, "a closed trade is not counted anew");
+        });
+        // The repository reads the columns of the latest migration (change edit-trade-stop-and-plan added one).
+        runner.MigrateUp();
+        await using (var source = NpgsqlDataSource.Create(connectionString))
+        {
+            Trade read = (await new TradeRepository(source).HoldingAsync(CancellationToken.None)).Single(book => book.Trade.Id == byLimit).Trade;
+            Assert.That((read.IdeaStop, read.LossLimit, read.StopMoved), Is.EqualTo(((decimal?)85m, (decimal?)null, false)));
+        }
+
+        runner.MigrateDown(202611290003);
+
+        Assert.That(await ColumnsOf(connection, ["trades"]), Has.None.Matches<string>(column => column.StartsWith("trades.idea_stop:") || column.StartsWith("trades.loss_limit:") || column.StartsWith("trades.stop_moved:")));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trades"), Is.EqualTo(5));
+    }
+
+    private static Task<int> AddIdea(NpgsqlConnection connection, string id, string side, double stop, double? entry)
+    {
+        return connection.ExecuteAsync(
+            """
+            INSERT INTO ideas (id, strategy_id, strategy_name, strategy_version, timeframe, symbol, side, moment, size, after_minutes, until, stop, candle_close, state, entry_price)
+            VALUES (@Id::uuid, gen_random_uuid(), 's', 1, '1h', 'ETHUSDT', @Side, now(), 1, 60, now(), @Stop, 101, 'open', @Entry)
+            """,
+            new { Id = id, Side = side, Stop = stop, Entry = entry });
+    }
+
+    // A trade of the account a: the entry of the idea at the click is 100 unless the test gives it.
+    private static async Task<Guid> AddTrade(NpgsqlConnection connection, string symbol, string state, string source, decimal stop, Guid idea, string side, decimal ideaEntry)
+    {
+        var id = Guid.NewGuid();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, idea_until, until, idea_entry,
+                                account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, state, entry_wait_seconds, stop_attempts, created_at)
+            VALUES (@Id, @Idea, @Symbol, @Side, gen_random_uuid(), 's', 1, '1h', now(), now(), now(), @IdeaEntry,
+                    '00000000-0000-0000-0000-00000000000a', 'a', 100, 3, 100, 1, @Stop, @Source, @State, 30, 3, now())
+            """,
+            new { Id = id, Idea = idea, Symbol = symbol, Side = side, IdeaEntry = ideaEntry, Stop = stop, Source = source, State = state });
+        return id;
+    }
+
     private static Task<int> AddTrade(NpgsqlConnection connection, string account, string symbol, string state)
     {
         return connection.ExecuteAsync(
@@ -648,6 +767,53 @@ public sealed class MigrationTests
         await Execute("INSERT INTO runs (id, hypothesis_id, version, period, kind, status) VALUES ('d', 'H0001', 1, 'exploration', 'verdict', 'queued')");
 
         Assert.That(await Scalar<int>("SELECT count(*) FROM runs"), Is.EqualTo(4));
+    }
+
+    /// <summary>
+    ///     Change edit-trade-stop-and-plan, task 2.4 (design.md, Migration Plan): the refusal of a stop, the mark of an order to
+    ///     cancel and a trailing to clear come in; a stop of the idea beyond the click on the side of the profit of a trade still
+    ///     led is cleared, and Down takes the columns away.
+    /// </summary>
+    [Test]
+    public async Task The_stop_refusal_migration_clears_a_stop_of_the_idea_beyond_the_click_and_goes_back()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611290004);
+        Trade beyond = TradeGenerator.Long(ideaStop: 240m, lossLimit: 3m);
+        Trade below = TradeGenerator.Long(ideaStop: 231.38m, lossLimit: 3m);
+        Trade closed = TradeGenerator.Long(ideaStop: 240m, lossLimit: 3m);
+        // The accounts of the generator are not in the table: the check of the reference is off for these rows only.
+        await connection.OpenAsync();
+        await connection.ExecuteAsync("SET session_replication_role = replica");
+        foreach (Trade trade in new[] { beyond, below, closed })
+        {
+            await connection.ExecuteAsync(TradeRows.InsertTrade, TradeRows.Insert(trade));
+        }
+
+        await connection.ExecuteAsync("SET session_replication_role = DEFAULT");
+
+        await connection.ExecuteAsync("UPDATE trades SET state = 'open' WHERE id = ANY(@Ids)", new { Ids = new[] { beyond.Id, below.Id } });
+        await connection.ExecuteAsync("UPDATE trades SET state = 'closed' WHERE id = @Id", new { closed.Id });
+
+        runner.MigrateUp(202611290005);
+
+        Assert.That(
+            await connection.QueryAsync<(Guid, decimal?)>("SELECT id, idea_stop FROM trades"),
+            Is.EquivalentTo(new[] { (beyond.Id, (decimal?)null), (below.Id, (decimal?)231.38m), (closed.Id, (decimal?)240m) }));
+        await connection.ExecuteAsync("UPDATE trades SET trailing_state = 'clearing', stop_refusal = 'Bybit: нет' WHERE id = @Id", new { beyond.Id });
+        Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync("UPDATE trades SET trailing_state = 'gone' WHERE id = @Id", new { beyond.Id }));
+
+        runner.MigrateDown(202611290004);
+
+        const string columns = "SELECT column_name FROM information_schema.columns WHERE table_name IN ('trades', 'trade_orders')";
+        Assert.That(await connection.QueryAsync<string>(columns), Does.Not.Contain("stop_refusal").And.Not.Contain("cancel_requested"));
+        Assert.That(await connection.ExecuteScalarAsync<string?>("SELECT trailing_state FROM trades WHERE id = @Id", new { beyond.Id }), Is.Null);
     }
 
     private static async Task<string[]> TablesOf(string connectionString)

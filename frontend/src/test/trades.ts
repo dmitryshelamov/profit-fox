@@ -3,8 +3,12 @@ import type { EntryPreview, Trade, TradePage } from '@/api/trades';
 
 import { type FakeRoute, json } from './fakeApi';
 
-/** An open trade of the tests: a long `SOLUSDT` of 100 USDT at 3×, +1.18 USDT now; tests run in UTC+3. */
+/**
+ * An open trade of the tests: a long `SOLUSDT` of 100 USDT at 3×, +1.18 USDT now, its end the end of its idea; tests run in
+ * UTC+3.
+ */
 export function trade(overrides: Partial<Trade> = {}): Trade {
+  const until = Date.now() + (2 * 60 + 12) * 60_000 + 30_000;
   return {
     id: 'trade-sol',
     ideaId: 'idea-sol',
@@ -14,7 +18,8 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
     version: 7,
     timeframe: '1h',
     ideaMoment: Date.UTC(2026, 10, 28, 11),
-    until: Date.now() + (2 * 60 + 12) * 60_000 + 30_000,
+    until,
+    ideaUntil: until,
     ideaEntry: 236.1,
     accountId: 'a1',
     accountName: 'Основной',
@@ -41,6 +46,14 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
     openedAt: Date.UTC(2026, 10, 28, 11, 1),
     closedAt: null,
     ideaResult: null,
+    ideaStop: 231.38,
+    stopMoved: false,
+    stopRefusal: null,
+    limitStop: 230.28,
+    breakevenTrigger: null,
+    breakevenPrice: null,
+    trailingTrigger: null,
+    trailingDistance: null,
     activeStop: 231.38,
     breakeven: false,
     levels: [],

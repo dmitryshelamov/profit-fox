@@ -12,6 +12,7 @@ using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Co
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Converters;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Queries;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Scoring.Queries;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas;
 
@@ -199,6 +200,13 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
         if (query.OnlyWithStop)
         {
             parts.Add("i.stop IS NOT NULL");
+        }
+
+        // No open idea of a pair a trade of any account holds, in the states that refuse a second entry (change
+        // hide-held-pairs-in-ideas, design.md, decisions 1–3).
+        if (query.HideHeld && query.Kind == IdeaListKind.Open)
+        {
+            parts.Add($"NOT EXISTS (SELECT 1 FROM trades t WHERE t.symbol = i.symbol AND t.state IN {TradeRows.Holding})");
         }
 
         // The ideas that touch the window of the chart: born by its end and not gone before its start (task 18.22).

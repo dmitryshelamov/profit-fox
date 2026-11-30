@@ -103,7 +103,8 @@ public sealed class ReviewFixesTests
 
         await _bench.Api.Services.GetRequiredService<ITradeHaltRepository>().HaltAsync("trader-1", 52.10m, 50m, DateTimeOffset.UtcNow, CancellationToken.None);
 
-        Trade closed = await _bench.Until(trade.Id, TradeState.Closed);
+        // The three «Server error» answers go to the close, which tries again after 2, 4 and 8 s: 14 s before it goes.
+        Trade closed = await _bench.Until(trade.Id, TradeState.Closed, TimeSpan.FromSeconds(30));
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Halt));
         Assert.That(_bench.Bybit.PositionOf(TradeBench.MainKey, "SOLUSDT"), Is.Null, "no position is left unled");
     }
@@ -215,6 +216,24 @@ public sealed class ReviewFixesTests
         _bench = await TraderBench.Start(maxDayLoss: 1m);
         await _bench.Worker(trading: WorkerHost.Trading(control: "00:00:00.3"));
         Trade trade = await _bench.Opened();
+        _bench.Bybit.MarketUnavailable = true;
+        _bench.Bybit.PricesLost(true);
+
+        _bench.Bybit.Price("SOLUSDT", 233m);
+
+        Assert.That((await _bench.Until(trade.Id, TradeState.Closed)).CloseReason, Is.EqualTo(TradeCloseReason.Halt));
+    }
+
+    // 12.9 with a mark seen before the prices went: the mark kept from before does not count the loss at its old price. It
+    // used to: the loss stayed at 0.16 USDT and the stop did not go off.
+    [Test]
+    public async Task Without_prices_a_mark_seen_before_does_not_keep_the_stop_from_going_off()
+    {
+        _bench = await TraderBench.Start(maxDayLoss: 1m);
+        await _bench.Worker(trading: WorkerHost.Trading(control: "00:00:00.3"));
+        Trade trade = await _bench.Opened();
+        _bench.Bybit.Price("SOLUSDT", 237m);
+        await Poll.Until("the mark of 237 is counted", async () => (await _bench.Read(trade.Id)).Unrealised == -0.16m);
         _bench.Bybit.MarketUnavailable = true;
         _bench.Bybit.PricesLost(true);
 

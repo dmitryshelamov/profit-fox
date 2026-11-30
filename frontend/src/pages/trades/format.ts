@@ -66,3 +66,23 @@ export function signedPercent(percent: Value, digits = 1): string {
 export function plainPercent(percent: number): string {
   return String(Number(percent.toFixed(1)));
 }
+
+/**
+ * A length of time in milliseconds without its empty parts: `1 д 2 ч`, `2 ч`, `4 ч 12 мин`, `45 мин` (change add-trade-window):
+ * the days catch a mistyped date in the field of the end.
+ */
+export function spanText(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(minutes / (24 * 60));
+  const hours = Math.floor(minutes / 60) % 24;
+  const rest = minutes % 60;
+  if (days > 0) {
+    return hours > 0 ? `${days} д ${hours} ч` : `${days} д`;
+  }
+
+  if (hours > 0) {
+    return rest > 0 ? `${hours} ч ${rest} мин` : `${hours} ч`;
+  }
+
+  return `${rest} мин`;
+}

@@ -58,6 +58,7 @@ internal sealed class GetIdeasQueryHandler(IIdeaRepository ideas, ISavedFilterRe
             request.To,
             request.Around,
             request.Kind == IdeaListKind.Pair ? null : FilterResolver.Kind(request.PairKind),
-            FilterResolver.MinScore(request.MinScore));
+            FilterResolver.MinScore(request.MinScore),
+            request.HideHeld);
     }
 }

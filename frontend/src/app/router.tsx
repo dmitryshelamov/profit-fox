@@ -236,17 +236,33 @@ const accountsRoute = createRoute({
 const tradesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/trades',
-  validateSearch: (search: Record<string, unknown>): { tab?: 'closed'; page?: number } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { tab?: 'closed'; page?: number; trade?: string } => ({
     ...(search.tab === 'closed' ? { tab: 'closed' as const } : {}),
     ...pageSearch(search),
+    // The window of a trade (change add-trade-window, design.md, decision 6).
+    ...(typeof search.trade === 'string' && search.trade !== '' ? { trade: search.trade } : {}),
   }),
   component: function TradesRoute() {
-    const { tab, page } = tradesRoute.useSearch();
+    const { tab, page, trade } = tradesRoute.useSearch();
     const navigate = tradesRoute.useNavigate();
     return (
       <TradesPage
         tab={tab ?? 'open'}
         page={page ?? 1}
+        trade={trade ?? null}
+        onTrade={(id) =>
+          // Opening is a new entry of the history, so «Назад» from the chart brings the window back; closing replaces it.
+          void navigate({
+            search: (previous) => ({
+              ...(previous.tab === undefined ? {} : { tab: previous.tab }),
+              ...(previous.page === undefined ? {} : { page: previous.page }),
+              ...(id === null ? {} : { trade: id }),
+            }),
+            replace: id === null,
+          })
+        }
         onPlace={(next, number) =>
           void navigate({
             search: {

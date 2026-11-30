@@ -95,6 +95,14 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             if (placed)
             {
                 trade.StopFailures = 0;
+                // The stop counted anew by a new limit of the loss (change apply-loss-limit-to-open-trades, design.md,
+                // decision 4) is on the exchange once the guard put it there.
+                if (trade.StopMoved && request.Stop == trade.Stop && trade.StopInForce)
+                {
+                    trade.StopMoved = false;
+                    trade.StopRefusal = null;
+                }
+
                 return true;
             }
 
@@ -123,6 +131,15 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
         book.Put(new TradeOrder(book.Trade.Id, book.NextNumber, TradeOrderPurpose.Close, reason, book.Trade.Numbers.Held, TradeOrderStatus.Pending, 0, now, null, null, now));
         book.Trade.StartClosing();
         return true;
+    }
+
+    /// <summary>
+    ///     Writes a close order «по сроку» when the end of the trade, read under its lock, has come (change add-trade-window,
+    ///     design.md, decision 4): the owner may have moved the end after the pass read the trade.
+    /// </summary>
+    public static bool AddTimeClose(TradeBook book, DateTimeOffset now)
+    {
+        return book.Trade.Until <= now && AddClose(book, TradeCloseReason.Time, now);
     }
 
     /// <summary>
@@ -171,7 +188,7 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
 
             if (book.Trade.State == TradeState.Closed)
             {
-                foreach (TradeOrder order in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent))
+                foreach (TradeOrder order in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
                 {
                     book.Put(order with { Status = order.Status == TradeOrderStatus.Pending ? TradeOrderStatus.Cancelled : TradeOrderStatus.Filled });
                 }
@@ -303,7 +320,9 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
                     trade.BreakevenAt = now;
                     changed = true;
                 }
-                else if (trade.StopFailures > 0)
+                // A stop counted anew and not taken yet is not the one on the exchange: its refusals stay counted (change
+                // apply-loss-limit-to-open-trades, design.md, decision 4).
+                else if (trade.StopFailures > 0 && !trade.StopMoved)
                 {
                     trade.StopFailures = 0;
                     changed = true;

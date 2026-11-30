@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { timeLeft } from '@/pages/ideas/ScannerBanner';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { idea, ideaPage, scannerState } from '@/test/ideas';
@@ -249,6 +250,88 @@ describe('the section «Идеи»', () => {
         query.get('withStop'),
       ]).toEqual(['open', 'moment', 'desc', 'short', 'true']);
     });
+  });
+});
+
+// Change hide-held-pairs-in-ideas, task 2.2: spec strategy-ideas «Галочка „Скрыть пары в сделке“».
+describe('the choice «Скрыть пары в сделке»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const queriesOf = (requests: readonly Request[], path: string) =>
+    requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname === path)
+      .map((url) => url.searchParams);
+
+  // Scenario «Галочка во вкладке «Открытые»».
+  it('asks the open ideas and their numbers by strategy without the pairs in a trade from the first page', async () => {
+    const requests = routes({
+      'GET /api/ideas/strategies': () => json({ total: 1, strategies: [], filterGone: false }),
+    });
+    renderApp('/ideas?page=3');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    const check = screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' });
+    expect(check).not.toBeChecked();
+    expect(queriesOf(requests, '/api/ideas').every((query) => !query.has('hideHeld'))).toBe(true);
+
+    await userEvent.click(check);
+
+    await waitFor(() => {
+      const query = queriesOf(requests, '/api/ideas').at(-1)!;
+      expect([query.get('hideHeld'), query.get('page')]).toEqual(['true', '1']);
+    });
+    expect(queriesOf(requests, '/api/ideas/strategies').at(-1)!.get('hideHeld')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' }));
+
+    await waitFor(() =>
+      expect(queriesOf(requests, '/api/ideas').at(-1)!.has('hideHeld')).toBe(false),
+    );
+    expect(queriesOf(requests, '/api/ideas/strategies').at(-1)!.has('hideHeld')).toBe(false);
+  });
+
+  // Scenario «Галочка помнится».
+  it('keeps the choice in the browser and opens with the pairs in a trade hidden', async () => {
+    routes();
+    const first = renderApp('/ideas');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' }));
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked(),
+    );
+    first.unmount();
+
+    const again = routes();
+    renderApp('/ideas');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+
+    expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked();
+    expect(queriesOf(again, '/api/ideas')[0]!.get('hideHeld')).toBe('true');
+    expect(storedIdeaChoices({ hideHeld: true })).toEqual({ hideHeld: true });
+    expect(storedIdeaChoices({ hideHeld: 'yes' })).toEqual({});
+  });
+
+  // Scenario «Журнал и страница пары».
+  it('is not in the journal nor over the ideas of a pair', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ closed: 1 })),
+      'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT')),
+      'GET /api/market/pairs/SOLUSDT/chart': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, candles: [], funding: [] }),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, openInterest: [] }),
+      'GET /api/market/pairs/SOLUSDT/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    });
+    const journal = renderApp('/ideas?tab=journal');
+    await screen.findByRole('table', { name: 'Сводка журнала' });
+    expect(screen.queryByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeNull();
+    journal.unmount();
+
+    renderApp('/market/SOLUSDT');
+    await screen.findByRole('combobox', { name: 'Стратегия' });
+    expect(screen.queryByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeNull();
   });
 });
 

@@ -226,14 +226,21 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             new { Limit = query.Order.PageSize, query.Order.Offset },
             cancellationToken: cancellationToken));
         List<TradeRows.TradeRow> page = [.. rows];
-        // The orders of the levels of the trades of the page (change add-profit-protection): a trade without a plan has none.
-        ILookup<Guid, TradeOrder> milestones = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
-                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND purpose = 'milestone' ORDER BY trade_id, number",
-                new { Ids = page.Select(row => row.Id).ToArray() },
-                cancellationToken: cancellationToken)))
-            .Select(row => row.ToDomain())
-            .ToLookup(order => order.TradeId);
-        return new ListPage<TradeListItem>([.. page.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult) { Milestones = [.. milestones[row.Id]] })], total, query.Order.Page, query.Order.PageSize);
+        return new ListPage<TradeListItem>(await Items(connection, page, cancellationToken), total, query.Order.Page, query.Order.PageSize);
+    }
+
+    public async Task<TradeListItem?> ItemAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        TradeRows.TradeRow? row = await connection.QuerySingleOrDefaultAsync<TradeRows.TradeRow>(new CommandDefinition(
+            $"""
+             SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult"
+             FROM trades t LEFT JOIN ideas i ON i.id = t.idea_id AND i.state = 'closed'
+             WHERE t.id = @Id
+             """,
+            new { Id = id },
+            cancellationToken: cancellationToken));
+        return row is null ? null : (await Items(connection, [row], cancellationToken))[0];
     }
 
     public async Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(CancellationToken cancellationToken)
@@ -269,6 +276,18 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             $"SELECT EXISTS (SELECT 1 FROM trades WHERE account_id = @Id AND state IN {TradeRows.Holding})",
             new { Id = accountId },
             cancellationToken: cancellationToken));
+    }
+
+    // The rows with the orders of the levels of their trades (change add-profit-protection): a trade without a plan has none.
+    private static async Task<List<TradeListItem>> Items(NpgsqlConnection connection, IReadOnlyList<TradeRows.TradeRow> rows, CancellationToken cancellationToken)
+    {
+        ILookup<Guid, TradeOrder> milestones = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND purpose = 'milestone' ORDER BY trade_id, number",
+                new { Ids = rows.Select(row => row.Id).ToArray() },
+                cancellationToken: cancellationToken)))
+            .Select(row => row.ToDomain())
+            .ToLookup(order => order.TradeId);
+        return [.. rows.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult) { Milestones = [.. milestones[row.Id]] })];
     }
 
     private static async Task<(int Open, decimal Amount, bool PairTaken)> Counters(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid? accountId, string symbol, CancellationToken cancellationToken)

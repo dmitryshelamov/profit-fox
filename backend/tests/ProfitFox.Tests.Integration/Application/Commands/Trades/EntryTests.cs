@@ -106,6 +106,20 @@ public sealed class EntryTests
         Assert.That((await _bench.Services.GetRequiredService<IExchangeAccountRepository>().FindAsync(_bench.Main.Id, CancellationToken.None))!.MarginMode, Is.EqualTo("REGULAR_MARGIN"));
     }
 
+    // Change add-trade-window, task 2.3: spec idea-trades «Поздний клик» — the end of the trade and the end of its idea are both
+    // the end of the idea, whenever the click was.
+    [Test]
+    public async Task A_late_click_gives_the_trade_the_levels_of_the_idea_and_its_end_as_both_ends()
+    {
+        Idea idea = await _bench.Idea();
+
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
+
+        Trade read = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
+        Assert.That((trade.Until, trade.IdeaUntil), Is.EqualTo((idea.Until, idea.Until)));
+        Assert.That((read.Stop, read.Target, read.Until, read.IdeaUntil), Is.EqualTo((231.38m, (decimal?)245.54m, idea.Until, idea.Until)));
+    }
+
     // Spec «Лонг по идее».
     [Test]
     public async Task A_long_is_written_with_its_idea_strategy_version_timeframe_account_and_entry_order_and_nothing_goes_to_Bybit()
@@ -209,17 +223,36 @@ public sealed class EntryTests
         Assert.That(other.AccountName, Is.EqualTo("Суб-счёт идей"));
     }
 
-    // Spec trade-risk «Открытая сделка не меняется».
+    // Spec trade-risk «Открытая сделка не меняется»: the limit of the loss stays (change apply-loss-limit-to-open-trades).
     [Test]
     public async Task New_settings_leave_the_trade_already_there_as_it_was()
     {
         Idea idea = await _bench.Idea();
         Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
 
-        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { Leverage = 5, StopAttempts = 5, MaxLossPercent = 2m }, CancellationToken.None);
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { Leverage = 5, StopAttempts = 5 }, CancellationToken.None);
 
         Trade kept = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
-        Assert.That((kept.Leverage, kept.Stop, kept.StopAttempts), Is.EqualTo((3, 231.38m, 3)));
+        Assert.That((kept.Leverage, kept.Stop, kept.StopAttempts, kept.LossLimit), Is.EqualTo((3, 231.38m, 3, (decimal?)3m)));
+    }
+
+    // Change apply-loss-limit-to-open-trades, task 4.1 (design.md, decision 1): the trade keeps the stop of its idea as the
+    // levels of the idea give it and the limit of the loss its stop was counted by.
+    [Test]
+    public async Task The_trade_keeps_the_stop_of_its_idea_and_the_limit_of_the_loss_of_the_click()
+    {
+        Idea idea = await _bench.Idea();
+
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
+
+        Trade read = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
+        decimal? ideaStop = ProfitFox.Domain.Services.Trades.EntryCalculator.Levels(idea).Stop;
+        Assert.Multiple(() =>
+        {
+            Assert.That(ideaStop, Is.Not.Null);
+            Assert.That((read.IdeaStop, read.LossLimit, read.StopMoved), Is.EqualTo((ideaStop, (decimal?)3m, false)));
+            Assert.That((read.Stop, read.StopSource), Is.EqualTo((231.38m, StopSource.Idea)));
+        });
     }
     // Change add-profit-protection, task 4.4: spec trade-profit-protection «Сделка живёт со своим планом».
     [Test]

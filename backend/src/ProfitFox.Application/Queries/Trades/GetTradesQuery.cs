@@ -1,10 +1,14 @@
 using MediatR;
 
+using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Lists;
+using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Trades;
 
@@ -26,11 +30,14 @@ public sealed record GetTradesQuery(bool Open, ListRequest List) : IRequest<Trad
 public sealed record TradeListResult(ListPage<TradeListItem> Page, int Open, int Closed, decimal ClosedResult, decimal ClosedFees, decimal OpenUnrealised);
 
 /// <summary>
-///     One trade by its id.
+///     One trade by its id as its row of the list: with the outcome of its idea and the orders of its levels (change
+///     add-trade-window, design.md, decision 5), and the price of the limit of the loss of the settings now (change
+///     edit-trade-stop-and-plan, design.md, decision 9).
 /// </summary>
-public sealed record GetTradeQuery(Guid Id) : IRequest<Trade>;
+public sealed record GetTradeQuery(Guid Id) : IRequest<TradeWindowInternal>;
 
-internal sealed class GetTradesQueryHandler(ITradeRepository trades) : IRequestHandler<GetTradesQuery, TradeListResult>, IRequestHandler<GetTradeQuery, Trade>
+internal sealed class GetTradesQueryHandler(ITradeRepository trades, ITradeSettingsRepository settings, IExchangeMarket market)
+    : IRequestHandler<GetTradesQuery, TradeListResult>, IRequestHandler<GetTradeQuery, TradeWindowInternal>
 {
     /// <exception cref="IdeasRequestException">The field of sorting or the page is refused.</exception>
     public async Task<TradeListResult> Handle(GetTradesQuery request, CancellationToken cancellationToken)
@@ -42,8 +49,30 @@ internal sealed class GetTradesQueryHandler(ITradeRepository trades) : IRequestH
     }
 
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
-    public async Task<Trade> Handle(GetTradeQuery request, CancellationToken cancellationToken)
+    public async Task<TradeWindowInternal> Handle(GetTradeQuery request, CancellationToken cancellationToken)
     {
-        return await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        TradeListItem item = await trades.ItemAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        Trade trade = item.Trade;
+        PairRules? rules;
+        try
+        {
+            rules = await market.RulesAsync(trade.Symbol, cancellationToken);
+        }
+        catch (ExchangeUnavailableException)
+        {
+            rules = null;
+        }
+
+        decimal? limit = (await settings.GetAsync(cancellationToken)).MaxLossPercent is { } percent ? trade.LimitStop(percent, rules?.TickSize ?? 0m) : null;
+        decimal? breakeven = trade.BreakevenStop;
+        if (breakeven is null && trade.Plan.BreakevenTrigger is not null && trade.Numbers.EntryPrice is { } entry && rules is not null)
+        {
+            // As the trading Worker counts it: from the mean price of the entry and the fee its fills paid.
+            TradeFill[] entries = [.. (await trades.FillsAsync(trade.Id, cancellationToken)).Where(fill => fill.Kind == FillKind.Entry)];
+            decimal fee = ProfitPlanPrices.EntryFee(entries.Sum(fill => fill.Fee), entries.Sum(fill => fill.Quantity * fill.Price));
+            breakeven = ProfitPlanPrices.Of(trade.Plan, trade.Side, entry, fee, trade.Target, trade.Numbers.Entered, rules).Breakeven;
+        }
+
+        return new TradeWindowInternal(item, limit, breakeven);
     }
 }

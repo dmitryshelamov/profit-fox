@@ -7,6 +7,32 @@ namespace ProfitFox.Presentation.Contracts.Trades;
 public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount);
 
 /// <summary>
+///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the new end of the trade in milliseconds.
+/// </summary>
+public sealed record MoveTradeEndRequest(long Until);
+
+/// <summary>
+///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this trade, a price.
+/// </summary>
+public sealed record ChangeTradeIdeaStopRequest(decimal IdeaStop);
+
+/// <summary>
+///     The trade after «Сохранить стоп», and whether its stop stands at the limit of the loss rather than at the price typed.
+/// </summary>
+public sealed record TradeIdeaStopResponse(TradeResponse Trade, bool AtLimit);
+
+/// <summary>
+///     A level of the plan of a trade: the trigger and the share in percent.
+/// </summary>
+public sealed record TradeLevelRequest(decimal Trigger, decimal Share);
+
+/// <summary>
+///     «Сохранить план» (change edit-trade-stop-and-plan, design.md, decision 9): the levels to stand, without the filled
+///     ones, and the trailing stop — both numbers or neither.
+/// </summary>
+public sealed record ChangeTradePlanRequest(IReadOnlyList<TradeLevelRequest> Levels, decimal? TrailingTrigger, decimal? TrailingDistance);
+
+/// <summary>
 ///     A check before the entry: its code, whether it passed, and what the dialog shows.
 /// </summary>
 public sealed record EntryCheckResponse(string Code, bool Passed, string Text);
@@ -82,7 +108,7 @@ public sealed record EntryRefusedResponse(IReadOnlyList<EntryCheckResponse> Chec
 ///     quantity, where it is (<c>pending</c>, <c>sent</c>, <c>filled</c>, <c>rejected</c>, <c>cancelled</c>) and why it was not
 ///     placed or was refused.
 /// </summary>
-public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quantity, string Status, string? Refusal);
+public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quantity, string Status, string? Refusal, decimal? Trigger, decimal? Share);
 
 /// <summary>
 ///     A trade by an idea (spec idea-trades «Раздел „Сделки“»): its idea as it was at the click, the account by id — empty once
@@ -91,7 +117,8 @@ public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quant
 ///     <c>cancelled</c>, <c>error</c>) with its reason and the reason of the close (<c>target</c>, <c>stop</c>, <c>time</c>,
 ///     <c>manual</c>, <c>halt</c>, <c>no-stop</c>, <c>liquidation</c>, <c>adl</c>, <c>exchange</c>); the mean prices of the entry
 ///     and the exit, the fees, the funding, the outcome in USDT and as a fraction of the amount, the result now and when it was
-///     counted; the moments of the click, the entry and the close; and the outcome of its idea as a fraction. Moments are in
+///     counted; the moments of the click, the entry and the close; the end of the trade and the end of its idea at the click,
+///     apart once the owner moved the end (change add-trade-window); and the outcome of its idea as a fraction. Moments are in
 ///     milliseconds. Of the protection of the profit (change add-profit-protection, design.md, decision 9): the stop in force,
 ///     whether it is the breakeven, the orders of the levels — given by the list; empty for a trade without them —, the
 ///     trailing stop (<c>placed</c>, <c>refused</c>, empty for none) with its refusal, and the share of the quantity at the
@@ -107,6 +134,7 @@ public sealed record TradeResponse(
     string Timeframe,
     long IdeaMoment,
     long Until,
+    long IdeaUntil,
     decimal IdeaEntry,
     Guid? AccountId,
     string AccountName,
@@ -138,7 +166,15 @@ public sealed record TradeResponse(
     IReadOnlyList<TradeLevelResponse> Levels,
     string? Trailing,
     string? TrailingRefusal,
-    decimal? HeldShare);
+    decimal? HeldShare,
+    decimal? IdeaStop,
+    bool StopMoved,
+    string? StopRefusal,
+    decimal? LimitStop,
+    decimal? BreakevenTrigger,
+    decimal? TrailingTrigger,
+    decimal? TrailingDistance,
+    decimal? BreakevenPrice);
 
 /// <summary>
 ///     A page of trades, the number of all of its tab, the page and its size, the numbers of the open and of the closed, and
@@ -155,3 +191,20 @@ public sealed record TradePageResponse(
     decimal ClosedResult,
     decimal ClosedFees,
     decimal OpenUnrealised);
+
+/// <summary>
+///     A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision
+///     6): its pair and side, its stop now and the new one with its source (<c>idea</c>, <c>limit</c>), whether it would
+///     close by the market by the price now, the move of the price now from the price of the click in percent — below nought
+///     against the trade —, and whether Bybit gave the price.
+/// </summary>
+public sealed record LossLimitPreviewResponse(
+    Guid TradeId,
+    string Symbol,
+    string Side,
+    decimal Stop,
+    decimal NewStop,
+    string NewSource,
+    bool Closes,
+    decimal? LossPercent,
+    bool PriceKnown);

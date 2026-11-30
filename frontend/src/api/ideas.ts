@@ -23,6 +23,11 @@ export interface IdeaChoices {
   readonly label?: string;
   readonly positive?: boolean;
   readonly withStop?: boolean;
+  /**
+   * No open idea of a pair in a trade — waiting for its entry, open, closing or in an error — on any account (change
+   * hide-held-pairs-in-ideas); only for the open ideas.
+   */
+  readonly hideHeld?: boolean;
   readonly exitReason?: string;
   readonly period?: number;
   readonly state?: string;

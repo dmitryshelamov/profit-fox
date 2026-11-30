@@ -69,6 +69,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
     public bool MarketUnavailable { get; set; }
 
     /// <summary>
+    ///     The pairs whose rules the exchange does not give, though it trades and prices them.
+    /// </summary>
+    public HashSet<string> RulesHidden { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
     ///     The calls so far, in their order.
     /// </summary>
     public IReadOnlyList<(string Call, string ApiKey, string? Symbol)> CallsNow()
@@ -399,7 +404,7 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         lock (_gate)
         {
             Record("instruments-info", "", symbol);
-            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) ? pair.Rules : null);
+            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) && !RulesHidden.Contains(symbol) ? pair.Rules : null);
         }
     }
 
@@ -690,6 +695,34 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
             position.TrailingActive = activePrice;
             position.TrailingBest = null;
             Trail(position, _pairs[symbol].Price);
+            return Task.FromResult(ExchangeAnswer.Accepted);
+        }
+    }
+
+    // As Bybit: the distance 0 takes the trailing stop away, the stop and the target of the position stay (fact 6).
+    public Task<ExchangeAnswer> ClearTrailingAsync(ExchangeCredentials credentials, string symbol, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Record("trailing-clear", credentials.ApiKey, symbol);
+            if (Write(credentials) is not { } account)
+            {
+                return Task.FromResult(NoAnswer);
+            }
+
+            if (account.Next("trailing-clear") is { } scripted)
+            {
+                return Task.FromResult(scripted);
+            }
+
+            if (!account.Positions.TryGetValue(symbol, out Position? position) || position.Size == 0)
+            {
+                return Task.FromResult(new ExchangeAnswer(ExchangeAnswerKind.Refused, "10001", "can not set tp/sl/ts for zero position"));
+            }
+
+            position.Trailing = null;
+            position.TrailingActive = null;
+            position.TrailingBest = null;
             return Task.FromResult(ExchangeAnswer.Accepted);
         }
     }

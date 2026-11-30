@@ -15,7 +15,8 @@ namespace ProfitFox.Application.Commands.Trades.OpenTrade;
 ///     клику»): every check again on data read anew, and the trade written with its entry order in one transaction, the limits
 ///     counted anew under the lock of the entry. The order goes to Bybit from the trading Worker, not from here: the API only
 ///     reads Bybit. The trade gets the leverage, the wait for the entry and the attempts to put the stop back of the settings
-///     now, and keeps them; and the plan of the protection of the profit while it is switched on.
+///     now, and keeps them; and the plan of the protection of the profit while it is switched on. The stop of the idea and the
+///     limit of the loss of the click it keeps too, for a new limit to count its stop anew.
 /// </summary>
 public sealed record OpenTradeCommand(Guid IdeaId, Guid? AccountId, decimal? Amount) : IRequest<Trade>;
 
@@ -48,6 +49,7 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             Version = context.Input.Idea.StrategyVersion,
             Timeframe = context.Input.Idea.Timeframe,
             IdeaMoment = context.Input.Idea.Moment,
+            IdeaUntil = context.Input.Idea.Until,
             Until = context.Input.Idea.Until,
             IdeaEntry = count.IdeaEntry,
             AccountId = context.Account.Id,
@@ -58,6 +60,10 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             Quantity = count.Quantity,
             Stop = count.Stop.Value,
             StopSource = count.StopSource.Value,
+            // The stop of the idea and the limit the stop was counted by (change apply-loss-limit-to-open-trades, design.md,
+            // decision 1): a new limit counts the stop anew from them, whether the idea is still there or not.
+            IdeaStop = count.IdeaStop,
+            LossLimit = settings.MaxLossPercent,
             Target = count.Target,
             EntryWait = settings.EntryWait,
             StopAttempts = settings.StopAttempts,
