@@ -115,6 +115,43 @@ public sealed class ChartPairsTests
         Assert.That(catalog.Reads, Is.EqualTo(2), "a new read five seconds later");
     }
 
+    // A read that ends before the one who started it has taken its task — the catalog answered at once — is not left as
+    // the read under way: its failure is forgotten after five seconds as any other. Found by the test above failing once
+    // in thousands of runs: the failed task stayed the read under way, and every request after it got the same refusal.
+    [Test]
+    public async Task A_read_that_fails_at_once_is_not_left_as_the_read_under_way()
+    {
+        var catalog = new CountedCatalog("BTCUSDT") { Failure = new HistoryUnavailableException("The instrument catalog did not answer.") };
+        var clock = new FakeTimeProvider(Now);
+        var pairs = new ChartPairs(catalog, clock);
+
+        Exception? first = await Refusal(AtOnce(() => pairs.Find("BTCUSDT", CancellationToken.None)));
+        clock.Advance(ChartPairs.Remember);
+        catalog.Failure = null;
+        Instrument? after = await AtOnce(() => pairs.Find("BTCUSDT", CancellationToken.None));
+
+        Assert.That(first, Is.TypeOf<HistoryUnavailableException>());
+        Assert.That(after?.Id, Is.EqualTo("BTCUSDT-id"));
+        Assert.That(catalog.Reads, Is.EqualTo(2), "a new read five seconds later");
+    }
+
+    // The same for a read that succeeds at once: a minute later the list is read again, not taken from the ended read.
+    [Test]
+    public async Task A_read_that_succeeds_at_once_is_not_left_as_the_read_under_way()
+    {
+        var catalog = new CountedCatalog("BTCUSDT");
+        var clock = new FakeTimeProvider(Now);
+        var pairs = new ChartPairs(catalog, clock);
+
+        await AtOnce(() => pairs.Find("BTCUSDT", CancellationToken.None));
+        clock.Advance(ChartPairs.Keep);
+        catalog.Symbols = ["BTCUSDT", "ETHUSDT"];
+        Instrument? listedLater = await AtOnce(() => pairs.Find("ETHUSDT", CancellationToken.None));
+
+        Assert.That(listedLater?.Id, Is.EqualTo("ETHUSDT-id"));
+        Assert.That(catalog.Reads, Is.EqualTo(2), "a new read a minute later");
+    }
+
     [Test]
     public async Task Cancelling_one_request_does_not_cancel_the_read()
     {
@@ -255,6 +292,32 @@ public sealed class ChartPairsTests
         for (int attempt = 0; attempt < 500 && !condition(); attempt++)
         {
             await Task.Delay(10);
+        }
+    }
+
+    // Starts a request so that its read ends before the request gets the task of that read: what the thread pool does
+    // now and then when the catalog answers at once. Every continuation posted meanwhile runs in place.
+    private static Task<Instrument?> AtOnce(Func<Task<Instrument?>> find)
+    {
+        SynchronizationContext? before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InPlace());
+        try
+        {
+            Task<Instrument?> started = find();
+            Assert.That(started.IsCompleted, Is.True, "the request ended in place");
+            return started;
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    private sealed class InPlace : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            callback(state);
         }
     }
 
