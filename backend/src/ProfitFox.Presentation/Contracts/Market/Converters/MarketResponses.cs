@@ -66,7 +66,8 @@ public static class MarketResponses
                     (double)candle.High,
                     (double)candle.Low,
                     (double)candle.Close,
-                    (double)candle.Volume))
+                    (double)candle.Volume,
+                    (double?)candle.BuyVolume))
             ],
             [.. chart.Funding.Select(payment => payment.ToFundingPayment()).Select(payment => new ChartPoint(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate))],
             chart.HistoryEnd);

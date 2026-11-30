@@ -992,6 +992,8 @@ export interface components {
             close: number | string;
             /** Format: double */
             volume: number | string;
+            /** Format: double */
+            buyVolume: null | number | string;
         };
         ChartPoint: {
             /** Format: int64 */

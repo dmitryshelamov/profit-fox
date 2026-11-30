@@ -24,6 +24,7 @@ const sessions: ChartCandle[] = Array.from({ length: 3 }, (_, day) =>
     low: 299,
     close: 301,
     volume: 10,
+    buyVolume: null,
   })),
 ).flat();
 
@@ -77,8 +78,11 @@ describe('the page of a share of MOEX', () => {
     expect(screen.queryByLabelText('OI под графиком')).toBeNull();
     expect(screen.queryByLabelText('Фандинг под графиком')).toBeNull();
     await waitFor(() => expect(drawn.candles).toHaveLength(9));
-    expect(drawn.series['Line'] ?? []).toEqual([]);
-    expect(drawn.series['Histogram']).toBeUndefined();
+    // A share has the volume under its candles, and no buys less sells, open interest or funding.
+    expect(drawn.series.volume).toHaveLength(9);
+    expect(drawn.series.delta).toBeUndefined();
+    expect(drawn.series.interest).toBeUndefined();
+    expect(drawn.series.funding).toBeUndefined();
     expect(
       requests.some((request) => new URL(request.url).pathname.endsWith('/open-interest')),
     ).toBe(false);

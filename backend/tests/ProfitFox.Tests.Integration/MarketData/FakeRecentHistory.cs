@@ -109,7 +109,7 @@ internal static class FakeRecentHistory
                 close,
                 volume,
                 turnover = volume * close,
-                buyVolume = (decimal?)null
+                buyVolume = volume * 0.48m
             });
         }
 
