@@ -292,6 +292,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instruments/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListShares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs": {
         parameters: {
             query?: never;
@@ -934,6 +950,10 @@ export interface components {
             takerFee: number | string;
             /** Format: double */
             makerFee: number | string;
+            exchange: string;
+            currency: string;
+            /** Format: double */
+            shortNightFee: number | string;
         };
         BacktestSourceResponse: {
             backtest: string;
@@ -994,6 +1014,9 @@ export interface components {
             takerFee?: null | number | string;
             /** Format: double */
             makerFee?: null | number | string;
+            exchange?: null | string;
+            /** Format: double */
+            shortNightFee?: null | number | string;
         };
         CreateSignalRequest: {
             name: null | string;
@@ -1110,6 +1133,10 @@ export interface components {
             noTrade: number | string;
             /** Format: int32 */
             period: number | string;
+            /** Format: int32 */
+            session: number | string;
+            /** Format: int32 */
+            short: number | string;
         };
         FilterConditionDto: {
             field: string;
@@ -1357,6 +1384,10 @@ export interface components {
             /** Format: int64 */
             updatedAt: null | number | string;
             ideas: components["schemas"]["IdeaBadgeResponse"][];
+            exchange: string;
+            currency: string;
+            share?: null | components["schemas"]["ShareTermsResponse"];
+            trading?: null | components["schemas"]["TradingStateResponse"];
         };
         MoveTradeEndRequest: {
             /** Format: int64 */
@@ -1383,6 +1414,7 @@ export interface components {
             loading: boolean;
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
+            historyEnd: boolean;
         };
         PairOpenInterestResponse: {
             symbol: string;
@@ -1677,6 +1709,28 @@ export interface components {
             name: string;
             values: string[];
             default: null | string;
+        };
+        ShareResponse: {
+            id: string;
+            symbol: string;
+            name: string;
+        };
+        SharesResponse: {
+            enabled: boolean;
+            /** Format: double */
+            fee: number | string;
+            /** Format: double */
+            shortNightFee: number | string;
+            shares: components["schemas"]["ShareResponse"][];
+        };
+        ShareTermsResponse: {
+            uid: string;
+            name: string;
+            /** Format: double */
+            lot: number | string;
+            /** Format: double */
+            priceStep: number | string;
+            shortEnabled: boolean;
         };
         SignalInUseResponse: {
             errors: components["schemas"]["RequestError"][];
@@ -1997,6 +2051,11 @@ export interface components {
             trailingTrigger?: null | number | string;
             /** Format: double */
             trailingDistance?: null | number | string;
+        };
+        TradingStateResponse: {
+            open: boolean;
+            /** Format: int64 */
+            nextOpen: null | number | string;
         };
         ValidateGraphRequest: {
             graph: null | components["schemas"]["JsonElement"];
@@ -2967,6 +3026,39 @@ export interface operations {
                     "text/plain": components["schemas"]["InstrumentResponse"][];
                     "application/json": components["schemas"]["InstrumentResponse"][];
                     "text/json": components["schemas"]["InstrumentResponse"][];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ListShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["SharesResponse"];
+                    "application/json": components["schemas"]["SharesResponse"];
+                    "text/json": components["schemas"]["SharesResponse"];
                 };
             };
             /** @description Bad Gateway */

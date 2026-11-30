@@ -32,6 +32,11 @@ public sealed class FakeMarketData
     /// </summary>
     public FakeLiveFeed<CandleUpdate> Minutes { get; } = new FakeLiveFeed<CandleUpdate>(candle => candle.OpenTime.ToDateTimeOffset());
 
+    /// <summary>
+    ///     The live minutes of the shares of T-Invest (change add-moex-shares): the subscription of <c>EXCHANGE_TINVEST</c>.
+    /// </summary>
+    public FakeLiveFeed<CandleUpdate> ShareMinutes { get; } = new FakeLiveFeed<CandleUpdate>(candle => candle.OpenTime.ToDateTimeOffset());
+
     public FakeLiveFeed<FundingPaymentUpdate> Payments { get; } = new FakeLiveFeed<FundingPaymentUpdate>(payment => payment.Time.ToDateTimeOffset());
 
     public FakeLiveFeed<FundingRateUpdate> Rates { get; } = new FakeLiveFeed<FundingRateUpdate>(rate => rate.Time.ToDateTimeOffset());
@@ -42,6 +47,59 @@ public sealed class FakeMarketData
     ///     The catalog the service lists now: <see cref="MarketDataServer.Catalog" /> unless a test changes it.
     /// </summary>
     public string Catalog { get; set; } = MarketDataServer.Catalog;
+
+    /// <summary>
+    ///     Where the REST of recent history of an instrument starts, by its id, when not at <see cref="CoveredFrom" /> (change
+    ///     add-moex-shares): a share with two years of history.
+    /// </summary>
+    public Dictionary<string, DateTimeOffset> CoveredFroms { get; } = [];
+
+    /// <summary>
+    ///     The catalog of shares of T-Invest the service lists now (change add-moex-shares): <see cref="MarketDataServer.SharesCatalog" />
+    ///     unless a test changes it.
+    /// </summary>
+    public string SharesCatalog { get; set; } = MarketDataServer.SharesCatalog;
+
+    /// <summary>
+    ///     How many times the catalog of shares was read.
+    /// </summary>
+    public int SharesCatalogReads { get; set; }
+
+    /// <summary>
+    ///     The status the catalog of shares answers with instead of the catalog, when set (second round, finding 3).
+    /// </summary>
+    public int? SharesCatalogFailure { get; set; }
+
+    /// <summary>
+    ///     While set, the catalog of shares answers only once it completes (second round, finding 4).
+    /// </summary>
+    public TaskCompletionSource? SharesCatalogGate { get; set; }
+
+    /// <summary>
+    ///     While set, the trading schedule answers only once it completes (second round, finding 4).
+    /// </summary>
+    public TaskCompletionSource? ScheduleGate { get; set; }
+
+    /// <summary>
+    ///     How many times the catalog of Bybit was read.
+    /// </summary>
+    public int CatalogReads { get; set; }
+
+    /// <summary>
+    ///     The days of the trading schedule of T-Invest the service knows (change add-moex-shares): a day not here is not in
+    ///     the answer. Empty unless a test fills it.
+    /// </summary>
+    public List<FakeScheduleDay> Schedule { get; } = [];
+
+    /// <summary>
+    ///     The answer of the schedule instead of the days, when set: a failure of the service.
+    /// </summary>
+    public int? ScheduleFailure { get; set; }
+
+    /// <summary>
+    ///     The path and query of every request of the trading schedule.
+    /// </summary>
+    public List<string> ScheduleQueries { get; } = [];
 
     /// <summary>
     ///     The requests to the REST of recent history, as «candles btc 1h», «funding btc», «open-interest btc 1h».
@@ -67,6 +125,7 @@ public sealed class FakeMarketData
         set
         {
             Minutes.Time = value;
+            ShareMinutes.Time = value;
             Payments.Time = value;
             Rates.Time = value;
             OpenInterest.Time = value;
@@ -78,6 +137,31 @@ public sealed class FakeMarketData
     ///     a test changes the history of a pair with it.
     /// </summary>
     public Dictionary<string, string> Closes { get; } = [];
+
+    /// <summary>
+    ///     The close of a candle of the history of an instrument by its id and open time, when it gives one (change
+    ///     add-moex-shares): a test makes the prices of a share move with it.
+    /// </summary>
+    public Func<string, DateTimeOffset, string?>? CloseAt { get; set; }
+
+    /// <summary>
+    ///     The candles of the REST of recent history without trades, by instrument and open time (second round, finding 9):
+    ///     the service covers them and gives no candle, as T-Invest gives none for a quiet window of a share.
+    /// </summary>
+    public Func<string, DateTimeOffset, bool>? QuietAt { get; set; }
+
+    /// <summary>
+    ///     How far the REST candles of an instrument, by its id, lag behind the clock (third round of add-moex-shares, finding
+    ///     N1): the service covers and gives its candles only up to the boundary of the interval not later than the clock less
+    ///     the lag, as the real service does while the freshest minutes of a share are not synced yet.
+    /// </summary>
+    public Dictionary<string, TimeSpan> CoveredLags { get; } = [];
+
+    /// <summary>
+    ///     The holes in the REST candles of an instrument, by its id (third round, finding N1): the service neither covers a
+    ///     candle that touches a hole nor gives it.
+    /// </summary>
+    public Dictionary<string, List<(DateTimeOffset From, DateTimeOffset Until)>> Holes { get; } = [];
 
     private int _drops;
 

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { fakeApi, json } from '@/test/fakeApi';
-import { marketList, marketQueries, pair } from '@/test/market';
+import { marketList, marketQueries, pair, share } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -281,5 +281,68 @@ describe('the section «Рынок»', () => {
     await waitFor(() => expect(pager).toHaveTextContent('801–831 из 831'));
     expect(pager).toHaveTextContent('17 из 17');
     expect(marketQueries(requests).at(-1)!.get('page')).toBe('17');
+  });
+});
+
+// Change add-moex-shares, task 9.2: spec market-overview «Акции в разделе «Рынок»».
+describe('the shares of MOEX in «Рынок»', () => {
+  const page = (items: unknown[]) => () =>
+    json({
+      items,
+      total: items.length,
+      page: 1,
+      pageSize: 50,
+      filterGone: false,
+      updatedAt: Date.now(),
+    });
+
+  // Scenario «Строка акции».
+  it('shows the ticker with the name of the company, roubles and dashes of OI and funding', async () => {
+    fakeApi({
+      ...routes(),
+      'GET /api/market/pairs': page([
+        share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9 }),
+        pair('BTCUSDT'),
+      ]),
+    });
+    renderApp('/market');
+
+    const row = within(await screen.findByRole('row', { name: 'SBER' }));
+    expect(row.getByText('Сбер Банк')).toBeInTheDocument();
+    expect(row.getByText('301.50 ₽')).toBeInTheDocument();
+    expect(row.getByText('12.4 млрд ₽')).toBeInTheDocument();
+    expect(row.getAllByText('—').length).toBeGreaterThanOrEqual(2);
+    expect(row.queryByText(/млн$|тыс$/)).toBeNull();
+    expect(row.queryByText(/^0\.\d{4} %$/)).toBeNull();
+    const btc = within(screen.getByRole('row', { name: 'BTCUSDT' }));
+    expect(btc.getByText('100.00')).toBeInTheDocument();
+    expect(btc.queryByText(/₽/)).toBeNull();
+  });
+
+  // Scenario «Клик по акции».
+  it('opens the page of the share on a click on its row', async () => {
+    fakeApi({
+      ...routes(),
+      'GET /api/market/pairs': page([share('SBER', 'Сбер Банк')]),
+      'GET /api/market/pairs/SBER': () => json(share('SBER', 'Сбер Банк')),
+    });
+    const { history } = renderApp('/market');
+
+    await userEvent.click(await screen.findByRole('row', { name: 'SBER' }));
+
+    await waitFor(() => expect(history.location.pathname).toBe('/market/SBER'));
+  });
+
+  // The search by name: the text goes to the server, which looks in the ticker and the name.
+  it('sends the search «сбер» to the server and says it looks in the names too', async () => {
+    const requests = fakeApi(routes());
+    renderApp('/market');
+    await screen.findByRole('row', { name: 'P831USDT' });
+
+    const search = screen.getByRole('textbox', { name: 'Поиск по символу' });
+    expect(search).toHaveAttribute('placeholder', 'Поиск по символу или названию');
+    await userEvent.type(search, 'сбер');
+
+    await waitFor(() => expect(last(requests).get('search')).toBe('сбер'));
   });
 });

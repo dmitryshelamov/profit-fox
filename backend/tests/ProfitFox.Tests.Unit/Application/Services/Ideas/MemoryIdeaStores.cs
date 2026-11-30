@@ -242,11 +242,48 @@ public sealed class FakeRecentHistory : IRecentHistory
 
     public List<string> Asked { get; } = [];
 
+    /// <summary>
+    ///     While set, a read of the candles of a share waits for it (third round of add-moex-shares, finding N5): a test sees
+    ///     how many reads go at once.
+    /// </summary>
+    public TaskCompletionSource? ShareHold { get; set; }
+
+    private int _shareReads;
+
+    /// <summary>
+    ///     How many reads of the candles of shares go now.
+    /// </summary>
+    public int ShareReads => Volatile.Read(ref _shareReads);
+
+    // A read of a share is told apart in «Asked» and takes the candles closed by the moment by their own close time.
+    async Task<RecentRead<HistoryCandle>> IRecentHistory.ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        Interlocked.Increment(ref _shareReads);
+        try
+        {
+            if (ShareHold is { } hold)
+            {
+                await hold.Task.WaitAsync(cancellation);
+            }
+
+            return await Read($"share-candles {instrumentId}", instrumentId, interval, before, limit);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _shareReads);
+        }
+    }
+
     Task<RecentRead<HistoryCandle>> IRecentHistory.Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        return Read($"candles {instrumentId}", instrumentId, interval, before, limit);
+    }
+
+    private Task<RecentRead<HistoryCandle>> Read(string asked, string instrumentId, TimeSpan interval, DateTimeOffset before, int limit)
     {
         lock (Asked)
         {
-            Asked.Add($"candles {instrumentId}");
+            Asked.Add(asked);
         }
 
         if (Loading.Contains(instrumentId))
@@ -272,7 +309,7 @@ public sealed class FakeRecentHistory : IRecentHistory
         }
 
         IReadOnlyList<HistoryCandle> candles = Candles.TryGetValue(instrumentId, out Func<TimeSpan, DateTimeOffset, IReadOnlyList<HistoryCandle>>? of) ? of(interval, before) : [];
-        return Task.FromResult(new RecentRead<HistoryCandle>(false, [.. candles.Where(candle => candle.OpenTime + interval <= before).TakeLast(limit)]));
+        return Task.FromResult(new RecentRead<HistoryCandle>(false, [.. candles.Where(candle => (candle.CloseTime ?? candle.OpenTime + interval) <= before).TakeLast(limit)]));
     }
 
     public Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)

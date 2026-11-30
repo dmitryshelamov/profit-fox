@@ -6,13 +6,16 @@ using ProfitFox.Application.Contracts.Preview;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Queries.MarketData;
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.Services.Backtests;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.Services.MarketData;
 using ProfitFox.Domain.Services.Runs;
 using ProfitFox.Domain.Services.Strategies;
 using ProfitFox.Domain.ValueObjects.Graph;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Positions;
 using ProfitFox.Domain.ValueObjects.Strategies;
 using ProfitFox.Domain.ValueObjects.Trades;
@@ -32,7 +35,10 @@ internal sealed class PreviewStrategyQueryHandler(
     IInstrumentCatalog catalog,
     PreviewHistoryCache cache,
     ISignalRepository signals,
-    TimeProvider time)
+    TimeProvider time,
+    ITradingCalendarProvider? calendars = null,
+    TInvestSettings? tinvest = null,
+    ShareCosts? shareCosts = null)
     : IRequestHandler<PreviewStrategyQuery, StrategyPreviewOutcomeInternal>
 {
     /// <exception cref="HistoryUnavailableException">The market-data service did not give the pairs or the history.</exception>
@@ -80,6 +86,13 @@ internal sealed class PreviewStrategyQueryHandler(
             pair = pairs.FirstOrDefault(candidate => candidate.Symbol == symbol);
             if (pair is null)
             {
+                // A share of the set of shares (change add-moex-shares): by the rules of a run of shares.
+                (Instrument? share, IReadOnlyList<Instrument> shares) = await SharePreview.Find(catalog, tinvest, pairs, symbol, cancellationToken);
+                if (share is not null)
+                {
+                    return await OnShare(query, strategy, timeframe, share, shares, errors, cancellationToken);
+                }
+
                 errors.Add(new PreviewErrorInternal("UnknownInstrument", $"{symbol} is not a listed linear USDT perpetual") { Field = "instrument" });
             }
         }
@@ -124,8 +137,76 @@ internal sealed class PreviewStrategyQueryHandler(
         return new StrategyPreviewOutcomeInternal(preview, Errors: []);
     }
 
+    // The preview on a share (change add-moex-shares, spec strategy-preview «Предпросмотр на акции»): no timeframe 1d, no
+    // strategy for a bot, no node of funding or OI; the candles of the main session, the costs of a share, the trading time.
+    private async Task<StrategyPreviewOutcomeInternal> OnShare(
+        PreviewStrategyQuery query,
+        TradingStrategy? strategy,
+        TimeSpan timeframe,
+        Instrument share,
+        IReadOnlyList<Instrument> shares,
+        List<PreviewErrorInternal> errors,
+        CancellationToken cancellationToken)
+    {
+        if (timeframe == TimeSpan.FromDays(1))
+        {
+            errors.Add(new PreviewErrorInternal("NotOnShares", "на акциях 1d не считается: дневная свеча всегда закрывается с концом торгов") { Field = "timeframe" });
+        }
+
+        if (strategy is not null)
+        {
+            if (!strategy.ByPlan)
+            {
+                errors.Add(new PreviewErrorInternal("NotOnShares", "стратегия вида «для бота» на акциях не считается") { Field = "strategy" });
+            }
+
+            errors.AddRange(ShareGraphs.Check(strategy.Graph, [.. shares.Select(listed => listed.Symbol)]).Select(PreviewErrorInternal.Of));
+        }
+
+        if (errors.Count > 0 || strategy is null || calendars is null)
+        {
+            return new StrategyPreviewOutcomeInternal(Preview: null, errors);
+        }
+
+        var costs = TradeCosts.For(Exchange.TInvest, shareCosts ?? ShareCosts.Default);
+        if (query.TakerFee is { } fee)
+        {
+            costs = costs with { TakerFee = fee, MakerFee = fee };
+        }
+
+        TradingCalendar calendar = await calendars.Get(Exchange.TInvest, cancellationToken);
+        DateTimeOffset end = PreviewPeriod.End(time.GetUtcNow());
+        PreviewHistory history = await SharePreview.ReadAsync(source, calendar, share, timeframe, end, time, cancellationToken);
+        IReadOnlyDictionary<string, IReadOnlyList<HistoryCandle>>? named = await SharePreview.NamedAsync(StrategyGraph.NamedPairs(strategy.Graph), shares, source, calendar, timeframe, end, time, cancellationToken);
+        using var hash = new HistoryHash();
+        var reader = new MarketHistory(source, end, hash, time);
+        var venue = new TradeVenue(calendar, share.Share?.ShortEnabled ?? false);
+        (IReadOnlyList<OrderOutcome> outcomes, IReadOnlyList<CycleOutcome> cycles, DateTimeOffset? computedFrom) = await ByPlan(
+            strategy,
+            timeframe,
+            share,
+            history,
+            named,
+            reader,
+            end,
+            costs,
+            cancellationToken,
+            venue,
+            (from, to, token) => reader.MinutesOfShare(share.Id, calendar, from, to, token));
+        var preview = new StrategyPreviewInternal(
+            share.ToInternal(),
+            timeframe,
+            [.. history.Candles.Items.Where(candle => candle.HasTrades)],
+            history.Candles.Coverage,
+            outcomes,
+            cycles,
+            end,
+            computedFrom);
+        return new StrategyPreviewOutcomeInternal(preview, Errors: []);
+    }
+
     // A strategy by plan (change add-position-node, design.md, decision 5): its steps ahead, the minutes of the weeks with
-    // orders only, each cycle the trade of its plan.
+    // orders only, each cycle the trade of its plan. A share gives its venue and its minutes of the main session.
     private static async Task<(IReadOnlyList<OrderOutcome>, IReadOnlyList<CycleOutcome>, DateTimeOffset?)> ByPlan(
         TradingStrategy strategy,
         TimeSpan timeframe,
@@ -135,15 +216,19 @@ internal sealed class PreviewStrategyQueryHandler(
         MarketHistory reader,
         DateTimeOffset end,
         TradeCosts costs,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TradeVenue? venue = null,
+        MinuteReader? shareMinutes = null)
     {
         var steps = PairSteps.Of(strategy, timeframe, pair.Symbol, history.Candles.Items, history.Funding.Items, named, history.Points);
-        var orders = new PairOrders(steps, HistoryPeriod.DataStart, end, costs);
+        var orders = new PairOrders(steps, HistoryPeriod.DataStart, end, costs, venue: venue);
         foreach (long week in orders.Weeks)
         {
             (DateTimeOffset from, DateTimeOffset to) = orders.Span(week);
-            HistoryRead<HistoryCandle> minutes = await reader.Candles(pair.Id, TimeSpan.FromMinutes(1), from, to, cancellationToken);
-            orders.Evaluate(week, MinutePaths.Build(from, to, minutes, history.Funding));
+            HistoryRead<HistoryCandle> minutes = shareMinutes is null
+                ? await reader.Candles(pair.Id, TimeSpan.FromMinutes(1), from, to, cancellationToken)
+                : await shareMinutes(from, to, cancellationToken);
+            orders.Evaluate(week, MinutePaths.Build(from, to, minutes, history.Funding, venue?.Calendar));
         }
 
         return (orders.Outcomes(), orders.Cycles(), orders.ComputedFrom);

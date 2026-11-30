@@ -48,6 +48,30 @@ public sealed class HistoryHash : IDisposable
         }
     }
 
+    /// <summary>
+    ///     The days of the trading calendar of a run of shares within [<paramref name="from" />, <paramref name="to" />)
+    ///     (change add-moex-shares, spec market-history «Расписание в хэше прочитанного»): a change of the schedule of a day
+    ///     changes the hash. A run of pairs adds none, so its hash is the one it was.
+    /// </summary>
+    public void Add(TradingCalendar calendar, DateTimeOffset from, DateTimeOffset to)
+    {
+        Line("calendar");
+        DateOnly first = TradingCalendar.DayOf(from);
+        DateOnly last = TradingCalendar.DayOf(to);
+        foreach (TradingDay day in calendar.Days.Where(day => day.Date >= first && day.Date <= last))
+        {
+            string date = day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (day.Session is { } session)
+            {
+                Line(date, Ticks(session.Start), Ticks(session.End), Ticks(session.ClosingAuctionEnd));
+            }
+            else
+            {
+                Line(date);
+            }
+        }
+    }
+
     public string Result()
     {
         return Convert.ToHexStringLower(_hash.GetCurrentHash());

@@ -92,7 +92,7 @@ public static class PairBacktest
             (DateTimeOffset From, DateTimeOffset To)[] spans = [.. busy.Select(index => evaluations[index].Span(week))];
             DateTimeOffset from = spans.Min(span => span.From);
             DateTimeOffset to = spans.Max(span => span.To);
-            MinutePath path = MinutePaths.Build(from, to, await minutes(from, to, cancellationToken), funding);
+            MinutePath path = MinutePaths.Build(from, to, await minutes(from, to, cancellationToken), funding, sets[0].Design.Venue.Calendar);
             foreach (int index in busy)
             {
                 rows[index].AddRange(evaluations[index].Evaluate(week, path));

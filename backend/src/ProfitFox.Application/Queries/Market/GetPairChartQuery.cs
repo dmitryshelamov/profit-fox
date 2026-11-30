@@ -13,9 +13,16 @@ public sealed record GetPairChartQuery(string Symbol, string? Timeframe, DateTim
 
 /// <summary>
 ///     The page of the chart, or that the service is still loading the history of the pair; null for a pair outside the set.
+///     <see cref="HistoryEnd" /> — there is no page before this one (second round of add-moex-shares, finding 9): for a pair a
+///     page of fewer than 500 candles with trades, as the page counted it before; for a share a page whose windows the history
+///     of the service or the calendar does not all reach — a quiet share has windows without a candle and more history before
+///     them.
 /// </summary>
 public sealed record PairChartInternal(
     TimeSpan Timeframe,
     bool Loading,
     IReadOnlyList<HistoryCandle> Candles,
-    IReadOnlyList<HistoryPayment> Funding);
+    IReadOnlyList<HistoryPayment> Funding)
+{
+    public bool HistoryEnd { get; init; }
+}

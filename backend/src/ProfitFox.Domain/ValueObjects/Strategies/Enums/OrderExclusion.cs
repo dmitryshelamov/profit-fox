@@ -10,5 +10,15 @@ public enum OrderExclusion
     Coverage,
     NoTrade,
     Funding,
-    Period
+    Period,
+
+    /// <summary>
+    ///     The order of a share came on a candle of the end of trading (change add-moex-shares).
+    /// </summary>
+    Session,
+
+    /// <summary>
+    ///     A short of a share that may not be shorted (change add-moex-shares).
+    /// </summary>
+    Short
 }

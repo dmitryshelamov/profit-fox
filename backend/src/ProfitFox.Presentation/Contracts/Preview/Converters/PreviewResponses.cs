@@ -55,6 +55,8 @@ public static class PreviewResponses
             OrderExclusion.Coverage => "coverage",
             OrderExclusion.NoTrade => "no-trade",
             OrderExclusion.Funding => "funding",
+            OrderExclusion.Session => "session",
+            OrderExclusion.Short => "short",
             _ => "period"
         };
         string side = order.Side switch

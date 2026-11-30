@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.MarketData;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
 
 namespace ProfitFox.Infrastructure.Clients.MarketData;
@@ -30,7 +31,18 @@ internal static class MarketDataRegistrar
         var rest = new Uri(InfrastructureRegistrar.Setting(configuration, "MarketData:RestUrl"));
         services.AddSingleton(_ => GrpcChannel.ForAddress(grpc, new GrpcChannelOptions { HttpHandler = Handler(), MaxReceiveMessageSize = 64 * 1024 * 1024 }));
         History(services, HistoryCache(configuration), provider => new GrpcHistorySource(provider.GetRequiredService<GrpcChannel>()));
-        services.AddSingleton<IInstrumentCatalog>(_ => new InstrumentCatalog(new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) }));
+        TInvestSettings tinvest = TInvest(configuration);
+        services.AddSingleton(tinvest);
+        services.AddSingleton(ShareCostsOf(configuration));
+        services.AddSingleton<IInstrumentCatalog>(provider => new InstrumentCatalog(
+            new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
+            provider.GetRequiredService<TInvestSettings>(),
+            provider.GetService<ILoggerFactory>()?.CreateLogger<InstrumentCatalog>()));
+        services.AddSingleton<ITradingCalendarProvider>(provider => new TradingScheduleClient(
+            new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
+            provider.GetRequiredService<TInvestSettings>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<ILoggerFactory>()?.CreateLogger<TradingScheduleClient>()));
         services.AddSingleton<IRecentHistory>(provider => new RestRecentHistory(
             new HttpClient { BaseAddress = rest, Timeout = TimeSpan.FromMinutes(1) },
             provider.GetRequiredService<GrpcChannel>(),
@@ -55,7 +67,62 @@ internal static class MarketDataRegistrar
             provider.GetRequiredService<IInstrumentCatalog>(),
             provider.GetService<TimeProvider>() ?? TimeProvider.System,
             provider.GetRequiredService<MarketFeedSettings>(),
-            provider.GetService<ILoggerFactory>()?.CreateLogger<GrpcMarketFeed>()));
+            provider.GetService<ILoggerFactory>()?.CreateLogger<GrpcMarketFeed>(),
+            provider.GetRequiredService<ITradingCalendarProvider>(),
+            provider.GetRequiredService<TInvestSettings>().Enabled));
+    }
+
+    /// <summary>
+    ///     The shares of T-Invest of the settings (change add-moex-shares): <c>MarketData:TInvest:Enabled</c>, off when not
+    ///     set, and the start of their history <c>Bench:TInvest:HistoryStart</c>, a date of UTC.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A setting is not a flag or a date.</exception>
+    internal static TInvestSettings TInvest(IConfiguration configuration)
+    {
+        const string EnabledKey = "MarketData:TInvest:Enabled";
+        const string StartKey = "Bench:TInvest:HistoryStart";
+        bool enabled = false;
+        if (configuration[EnabledKey] is { Length: > 0 } flag && !bool.TryParse(flag, out enabled))
+        {
+            throw new InvalidOperationException($"The setting {EnabledKey} is {flag}, not true or false.");
+        }
+
+        DateTimeOffset? start = null;
+        if (configuration[StartKey] is { Length: > 0 } date)
+        {
+            if (!DateTimeOffset.TryParseExact(date, ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ssK"], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset moment))
+            {
+                throw new InvalidOperationException($"The setting {StartKey} is {date}, not a date as 2025-12-01.");
+            }
+
+            start = moment;
+        }
+
+        return new TInvestSettings(enabled, start);
+    }
+
+    /// <summary>
+    ///     The default costs of a run of shares (change add-moex-shares, design.md, decision 7): <c>Costs:TInvest:Fee</c>,
+    ///     <c>Costs:TInvest:Slippage</c> and <c>Costs:TInvest:ShortNightFee</c>, fractions; <c>0.0005</c>, <c>0.0005</c> and
+    ///     <c>0.0007</c> when not set.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A setting is not a fraction from 0 to below 1.</exception>
+    internal static ShareCosts ShareCostsOf(IConfiguration configuration)
+    {
+        double Rate(string name, double fallback)
+        {
+            string key = $"Costs:TInvest:{name}";
+            if (configuration[key] is not { Length: > 0 } text)
+            {
+                return fallback;
+            }
+
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value is >= 0 and < 1
+                ? value
+                : throw new InvalidOperationException($"The setting {key} is {text}, not a fraction from 0 to below 1.");
+        }
+
+        return new ShareCosts(Rate("Fee", ShareCosts.Default.Fee), Rate("Slippage", ShareCosts.Default.Slippage), Rate("ShortNightFee", ShareCosts.Default.ShortNightFee));
     }
 
     /// <summary>

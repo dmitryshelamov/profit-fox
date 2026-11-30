@@ -22,6 +22,9 @@ import { maxSets, setCount, valuesOf } from './grid';
 /** The fees of a trade the bench takes when the form does not change them: those of `TradeCosts.Default`. */
 export const defaultFees = { taker: 0.00055, maker: 0.0002 } as const;
 
+/** The exchange of a run (change add-moex-shares): the pairs of Bybit, or the shares of MOEX through T-Invest. */
+type Exchange = 'bybit' | 'tinvest';
+
 /** The timeframe a new form has checked: the one the server takes without timeframes. */
 const defaultTimeframe = '4h';
 
@@ -123,6 +126,10 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
   const [pair, setPair] = useState('');
   const [taker, setTaker] = useState(String(defaultFees.taker));
   const [maker, setMaker] = useState(String(defaultFees.maker));
+  // The exchange of the run (change add-moex-shares): a choice only while the shares are on.
+  const [exchange, setExchange] = useState<Exchange>('bybit');
+  const [shareFee, setShareFee] = useState<string | null>(null);
+  const [nightFee, setNightFee] = useState<string | null>(null);
   const [errors, setErrors] = useState<readonly RequestError[]>([]);
   const [busy, setBusy] = useState(false);
   const instruments = useQuery({
@@ -130,17 +137,37 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
     queryFn: async () => unwrap(await api.GET('/api/instruments')),
     staleTime: 60_000,
   });
+  const shares = useQuery({
+    queryKey: ['instruments', 'shares'],
+    queryFn: async () => unwrap(await api.GET('/api/instruments/shares')),
+    staleTime: 60_000,
+  });
+  const ofShares = exchange === 'tinvest';
+  const fee = shareFee ?? String(shares.data?.fee ?? 0.0005);
+  const night = nightFee ?? String(shares.data?.shortNightFee ?? 0.0007);
+  // A share has no candle of 1d (spec strategy-backtest «Прогон по акциям»): it always closes with the session.
+  const offered: readonly string[] = ofShares
+    ? timeframes.filter((timeframe) => timeframe !== '1d')
+    : timeframes;
+  const chosen = checked.filter((timeframe) => offered.includes(timeframe));
+  const choices = ofShares
+    ? (shares.data?.shares ?? []).map((item) => ({ id: item.id, symbol: item.symbol }))
+    : (instruments.data ?? []);
 
   const lists = parameters.map((parameter) => valuesOf(values[parameter.name] ?? ''));
-  const sets = setCount(lists, checked);
+  const sets = setCount(lists, chosen);
   const reason =
-    checked.length === 0
+    chosen.length === 0
       ? 'отметьте хотя бы один таймфрейм'
       : !allPairs && pairs.length === 0
-        ? 'добавьте хотя бы одну пару'
+        ? ofShares
+          ? 'добавьте хотя бы одну акцию'
+          : 'добавьте хотя бы одну пару'
         : sets > maxSets
           ? `наборов больше ${maxSets}`
-          : (feeReason(taker, 'тейкера') ?? feeReason(maker, 'мейкера'));
+          : ofShares
+            ? (feeReason(fee, 'сделки') ?? feeReason(night, 'за ночь шорта'))
+            : (feeReason(taker, 'тейкера') ?? feeReason(maker, 'мейкера'));
 
   const addPair = () => {
     const symbol = pair.trim().toUpperCase();
@@ -168,12 +195,13 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
             .map((parameter, index) => [parameter.name, lists[index]!] as const)
             .filter(([, list]) => list.length > 0),
         ),
-        timeframes: timeframes.filter((timeframe) => checked.includes(timeframe)),
+        timeframes: offered.filter((timeframe) => chosen.includes(timeframe)),
         ...(start === '' ? {} : { start }),
         ...(end === '' ? {} : { end }),
         pairs: allPairs ? null : [...pairs],
-        takerFee: feeOf(taker)!,
-        makerFee: feeOf(maker)!,
+        ...(ofShares
+          ? { exchange: 'tinvest', takerFee: feeOf(fee)!, shortNightFee: feeOf(night)! }
+          : { takerFee: feeOf(taker)!, makerFee: feeOf(maker)! }),
       });
       if (!outcome.ok) {
         setErrors(outcome.errors);
@@ -205,15 +233,33 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
       </header>
 
       <div className="grid grid-cols-[180px_minmax(0,1fr)] items-start gap-x-6 gap-y-5 rounded-[10px] border border-line bg-panel px-5 py-5">
+        {shares.data?.enabled === true && (
+          <Row title="Биржа">
+            <Segmented
+              label="Биржа"
+              mono={false}
+              value={exchange}
+              options={[
+                { value: 'bybit', label: 'Bybit' },
+                { value: 'tinvest', label: 'Акции MOEX' },
+              ]}
+              onChange={(choice) => {
+                setExchange(choice === 'tinvest' ? 'tinvest' : 'bybit');
+                setPairs([]);
+              }}
+            />
+          </Row>
+        )}
+
         <Row title="Таймфреймы">
           <span role="group" aria-label="Таймфреймы" className="flex items-center gap-4">
-            {timeframes.map((timeframe) => (
+            {offered.map((timeframe) => (
               <label key={timeframe} className="flex items-center gap-1.5 font-mono">
                 <input
                   type="checkbox"
                   className="accent-accent"
                   value={timeframe}
-                  checked={checked.includes(timeframe)}
+                  checked={chosen.includes(timeframe)}
                   onChange={(event) =>
                     setChecked(
                       event.target.checked
@@ -289,7 +335,7 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
                 mono={false}
                 value={allPairs ? 'all' : 'list'}
                 options={[
-                  { value: 'all', label: 'все пары' },
+                  { value: 'all', label: ofShares ? 'все акции' : 'все пары' },
                   { value: 'list', label: 'список' },
                 ]}
                 onChange={(choice) => setAllPairs(choice === 'all')}
@@ -304,7 +350,7 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
                     mono
                     className="w-[200px]"
                     list="run-instruments"
-                    placeholder="часть имени, BTC"
+                    placeholder={ofShares ? 'тикер, SBER' : 'часть имени, BTC'}
                     value={pair}
                     onChange={(event) => setPair(event.target.value.toUpperCase())}
                     onKeyDown={(event) => {
@@ -315,7 +361,7 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
                     }}
                   />
                   <datalist id="run-instruments">
-                    {instruments.data?.map((item) => (
+                    {choices.map((item) => (
                       <option key={item.id} value={item.symbol} />
                     ))}
                   </datalist>
@@ -347,32 +393,64 @@ function RunForm({ strategy }: { readonly strategy: StrategyResponse }) {
           </span>
         </Row>
 
-        <Row title="Комиссии" hint="Доли от суммы сделки.">
-          <span className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-muted">
-              тейкер
-              <TextField
-                aria-label="Комиссия тейкера"
-                mono
-                inputMode="decimal"
-                className="w-[110px]"
-                value={taker}
-                onChange={(event) => setTaker(event.target.value)}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-muted">
-              мейкер
-              <TextField
-                aria-label="Комиссия мейкера"
-                mono
-                inputMode="decimal"
-                className="w-[110px]"
-                value={maker}
-                onChange={(event) => setMaker(event.target.value)}
-              />
-            </label>
-          </span>
-        </Row>
+        {ofShares ? (
+          <Row
+            title="Ставки акций"
+            hint="Доли от суммы сделки: комиссия 0,05 % за сторону, плата за ночь шорта 0,07 %."
+          >
+            <span className="flex items-center gap-4">
+              <label className="flex items-center gap-2 text-muted">
+                комиссия
+                <TextField
+                  aria-label="Комиссия сделки"
+                  mono
+                  inputMode="decimal"
+                  className="w-[110px]"
+                  value={fee}
+                  onChange={(event) => setShareFee(event.target.value)}
+                />
+              </label>
+              <label className="flex items-center gap-2 text-muted">
+                ночь шорта
+                <TextField
+                  aria-label="Плата за ночь шорта"
+                  mono
+                  inputMode="decimal"
+                  className="w-[110px]"
+                  value={night}
+                  onChange={(event) => setNightFee(event.target.value)}
+                />
+              </label>
+            </span>
+          </Row>
+        ) : (
+          <Row title="Комиссии" hint="Доли от суммы сделки.">
+            <span className="flex items-center gap-4">
+              <label className="flex items-center gap-2 text-muted">
+                тейкер
+                <TextField
+                  aria-label="Комиссия тейкера"
+                  mono
+                  inputMode="decimal"
+                  className="w-[110px]"
+                  value={taker}
+                  onChange={(event) => setTaker(event.target.value)}
+                />
+              </label>
+              <label className="flex items-center gap-2 text-muted">
+                мейкер
+                <TextField
+                  aria-label="Комиссия мейкера"
+                  mono
+                  inputMode="decimal"
+                  className="w-[110px]"
+                  value={maker}
+                  onChange={(event) => setMaker(event.target.value)}
+                />
+              </label>
+            </span>
+          </Row>
+        )}
       </div>
 
       {errors.length > 0 && <ErrorList errors={errors} />}

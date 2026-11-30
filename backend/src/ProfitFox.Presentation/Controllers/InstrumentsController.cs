@@ -31,4 +31,28 @@ public class InstrumentsController(ISender sender) : ControllerBase
             return Problem(exception.Message, statusCode: StatusCodes.Status502BadGateway);
         }
     }
+
+    /// <summary>
+    ///     <c>GET /api/instruments/shares</c> (change add-moex-shares): whether the shares of MOEX are on, their default rates
+    ///     and their set, for the form of a run.
+    /// </summary>
+    [HttpGet("shares", Name = "ListShares")]
+    [ProducesResponseType<SharesResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<SharesResponse>> Shares(CancellationToken cancellation)
+    {
+        try
+        {
+            SharesInternal shares = await sender.Send(new GetSharesQuery(), cancellation);
+            return new SharesResponse(
+                shares.Enabled,
+                shares.Costs.Fee,
+                shares.Costs.ShortNightFee,
+                [.. shares.Shares.Select(share => new ShareResponse(share.Id, share.Symbol, share.Share?.Name ?? ""))]);
+        }
+        catch (HistoryUnavailableException exception)
+        {
+            return Problem(exception.Message, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
 }

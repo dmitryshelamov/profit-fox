@@ -34,6 +34,10 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // The kind of each pair of the last set of pairs (change add-instrument-kind-filter, decision 3).
     private Dictionary<string, InstrumentKind> _kinds = new Dictionary<string, InstrumentKind>(StringComparer.Ordinal);
 
+    // The shares of the last set of shares by ticker (change add-moex-shares): their minutes are kept as those of a pair, but
+    // they move no clock of the feed of pairs, and a hole of their feed is no hole of the pairs.
+    private Dictionary<string, Instrument> _shares = new Dictionary<string, Instrument>(StringComparer.Ordinal);
+
     /// <summary>
     ///     The open time of the newest closed minute the feed told of any pair; null before the first.
     /// </summary>
@@ -59,10 +63,15 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     {
         switch (item)
         {
+            case LiveMinute { Closed: true } minute when _shares.ContainsKey(minute.Symbol):
+                PairOf(minute.Symbol).Put(minute);
+                break;
             case LiveMinute { Closed: true } minute:
                 PairOf(minute.Symbol).Put(minute);
                 LastMinute = LastMinute is { } last && last >= minute.OpenTime ? last : minute.OpenTime;
                 CoveredFrom = CoveredFrom is { } covered && covered <= minute.OpenTime ? covered : minute.OpenTime;
+                break;
+            case FeedGap { Feed: FeedNames.ShareMinutes }:
                 break;
             case FeedGap gap:
                 CoveredFrom = CoveredFrom is { } since && since >= gap.Until ? since : gap.Until;
@@ -78,8 +87,9 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
                 PairOf(point.Symbol).Pay(new FundingPayment(point.Time, point.Value));
                 break;
             case MarketPairs listed:
-                var keep = new HashSet<string>(listed.Pairs.Select(pair => pair.Symbol), StringComparer.Ordinal);
+                var keep = new HashSet<string>(listed.Pairs.Concat(listed.Shares).Select(pair => pair.Symbol), StringComparer.Ordinal);
                 _kinds = listed.Pairs.DistinctBy(pair => pair.Symbol, StringComparer.Ordinal).ToDictionary(pair => pair.Symbol, pair => pair.Kind, StringComparer.Ordinal);
+                _shares = listed.Shares.DistinctBy(share => share.Symbol, StringComparer.Ordinal).ToDictionary(share => share.Symbol, StringComparer.Ordinal);
                 foreach (string symbol in _pairs.Keys.Where(symbol => !keep.Contains(symbol)).ToList())
                 {
                     _pairs.Remove(symbol);
@@ -152,6 +162,63 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     }
 
     /// <summary>
+    ///     The candle of a share in a window of its trading calendar (change add-moex-shares, spec market-live-feed «Свеча
+    ///     таймфрейма акции»): built from the closed minutes of the window by the rules of <see cref="Candle(string, TimeSpan, DateTimeOffset)" />,
+    ///     closed at the end of the window, which may be shorter than the timeframe. Null without a minute with trades.
+    /// </summary>
+    public ClosedCandle? Candle(string symbol, TimeRange window)
+    {
+        return Candle(symbol, window.Until - window.From, window.From);
+    }
+
+    /// <summary>
+    ///     The sum of the turnover of the closed minutes with trades of a pair opened in [<paramref name="from" />,
+    ///     <paramref name="to" />): for a share the estimate of the market-data service, as the candles of its history sum it.
+    /// </summary>
+    public decimal Turnover(string symbol, DateTimeOffset from, DateTimeOffset to)
+    {
+        return Minutes(symbol, from, to).Sum(minute => minute.Turnover);
+    }
+
+    /// <summary>
+    ///     Whether the symbol is a share of the last set of shares (change add-moex-shares).
+    /// </summary>
+    public bool IsShare(string symbol)
+    {
+        return _shares.ContainsKey(symbol);
+    }
+
+    /// <summary>
+    ///     Whether the book holds a minute of the instrument opened in [<paramref name="from" />, <paramref name="to" />), one
+    ///     older than <see cref="Kept" /> too when it is the last minute of its day.
+    /// </summary>
+    public bool HoldsMinute(string symbol, DateTimeOffset from, DateTimeOffset to)
+    {
+        return _pairs.TryGetValue(symbol, out Pair? pair) && pair.Holds(from, to);
+    }
+
+    /// <summary>
+    ///     The close of a session of a share the feed told no minute of, read from history (third round of add-moex-shares,
+    ///     finding N5): after a restart the feed catches up 24 hours, and the close of Friday the changes of Monday are counted
+    ///     against is older. It is kept as a minute without trades opened at <paramref name="minute" /> — the last minute of
+    ///     that session: the last minute of its day unless the feed told that one or a later one, and the price of a share
+    ///     with no minute yet. It takes no part in a candle or in a turnover and moves no clock of the feed. Not taken for a
+    ///     symbol that is not a share of the set.
+    /// </summary>
+    public void Seed(string symbol, DateTimeOffset minute, decimal close)
+    {
+        if (_shares.ContainsKey(symbol))
+        {
+            PairOf(symbol).Seed(new LiveMinute(symbol, minute, close, close, close, close, Volume: 0, Turnover: 0));
+        }
+    }
+
+    /// <summary>
+    ///     The tickers of the shares of the last set of shares.
+    /// </summary>
+    public IReadOnlyList<string> Shares => [.. _shares.Keys.Order(StringComparer.Ordinal)];
+
+    /// <summary>
     ///     The closed minutes with trades of a pair opened in [<paramref name="from" />, <paramref name="to" />), oldest first:
     ///     an open idea walks the minutes the minute path of a backtest has, and a minute with a volume of 0 is not one of them.
     /// </summary>
@@ -216,7 +283,32 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
         }
 
+        if (_shares.TryGetValue(symbol, out Instrument? share))
+        {
+            // A share (change add-moex-shares, spec market-overview «Снимок акции»): its last price in roubles, the changes by
+            // the wall hours, the turnover of 24 hours, no open interest and no funding; out of the session the last values.
+            // Second round, finding 5: the minute a window ago is the last one not later than the moment — on Monday and after
+            // the holidays the close of the session before, older than the book keeps — and the turnover is the sum of the
+            // minutes of the last 24 hours whether a change was found or not.
+            decimal? ShareChange(TimeSpan window)
+            {
+                DateTimeOffset moment = last.OpenTime - window;
+                LiveMinute? before = pair.AtOrBefore(moment) ?? pair.CloseAtOrBefore(moment) ?? pair.FirstAfter(moment, BookStartGrace);
+                return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
+            }
+
+            // Third round, finding N5: a share the feed has told no minute of yet has the close read from history as its
+            // price and no turnover to tell.
+            decimal? sum = pair.Told ? pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Where(Traded).Sum(minute => minute.Turnover) : null;
+            return new MarketPair(symbol, last.Close, ShareChange(TimeSpan.FromHours(1)), ShareChange(TimeSpan.FromHours(4)), ShareChange(TimeSpan.FromHours(24)), sum, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
+            {
+                Exchange = Exchange.TInvest,
+                Share = share.Share
+            };
+        }
+
         decimal? day = Change(TimeSpan.FromHours(24));
+
         decimal? turnover = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Sum(minute => minute.Turnover);
         IReadOnlyList<FundingPayment> payments = pair.Payments;
         DateTimeOffset? next = payments.Count >= 2 ? payments[^1].Time + (payments[^1].Time - payments[^2].Time) : null;
@@ -262,11 +354,22 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     private sealed class Pair
     {
         private static readonly int Size = (int)(Kept.Ticks / TimeSpan.TicksPerMinute);
+
+        // How many days of the last minute of a day are kept (second round, finding 5): enough for a long weekend.
+        private const int ClosesKept = 16;
+
         private readonly LiveMinute?[] _ring = new LiveMinute?[Size];
+
+        // The last minute of each day of UTC told, the newest days only: the close of a session before, which the ring of
+        // 25 hours no longer holds on Monday. Read for the snapshot of a share only.
+        private readonly SortedList<DateOnly, LiveMinute> _closes = [];
         private readonly List<FundingPayment> _payments = [];
         private readonly List<OpenInterestPoint> _interest = [];
 
         public LiveMinute? Last { get; private set; }
+
+        // Whether the feed told a minute of the pair: a close read from history alone is not one.
+        public bool Told { get; private set; }
 
         public LivePoint? OpenInterest { get; set; }
 
@@ -281,11 +384,64 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
                 return;
             }
 
+            Told = true;
             _ring[Slot(minute.OpenTime)] = minute;
             if (Last is null || minute.OpenTime >= Last.OpenTime)
             {
                 Last = minute;
             }
+
+            var day = DateOnly.FromDateTime(minute.OpenTime.UtcDateTime);
+            if (!_closes.TryGetValue(day, out LiveMinute? close) || close.OpenTime <= minute.OpenTime)
+            {
+                _closes[day] = minute;
+                while (_closes.Count > ClosesKept)
+                {
+                    _closes.RemoveAt(0);
+                }
+            }
+        }
+
+        // A close read from history (third round, finding N5): the last minute of its day when the feed told none of that
+        // day at its time or later, and the last minute of a pair that has none. A minute the feed told is never replaced,
+        // and the minutes of the ring are those of the feed alone but for a pair that has no minute yet.
+        public void Seed(LiveMinute minute)
+        {
+            var day = DateOnly.FromDateTime(minute.OpenTime.UtcDateTime);
+            if (!_closes.TryGetValue(day, out LiveMinute? close) || close.OpenTime < minute.OpenTime)
+            {
+                _closes[day] = minute;
+                while (_closes.Count > ClosesKept)
+                {
+                    _closes.RemoveAt(0);
+                }
+            }
+
+            if (Last is null)
+            {
+                _ring[Slot(minute.OpenTime)] = minute;
+                Last = minute;
+            }
+        }
+
+        // Whether a minute opened in [from, to) is held: among the minutes kept, or as the last minute of its day.
+        public bool Holds(DateTimeOffset from, DateTimeOffset to)
+        {
+            return _closes.Values.Any(minute => minute.OpenTime >= from && minute.OpenTime < to) || Between(from, to).Any();
+        }
+
+        // The last minute of a day at or before the moment, among the days kept; null when there is none.
+        public LiveMinute? CloseAtOrBefore(DateTimeOffset moment)
+        {
+            for (int index = _closes.Count - 1; index >= 0; index--)
+            {
+                if (_closes.Values[index].OpenTime <= moment)
+                {
+                    return _closes.Values[index];
+                }
+            }
+
+            return null;
         }
 
         public void Pay(FundingPayment payment)
