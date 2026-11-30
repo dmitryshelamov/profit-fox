@@ -39,6 +39,8 @@ export const drawn = {
   seriesOptions: {} as Record<string, Record<string, unknown> | undefined>,
   /** The stretch of each pane: the candles, the open interest, the funding. */
   paneFactors: [] as number[],
+  /** The names written on the panes by their index (none on the candles). */
+  paneLabels: [] as string[],
   /** The room to the right of the last point of the time scale, in bars. */
   rightOffset: null as number | null,
   /** The margins of the price scales of the series by their type. */
@@ -53,6 +55,9 @@ export const drawn = {
    */
   resize: (() => undefined) as (width: number) => void,
 };
+
+/** The names the fake chart keeps the series of its panes by: the candles, then the panels under them. */
+export const paneNames = ['candles', 'volume', 'delta', 'interest', 'funding'] as const;
 
 /** Forgets what the fake chart was given: the state of one test does not reach the next. */
 export function resetDrawn(): void {
@@ -73,6 +78,7 @@ export function resetDrawn(): void {
     options: {},
     seriesOptions: {},
     paneFactors: [],
+    paneLabels: [],
     rightOffset: null,
     scaleMargins: {},
     slots: [],

@@ -23,6 +23,7 @@ function candlesBefore(before: number, step: number, count: number, close = 236)
     low: close - 2,
     close,
     volume: 10,
+    buyVolume: 6,
   }));
 }
 
@@ -1005,10 +1006,20 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
     await waitFor(() => expect(drawn.segments).toHaveLength(3));
 
-    expect(drawn.paneFactors).toEqual([4.5, 1, 1]);
+    expect(drawn.paneFactors).toEqual([4.5, 1, 1, 1, 1]);
+    expect(drawn.paneLabels).toEqual([
+      undefined,
+      'Объём',
+      'Покупки − продажи',
+      'Открытый интерес, USDT',
+      'Фандинг, %',
+    ]);
+    const margins = { top: 0.25, bottom: 0.15 };
     expect(drawn.scaleMargins).toEqual({
-      Line: { top: 0.25, bottom: 0.15 },
-      Histogram: { top: 0.25, bottom: 0.15 },
+      volume: margins,
+      delta: margins,
+      interest: margins,
+      funding: margins,
     });
     expect(
       (drawn.options.localization as { priceFormatter?: unknown } | undefined)?.priceFormatter,
@@ -1017,8 +1028,10 @@ describe('the ideas, the open interest and the funding on the chart', () => {
       (drawn.seriesOptions[type] as { priceFormat: { formatter: (value: number) => string } })
         .priceFormat.formatter;
     expect(format('Candlestick')(236.1)).toBe('236.10');
-    expect(format('Histogram')(0.0003)).toBe('0.0300 %');
-    expect(format('Line')(1.15e9)).toBe('1.15 млрд');
+    expect(format('funding')(0.0003)).toBe('0.0300 %');
+    expect(format('interest')(1.15e9)).toBe('1.15 млрд');
+    expect(format('volume')(12.345)).toBe('12.3');
+    expect(format('delta')(-25_400)).toBe('-25.4 тыс');
     await waitFor(() =>
       expect(drawn.segments.flatMap((line) => line.labels.map((label) => label.text))).toEqual([
         'вход 236.10',
@@ -1286,12 +1299,12 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
 
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
-    expect(drawn.series.Line!.at(-1)).toEqual({
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect(drawn.series.interest!.at(-1)).toEqual({
       time: (fourteen - hour) / 1000,
       value: 24_000 * 236,
     });
-    expect(drawn.series.Histogram).toEqual([
+    expect(drawn.series.funding).toEqual([
       { time: (fourteen - 16 * hour) / 1000, value: 0.0001, color: '#3FB37F' },
       { time: (fourteen - 8 * hour) / 1000, value: -0.00004, color: '#E5484D' },
     ]);
@@ -1312,11 +1325,11 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     renderApp('/market/SOLUSDT?timeframe=1h');
 
     await waitFor(() => expect(drawn.candles).toHaveLength(500));
-    expect(drawn.series.Histogram).toHaveLength(2);
-    expect(drawn.series.Line ?? []).toHaveLength(0);
+    expect(drawn.series.funding).toHaveLength(2);
+    expect(drawn.series.interest ?? []).toHaveLength(0);
 
     answer(interestRoute()(new Request('http://x/?timeframe=1h')) as Response);
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
   });
 
   it('keeps the chart when the open interest fails, says so and asks it again by the button', async () => {
@@ -1340,7 +1353,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
         name: 'Повторить',
       }),
     );
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
     expect(screen.queryByRole('alert', { name: 'OI графика' })).toBeNull();
     expect(
       requests.filter((request) => new URL(request.url).pathname.endsWith('/open-interest')).length,
@@ -1350,12 +1363,12 @@ describe('the ideas, the open interest and the funding on the chart', () => {
   it('asks the open interest of an earlier page with the same end', async () => {
     const requests = routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
 
     await scrollChart({ from: 3, to: 120 });
     act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
 
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(1000));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(1000));
     const before = requests
       .map((request) => new URL(request.url))
       .filter((url) => url.pathname.endsWith('/open-interest'))
@@ -1378,17 +1391,17 @@ describe('the ideas, the open interest and the funding on the chart', () => {
         },
       });
       renderApp('/market/SOLUSDT?timeframe=1h');
-      await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
 
       await scrollChart({ from: 3, to: 120 });
       act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
       await waitFor(() => expect(drawn.candles).toHaveLength(1000));
       await waitFor(() => expect(early).toBe(1));
-      expect(drawn.series.Line).toHaveLength(500);
+      expect(drawn.series.interest).toHaveLength(500);
 
       await act(() => vi.advanceTimersByTimeAsync(5_100));
 
-      await waitFor(() => expect(drawn.series.Line).toHaveLength(1000));
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(1000));
       expect(early).toBe(2);
     } finally {
       vi.useRealTimers();
@@ -1405,7 +1418,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
           : interestRoute()(request),
     });
     renderApp('/market/SOLUSDT?timeframe=1h');
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(500));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
 
     await scrollChart({ from: 3, to: 120 });
     act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
@@ -1415,7 +1428,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     fail = false;
     await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
 
-    await waitFor(() => expect(drawn.series.Line).toHaveLength(1000));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(1000));
     expect(screen.queryByRole('alert', { name: 'OI графика' })).toBeNull();
   });
 });
@@ -1457,9 +1470,9 @@ describe('the rows of the panels under the chart', () => {
     });
     renderApp('/market/SOLUSDT?timeframe=1d');
 
-    await waitFor(() => expect(drawn.series.Histogram).toHaveLength(2));
+    await waitFor(() => expect(drawn.series.funding).toHaveLength(2));
     const candleTimes = new Set(drawn.candles.map((candle) => (candle as { time: number }).time));
-    const histogram = drawn.series.Histogram as { time: number; value: number }[];
+    const histogram = drawn.series.funding as { time: number; value: number }[];
     expect(histogram.map((bar) => bar.time)).toEqual([
       (midnight - 2 * day) / 1000,
       (midnight - day) / 1000,
@@ -1468,7 +1481,7 @@ describe('the rows of the panels under the chart', () => {
     expect(histogram[1]!.value).toBeCloseTo(-0.00005, 12);
     expect(histogram.every((bar) => candleTimes.has(bar.time))).toBe(true);
     expect(
-      (drawn.series.Line as { time: number }[]).every((point) => candleTimes.has(point.time)),
+      (drawn.series.interest as { time: number }[]).every((point) => candleTimes.has(point.time)),
     ).toBe(true);
     expect(screen.getByLabelText('Фандинг под графиком')).toHaveTextContent('Фандинг 0.0050 %');
   });

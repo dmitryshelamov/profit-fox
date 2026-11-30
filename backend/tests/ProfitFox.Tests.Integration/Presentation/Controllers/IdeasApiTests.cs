@@ -236,6 +236,7 @@ public sealed class IdeasApiTests
         Assert.That((first.Timeframe, first.Loading, first.Candles.Count), Is.EqualTo(("1h", false, 500)));
         Assert.That(DateTimeOffset.FromUnixTimeMilliseconds(first.Candles[^1].OpenTime), Is.EqualTo(new DateTimeOffset(2026, 11, 22, 13, 0, 0, TimeSpan.Zero)), "the candle closed at 14:00 of the current day");
         Assert.That(earlier.Candles[^1].OpenTime, Is.EqualTo(first.Candles[0].OpenTime - (long)TimeSpan.FromHours(1).TotalMilliseconds), "the page before, without a gap or an overlap");
+        Assert.That(first.Candles[^1].BuyVolume, Is.EqualTo(first.Candles[^1].Volume * 0.48).Within(1e-9), "the volume the buyers started, as the history gave it");
         Assert.That(first.Funding.Select(point => point.Time), Is.All.InRange(first.Candles[0].OpenTime, Now.ToUnixTimeMilliseconds()));
         Assert.That(first.Funding, Has.Count.InRange(62, 63), "a payment every 8 hours over 500 hours");
         Assert.That(fifteen.Candles[1].OpenTime - fifteen.Candles[0].OpenTime, Is.EqualTo((long)TimeSpan.FromMinutes(15).TotalMilliseconds));

@@ -3,6 +3,7 @@ import {
   ColorType,
   createChart,
   createSeriesMarkers,
+  createTextWatermark,
   HistogramSeries,
   type IChartApi,
   type ISeriesApi,
@@ -22,6 +23,7 @@ import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { LineLabels } from './lineLabels';
 import {
   chartHeight,
+  deltaBars,
   type IdeaLine,
   type IdeaMark,
   type LineLabel,
@@ -33,6 +35,9 @@ import {
   scaleAmount,
   scalePrice,
   scaleRate,
+  scaleVolume,
+  shareChartHeight,
+  volumeBar,
 } from './pairSeries';
 
 /** A rate of funding at or above this share, by its size, is lit in the panel (spec «OI и фандинг под графиком»). */
@@ -45,6 +50,14 @@ const lineColors: Record<IdeaLine['kind'], string> = {
   target: chartColors.up,
 };
 
+/** The names written in the top left corner of the panes under the candles, from the top. */
+export const paneLabels = [
+  'Объём',
+  'Покупки − продажи',
+  'Открытый интерес, USDT',
+  'Фандинг, %',
+] as const;
+
 /** The color of the open interest: the token `run` of the theme. */
 const interestColor = '#7AA7FF';
 
@@ -54,7 +67,12 @@ export const edgeBars = 10;
 interface Drawn {
   readonly chart: IChartApi;
   readonly candles: ISeriesApi<'Candlestick'>;
-  /** The panes of the open interest and of funding; none for a share of MOEX (change add-moex-shares). */
+  readonly volume: ISeriesApi<'Histogram'>;
+  /**
+   * The panes of the buys less the sells, of the open interest and of funding; none for a share of MOEX (change
+   * add-moex-shares), whose candles tell no buy volume.
+   */
+  readonly delta: ISeriesApi<'Histogram'> | null;
   readonly interest: ISeriesApi<'Line'> | null;
   readonly funding: ISeriesApi<'Histogram'> | null;
   /** The empty points of the time scale after the last candle up to the term of the open ideas (task 20.2). */
@@ -181,6 +199,18 @@ export function PairChart({
       wickDownColor: chartColors.down,
       priceFormat: { type: 'custom', formatter: scalePrice, minMove: minMoveOf(undefined) },
     });
+    const volumeSeries = chart.addSeries(
+      HistogramSeries,
+      { priceFormat: { type: 'custom', formatter: scaleVolume }, priceLineVisible: false },
+      1,
+    );
+    const deltaSeries = panels
+      ? chart.addSeries(
+          HistogramSeries,
+          { priceFormat: { type: 'custom', formatter: scaleVolume }, priceLineVisible: false },
+          2,
+        )
+      : null;
     const interestSeries = panels
       ? chart.addSeries(
           LineSeries,
@@ -189,14 +219,14 @@ export function PairChart({
             lineWidth: 2,
             priceFormat: { type: 'custom', formatter: scaleAmount },
           },
-          1,
+          3,
         )
       : null;
     const fundingSeries = panels
       ? chart.addSeries(
           HistogramSeries,
           { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
-          2,
+          4,
         )
       : null;
     // The panels about 90 pixels each, as in the mockup, their marks off the edges they share (task 19.14).
@@ -205,12 +235,25 @@ export function PairChart({
       .forEach((pane, index) =>
         pane.setStretchFactor(index === 0 ? paneStretch.candles : paneStretch.panel),
       );
+    // The name of each panel in its top left corner, so the line and the bars under the candles say what they are.
+    chart
+      .panes()
+      .slice(1)
+      .forEach((pane, index) =>
+        createTextWatermark(pane, {
+          horzAlign: 'left',
+          vertAlign: 'top',
+          lines: [{ text: paneLabels[index], color: chartColors.text, fontSize: 11 }],
+        }),
+      );
     // Nothing to draw: only the empty points of the time scale the lines of the open ideas end on (task 20.2).
     const slotsSeries = chart.addSeries(LineSeries, {
       visible: false,
       lastValueVisible: false,
       priceLineVisible: false,
     });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
+    deltaSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
     interestSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
     fundingSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
 
@@ -232,6 +275,8 @@ export function PairChart({
     drawn.current = {
       chart,
       candles: series,
+      volume: volumeSeries,
+      delta: deltaSeries,
       interest: interestSeries,
       funding: fundingSeries,
       slots: slotsSeries,
@@ -301,6 +346,8 @@ export function PairChart({
         close: Number(candle.close),
       })),
     );
+    current.volume.setData(candles.map(volumeBar));
+    current.delta?.setData(deltaBars(candles));
     if (added > 0 && range !== null) {
       current.chart
         .timeScale()
@@ -320,6 +367,8 @@ export function PairChart({
         low: Number(live.low),
         close: Number(live.close),
       });
+      // The live candle tells no buy volume: its bar of the buys less the sells comes when it closes.
+      drawn.current.volume.update(volumeBar(live));
     }
   }, [live, candles.length]);
 
@@ -510,7 +559,12 @@ export function PairChart({
   });
 
   return (
-    <div ref={container} className="w-full" style={{ height: chartHeight }} data-testid="chart" />
+    <div
+      ref={container}
+      className="w-full"
+      style={{ height: panels ? chartHeight : shareChartHeight }}
+      data-testid="chart"
+    />
   );
 }
 

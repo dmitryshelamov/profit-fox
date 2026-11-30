@@ -21,7 +21,11 @@ public sealed record PairChartResponse(
 /// </summary>
 public sealed record PairOpenInterestResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> OpenInterest);
 
-public sealed record ChartCandle(long OpenTime, double Open, double High, double Low, double Close, double Volume);
+/// <summary>
+///     A closed candle of the chart of a pair. <see cref="BuyVolume" />: the volume the buyers started, null when the history
+///     did not tell it.
+/// </summary>
+public sealed record ChartCandle(long OpenTime, double Open, double High, double Low, double Close, double Volume, double? BuyVolume);
 
 public sealed record ChartPoint(long Time, double Value);
 

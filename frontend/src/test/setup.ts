@@ -64,7 +64,7 @@ HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
 // call after `remove()` (task 19.1). Like the library (task 22.1), a range, a `rightOffset` or a scroll position given
 // to the time scale is applied on the next animation frame, while new data moves the time scale at once.
 vi.mock('lightweight-charts', async () => {
-  const { drawn } = await import('./chart');
+  const { drawn, paneNames } = await import('./chart');
   /** The bars in view of a chart nobody scrolled or zoomed: about its width over the spacing of its bars. */
   const defaultBarsInView = 150;
   /** The width of the time scale in pixels: the bars in view of a new chart at the spacing of 6 pixels. */
@@ -216,9 +216,10 @@ vi.mock('lightweight-charts', async () => {
           };
         });
       // The panes of the chart, the same on every call, with the stretch each was given (task 19.14).
-      const panes = [0, 1, 2].map((index) =>
+      const panes = [0, 1, 2, 3, 4].map((index) =>
         guarded(
           {
+            paneIndex: index,
             setHeight: vi.fn(),
             setStretchFactor: vi.fn((factor: number) => {
               drawn.paneFactors[index] = factor;
@@ -237,7 +238,10 @@ vi.mock('lightweight-charts', async () => {
               crosshairMarkerVisible?: boolean;
               visible?: boolean;
             },
+            pane?: number,
           ) => {
+            // A series of a panel under the candles is kept by the name of its pane, the others by their type.
+            const key = pane === undefined || pane === 0 ? type : paneNames[pane]!;
             // A series not shown holds the empty points of the time scale after the last candle (task 20.2).
             if (options?.visible === false) {
               const slots = {
@@ -263,7 +267,7 @@ vi.mock('lightweight-charts', async () => {
             if (segment !== null) {
               drawn.segments.push(segment);
             } else {
-              drawn.seriesOptions[type] = { ...drawn.seriesOptions[type], ...options };
+              drawn.seriesOptions[key] = { ...drawn.seriesOptions[key], ...options };
             }
 
             const series = {
@@ -279,14 +283,24 @@ vi.mock('lightweight-charts', async () => {
                   return;
                 }
 
-                drawn.series[type] = data;
+                drawn.series[key] = data;
                 if (type === 'Candlestick') {
                   drawn.candles = data;
                   drawn.setData += 1;
                 }
               }),
               update: vi.fn((bar: { time: number }) => {
-                drawn.updates.push(bar);
+                if (type === 'Candlestick') {
+                  drawn.updates.push(bar);
+                } else {
+                  drawn.series[key] = [
+                    ...(drawn.series[key] ?? []).filter(
+                      (point) => (point as { time: number }).time !== bar.time,
+                    ),
+                    bar,
+                  ];
+                }
+
                 change(() => {
                   const row = rows.get(series) ?? [];
                   rows.set(series, [
@@ -304,12 +318,12 @@ vi.mock('lightweight-charts', async () => {
               }),
               priceScale: () => ({
                 applyOptions: vi.fn((next: { scaleMargins?: unknown }) => {
-                  drawn.scaleMargins[type] = next.scaleMargins;
+                  drawn.scaleMargins[key] = next.scaleMargins;
                 }),
               }),
               applyOptions: vi.fn((next: Record<string, unknown>) => {
                 if (segment === null) {
-                  drawn.seriesOptions[type] = { ...drawn.seriesOptions[type], ...next };
+                  drawn.seriesOptions[key] = { ...drawn.seriesOptions[key], ...next };
                 }
               }),
               attachPrimitive: vi.fn(
@@ -405,6 +419,13 @@ vi.mock('lightweight-charts', async () => {
       };
       return guarded(chart, isRemoved);
     }),
+    // The names written on the panes: kept by the index of the pane, the text of each line.
+    createTextWatermark: vi.fn(
+      (pane: { paneIndex: number }, options: { lines?: { text: string }[] }) => {
+        drawn.paneLabels[pane.paneIndex] = (options.lines ?? []).map((line) => line.text).join(' ');
+        return { applyOptions: vi.fn(), detach: vi.fn() };
+      },
+    ),
     createSeriesMarkers: vi.fn(
       (
         series: { segment?: unknown; owner?: { isRemoved: () => boolean } },
