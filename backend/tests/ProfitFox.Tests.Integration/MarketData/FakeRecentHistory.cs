@@ -86,7 +86,7 @@ internal static class FakeRecentHistory
             {
                 if (run is { } start)
                 {
-                    covered.Add(new { from = Text(start), to = Text(open) });
+                    covered.Add(new { from = Text(start), until = Text(open) });
                     run = null;
                 }
 
@@ -115,7 +115,7 @@ internal static class FakeRecentHistory
 
         if (run is { } last)
         {
-            covered.Add(new { from = Text(last), to = Text(open) });
+            covered.Add(new { from = Text(last), until = Text(open) });
         }
 
         return Results.Json(new { loading = false, candles, covered });
