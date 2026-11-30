@@ -2,12 +2,13 @@ using MediatR;
 
 using Microsoft.AspNetCore.Mvc;
 
-using ProfitFox.Application.Commands.Trades.ChangeTradeIdeaStop;
 using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
+using ProfitFox.Application.Commands.Trades.DropTradeHandStop;
 using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.ResolveTrade;
+using ProfitFox.Application.Commands.Trades.SetTradeHandStop;
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
@@ -124,19 +125,37 @@ public class TradesController(ISender sender) : ControllerBase
     }
 
     /// <summary>
-    ///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this open trade;
-    ///     its stop is counted anew and the trading Worker puts it on Bybit. A refusal answers 409 with its text.
+    ///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decision 6): the stop of this open trade set by hand,
+    ///     as typed; the trading Worker puts it on Bybit. A refusal answers 409 with its text.
     /// </summary>
-    [HttpPut("{id:guid}/stop", Name = "ChangeTradeIdeaStop")]
-    [ProducesResponseType<TradeIdeaStopResponse>(StatusCodes.Status200OK)]
+    [HttpPut("{id:guid}/stop", Name = "SetTradeHandStop")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<TradeIdeaStopResponse>> ChangeIdeaStop(Guid id, ChangeTradeIdeaStopRequest request, CancellationToken cancellation)
+    public async Task<ActionResult<TradeResponse>> SetHandStop(Guid id, SetTradeHandStopRequest request, CancellationToken cancellation)
     {
-        return await Answer<TradeIdeaStopResponse>(async () =>
+        return await Answer<TradeResponse>(async () =>
         {
-            TradeIdeaStopChange change = await sender.Send(new ChangeTradeIdeaStopCommand(id, request.IdeaStop), cancellation);
-            return new TradeIdeaStopResponse(await Window(id, cancellation), change.AtLimit);
+            await sender.Send(new SetTradeHandStopCommand(id, request.Stop), cancellation);
+            return await Window(id, cancellation);
+        });
+    }
+
+    /// <summary>
+    ///     «Вернуть к риску» (change hand-stop-over-loss-limit, design.md, decisions 4 and 6): the stop set by hand of this open
+    ///     trade goes back to the stop of its idea and the limit of the loss now; the trading Worker puts it on Bybit. A trade
+    ///     without a stop by hand, not open, or whose new stop the price has passed answers 409 with the refusal.
+    /// </summary>
+    [HttpDelete("{id:guid}/stop", Name = "DropTradeHandStop")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TradeResponse>> DropHandStop(Guid id, CancellationToken cancellation)
+    {
+        return await Answer<TradeResponse>(async () =>
+        {
+            await sender.Send(new DropTradeHandStopCommand(id), cancellation);
+            return await Window(id, cancellation);
         });
     }
 

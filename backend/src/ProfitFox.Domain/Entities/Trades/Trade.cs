@@ -373,43 +373,6 @@ public sealed class Trade
     }
 
     /// <summary>
-    ///     Sets the stop of the idea of this open trade only (change edit-trade-stop-and-plan, design.md, decision 2; spec
-    ///     trade-risk «Стоп идеи сделки»): the price on the step of the pair, and the stop of the trade counted anew by the rule
-    ///     of the entry — the nearer of the stop of the idea and the limit <paramref name="percent" /> from the price of the
-    ///     click —, or the stop of the idea itself without a limit. A stop that changed is marked to be sent and forgets the last
-    ///     refusal. Whether anything changed.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The trade is not open.</exception>
-    public bool ChangeIdeaStop(decimal ideaStop, decimal? percent, decimal tickSize)
-    {
-        if (State != TradeState.Open)
-        {
-            throw new InvalidOperationException($"The stop of the idea of a trade changes only while it is open, not {State}.");
-        }
-
-        decimal rounded = ProtectiveStop.ToStep(ideaStop, tickSize, MidpointRounding.AwayFromZero);
-        bool changed = _ideaStop != rounded;
-        _ideaStop = rounded;
-        (decimal price, StopSource source) = percent is { } limit ? StopBy(limit, tickSize) : (rounded, StopSource.Idea);
-        if (percent is not null && _lossLimit != percent)
-        {
-            _lossLimit = percent;
-            changed = true;
-        }
-
-        if (price == _stop && source == _stopSource)
-        {
-            return changed;
-        }
-
-        _stop = price;
-        _stopSource = source;
-        StopMoved = true;
-        StopRefusal = null;
-        return true;
-    }
-
-    /// <summary>
     ///     Replaces the levels and the trailing stop of the plan of this open trade (change edit-trade-stop-and-plan, design.md,
     ///     decision 6; spec trade-profit-protection «План сделки»): <paramref name="levels" /> are all of them, the filled ones
     ///     first; the trigger of the breakeven stays. Numbers of the trailing stop that changed send it anew — or clear the one

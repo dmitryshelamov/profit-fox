@@ -58,7 +58,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 4. API
 
-- [ ] 4.1 `PUT /api/trades/{id}/stop` с телом `{ stop }` и ответом `TradeResponse`, `DELETE /api/trades/{id}/stop`,
+- [x] 4.1 `PUT /api/trades/{id}/stop` с телом `{ stop }` и ответом `TradeResponse`, `DELETE /api/trades/{id}/stop`,
   `stopSource` `hand` (design, решение 6). Проверить тестами `TradesControllerTests`: `PUT` — 200, 404, 409; `DELETE` —
   200 со стопом по пределу, 404, 409 у сделки без стопа руками; `stopSource` `hand` в `GET /api/trades/{id}` и в списке;
   в схеме нет `TradeIdeaStopResponse` и `atLimit`.
@@ -178,3 +178,10 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   сменилась только команда, ожидания прежние. `TraderWorkerTests.LossLimit.cs` и тесты безубытка не правились.
 - **3.4 — кода нет**: `PreviewLossLimitQuery` пропускает сделку со стопом руками через `StopBy` (2.3), как и задумано в
   решении 3; тест `A_trade_with_a_stop_set_by_hand_is_not_told` поэтому без 2.3 падает, а без правки запроса — нет.
+- **4.1 — переписан `TradesControllerTests.Changing_the_stop_of_the_idea_answers_the_trade_and_the_limit_409_and_404`** →
+  `Setting_the_stop_by_hand_answers_the_trade_409_and_404`: ответ был `{ trade, atLimit: true }` со стопом `230.28`
+  «limit» и `ideaStop` `228`, стал `TradeResponse` со стопом `228` «hand» и `ideaStop` `231.38`. Новый тест «Вернуть к
+  риску» берёт идею со стопом `225` (дальше предела 3 % — `230.28`), чтобы возврат дал стоп по пределу, как в задаче; у
+  идеи стенда со стопом `231.38` возврат даёт стоп идеи. Тест схемы читает `/openapi/v1.json` так же, как
+  `AccountsControllerTests`. `TradeIdeaStopChange`, `TradeIdeaStopResponse`, `ChangeTradeIdeaStopRequest`,
+  `ChangeTradeIdeaStopCommand` и `Trade.ChangeIdeaStop` удалены.
