@@ -723,6 +723,30 @@ describe('the protection of the profit in «Сделки»', () => {
     expect(cells(xrp)[6]).toBe('230.28по пределу 3 %');
   });
 
+  // Change hand-stop-over-loss-limit, task 5.3; spec idea-trades «Пометка в списке».
+  it('marks the stop set by hand «руками», and the breakeven in force over it «в ноль»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({ stop: 228, activeStop: 228, stopSource: 'hand', breakeven: false }),
+        trade({
+          id: 'trade-xrp',
+          symbol: 'XRPUSDT',
+          stop: 228,
+          activeStop: 237.68,
+          stopSource: 'hand',
+          breakeven: true,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const sol = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(sol)[6]).toBe('228.00руками');
+    expect(within(sol).getByText('руками')).toHaveClass('text-warn');
+    const xrp = screen.getByRole('row', { name: 'XRPUSDT breakout-long 1h' });
+    expect(cells(xrp)[6]).toBe('237.68в ноль');
+  });
+
   // Scenario «Рубеж исполнен».
   it('shows the levels filled of those placed under the target and the share left under the amount', async () => {
     routes({ 'GET /api/trades': tradePage([trade({ levels, heldShare: 0.5 })]) });

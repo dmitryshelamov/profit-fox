@@ -4,12 +4,13 @@ import { bodiesOf, fakeApi, json } from '@/test/fakeApi';
 import { trade } from '@/test/trades';
 
 import {
-  changeTradeIdeaStop,
   changeTradePlan,
   closeReasons,
+  dropTradeHandStop,
   getTrade,
   moveTradeEnd,
   previewLossLimit,
+  setTradeHandStop,
 } from './trades';
 
 // Change add-trade-window, task 5.1 (design.md, decisions 7 and 8): one trade by its id, and «Сохранить срок».
@@ -89,31 +90,44 @@ describe('a new limit of the loss on the API', () => {
 describe('the stop and the plan of a trade on the API', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('changes the stop of the idea and gives the trade with atLimit', async () => {
-    const changed = trade({ ideaStop: 228, stop: 230.28, stopSource: 'limit' });
-    const requests = fakeApi({
-      'PUT /api/trades/trade-sol/stop': () => json({ trade: changed, atLimit: true }),
-    });
+  // Change hand-stop-over-loss-limit, task 5.1 (design.md, decisions 6 and 9): the stop set by hand and «Вернуть к риску».
+  it('sets the stop by hand and gives the trade', async () => {
+    const changed = trade({ stop: 228, stopSource: 'hand' });
+    const requests = fakeApi({ 'PUT /api/trades/trade-sol/stop': () => json(changed) });
 
-    expect(await changeTradeIdeaStop('trade-sol', 228)).toEqual({
-      ok: true,
-      trade: changed,
-      atLimit: true,
-    });
-    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([
-      { ideaStop: 228 },
-    ]);
+    expect(await setTradeHandStop('trade-sol', 228)).toEqual({ ok: true, trade: changed });
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([{ stop: 228 }]);
   });
 
-  it('gives the refusal of the stop on 409', async () => {
+  it('gives the refusal of the stop by hand on 409', async () => {
     fakeApi({
       'PUT /api/trades/trade-sol/stop': () =>
         json({ status: 409, detail: 'Сделка уже закрывается.' }, 409),
     });
 
-    expect(await changeTradeIdeaStop('trade-sol', 233)).toEqual({
+    expect(await setTradeHandStop('trade-sol', 233)).toEqual({
       ok: false,
       reason: 'Сделка уже закрывается.',
+    });
+  });
+
+  it('takes the stop by hand back to the risk and gives the trade', async () => {
+    const back = trade({ stop: 230.28, stopSource: 'limit' });
+    const requests = fakeApi({ 'DELETE /api/trades/trade-sol/stop': () => json(back) });
+
+    expect(await dropTradeHandStop('trade-sol')).toEqual({ ok: true, trade: back });
+    expect(requests.map((request) => request.method)).toEqual(['DELETE']);
+  });
+
+  it('gives the refusal of the return to the risk on 409', async () => {
+    fakeApi({
+      'DELETE /api/trades/trade-sol/stop': () =>
+        json({ status: 409, detail: 'Стоп по «Риску» 97 уже за ценой 96.' }, 409),
+    });
+
+    expect(await dropTradeHandStop('trade-sol')).toEqual({
+      ok: false,
+      reason: 'Стоп по «Риску» 97 уже за ценой 96.',
     });
   });
 

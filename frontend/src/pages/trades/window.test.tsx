@@ -533,22 +533,20 @@ describe('the stop in the protection of a trade', () => {
     vi.unstubAllGlobals();
   });
 
-  // A stop of the idea saved beyond the limit: the trade tells its stop at the limit going to Bybit, not the warning again.
-  it('tells a saved stop beyond the limit as going to Bybit, not as a warning', async () => {
-    routes(
-      trade({
-        ideaStop: 228,
-        stop: 230.28,
-        stopSource: 'limit',
-        activeStop: 230.28,
-        stopMoved: true,
-      }),
-    );
+  // Change hand-stop-over-loss-limit, task 5.2: a stop set by hand beyond the limit stands «руками» and goes to Bybit; its
+  // field shows the stop by hand, not the stop of the idea at the click.
+  it('tells a saved stop by hand beyond the limit as «руками» going to Bybit, its price in the field', async () => {
+    routes(trade({ stop: 228, stopSource: 'hand', activeStop: 228, stopMoved: true }));
     renderApp('/trades?trade=trade-sol');
     const dialog = await window_();
 
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'Стоп сделки228.00 · руками',
+    );
+    expect(stopField(dialog).value).toBe('228');
     expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится на бирже');
-    expect(within(dialog).getByTestId('stop-state')).not.toHaveTextContent('дальше предела');
+    expect(within(dialog).getByTestId('trade-protection')).not.toHaveTextContent('предел');
+    expect(saveStop(dialog)).toBeDisabled();
   });
 
   // Scenario «Открытая сделка с планом»: the stop.
@@ -573,33 +571,42 @@ describe('the stop in the protection of a trade', () => {
     );
   });
 
-  // Scenario «Стоп дальше предела».
-  it('warns before saving that a stop farther than the limit stands at the limit', async () => {
-    const requests = routes(trade());
+  // Scenario «Стоп дальше предела» (change hand-stop-over-loss-limit, task 5.2): nothing about the limit before the save,
+  // and the stop stands as typed «руками» after it.
+  it('does not write about the limit for a stop beyond it and shows it «руками» once saved', async () => {
+    let current = trade();
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'PUT /api/trades/trade-sol/stop': () => {
+        current = trade({ stop: 228, stopSource: 'hand', activeStop: 228, stopMoved: true });
+        return json(current);
+      },
+    });
     renderApp('/trades?trade=trade-sol');
     const dialog = await window_();
 
     fireEvent.change(stopField(dialog), { target: { value: '228.00' } });
 
-    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent(
-      '228.00 дальше предела 3 % — стоп сделки встанет на 230.28',
-    );
-    expect(within(dialog).getByTestId('stop-state').firstChild).toHaveClass('text-warn');
+    expect(within(dialog).getByTestId('stop-state')).toBeEmptyDOMElement();
+    expect(within(dialog).getByTestId('trade-protection')).not.toHaveTextContent('предел');
     expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+
+    await userEvent.click(saveStop(dialog));
+
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+        'Стоп сделки228.00 · руками',
+      ),
+    );
   });
 
-  it('does not warn about a stop nearer than the limit, and warns the other way for a short', async () => {
+  it('does not write about the limit for a short either', async () => {
     routes(trade({ side: 'short', clickPrice: 237.4, limitStop: 244.52, ideaStop: 243 }));
     renderApp('/trades?trade=trade-sol');
     const dialog = await window_();
 
-    fireEvent.change(stopField(dialog), { target: { value: '244' } });
-    expect(within(dialog).getByTestId('stop-state')).toBeEmptyDOMElement();
-
     fireEvent.change(stopField(dialog), { target: { value: '246' } });
-    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent(
-      '246.00 дальше предела 3 % — стоп сделки встанет на 244.52',
-    );
+    expect(within(dialog).getByTestId('stop-state')).toBeEmptyDOMElement();
   });
 
   // Scenario «Сохранить стоп».
@@ -608,14 +615,14 @@ describe('the stop in the protection of a trade', () => {
     const requests = routes(current, {
       'GET /api/trades/trade-sol': () => json(current),
       'PUT /api/trades/trade-sol/stop': async (request) => {
-        const body = (await request.clone().json()) as { ideaStop: number };
+        const body = (await request.clone().json()) as { stop: number };
         current = trade({
-          ideaStop: body.ideaStop,
-          stop: body.ideaStop,
-          activeStop: body.ideaStop,
+          stop: body.stop,
+          stopSource: 'hand',
+          activeStop: body.stop,
           stopMoved: true,
         });
-        return json({ trade: current, atLimit: false });
+        return json(current);
       },
     });
     renderApp('/trades?trade=trade-sol');
@@ -624,15 +631,14 @@ describe('the stop in the protection of a trade', () => {
     fireEvent.change(stopField(dialog), { target: { value: '233.00' } });
     await userEvent.click(saveStop(dialog));
 
-    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([
-      { ideaStop: 233 },
-    ]);
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([{ stop: 233 }]);
     await waitFor(() =>
       expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится на бирже'),
     );
     expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
-      'Стоп сделки233.00 · стоп идеи',
+      'Стоп сделки233.00 · руками',
     );
+    expect(stopField(dialog).value).toBe('233');
     expect(saveStop(dialog)).toBeDisabled();
     expect(screen.getByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
   });
@@ -654,12 +660,26 @@ describe('the stop in the protection of a trade', () => {
     expect(saveStop(dialog)).toBeEnabled();
   });
 
+  // Scenario «Стоп не меняли» for a stop set by hand: the field holds it, and the stop of the idea is another price.
+  it('does not save a stop equal to the stop by hand', async () => {
+    routes(trade({ stop: 228, stopSource: 'hand', activeStop: 228 }));
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(saveStop(dialog)).toBeDisabled();
+    fireEvent.change(stopField(dialog), { target: { value: '231.38' } });
+    expect(saveStop(dialog)).toBeEnabled();
+    fireEvent.change(stopField(dialog), { target: { value: '228.0' } });
+    expect(saveStop(dialog)).toBeDisabled();
+  });
+
   // Scenario «Идея без стопа».
   it('leaves the field empty for an idea without a stop and takes the price typed as its stop', async () => {
     const requests = routes(
       trade({ ideaStop: null, stop: 230.28, activeStop: 230.28, stopSource: 'limit' }),
       {
-        'PUT /api/trades/trade-sol/stop': () => json({ trade: trade(), atLimit: false }),
+        'PUT /api/trades/trade-sol/stop': () =>
+          json(trade({ stop: 232, stopSource: 'hand', activeStop: 232 })),
       },
     );
     renderApp('/trades?trade=trade-sol');
@@ -672,9 +692,7 @@ describe('the stop in the protection of a trade', () => {
     fireEvent.change(stopField(dialog), { target: { value: '232' } });
     await userEvent.click(saveStop(dialog));
 
-    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([
-      { ideaStop: 232 },
-    ]);
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sol/stop')).toEqual([{ stop: 232 }]);
   });
 
   // Scenario «Биржа отказала»: the stop.
@@ -743,11 +761,81 @@ describe('the stop in the protection of a trade', () => {
       expect(block, state).toHaveTextContent('+1 % → 50 % исполнен · +3 % → 30 % снят');
       expect(block, state).toHaveTextContent('после +1.5 %, расстояние 0.7 %');
       expect(within(dialog).queryByRole('button', { name: 'Сохранить стоп' }), state).toBeNull();
+      expect(within(dialog).queryByRole('button', { name: 'Вернуть к риску' }), state).toBeNull();
       expect(within(dialog).queryByRole('button', { name: 'Сохранить план' }), state).toBeNull();
       expect(within(dialog).queryByLabelText('Стоп идеи'), state).toBeNull();
       app.unmount();
       vi.unstubAllGlobals();
     }
+  });
+  // Change hand-stop-over-loss-limit, task 5.2: a trade closing with a stop by hand shows it as text, without the buttons.
+  it('shows the stop by hand of a trade not open as text without «Вернуть к риску»', async () => {
+    routes(trade({ state: 'closing', stop: 228, stopSource: 'hand', activeStop: 228 }));
+    renderApp('/trades?trade=trade-sol');
+    const block = within(await window_()).getByTestId('trade-protection');
+
+    expect(block).toHaveTextContent('Стоп сделки228.00 · руками');
+    expect(block).toHaveTextContent('Стоп идеи228.00');
+    expect(within(block).queryByRole('button', { name: 'Вернуть к риску' })).toBeNull();
+  });
+
+  // Scenario «Вернуть к риску».
+  it('takes the stop by hand back to the risk: the stop of the idea in the field, going to Bybit, no button', async () => {
+    let current = trade({ stop: 228, stopSource: 'hand', activeStop: 228 });
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'DELETE /api/trades/trade-sol/stop': () => {
+        current = trade({ stopMoved: true });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Вернуть к риску' }));
+
+    await waitFor(() => expect(stopField(dialog).value).toBe('231.38'));
+    expect(requests.filter((request) => request.method === 'DELETE')).toHaveLength(1);
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'Стоп сделки231.38 · стоп идеи',
+    );
+    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится на бирже');
+    expect(within(dialog).queryByRole('button', { name: 'Вернуть к риску' })).toBeNull();
+  });
+
+  // Scenario «Без стопа руками».
+  it('has no «Вернуть к риску» for a stop of the idea or at the limit', async () => {
+    for (const shown of [
+      trade(),
+      trade({ stop: 230.28, activeStop: 230.28, stopSource: 'limit' }),
+    ]) {
+      routes(shown);
+      const app = renderApp('/trades?trade=trade-sol');
+
+      expect(
+        within(await window_()).queryByRole('button', { name: 'Вернуть к риску' }),
+        shown.stopSource,
+      ).toBeNull();
+      app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows the refusal of «Вернуть к риску» under the field and keeps the stop by hand', async () => {
+    routes(trade({ stop: 228, stopSource: 'hand', activeStop: 228 }), {
+      'DELETE /api/trades/trade-sol/stop': () =>
+        json({ status: 409, detail: 'Стоп по «Риску» 230.28 уже за ценой 229.90.' }, 409),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Вернуть к риску' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Стоп по «Риску» 230.28 уже за ценой 229.90.');
+    expect(alert.previousElementSibling).toHaveAttribute('data-testid', 'stop-state');
+    expect(stopField(dialog).value).toBe('228');
+    expect(screen.getByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeInTheDocument();
   });
 });
 

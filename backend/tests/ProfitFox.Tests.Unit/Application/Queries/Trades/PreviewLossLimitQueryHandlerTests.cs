@@ -71,6 +71,20 @@ public sealed class PreviewLossLimitQueryHandlerTests
         Assert.That(await Preview(3m), Is.Empty);
     }
 
+    // Change hand-stop-over-loss-limit, task 3.4; spec «Сделка со стопом руками»: its stop stays, so it is neither among the
+    // stops that change nor among the trades that close.
+    [Test]
+    public async Task A_trade_with_a_stop_set_by_hand_is_not_told()
+    {
+        Open("XPINUSDT", TradeSide.Long, 100m, 90m, 100m, source: StopSource.Hand);
+        Trade lab = Open("LABUSDT", TradeSide.Short, 100m, 110m, 96m);
+        Open("NESUSDT", TradeSide.Short, 0.3133m, 0.3446m, 0.3290m, tick: 0.0001m, source: StopSource.Hand);
+
+        IReadOnlyList<LossLimitPreviewRow> rows = await Preview(3m);
+
+        Assert.That(rows.Select(row => row.TradeId), Is.EqualTo(new[] { lab.Id }));
+    }
+
     // A trade waiting for its entry gets its new stop with the entry: it never closes by the market.
     [Test]
     public async Task A_trade_waiting_for_its_entry_past_the_new_stop_does_not_close()

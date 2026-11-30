@@ -12,14 +12,9 @@ public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount)
 public sealed record MoveTradeEndRequest(long Until);
 
 /// <summary>
-///     «Сохранить стоп» (change edit-trade-stop-and-plan, design.md, decision 9): the stop of the idea of this trade, a price.
+///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decision 6): the stop of this trade set by hand, a price.
 /// </summary>
-public sealed record ChangeTradeIdeaStopRequest(decimal IdeaStop);
-
-/// <summary>
-///     The trade after «Сохранить стоп», and whether its stop stands at the limit of the loss rather than at the price typed.
-/// </summary>
-public sealed record TradeIdeaStopResponse(TradeResponse Trade, bool AtLimit);
+public sealed record SetTradeHandStopRequest(decimal Stop);
 
 /// <summary>
 ///     A level of the plan of a trade: the trigger and the share in percent.
@@ -113,7 +108,8 @@ public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quant
 /// <summary>
 ///     A trade by an idea (spec idea-trades «Раздел „Сделки“»): its idea as it was at the click, the account by id — empty once
 ///     removed — and name, the amount and the leverage, the price of the click, the quantity of the entry and what is held,
-///     the stop with its source, the target; the state (<c>pending</c>, <c>open</c>, <c>closing</c>, <c>closed</c>,
+///     the stop with its source (<c>idea</c>, <c>limit</c>, or <c>hand</c> for one set by hand — change
+///     hand-stop-over-loss-limit), the target; the state (<c>pending</c>, <c>open</c>, <c>closing</c>, <c>closed</c>,
 ///     <c>cancelled</c>, <c>error</c>) with its reason and the reason of the close (<c>target</c>, <c>stop</c>, <c>time</c>,
 ///     <c>manual</c>, <c>halt</c>, <c>no-stop</c>, <c>liquidation</c>, <c>adl</c>, <c>exchange</c>); the mean prices of the entry
 ///     and the exit, the fees, the funding, the outcome in USDT and as a fraction of the amount, the result now and when it was

@@ -526,7 +526,8 @@ public sealed class Trader(
     ///     Brings the stop of a trade waiting for its entry or open to the limit of the loss of the settings (change
     ///     apply-loss-limit-to-open-trades, design.md, decision 3): a trade whose stop was counted by another limit — or by one
     ///     not known — is counted anew under its lock by the step of the price of its pair; without the rules of the pair it
-    ///     waits for the next pass. A trade waiting for its entry sends its new stop with the entry, unless the entry may have
+    ///     waits for the next pass. A stop set by hand stays and only the limit is kept, so nothing goes to the exchange (change
+    ///     hand-stop-over-loss-limit, design.md, decision 3). A trade waiting for its entry sends its new stop with the entry, unless the entry may have
     ///     gone already: then the stop is marked to be sent once the trade is open. The trade as it is now.
     /// </summary>
     private async Task<TradeBook> LossLimitAsync(TradeBook book, TradeSettings risk, CancellationToken cancellationToken)
@@ -629,9 +630,9 @@ public sealed class Trader(
                 }
 
                 changed.Trade.StopMoved = false;
-                // A stop of the idea the owner set closes «по стопу», one at the limit «по пределу потери» (change
-                // edit-trade-stop-and-plan, spec trade-risk «Стоп идеи сделки за ценой»).
-                TradeEventHandler.AddClose(changed, changed.Trade.StopSource == StopSource.Idea ? TradeCloseReason.Stop : TradeCloseReason.LossLimit, now);
+                // A stop of the idea or one the owner set by hand closes «по стопу», one at the limit «по пределу потери»
+                // (change hand-stop-over-loss-limit, design.md, decision 7; spec trade-risk «Стоп идеи сделки за ценой»).
+                TradeEventHandler.AddClose(changed, changed.Trade.StopSource == StopSource.Limit ? TradeCloseReason.LossLimit : TradeCloseReason.Stop, now);
                 return true;
             }, null, cancellationToken);
             logger.LogWarning("Trade {Trade} on {Symbol}: the price {Price} is past its new stop {Stop} ({Source}), it closes by the market.", trade.Id, trade.Symbol, known, stop, trade.StopSource);
