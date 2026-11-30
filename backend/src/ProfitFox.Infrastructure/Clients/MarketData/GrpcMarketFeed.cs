@@ -14,6 +14,8 @@ using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData.Protos;
 
+using Exchange = ProfitFox.Infrastructure.Clients.MarketData.Protos.Exchange;
+
 namespace ProfitFox.Infrastructure.Clients.MarketData;
 
 /// <summary>

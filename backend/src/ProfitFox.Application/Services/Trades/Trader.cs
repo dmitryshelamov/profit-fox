@@ -11,6 +11,7 @@ using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Exceptions;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -55,6 +56,9 @@ public sealed class Trader(
     private static readonly TimeSpan Overlap = TimeSpan.FromMinutes(1);
 
     private readonly Channel<Signal> _inbox = Channel.CreateUnbounded<Signal>(new UnboundedChannelOptions { SingleReader = true });
+
+    // The accounts of another exchange with a trade the Worker was told of once: the warning is written once per account.
+    private readonly HashSet<Guid> _foreign = [];
     private readonly Dictionary<Guid, Feed> _feeds = [];
     private readonly Dictionary<string, IExchangeSubscription> _priceStreams = new Dictionary<string, IExchangeSubscription>(StringComparer.Ordinal);
     private readonly Dictionary<string, decimal> _marks = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -277,10 +281,22 @@ public sealed class Trader(
                 continue;
             }
 
+            // An account of another exchange is never led on Bybit (change add-tinvest-accounts, design.md, decision 4): a trade
+            // of it can only be a row written past the API.
+            if (account.Exchange != Exchange.Bybit)
+            {
+                if (_foreign.Add(id))
+                {
+                    logger.LogWarning("Account {Account} is of {Exchange}, not of Bybit: its trades are not led.", account.Name, account.Exchange);
+                }
+
+                continue;
+            }
+
             ExchangeCredentials credentials;
             try
             {
-                credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+                credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
             }
             catch (SecretUnreadableException exception)
             {
@@ -1431,12 +1447,14 @@ public sealed class Trader(
             return feed.Credentials;
         }
 
-        if (await accounts.FindAsync(id, cancellationToken) is not { } account || await accounts.SecretAsync(id, cancellationToken) is not { } secret)
+        if (await accounts.FindAsync(id, cancellationToken) is not { } account
+            || account.Exchange != Exchange.Bybit
+            || await accounts.SecretAsync(id, cancellationToken) is not { } secret)
         {
             return null;
         }
 
-        return new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+        return new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
     }
 
     // ------------------------------------------------------------------ the prices and the loss of the day

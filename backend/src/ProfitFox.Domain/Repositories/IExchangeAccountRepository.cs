@@ -4,8 +4,9 @@ using ProfitFox.Domain.ValueObjects.Accounts;
 namespace ProfitFox.Domain.Repositories;
 
 /// <summary>
-///     Where the accounts of the exchange are kept (change add-exchange-accounts, design.md, decision 3): a name is one of its
-///     kind without regard to case, and so is a UID. The encrypted secret is given only by <see cref="SecretAsync" />, to the
+///     Where the accounts of the exchanges are kept (change add-exchange-accounts, design.md, decision 3): a name is one of its
+///     kind without regard to case among the accounts of every exchange, a UID is one of its kind, and so is an account at
+///     the broker T-Invest (change add-tinvest-accounts, design.md, decision 1). The encrypted secret is given only by <see cref="SecretAsync" />, to the
 ///     handlers that call the exchange.
 /// </summary>
 public interface IExchangeAccountRepository
@@ -18,7 +19,8 @@ public interface IExchangeAccountRepository
     Task<ExchangeAccount?> FindAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     Writes a new account with its encrypted secret; false when another account has the name or the UID.
+    ///     Writes a new account with its encrypted secret — the secret of Bybit or the token of T-Invest —; false when another
+    ///     account has the name, the UID or the account at the broker.
     /// </summary>
     Task<bool> AddAsync(ExchangeAccount account, ProtectedSecret secret, CancellationToken cancellationToken);
 
@@ -28,9 +30,15 @@ public interface IExchangeAccountRepository
     Task<bool> RenameAsync(Guid id, string name, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     Keeps the margin mode Bybit named now in place of the one before; false when there is no account.
+    ///     Keeps the margin mode Bybit named now, or the margin trading T-Invest told of, in place of the one before; false
+    ///     when there is no account.
     /// </summary>
     Task<bool> SetMarginModeAsync(Guid id, string? marginMode, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Keeps the tariff T-Invest named now in place of the one before; false when there is no account.
+    /// </summary>
+    Task<bool> SetTariffAsync(Guid id, string? tariff, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Writes how the trading Worker reads the account — <c>stream</c>, <c>poll</c> or null — and since when, when it changed,

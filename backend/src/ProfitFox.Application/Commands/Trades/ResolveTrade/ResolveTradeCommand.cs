@@ -6,6 +6,7 @@ using ProfitFox.Application.Ports.Security;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Trades.ResolveTrade;
@@ -39,12 +40,13 @@ internal sealed class ResolveTradeCommandHandler(
         }
 
         string? skipped = null;
-        if (trade.AccountId is { } accountId && await accounts.FindAsync(accountId, cancellationToken) is { } account
+        // A trade of an account of another exchange has no position on Bybit to ask about (change add-tinvest-accounts).
+        if (trade.AccountId is { } accountId && await accounts.FindAsync(accountId, cancellationToken) is { Exchange: Exchange.Bybit } account
                                              && await accounts.SecretAsync(accountId, cancellationToken) is { } secret)
         {
             try
             {
-                var credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+                var credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
                 IReadOnlyList<ExchangePosition> positions = await trading.PositionsAsync(credentials, trade.Symbol, cancellationToken);
                 if (positions.Any(position => position.Size > 0))
                 {

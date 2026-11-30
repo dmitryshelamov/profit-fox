@@ -33,6 +33,12 @@ export function entryBlock(
     return 'добавьте аккаунт в «Аккаунтах»';
   }
 
+  // An idea of a pair of Bybit is entered by an account of Bybit only (change add-tinvest-accounts, spec exchange-accounts
+  // «Только аккаунт Т-Инвест»).
+  if (Number(state.bybitAccounts) === 0) {
+    return 'добавьте аккаунт Bybit в «Аккаунтах»';
+  }
+
   return state.traderAlive ? null : 'нет торгового Worker’а: вход некому отправить';
 }
 

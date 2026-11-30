@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Infrastructure;
@@ -61,6 +62,8 @@ internal static class BenchServices
         });
         services.AddInfrastructure(BenchDatabase.Settings(connectionString ?? BenchDatabase.ConnectionString));
         services.AddSingleton(Repeats.WithoutPauses);
+        // No test reaches the real T-Invest (change add-tinvest-accounts).
+        services.AddSingleton<ITInvestAccountReader>(new UnreachableTInvest());
         if (market is not null)
         {
             MarketDataRegistrar.History(

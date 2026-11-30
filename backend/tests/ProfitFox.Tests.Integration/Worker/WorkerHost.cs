@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
@@ -87,6 +88,7 @@ internal sealed class WorkerHost : IAsyncDisposable
     /// <param name="trading">The settings <c>Trading</c> of the Worker; <see cref="FastTrading" /> when null.</param>
     /// <param name="masterKey">The master key of the secrets; that of the tests by default, empty for none.</param>
     /// <param name="log">The journal of the Worker, when the test reads it.</param>
+    /// <param name="overrides">Services of the test, registered after all others.</param>
     public static async Task<WorkerHost> Start(
         MarketDataServer server,
         string name,
@@ -98,7 +100,8 @@ internal sealed class WorkerHost : IAsyncDisposable
         FakeBybit? bybit = null,
         IReadOnlyDictionary<string, string?>? trading = null,
         string masterKey = Presentation.BenchTestApplication.TestMasterKey,
-        ListLogger? log = null)
+        ListLogger? log = null,
+        Action<IServiceCollection>? overrides = null)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -130,6 +133,8 @@ internal sealed class WorkerHost : IAsyncDisposable
         builder.Configuration.AddInMemoryCollection(bybit is null ? new Dictionary<string, string?> { ["Trading:Enabled"] = "false" } : trading ?? FastTrading);
         ProfitFox.Worker.Program.Configure(builder);
         bybit?.Use(builder.Services);
+        // No test Worker reaches the real T-Invest (change add-tinvest-accounts).
+        builder.Services.AddSingleton<ITInvestAccountReader>(new UnreachableTInvest());
         MarketDataRegistrar.History(builder.Services, cache is null ? null : new HistoryCacheSettings(cache, 1L << 40), _ => new GrpcHistorySource(server.Channel));
         builder.Services.AddSingleton(Repeats.WithoutPauses);
         builder.Services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(server.Http));
@@ -140,6 +145,7 @@ internal sealed class WorkerHost : IAsyncDisposable
             builder.Services.AddSingleton(time);
         }
 
+        overrides?.Invoke(builder.Services);
         IHost host = builder.Build();
         await host.StartAsync();
         return new WorkerHost(host, name);

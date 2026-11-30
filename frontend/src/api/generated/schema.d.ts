@@ -20,6 +20,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/accounts/tinvest/brokers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ListTInvestBrokerAccounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/tinvest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddTInvestAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/{id}": {
         parameters: {
             query?: never;
@@ -876,15 +908,27 @@ export interface components {
             /** Format: double */
             free: number | string;
             marginMode: null | string;
+            /** @default USDT */
+            currency: string;
+            tariff?: null | string;
+            /** @default true */
+            tradable: boolean;
+            /** @default true */
+            read: boolean;
+            notRead?: null | string;
         };
         AccountResponse: {
             /** Format: uuid */
             id: string;
             name: string;
+            exchange: string;
             /** Format: int64 */
-            uid: number | string;
-            apiKey: string;
+            uid: null | number | string;
+            apiKey: null | string;
+            brokerAccount: null | string;
+            brokerAccountName: null | string;
             marginMode: null | string;
+            tariff: null | string;
             /** Format: date-time */
             createdAt: string;
         };
@@ -892,6 +936,11 @@ export interface components {
             name: null | string;
             apiKey: null | string;
             secret: null | string;
+        };
+        AddTInvestAccountRequest: {
+            name: null | string;
+            token: null | string;
+            brokerAccount: null | string;
         };
         BacktestPairResponse: {
             pair: string;
@@ -1640,6 +1689,11 @@ export interface components {
             /** Format: int32 */
             streamed: number | string;
             polled: components["schemas"]["PolledAccountResponse"][];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            bybitAccounts: number | string;
         };
         SaveFilterRequest: {
             name: null | string;
@@ -1856,6 +1910,18 @@ export interface components {
         StrategyValidationResponse: {
             errors: components["schemas"]["RequestError"][];
             signals: components["schemas"]["SignalUseResponse"][];
+        };
+        TInvestBrokerAccountResponse: {
+            id: string;
+            name: string;
+            kind: string;
+            status: string;
+            access: string;
+            suitable: boolean;
+            reason: null | string;
+        };
+        TInvestBrokersRequest: {
+            token: null | string;
         };
         TradeLevelRequest: {
             /** Format: double */
@@ -2076,7 +2142,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     ListAccounts: {
         parameters: {
-            query?: never;
+            query?: {
+                exchange?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2094,6 +2162,17 @@ export interface operations {
                     "text/json": components["schemas"]["AccountResponse"][];
                 };
             };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     AddAccount: {
@@ -2108,6 +2187,128 @@ export interface operations {
                 "application/json": components["schemas"]["AddAccountRequest"];
                 "text/json": components["schemas"]["AddAccountRequest"];
                 "application/*+json": components["schemas"]["AddAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["AccountResponse"];
+                    "application/json": components["schemas"]["AccountResponse"];
+                    "text/json": components["schemas"]["AccountResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ListTInvestBrokerAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TInvestBrokersRequest"];
+                "text/json": components["schemas"]["TInvestBrokersRequest"];
+                "application/*+json": components["schemas"]["TInvestBrokersRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TInvestBrokerAccountResponse"][];
+                    "application/json": components["schemas"]["TInvestBrokerAccountResponse"][];
+                    "text/json": components["schemas"]["TInvestBrokerAccountResponse"][];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    AddTInvestAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTInvestAccountRequest"];
+                "text/json": components["schemas"]["AddTInvestAccountRequest"];
+                "application/*+json": components["schemas"]["AddTInvestAccountRequest"];
             };
         };
         responses: {

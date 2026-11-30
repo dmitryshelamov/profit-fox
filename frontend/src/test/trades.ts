@@ -106,6 +106,7 @@ export function riskState(overrides: Partial<RiskState> = {}): RiskState {
     traderAlive: true,
     trader: 'worker-a',
     accounts: 1,
+    bybitAccounts: 1,
     streamed: 1,
     polled: [],
     ...overrides,

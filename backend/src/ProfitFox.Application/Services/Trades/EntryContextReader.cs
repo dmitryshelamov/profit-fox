@@ -6,6 +6,7 @@ using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Services.Trades;
@@ -16,7 +17,9 @@ namespace ProfitFox.Application.Services.Trades;
 ///     for, or the default one, or the limit of a trade; from Bybit the last price and the rules of the pair, and with the key
 ///     of the account its permissions, its margin mode, the positions of the pair and its free USDT
 ///     (<see cref="IExchangeKeyInspector.FreeAsync" />); and the counters of the base. A key Bybit does not take, or one that
-///     may withdraw, leaves the rest of the account unread, and the checks name it.
+///     may withdraw, leaves the rest of the account unread, and the checks name it. Only an account of Bybit enters an idea
+///     (change add-tinvest-accounts, design.md, decision 4): the first account is the first of Bybit, and an account of another
+///     exchange is refused unread.
 /// </summary>
 public sealed class EntryContextReader(
     IIdeaRepository ideas,
@@ -63,16 +66,24 @@ public sealed class EntryContextReader(
             }
         }
 
-        return (await accounts.AllAsync(cancellationToken)).FirstOrDefault();
+        // The first account of Bybit: the trades by ideas go on Bybit only (change add-tinvest-accounts, design.md, decision 4).
+        return (await accounts.AllAsync(cancellationToken)).FirstOrDefault(account => account.Exchange == Exchange.Bybit);
     }
 
     private async Task<(EntryAccount, ExchangeCredentials?)> Read(ExchangeAccount account, string symbol, CancellationToken cancellationToken)
     {
+        // An account trades on its own exchange (change add-tinvest-accounts, spec exchange-accounts «Аккаунт торгует на своей
+        // бирже»): an account of T-Invest is refused before any call of an exchange, and its token is not decrypted.
+        if (account.Exchange != Exchange.Bybit)
+        {
+            return (Refused(account, $"Аккаунт «{account.Name}» — Т-Инвест, а {symbol} торгуется на Bybit"), null);
+        }
+
         ExchangeCredentials credentials;
         try
         {
             ProtectedSecret secret = await accounts.SecretAsync(account.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no account {account.Id}.");
-            credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+            credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
         }
         catch (SecretUnreadableException)
         {

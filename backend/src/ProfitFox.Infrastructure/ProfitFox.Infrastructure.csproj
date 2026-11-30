@@ -14,11 +14,23 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions"/>
         <PackageReference Include="Npgsql"/>
+        <PackageReference Include="Tinkoff.InvestApi"/>
     </ItemGroup>
 
     <ItemGroup>
         <InternalsVisibleTo Include="ProfitFox.Tests.Integration"/>
+    </ItemGroup>
+
+    <!-- The root «Russian Trusted Root CA» the channel to T-Invest trusts besides the system store (change
+         add-tinvest-accounts, design.md, decision 5); it goes next to the API and the Worker that reference this project, to
+         Clients/TInvest/Certificates of their build and publish output, where TInvestCertificates.RootFile reads it. Link
+         states that path: without it MSBuild takes the path relative to the project only when the item is within its folder
+         as the current directory gives it, and through a symbolic link in the path of the checkout (/var of macOS, a linked
+         folder) the file would land in the root of the output (fourth round). -->
+    <ItemGroup>
+        <None Include="Clients\TInvest\Certificates\*.cer" Link="Clients\TInvest\Certificates\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     </ItemGroup>
 
     <ItemGroup>

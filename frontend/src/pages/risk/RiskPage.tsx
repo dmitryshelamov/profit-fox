@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
 
-import { accountsKey, listAccounts } from '@/api/accounts';
+import { exchangeAccountsKey, listExchangeAccounts } from '@/api/accounts';
 import type { RequestError } from '@/api/client';
 import {
   getRiskSettings,
@@ -362,7 +362,11 @@ function LossLimitWarning({
 
 function RiskForm({ saved }: { readonly saved: RiskSettings }) {
   const client = useQueryClient();
-  const accounts = useQuery({ queryKey: accountsKey, queryFn: listAccounts });
+  // Only the accounts of Bybit: an idea of a pair of Bybit is entered by one of them (change add-tinvest-accounts).
+  const accounts = useQuery({
+    queryKey: exchangeAccountsKey('bybit'),
+    queryFn: () => listExchangeAccounts('bybit'),
+  });
   const base = draftOf(saved);
   const [edits, setEdits] = useState<Partial<Record<Field, string>>>({});
   const [errors, setErrors] = useState<readonly RequestError[]>([]);

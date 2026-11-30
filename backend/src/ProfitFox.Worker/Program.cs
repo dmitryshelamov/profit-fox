@@ -30,6 +30,10 @@ public static class Program
         IServiceCollection services = builder.Services;
 
         services.AddInfrastructure(builder.Configuration);
+        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one no Worker starts. A
+        // root file that does not read does not stop it: the Worker calls no T-Invest yet and leads the trades of Bybit, so it
+        // starts with one error and T-Invest unavailable. The change with the trades in roubles looks at this again.
+        services.RequireTInvestEndpoint(builder.Environment.IsDevelopment(), unreadableRootStopsStart: false);
         services.AddSingleton(builder.Configuration.GetSection("Worker").Get<WorkerSettings>() ?? new WorkerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Scanner").Get<ScannerSettings>() ?? new ScannerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());
