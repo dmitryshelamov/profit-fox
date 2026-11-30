@@ -19,7 +19,7 @@ import { useListSettings } from '@/shared/ui/useListSettings';
 import { useNow } from '@/shared/ui/useNow';
 import { useStoredState } from '@/shared/ui/useStoredState';
 
-import { amountText, changeText, clockText, priceWords, rateText, signTone } from './format';
+import { amountIn, amountText, changeText, clockText, priceIn, rateText, signTone } from './format';
 import { IdeaBadges } from './IdeaBadges';
 
 /** How often «Рынок» reads the snapshot again (design.md, decision 13). */
@@ -40,9 +40,23 @@ const columns: readonly PagedColumn<MarketPair>[] = [
     title: 'Пара',
     text: true,
     className: 'font-mono font-semibold',
-    cell: (pair) => pair.symbol,
+    // A share of MOEX has the name of its company under its ticker (change add-moex-shares).
+    cell: (pair) =>
+      pair.share?.name ? (
+        <span className="flex flex-col">
+          <span>{pair.symbol}</span>
+          <span className="font-sans text-[11px] font-normal text-muted">{pair.share.name}</span>
+        </span>
+      ) : (
+        pair.symbol
+      ),
   },
-  { key: 'price', title: 'Цена', numeric: true, cell: (pair) => priceWords(pair.price) },
+  {
+    key: 'price',
+    title: 'Цена',
+    numeric: true,
+    cell: (pair) => priceIn(pair.price, pair.currency),
+  },
   ...(['change1h', 'change4h', 'change24h'] as const).map((key): PagedColumn<MarketPair> => ({
     key,
     title: { change1h: '1 ч', change4h: '4 ч', change24h: '24 ч' }[key],
@@ -53,7 +67,7 @@ const columns: readonly PagedColumn<MarketPair>[] = [
     key: 'turnover24h',
     title: 'Оборот 24 ч',
     numeric: true,
-    cell: (pair) => amountText(pair.turnover24h),
+    cell: (pair) => amountIn(pair.turnover24h, pair.currency),
   },
   {
     key: 'openInterest',
@@ -179,7 +193,7 @@ export function MarketPage({
           <TextField
             sign="⌕"
             aria-label="Поиск по символу"
-            placeholder="Поиск по символу"
+            placeholder="Поиск по символу или названию"
             className="w-[240px]"
             value={search}
             onChange={(event) => choose(setSearch)(event.target.value)}

@@ -1,0 +1,200 @@
+import { act, screen, waitFor } from '@testing-library/react';
+
+import type { ChartCandle, MarketPair } from '@/api/market';
+import { drawn, resetDrawn } from '@/test/chart';
+import { FakeEventSource } from '@/test/eventSource';
+import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
+import { share } from '@/test/market';
+import { renderApp } from '@/test/renderApp';
+import { baseRoutes } from '@/test/routes';
+
+import { tradingText } from './format';
+
+const hour = 3_600_000;
+// Monday 2026-11-30, Moscow time (the zone of the tests).
+const mondayAt = (hours: number, minutes = 0) => Date.UTC(2026, 10, 30, hours - 3, minutes);
+const tuesdayTen = Date.UTC(2026, 11, 1, 7);
+
+// Three candles of 4h a trading day, 10:00, 14:00 and 18:00 of Moscow, the last ending with the session.
+const sessions: ChartCandle[] = Array.from({ length: 3 }, (_, day) =>
+  [10, 14, 18].map((open) => ({
+    openTime: Date.UTC(2026, 10, 26 + day, open - 3),
+    open: 300,
+    high: 302,
+    low: 299,
+    close: 301,
+    volume: 10,
+  })),
+).flat();
+
+function routes(sber: MarketPair, extra: Record<string, FakeRoute> = {}) {
+  return fakeApi({
+    ...baseRoutes(),
+    'GET /api/strategies': () => json([]),
+    'GET /api/market/pairs/SBER': () => json(sber),
+    'GET /api/market/pairs/SBER/chart': () =>
+      json({
+        symbol: 'SBER',
+        timeframe: '4h',
+        loading: false,
+        candles: sessions,
+        funding: [],
+        historyEnd: true,
+      }),
+    'GET /api/market/pairs/SBER/ideas': () =>
+      json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    ...extra,
+  });
+}
+
+const sber = (trading: MarketPair['trading']) =>
+  share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, trading });
+
+beforeEach(() => {
+  resetDrawn();
+  FakeEventSource.reset();
+  vi.stubGlobal('EventSource', FakeEventSource);
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+// Change add-moex-shares, task 9.3: spec market-overview «Страница акции», «График акции» and «Живая свеча акции».
+describe('the page of a share of MOEX', () => {
+  // Scenario «Страница SBER».
+  it('shows the name, «акция MOEX», roubles, the lot, the short and «идут торги» without OI and funding', async () => {
+    const requests = routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    expect(await screen.findByLabelText('Название')).toHaveTextContent('Сбер Банк');
+    expect(screen.getByLabelText('Вид пары')).toHaveTextContent('акция MOEX');
+    expect(screen.getByLabelText('Цена')).toHaveTextContent('301.50 ₽');
+    expect(screen.getByLabelText('Лот')).toHaveTextContent('10 шт');
+    expect(screen.getByLabelText('Шорт')).toHaveTextContent('шорт разрешён');
+    expect(screen.getByLabelText('Торги')).toHaveTextContent('идут торги');
+    expect(screen.queryByLabelText('OI')).toBeNull();
+    expect(screen.queryByLabelText('Фандинг')).toBeNull();
+    expect(screen.queryByLabelText('До выплаты')).toBeNull();
+    expect(screen.queryByLabelText('OI под графиком')).toBeNull();
+    expect(screen.queryByLabelText('Фандинг под графиком')).toBeNull();
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    expect(drawn.series['Line'] ?? []).toEqual([]);
+    expect(drawn.series['Histogram']).toBeUndefined();
+    expect(
+      requests.some((request) => new URL(request.url).pathname.endsWith('/open-interest')),
+    ).toBe(false);
+  });
+
+  // Scenario «Свечи 4h акции»: the candles of the sessions one after another, 18:00 followed by 10:00 of the next day.
+  it('draws the candles of the sessions in a row, without room for the night', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    const times = (drawn.candles as { time: number }[]).map((candle) => candle.time * 1000);
+    expect(times.slice(0, 4)).toEqual([
+      Date.UTC(2026, 10, 26, 7),
+      Date.UTC(2026, 10, 26, 11),
+      Date.UTC(2026, 10, 26, 15),
+      Date.UTC(2026, 10, 27, 7),
+    ]);
+  });
+
+  // Scenario «Вечером».
+  it('says in the evening that the trading opens on Tuesday at 10:00', async () => {
+    routes(sber({ open: false, nextOpen: tuesdayTen }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    expect(await screen.findByLabelText('Торги')).toHaveTextContent(
+      'торги закрыты · откроются во вторник в 10:00',
+    );
+    expect(screen.getByRole('status', { name: 'Живая свеча' })).toHaveTextContent('Торги закрыты');
+  });
+
+  // Scenario «Расписание не знает следующего дня».
+  it('says only that the trading is closed when the schedule does not know the next day', async () => {
+    routes(sber({ open: false, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    expect(await screen.findByLabelText('Торги')).toHaveTextContent(/^торги закрыты$/);
+  });
+
+  // Scenario «После закрытия».
+  it('says that the trading is closed, not that the update stopped, once the last candle of the session closed', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+    await screen.findByLabelText('Торги');
+    await waitFor(() => expect(FakeEventSource.opened.length).toBeGreaterThan(0));
+
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        openTime: mondayAt(18),
+        open: 300,
+        high: 301,
+        low: 299,
+        close: 300.5,
+        volume: 5,
+        closed: true,
+        updatedAt: mondayAt(19),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Живая свеча' })).toHaveTextContent(
+        'Торги закрыты',
+      ),
+    );
+    expect(screen.getByRole('status', { name: 'Живая свеча' })).not.toHaveTextContent(
+      'остановилось',
+    );
+  });
+
+  // Third round, finding N2: the minute of the closing auction comes after 19:00, and the closed candle of 18:00 is sent
+  // again with it — the chart keeps one candle of the window, with the close of the auction.
+  it('takes a closed candle of the same window sent again as that candle, not as one more', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    await waitFor(() => expect(FakeEventSource.opened.length).toBeGreaterThan(0));
+    const tail = {
+      openTime: mondayAt(18),
+      open: 300,
+      high: 301,
+      low: 299,
+      volume: 5,
+      closed: true,
+    };
+
+    act(() =>
+      FakeEventSource.last().send('candle', { ...tail, close: 300.5, updatedAt: mondayAt(19) }),
+    );
+    await waitFor(() => expect(drawn.candles).toHaveLength(10));
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        ...tail,
+        high: 301.2,
+        close: 301.2,
+        volume: 9,
+        updatedAt: mondayAt(19) + 4000,
+      }),
+    );
+
+    await waitFor(() =>
+      expect((drawn.candles as { close: number }[]).at(-1)).toMatchObject({ close: 301.2 }),
+    );
+    expect(drawn.candles).toHaveLength(10);
+    expect(screen.getByRole('status', { name: 'Живая свеча' })).toHaveTextContent('Торги закрыты');
+  });
+});
+
+describe('the words of the state of the trading', () => {
+  it('names the day and the time of the next open in the zone of the browser', () => {
+    expect(tradingText({ open: true })).toBe('идут торги');
+    expect(tradingText({ open: false, nextOpen: tuesdayTen })).toBe(
+      'торги закрыты · откроются во вторник в 10:00',
+    );
+    expect(tradingText({ open: false, nextOpen: tuesdayTen + 3 * 24 * hour })).toBe(
+      'торги закрыты · откроются в пятницу в 10:00',
+    );
+    expect(tradingText({ open: false, nextOpen: null })).toBe('торги закрыты');
+  });
+});

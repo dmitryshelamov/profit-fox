@@ -26,22 +26,25 @@ function candlesBefore(before: number, step: number, count: number, close = 236)
   }));
 }
 
-function chartRoute(step = hour): FakeRoute {
-  return (request) => {
-    const query = new URL(request.url).searchParams;
-    const before = Number(query.get('before') ?? fourteen);
-    const candles = candlesBefore(before, step, 500);
-    return json({
-      symbol: 'SOLUSDT',
-      timeframe: query.get('timeframe'),
-      loading: false,
-      candles,
-      funding: [
-        { time: before - 16 * hour, value: 0.0001 },
-        { time: before - 8 * hour, value: -0.00004 },
-      ],
-    });
+/** A page of 500 candles before the moment asked, with two payments, and more history before it. */
+function chartPage(request: Request, step = hour) {
+  const query = new URL(request.url).searchParams;
+  const before = Number(query.get('before') ?? fourteen);
+  return {
+    symbol: 'SOLUSDT',
+    timeframe: query.get('timeframe'),
+    loading: false,
+    candles: candlesBefore(before, step, 500),
+    funding: [
+      { time: before - 16 * hour, value: 0.0001 },
+      { time: before - 8 * hour, value: -0.00004 },
+    ],
+    historyEnd: false,
   };
+}
+
+function chartRoute(step = hour): FakeRoute {
+  return (request) => json(chartPage(request, step));
 }
 
 /** The open interest of the window of a page of the chart (task 19.7): a point of 24 000 coins on every candle. */
@@ -258,6 +261,62 @@ describe('the chart while the history loads or fails', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Second round of add-moex-shares, finding 9: the end of the history is what the backend tells, not a short page.
+  it('loads the page before a short page that is not the end of the history, and stops at the end', async () => {
+    const short = (request: Request, count: number, historyEnd: boolean) => {
+      const before = Number(new URL(request.url).searchParams.get('before') ?? fourteen);
+      return json({
+        symbol: 'SOLUSDT',
+        timeframe: '1h',
+        loading: false,
+        candles: candlesBefore(before, hour, count),
+        funding: [],
+        historyEnd,
+      });
+    };
+    let early = 0;
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': (request) => {
+        if (!new URL(request.url).searchParams.has('before')) {
+          return short(request, 300, false);
+        }
+
+        early++;
+        return short(request, 120, true);
+      },
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(300));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+    await waitFor(() => expect(drawn.candles).toHaveLength(420));
+    await scrollChart({ from: 2, to: 100 });
+    act(() => drawn.rangeChange?.({ from: 2, to: 100 }));
+
+    expect(early).toBe(1);
+  });
+
+  it('asks no earlier page when the first one is the end of the history', async () => {
+    let early = 0;
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': (request) => {
+        if (new URL(request.url).searchParams.has('before')) {
+          early++;
+        }
+
+        return json({ ...chartPage(request), historyEnd: true });
+      },
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    expect(early).toBe(0);
   });
 
   it('goes on loading earlier pages after an early page answered that the history loads', async () => {
@@ -1392,6 +1451,7 @@ describe('the rows of the panels under the chart', () => {
             { time: midnight - day, value: -0.0001 },
             { time: midnight - day + 8 * hour, value: 0.00005 },
           ],
+          historyEnd: true,
         });
       },
     });

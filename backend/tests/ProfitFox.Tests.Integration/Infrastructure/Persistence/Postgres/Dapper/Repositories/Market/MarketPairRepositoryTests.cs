@@ -5,7 +5,10 @@ using Npgsql;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Market;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+
+using MarketExchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange;
 
 namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.Dapper.Repositories.Market;
 
@@ -65,6 +68,44 @@ public sealed class MarketPairRepositoryTests
         ListPage<MarketPairRow> page = await pairs.ListAsync(new MarketListQuery(new ListOrder("symbol", false, 1, 50)), CancellationToken.None);
         Assert.That(page.Items.Select(row => (row.Pair.Symbol, row.Pair.Kind)),
             Is.EqualTo(new[] { ("BTCUSDT", InstrumentKind.Crypto), ("NEWUSDT", InstrumentKind.Stock), ("TSLAUSDT", InstrumentKind.Stock) }));
+    }
+
+    /// <summary>
+    ///     Change add-moex-shares, task 3.2: the row of a share is written and read with its exchange, its currency and all its
+    ///     terms, without open interest and funding.
+    /// </summary>
+    [Test]
+    public async Task The_row_of_a_share_is_written_and_read_with_all_its_terms()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        var sber = new MarketPair("SBER", 301.50m, -0.01m, null, 0.02m, 12_400_000_000m, null, null, null, null, Now, InstrumentKind.Moex)
+        {
+            Exchange = MarketExchange.TInvest,
+            Share = new ShareTerms("uid-sber", "Сбер Банк", 10, 0.01m, ShortEnabled: true)
+        };
+        await pairs.ReplaceAsync([Pair("BTCUSDT", 97_000m, Now), sber], CancellationToken.None);
+
+        MarketPair read = (await pairs.FindAsync("SBER", CancellationToken.None))!.Pair;
+
+        Assert.That(read, Is.EqualTo(sber));
+        Assert.That(read.Currency, Is.EqualTo("RUB"));
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        Assert.That(await connection.QuerySingleAsync<(string, string, string)>("SELECT exchange, currency, kind FROM market_pairs WHERE symbol = 'SBER'"), Is.EqualTo(("tinvest", "RUB", "moex")));
+    }
+
+    [Test]
+    public async Task A_row_of_a_pair_written_before_the_shares_is_read_with_bybit_and_USDT()
+    {
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO market_pairs (symbol, price, change_1h, change_4h, change_24h, turnover_24h, open_interest, open_interest_usdt, funding_rate, next_funding, updated_at, kind) VALUES ('ETHUSDT', 3000, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @Now, 'crypto')",
+            new { Now });
+
+        MarketPair read = (await BenchServices.Get<IMarketPairRepository>().FindAsync("ETHUSDT", CancellationToken.None))!.Pair;
+
+        Assert.That(read.Exchange, Is.EqualTo(MarketExchange.Bybit));
+        Assert.That(read.Currency, Is.EqualTo("USDT"));
+        Assert.That(read.Share, Is.Null);
     }
 
     private static MarketPair Pair(string symbol, decimal price, DateTimeOffset at)

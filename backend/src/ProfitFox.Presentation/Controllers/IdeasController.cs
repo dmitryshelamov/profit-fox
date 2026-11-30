@@ -40,7 +40,7 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet(Name = "ListIdeas")]
@@ -113,7 +113,7 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("scores", Name = "ScoreIdeas")]
@@ -155,7 +155,7 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("strategies", Name = "CountIdeasByStrategy")]

@@ -33,6 +33,22 @@ public sealed class MarketDataServer : IAsyncDisposable
         ]
         """;
 
+    /// <summary>
+    ///     The catalog of shares of T-Invest the fake service lists (change add-moex-shares): <c>SBER</c> with its terms and a
+    ///     short allowed, <c>GAZP</c> without a name and without the flag of a short, and a delisted share.
+    /// </summary>
+    // The shape of GET api/instruments/tinvest of the real service (its own controller test): the exchange, the uid, the
+    // ticker, the rules, the name and the flag of a short are inside «listing»; at the top only id, listing, firstSeenAt and
+    // delistedAt. GAZP has no name and no flag of a short.
+    public const string SharesCatalog =
+        """
+        [
+          { "id": "sber", "listing": { "exchange": "tinvest", "uid": "uid-sber", "ticker": "SBER", "rules": { "tickSize": 0.01, "quantityStep": 10, "minQuantity": 10, "minAmount": null }, "name": "Сбер Банк", "shortEnabled": true }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null },
+          { "id": "gazp", "listing": { "exchange": "tinvest", "uid": "uid-gazp", "ticker": "GAZP", "rules": { "tickSize": 0.01, "quantityStep": 10, "minQuantity": 10, "minAmount": null }, "name": null, "shortEnabled": null }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": null },
+          { "id": "old", "listing": { "exchange": "tinvest", "uid": "uid-old", "ticker": "OLDS", "rules": { "tickSize": 0.1, "quantityStep": 1, "minQuantity": 1, "minAmount": null }, "name": "Старая", "shortEnabled": false }, "firstSeenAt": "2026-03-01T00:00:00+00:00", "delistedAt": "2026-06-01T00:00:00+00:00" }
+        ]
+        """;
+
     public HttpClient Http => _host.GetTestClient();
 
     private MarketDataServer(IHost host, GrpcChannel channel, FakeMarketData data)
@@ -62,7 +78,30 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGrpcService<FakeFundingFeed>();
                         endpoints.MapGrpcService<FakeFundingRateFeed>();
                         endpoints.MapGrpcService<FakeOpenInterestFeed>();
-                        endpoints.MapGet("/api/instruments/bybit", () => Results.Text(data.Catalog, "application/json"));
+                        endpoints.MapGet("/api/instruments/bybit", () =>
+                        {
+                            lock (data)
+                            {
+                                data.CatalogReads++;
+                            }
+
+                            return Results.Text(data.Catalog, "application/json");
+                        });
+                        endpoints.MapGet("/api/instruments/tinvest", async () =>
+                        {
+                            lock (data)
+                            {
+                                data.SharesCatalogReads++;
+                            }
+
+                            if (data.SharesCatalogGate is { } gate)
+                            {
+                                await gate.Task;
+                            }
+
+                            return data.SharesCatalogFailure is { } failure ? Results.StatusCode(failure) : Results.Text(data.SharesCatalog, "application/json");
+                        });
+                        endpoints.MapGet("/api/trading-schedule/tinvest", (HttpRequest request) => FakeScheduleDay.Answer(data, request));
                         endpoints.MapGet("/api/instruments/{id}/candles", (HttpRequest request, string id) => FakeRecentHistory.Candles(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/funding-payments", (HttpRequest request, string id) => FakeRecentHistory.Funding(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/open-interest", (HttpRequest request, string id) => FakeRecentHistory.OpenInterest(data, request, id));

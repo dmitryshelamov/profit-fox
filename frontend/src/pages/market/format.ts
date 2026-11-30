@@ -3,7 +3,7 @@
  * the page shows percents; amounts of USDT go in millions and billions; moments are in the zone of the browser.
  */
 
-import { localClockSeconds, localMoment } from '@/shared/time';
+import { localClock, localClockSeconds, localMoment } from '@/shared/time';
 
 type Value = number | string | null | undefined;
 
@@ -41,6 +41,23 @@ export function amountText(value: Value): string {
   return Math.abs(millions) >= 1
     ? `${Math.round(millions)} млн`
     : `${(amount / 1e3).toFixed(0)} тыс`;
+}
+
+/** The sign of the currency of a share (change add-moex-shares): `₽` for roubles; nothing for USDT, as before. */
+export function currencySign(currency: string | null | undefined): string {
+  return currency === 'RUB' ? ' ₽' : '';
+}
+
+/** A price in its currency: `301.50 ₽` for a share, `238.42` for a pair (change add-moex-shares). */
+export function priceIn(value: Value, currency: string | null | undefined): string {
+  const text = priceWords(value);
+  return text === '—' ? text : `${text}${currencySign(currency)}`;
+}
+
+/** An amount in its currency: `12.4 млрд ₽` for a share, `842 млн` of USDT for a pair (change add-moex-shares). */
+export function amountIn(value: Value, currency: string | null | undefined): string {
+  const text = amountText(value);
+  return text === '—' ? text : `${text}${currencySign(currency)}`;
 }
 
 /** A price as the exchange writes it, without trailing zeros past its digits. */
@@ -90,4 +107,36 @@ export function signedAmount(value: Value): string {
 
   const amount = Number(value);
   return `${amount >= 0 ? '+' : ''}${amount.toFixed(2)}`;
+}
+
+// The days of the week as «откроются во вторник», from Sunday, as `Date.getDay` counts them.
+const onDay = [
+  'в воскресенье',
+  'в понедельник',
+  'во вторник',
+  'в среду',
+  'в четверг',
+  'в пятницу',
+  'в субботу',
+];
+
+/**
+ * The state of the trading of a share (change add-moex-shares, spec market-overview «Страница акции»): «идут торги» in the
+ * main session, else «торги закрыты» with the day and the time of the next open in the zone of the browser when the
+ * schedule knows it.
+ */
+export function tradingText(
+  trading:
+    { readonly open: boolean; readonly nextOpen?: number | string | null } | null | undefined,
+): string {
+  if (trading?.open === true) {
+    return 'идут торги';
+  }
+
+  if (trading?.nextOpen === null || trading?.nextOpen === undefined) {
+    return 'торги закрыты';
+  }
+
+  const next = Number(trading.nextOpen);
+  return `торги закрыты · откроются ${onDay[new Date(next).getDay()]} в ${localClock(next)}`;
 }

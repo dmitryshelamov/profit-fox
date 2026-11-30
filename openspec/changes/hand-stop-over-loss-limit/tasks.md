@@ -35,7 +35,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 - [x] 2.4 `Trade.DropHandStop` (design, решение 4). Проверить тестами: сценарии «Вернули к пределу», «Вернули к стопу
   идеи», «Предел после возврата»; без предела — `IdeaStop`; без предела и без стопа идеи — бросает; стоп не руками или
   не `Open` — бросает.
-- [x] 2.5 Миграция `202611300001_add_trade_hand_stop`, `Up` и `Down` (design, решение 8). Проверить тестами
+- [x] 2.5 Миграция `202611300002_add_trade_hand_stop`, `Up` и `Down` (design, решение 8). Проверить тестами
   `MigrationTests` и `TradeRepositoryTests`: сделка со стопом руками пишется и читается такой же; `Down` превращает
   `hand` в `idea`; запись `foo` в `stop_source` отклоняется базой.
 
@@ -163,7 +163,7 @@ Ryuk Testcontainers отключён (`TESTCONTAINERS_RYUK_DISABLED=true`).
   → `The_stop_set_by_hand_the_refusal_the_new_plan_and_the_mark_to_cancel_read_back`: ожидание было «`IdeaStop` 228,
   стоп 230.28 по пределу», стало «`IdeaStop` 231.38, стоп 228 руками, `LossLimit` 3». Список версий в
   `MigrationTests.After_the_start_the_strategy_tables_are_there_and_the_database_has_every_migration` получил
-  `202611300001` (по устройству, не по ожиданиям). Ограничение — `trades_stop_source_check` (имя Postgres по умолчанию,
+  `202611300002` (по устройству, не по ожиданиям). Ограничение — `trades_stop_source_check` (имя Postgres по умолчанию,
   проверено в `pg_constraint`).
 - **3.1 — `ChangeTradeIdeaStopTests` переименован в `SetTradeHandStopTests`.** Переписаны (ожидание было «стоп идеи» или
   «на пределе», стало «руками»):

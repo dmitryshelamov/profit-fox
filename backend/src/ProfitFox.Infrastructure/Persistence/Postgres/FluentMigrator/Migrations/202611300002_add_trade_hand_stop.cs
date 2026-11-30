@@ -2,7 +2,7 @@ using FluentMigrator;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator.Migrations;
 
-[Migration(202611300001)]
+[Migration(202611300002)]
 public sealed class AddTradeHandStopMigration : Migration
 {
     // Change hand-stop-over-loss-limit (design.md, decision 8): the stop of a trade may be set by hand, a third source of the

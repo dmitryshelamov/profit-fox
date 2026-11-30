@@ -97,7 +97,7 @@
 
 ### 8. Хранение
 
-Миграция `202611300001_add_trade_hand_stop`: заменить ограничение `CHECK` у `trades.stop_source` на `IN ('idea', 'limit',
+Миграция `202611300002_add_trade_hand_stop`: заменить ограничение `CHECK` у `trades.stop_source` на `IN ('idea', 'limit',
 'hand')`. `Down`: `UPDATE trades SET stop_source = 'idea' WHERE stop_source = 'hand'` и прежнее ограничение — стоп руками
 после отката читается как стоп идеи и снова пересчитывается по пределу. Имя ограничения взять из `202611280006` или из
 `pg_constraint` в тесте миграции.

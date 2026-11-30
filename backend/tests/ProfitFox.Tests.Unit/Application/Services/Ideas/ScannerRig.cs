@@ -34,7 +34,7 @@ internal sealed class ScannerRig
 
     public static readonly Instrument[] Pairs = [new Instrument("btc", "BTCUSDT"), new Instrument("eth", "ETHUSDT"), new Instrument("sol", "SOLUSDT")];
 
-    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null)
+    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null, TradingCalendar? calendar = null)
     {
         Log = log ?? new ListLogger();
         Instruments = pairs ?? Pairs;
@@ -53,7 +53,42 @@ internal sealed class ScannerRig
             Time,
             settings ?? new ScannerSettings(),
             Burst,
-            Log);
+            Log,
+            calendar is null ? null : Calendars = new RigCalendars(calendar));
+    }
+
+    /// <summary>
+    ///     The trading calendar of the shares the scanner reads, when the rig was given one (change add-moex-shares).
+    /// </summary>
+    public RigCalendars? Calendars { get; }
+
+    /// <summary>
+    ///     The calendar of the shares of a rig: the one given, a failure while <see cref="Failing" />, or, while
+    ///     <see cref="Hold" /> is set, an answer that comes only when the test gives it (fourth round, finding N5).
+    /// </summary>
+    public sealed class RigCalendars(TradingCalendar calendar) : ProfitFox.Application.Ports.MarketData.ITradingCalendarProvider
+    {
+        public bool Failing { get; set; }
+
+        /// <summary>
+        ///     While set, every read answers when this source does: never, if the test never sets it.
+        /// </summary>
+        public TaskCompletionSource<TradingCalendar>? Hold { get; set; }
+
+        public int Reads { get; private set; }
+
+        public ValueTask<TradingCalendar> Get(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange exchange, CancellationToken cancellation)
+        {
+            Reads++;
+            if (Hold is { } hold)
+            {
+                return new ValueTask<TradingCalendar>(hold.Task);
+            }
+
+            return Failing
+                ? throw new ProfitFox.Application.Exceptions.HistoryUnavailableException("the schedule did not answer")
+                : ValueTask.FromResult(exchange == ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest ? calendar : TradingCalendar.Always);
+        }
     }
 
     /// <summary>

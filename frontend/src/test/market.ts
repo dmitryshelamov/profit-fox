@@ -18,8 +18,34 @@ export function pair(symbol: string, overrides: Partial<MarketPair> = {}): Marke
     nextFunding: null,
     updatedAt: Date.UTC(2026, 10, 22, 14, 32, 5),
     ideas: [],
+    exchange: 'bybit',
+    currency: 'USDT',
     ...overrides,
   };
+}
+
+/** A share of MOEX of the snapshot: in roubles, without open interest and funding (change add-moex-shares). */
+export function share(
+  symbol: string,
+  name: string,
+  overrides: Partial<MarketPair> = {},
+): MarketPair {
+  return pair(symbol, {
+    kind: 'moex',
+    exchange: 'tinvest',
+    currency: 'RUB',
+    openInterest: null,
+    openInterestUsdt: null,
+    fundingRate: null,
+    share: {
+      uid: `uid-${symbol.toLowerCase()}`,
+      name,
+      lot: 10,
+      priceStep: 0.01,
+      shortEnabled: true,
+    },
+    ...overrides,
+  });
 }
 
 /**

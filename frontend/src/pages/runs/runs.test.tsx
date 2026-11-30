@@ -79,6 +79,9 @@ const doneSix = backtest({
     pairs: null,
     takerFee: 0.00055,
     makerFee: 0.0002,
+    exchange: 'bybit',
+    currency: 'USDT',
+    shortNightFee: 0,
   },
   startedAt: '2026-11-20T08:01:00Z',
   finishedAt: '2026-11-20T08:14:00Z',
@@ -773,5 +776,137 @@ describe('the form of a run', () => {
     expect(errors.getByText('значение abc параметра threshold — не число')).toBeInTheDocument();
     expect(values).toHaveValue('abc');
     expect(history.location.pathname).toBe('/strategies/funding-short/run');
+  });
+});
+
+// Change add-moex-shares, task 9.4: spec bench-run-queue «Биржа в форме запуска и в CLI».
+describe('the exchange of a run', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const form = () => within(screen.getByRole('form', { name: 'Запуск прогона' }));
+  const sharesOn = {
+    'GET /api/instruments/shares': () =>
+      json({
+        enabled: true,
+        fee: 0.0005,
+        shortNightFee: 0.0007,
+        shares: [
+          { id: 'gazp', symbol: 'GAZP', name: 'Газпром' },
+          { id: 'sber', symbol: 'SBER', name: 'Сбер Банк' },
+        ],
+      }),
+  };
+
+  // Scenario «Выбор акций».
+  it('takes 1d away, puts the rates of the shares and offers their tickers once «Акции MOEX» is chosen', async () => {
+    const requests = routes({
+      ...sharesOn,
+      'GET /api/strategies/funding-short/versions/3': () => json(strategyVersion()),
+      'POST /api/backtests': () => json({ errors: [] }, 422),
+    });
+    renderApp('/strategies/funding-short/run?version=3');
+    const exchange = await screen.findByRole('radiogroup', { name: 'Биржа' });
+    expect(within(exchange).getByRole('radio', { name: 'Bybit' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(form().getByRole('checkbox', { name: '1d' })).toBeInTheDocument();
+
+    await userEvent.click(within(exchange).getByRole('radio', { name: 'Акции MOEX' }));
+
+    expect(form().queryByRole('checkbox', { name: '1d' })).toBeNull();
+    expect(form().getByRole('textbox', { name: 'Комиссия сделки' })).toHaveValue('0.0005');
+    expect(form().getByRole('textbox', { name: 'Плата за ночь шорта' })).toHaveValue('0.0007');
+    expect(form().getByText(/0,05 %.*0,07 %/)).toBeInTheDocument();
+    expect(form().queryByRole('textbox', { name: 'Комиссия тейкера' })).toBeNull();
+    await userEvent.click(form().getByRole('radio', { name: 'список' }));
+    const options = Array.from(document.querySelectorAll('#run-instruments option')).map((option) =>
+      option.getAttribute('value'),
+    );
+    expect(options).toEqual(['GAZP', 'SBER']);
+    await userEvent.type(form().getByRole('combobox', { name: 'Пара' }), 'SBER{Enter}');
+    await userEvent.click(form().getByRole('button', { name: 'Поставить в очередь' }));
+
+    await waitFor(async () =>
+      expect(await bodiesOf(requests, 'POST', '/api/backtests')).toHaveLength(1),
+    );
+    const [body] = (await bodiesOf(requests, 'POST', '/api/backtests')) as Record<
+      string,
+      unknown
+    >[];
+    expect(body).toMatchObject({
+      exchange: 'tinvest',
+      pairs: ['SBER'],
+      takerFee: 0.0005,
+      shortNightFee: 0.0007,
+      timeframes: ['4h'],
+    });
+    expect(body).not.toHaveProperty('makerFee');
+  });
+
+  // Scenario «Стратегия с фандингом».
+  it('shows the refusal of the server on the node of funding and stays open', async () => {
+    routes({
+      ...sharesOn,
+      'GET /api/strategies/funding-short/versions/3': () => json(strategyVersion()),
+      'POST /api/backtests': () =>
+        json(
+          {
+            errors: [
+              {
+                code: 'NotOnShares',
+                reason: 'Узел rate (funding-rate) на акциях не считается: у акций фандинга нет.',
+                field: 'graph',
+                node: 'rate',
+              },
+            ],
+          },
+          422,
+        ),
+    });
+    const { history } = renderApp('/strategies/funding-short/run?version=3');
+    await userEvent.click(await screen.findByRole('radio', { name: 'Акции MOEX' }));
+
+    await userEvent.click(form().getByRole('button', { name: 'Поставить в очередь' }));
+
+    expect(await screen.findByText(/у акций фандинга нет/)).toBeInTheDocument();
+    expect(history.location.pathname).toBe('/strategies/funding-short/run');
+  });
+
+  it('has no choice of the exchange while the shares are off', async () => {
+    routes({
+      'GET /api/instruments/shares': () =>
+        json({ enabled: false, fee: 0.0005, shortNightFee: 0.0007, shares: [] }),
+      'GET /api/strategies/funding-short/versions/3': () => json(strategyVersion()),
+    });
+    renderApp('/strategies/funding-short/run?version=3');
+
+    await screen.findByRole('textbox', { name: 'Значения threshold' });
+    expect(screen.queryByRole('radiogroup', { name: 'Биржа' })).toBeNull();
+    expect(form().getByRole('checkbox', { name: '1d' })).toBeInTheDocument();
+  });
+
+  // Scenario «Биржа на странице прогона».
+  it('writes «Акции MOEX» in the settings of a run of shares, its sums in roubles and the warning of the short', async () => {
+    const shares = {
+      ...doneSix,
+      settings: {
+        ...doneSix.settings,
+        exchange: 'tinvest',
+        currency: 'RUB',
+        shortNightFee: 0.0007,
+        takerFee: 0.0005,
+        makerFee: 0.0005,
+      },
+    };
+    routes({ 'GET /api/backtests/r1': () => json(shares) });
+    renderApp('/runs/r1');
+
+    const settings = within(await screen.findByRole('region', { name: 'Настройки' }));
+    expect(settings.getByText('Акции MOEX')).toBeInTheDocument();
+    expect(settings.getByText('все акции')).toBeInTheDocument();
+    expect(settings.getByText(/комиссия 0.0005 · ночь шорта\s+0.0007/)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Сумма, ₽/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('Признак шорта')).toHaveTextContent('сегодняшний');
   });
 });

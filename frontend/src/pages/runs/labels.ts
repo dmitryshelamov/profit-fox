@@ -81,11 +81,26 @@ export function historyWords(run: Run): string {
   return `${run.settings.start} — ${run.settings.end}`;
 }
 
+/** Whether a run goes over the shares of MOEX (change add-moex-shares). */
+export function ofShares(run: Run): boolean {
+  return run.settings.exchange === 'tinvest';
+}
+
+/** The exchange of a run as the pages write it: «Bybit» or «Акции MOEX» (change add-moex-shares). */
+export function exchangeWords(run: Run): string {
+  return ofShares(run) ? 'Акции MOEX' : 'Bybit';
+}
+
+/** The currency of the amounts of a run: `USDT`, or `₽` for the shares of MOEX. */
+export function currencyWords(run: Run): string {
+  return ofShares(run) ? '₽' : 'USDT';
+}
+
 /** The pairs of a run: all of them, or the list; a long list by its first pairs and their count. */
 export function pairsWords(run: Run): string {
   const pairs = run.settings.pairs;
   if (pairs === null || pairs === undefined) {
-    return 'все пары';
+    return ofShares(run) ? 'все акции' : 'все пары';
   }
 
   return pairs.length > 3

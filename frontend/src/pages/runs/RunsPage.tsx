@@ -10,7 +10,17 @@ import { Page, PageTitle, SectionTitle } from '@/shared/ui/Page';
 import { RunStatusBadge } from '@/shared/ui/RunStatusBadge';
 import { Table, Td, Th } from '@/shared/ui/Table';
 
-import { clock, fixed, historyWords, pairsWords, shortMoment, signedUsdt, span } from './labels';
+import {
+  clock,
+  exchangeWords,
+  fixed,
+  historyWords,
+  ofShares,
+  pairsWords,
+  shortMoment,
+  signedUsdt,
+  span,
+} from './labels';
 import { useActiveRuns } from './useActiveRuns';
 
 /**
@@ -84,6 +94,7 @@ export function RunsPage() {
                     {' · '}наборов {String(run.setCount)}
                     {' · '}
                     {pairsWords(run)}
+                    {ofShares(run) && ` · ${exchangeWords(run)}`}
                   </span>
                   <RunStatusBadge state={run.state} />
                 </div>

@@ -50,6 +50,12 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       MarketData__HistoryCache__Path: /var/cache/profit-fox/history
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
     volumes:
       - history-cache:/var/cache/profit-fox/history
     ports:
@@ -82,6 +88,12 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       Worker__Name: firebat-01-1
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
       Trading__Enabled: "true"
@@ -100,6 +112,12 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       Worker__Name: firebat-01-2
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
       Trading__Enabled: "true"

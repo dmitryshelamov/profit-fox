@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Infrastructure.Clients.MarketData;
 using ProfitFox.Infrastructure.Persistence.Files.HistoryCache;
 using ProfitFox.Presentation;
@@ -30,7 +31,8 @@ internal sealed class BenchTestApplication(
     string? cache = null,
     string masterKey = BenchTestApplication.TestMasterKey,
     IExchangeKeyInspector? exchange = null,
-    FakeBybit? bybit = null) : WebApplicationFactory<Program>
+    FakeBybit? bybit = null,
+    TInvestSettings? shares = null) : WebApplicationFactory<Program>
 {
     /// <summary>
     ///     The master key of the tests: the bytes 0 to 31 in base64. Not a secret of anything.
@@ -61,7 +63,14 @@ internal sealed class BenchTestApplication(
         builder.ConfigureTestServices(services =>
         {
             MarketDataRegistrar.History(services, cache is null ? null : new HistoryCacheSettings(cache, 1L << 40), _ => new GrpcHistorySource(market.Channel));
-            services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(market.Http));
+            services.AddSingleton<IInstrumentCatalog>(new InstrumentCatalog(market.Http, shares));
+            if (shares is not null)
+            {
+                // Change add-moex-shares: the shares on, with their catalog and their schedule from the fake service.
+                services.AddSingleton(shares);
+                services.AddSingleton<ITradingCalendarProvider>(provider => new TradingScheduleClient(market.Http, shares, provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            }
+
             services.AddSingleton<IRecentHistory>(provider => new RestRecentHistory(market.Http, market.Channel, provider.GetService<TimeProvider>() ?? TimeProvider.System));
             services.AddSingleton<IMarketFeed>(provider => new GrpcMarketFeed(market.Channel, new InstrumentCatalog(market.Http), provider.GetService<TimeProvider>() ?? TimeProvider.System, new MarketFeedSettings { RetryDelay = TimeSpan.FromMilliseconds(50) }));
             bybit?.Use(services);

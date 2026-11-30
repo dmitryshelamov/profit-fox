@@ -28,13 +28,14 @@ internal sealed class RunScannerCommandHandler(
     TimeProvider time,
     ScannerSettings settings,
     IdeasSettings ideasSettings,
-    ILogger<RunScannerCommandHandler> logger) : IRequestHandler<RunScannerCommand, bool>
+    ILogger<RunScannerCommandHandler> logger,
+    ITradingCalendarProvider? calendars = null) : IRequestHandler<RunScannerCommand, bool>
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(5);
 
     public async Task<bool> Handle(RunScannerCommand request, CancellationToken cancellationToken)
     {
-        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger);
+        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars);
         await scanner.StartAsync(cancellationToken);
         logger.LogInformation("The scanner of ideas starts on {Worker} from {Since}.", request.Worker, scanner.CatchUpFrom?.ToString("O", CultureInfo.InvariantCulture) ?? "the whole day the feed holds");
         // A bounded queue (task 18.12): while the scanner is slow the feed is not read on, so the catch-up of a day does not
