@@ -183,7 +183,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             {
                 if (root.TryGetProperty("covered", out JsonElement ranges) && ranges.ValueKind == JsonValueKind.Array)
                 {
-                    covered.AddRange(ranges.EnumerateArray().Select(range => new Domain.ValueObjects.MarketData.TimeRange(Time(range, "from"), Time(range, "to"))).Where(range => range.Until > range.From));
+                    covered.AddRange(ranges.EnumerateArray().Select(range => new Domain.ValueObjects.MarketData.TimeRange(Time(range, "from"), Time(range, "until"))).Where(range => range.Until > range.From));
                 }
                 else
                 {
