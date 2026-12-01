@@ -62,7 +62,7 @@ describe('the window of a trade', () => {
       'Сумма · плечо100 · 3×Вход237.42Стоп231.38Цель245.54Сейчас+1.18 USDT · +1.2 %Комиссии0.06 USDTФандинг0.00 USDT',
     );
     expect(within(dialog).getByTestId('trade-ends')).toHaveTextContent(
-      `Срок идеи${new Date(until).getDate()}`,
+      `Срок идеи${String(new Date(until).getDate()).padStart(2, '0')}`,
     );
     expect(endField(dialog).value).toBe(local(until));
     expect(within(dialog).getByRole('button', { name: 'Закрыть по рынку' })).toBeInTheDocument();
