@@ -6,7 +6,8 @@ import { closeReasons, getTradeEvents, type Trade, type TradeEvent, tradesKey } 
 import { priceWords, signTone } from '@/pages/market/format';
 import { localClockSeconds, localMoment } from '@/shared/time';
 
-import { signedUsdt } from './format';
+import { amountWords, currencyWord, signedIn } from './format';
+import { isShare } from './tradeColumns';
 
 /** The states in which a trade holds its pair: the feed is read again with the window. */
 const holding = ['pending', 'open', 'closing', 'error'];
@@ -68,8 +69,13 @@ interface Row {
   readonly fee?: string;
 }
 
-/** An event as the line of the feed: its words, its tone, a small note under it, its numbers and its fee. */
-function rowOf(event: TradeEvent): Row {
+/**
+ * An event as the line of the feed: its words, its tone, a small note under it, its numbers and its fee. A trade of a share
+ * counts in roubles without leverage, and its funding is the carry charge of the broker (spec idea-trades «Плата за перенос
+ * позиции»).
+ */
+function rowOf(event: TradeEvent, trade: Trade): Row {
+  const share = isShare(trade);
   const order = event.order;
   const orderName = order ? `Заявка #${String(order.number)} ${purposeWords(order)}` : '';
   const orderNumbers = order
@@ -81,7 +87,9 @@ function rowOf(event: TradeEvent): Row {
     case 'click':
       return {
         text: 'Вход по клику',
-        numbers: `${quantityWords(event.amount ?? 0)} · ${String(event.leverage ?? '')}×`,
+        numbers: share
+          ? `${amountWords(event.amount ?? 0)} ₽`
+          : `${quantityWords(event.amount ?? 0)} · ${String(event.leverage ?? '')}×`,
       };
     case 'order-written':
       return { text: `${orderName} — записана`, numbers: orderNumbers };
@@ -126,8 +134,10 @@ function rowOf(event: TradeEvent): Row {
     }
     case 'funding':
       return {
-        text: 'Фандинг',
-        numbers: <span className={signTone(event.funding)}>{signedUsdt(event.funding)} USDT</span>,
+        text: share ? 'Плата за перенос' : 'Фандинг',
+        numbers: (
+          <span className={signTone(event.funding)}>{signedIn(event.funding, trade.currency)}</span>
+        ),
       };
     case 'closed':
       return {
@@ -191,7 +201,7 @@ export function TradeEvents({ trade }: { readonly trade: Trade }) {
             </thead>
             <tbody>
               {feed.events.map((event, index) => {
-                const row = rowOf(event);
+                const row = rowOf(event, trade);
                 return (
                   <tr key={index} data-testid="trade-event" className="align-top">
                     <td className="py-1 pr-3 font-mono whitespace-nowrap text-muted">
@@ -215,12 +225,16 @@ export function TradeEvents({ trade }: { readonly trade: Trade }) {
             >
               <span>
                 <span className="text-muted">Комиссии</span>{' '}
-                <span className="font-mono">{Number(feed.fees).toFixed(2)} USDT</span>
+                <span className="font-mono">
+                  {Number(feed.fees).toFixed(2)} {currencyWord(trade.currency)}
+                </span>
               </span>
               <span>
-                <span className="text-muted">Фандинг</span>{' '}
+                <span className="text-muted">
+                  {isShare(trade) ? 'Плата за перенос' : 'Фандинг'}
+                </span>{' '}
                 <span className={`font-mono ${signTone(feed.funding)}`}>
-                  {Number(feed.funding).toFixed(2)} USDT
+                  {Number(feed.funding).toFixed(2)} {currencyWord(trade.currency)}
                 </span>
               </span>
               <span className="flex-1" />

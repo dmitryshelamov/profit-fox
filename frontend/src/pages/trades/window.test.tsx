@@ -1197,6 +1197,31 @@ describe('the window of a trade of a share', () => {
     }
   });
 
+  it('counts the events of a share in roubles, with the carry charge in place of the funding', async () => {
+    shareRoutes(shareTrade(), {
+      'GET /api/trades/trade-sber/events': () =>
+        json({
+          events: [
+            event('click', today(12, 0, 41), { amount: 9201, leverage: 1, price: 306.7 }),
+            event('fill', today(12, 0, 42), { fill: fill('entry', 30, 306.7, 2.05) }),
+            event('funding', today(16, 0), { funding: -28 }),
+          ],
+          fees: 2.05,
+          funding: -28,
+        }),
+    });
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(3));
+    expect(eventRows(dialog)[0]).toBe('12:00:41Вход по клику9 201 ₽');
+    expect(eventRows(dialog)[2]).toBe('16:00:00Плата за перенос−28.00 ₽');
+    const totals = within(dialog).getByTestId('trade-event-totals');
+    expect(totals).toHaveTextContent('Комиссии 2.05 ₽');
+    expect(totals).toHaveTextContent('Плата за перенос -28.00 ₽');
+    expect(totals).not.toHaveTextContent('USDT');
+  });
+
   it('says the session is closed with its opening when the main session is closed', async () => {
     const opens = new Date();
     opens.setDate(opens.getDate() + 1);
