@@ -31,4 +31,10 @@ public sealed record StrategyEntryInternal(string Name, string? Description, int
     ///     set.
     /// </summary>
     public StrategyIdeas? Ideas { get; init; }
+
+    /// <summary>
+    ///     Whether the strategy gives ideas on the shares and on which timeframes (change add-moex-ideas, design.md, decision
+    ///     1); null when it never had them set.
+    /// </summary>
+    public StrategyIdeas? ShareIdeas { get; init; }
 }

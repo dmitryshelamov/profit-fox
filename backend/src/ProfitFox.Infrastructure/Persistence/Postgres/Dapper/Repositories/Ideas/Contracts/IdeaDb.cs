@@ -30,7 +30,13 @@ internal sealed class IdeaDb
 
     public int AfterMinutes { get; init; }
 
-    public DateTimeOffset Until { get; init; }
+    public DateTimeOffset? Until { get; init; }
+
+    public string Exchange { get; init; } = "bybit";
+
+    public string Currency { get; init; } = "USDT";
+
+    public double? ResultRub { get; init; }
 
     public double? Stop { get; init; }
 

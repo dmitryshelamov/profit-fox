@@ -101,7 +101,8 @@ public static class ListFields
         new ListField("ideas", "Идей", FieldType.Number, FieldPlace.Idea),
         new ListField("wins", "Прибыльных", FieldType.Number, FieldPlace.Idea, ListField.Percent),
         new ListField("mean", "Средний итог", FieldType.Number, FieldPlace.Idea, ListField.Percent),
-        new ListField("sum", "Сумма, USDT", FieldType.Number, FieldPlace.Idea)
+        new ListField("sum", "Сумма, USDT", FieldType.Number, FieldPlace.Idea),
+        new ListField("sumRub", "Сумма, ₽", FieldType.Number, FieldPlace.Idea)
     ];
 
     /// <summary>

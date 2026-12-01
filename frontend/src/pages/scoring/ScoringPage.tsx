@@ -17,7 +17,7 @@ import { listStrategies } from '@/api/strategies';
 import { KindChoice } from '@/modules/instrument-kind/KindChoice';
 import { periods, storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { decimalText } from '@/pages/ideas/useMinScore';
-import { changeText, signedAmount, signTone } from '@/pages/market/format';
+import { changeText, signedAmount, signedMoney, signTone } from '@/pages/market/format';
 import { timeframes } from '@/preview/preview';
 import { Badge } from '@/shared/ui/Badge';
 import { Page, PageTitle } from '@/shared/ui/Page';
@@ -360,7 +360,7 @@ function Scores() {
                 <Th className="text-right">Идей</Th>
                 <Th className="text-right">Прибыльных</Th>
                 <Th className="text-right">Средний итог</Th>
-                <Th className="text-right">Сумма, USDT</Th>
+                <Th className="text-right">Сумма</Th>
               </tr>
             </thead>
             <tbody>
@@ -375,6 +375,24 @@ function Scores() {
         </>
       )}
     </section>
+  );
+}
+
+// The sums of a group of scores, each in its currency (change add-moex-ideas, spec idea-score «Итоги по баллу без
+// смешения валют»): USDT as before when it is alone, with its name once roubles stand beside it.
+function Sums({ row }: { readonly row: IdeaScore }) {
+  const usdt = row.sum !== null && row.sum !== undefined;
+  const rub = row.sumRub !== null && row.sumRub !== undefined;
+  return (
+    <span className="flex flex-col">
+      {(usdt || !rub) && (
+        <span className={signTone(row.sum)}>
+          {signedAmount(row.sum)}
+          {usdt && rub ? ' USDT' : ''}
+        </span>
+      )}
+      {rub && <span className={signTone(row.sumRub)}>{signedMoney(row.sumRub, 'RUB')}</span>}
+    </span>
   );
 }
 
@@ -399,7 +417,9 @@ function ScoreRow({ row }: { readonly row: IdeaScore }) {
       <Td className="text-right">{Number(row.ideas).toLocaleString('ru-RU')}</Td>
       <Td className="text-right">{Math.round(Number(row.wins) * 100)} %</Td>
       <Td className={`text-right ${signTone(row.mean)}`}>{changeText(row.mean)}</Td>
-      <Td className={`text-right ${signTone(row.sum)}`}>{signedAmount(row.sum)}</Td>
+      <Td className="text-right">
+        <Sums row={row} />
+      </Td>
     </Tr>
   );
 }

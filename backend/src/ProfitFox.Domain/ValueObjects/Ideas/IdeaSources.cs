@@ -1,3 +1,5 @@
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+
 namespace ProfitFox.Domain.ValueObjects.Ideas;
 
 /// <summary>
@@ -8,9 +10,10 @@ namespace ProfitFox.Domain.ValueObjects.Ideas;
 public sealed record IdeaSources(IReadOnlyList<StrategySource> Strategies, IReadOnlyList<LabelSource> Labels);
 
 /// <summary>
-///     An enabled strategy with at least one timeframe: its name, latest version and timeframes.
+///     An enabled strategy with at least one timeframe: its name, latest version and timeframes, on the exchange of its
+///     inclusion (change add-moex-ideas): a strategy on both exchanges is two sources.
 /// </summary>
-public sealed record StrategySource(Guid StrategyId, string Name, int Version, IReadOnlyList<TimeSpan> Timeframes);
+public sealed record StrategySource(Guid StrategyId, string Name, int Version, IReadOnlyList<TimeSpan> Timeframes, Exchange Exchange = Exchange.Bybit);
 
 /// <summary>
 ///     An enabled label: the name and latest version of its signal, its text and timeframe.

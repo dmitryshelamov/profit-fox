@@ -34,12 +34,25 @@ public sealed class EntryContextReader(
     ISecretProtector protector,
     TimeProvider time)
 {
+    /// <summary>
+    ///     Why an idea of a share is no entry yet (change add-moex-ideas, design.md, decision 9).
+    /// </summary>
+    public const string SharesNotYet = "Вход по акциям ещё не сделан";
+
     /// <exception cref="KeyNotFoundException">There is no idea or no account of the id.</exception>
+    /// <exception cref="TradeEntryRefusedException">The idea is of a share: no entry by it yet.</exception>
     /// <exception cref="ExchangeUnavailableException">Bybit did not answer.</exception>
     /// <exception cref="ExchangeException">Bybit refused a read for another reason.</exception>
     public async Task<EntryContext> ReadAsync(Guid ideaId, Guid? accountId, decimal? amount, CancellationToken cancellationToken)
     {
         Idea idea = await ideas.FindAsync(ideaId, cancellationToken) ?? throw new KeyNotFoundException($"There is no idea {ideaId}.");
+        if (idea.Exchange != Domain.ValueObjects.MarketData.Enums.Exchange.Bybit)
+        {
+            // Change add-moex-ideas (design.md, decision 9): the trades in roubles are a change of their own; until then an
+            // idea of a share is refused before anything is read of Bybit.
+            throw new TradeEntryRefusedException([new EntryCheck("exchange", false, SharesNotYet)]);
+        }
+
         TradeSettings risk = await settings.GetAsync(cancellationToken);
         ExchangeAccount? account = await Account(accountId ?? risk.DefaultAccountId, accountId is not null, cancellationToken);
         decimal chosen = amount ?? risk.DefaultAmount ?? risk.MaxAmount ?? 0m;

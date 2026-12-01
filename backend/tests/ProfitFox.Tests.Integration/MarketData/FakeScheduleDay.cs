@@ -9,7 +9,9 @@ namespace ProfitFox.Tests.Integration.MarketData;
 
 /// <summary>
 ///     A day of the trading schedule of the fake service (change add-moex-shares), answered as the contract of
-///     <c>add-trading-schedule</c> gives it: <c>{ date, mainSession: { start, end, closingAuctionEnd } | null, source }</c>
+///     <c>add-trading-schedule</c> gives it: <c>{ date, mainSession: { start, end, closingAuctionEnd } | null, source, venue }</c>
+///     — a day of the calendar of the service, as the real one answers it on 2026-11-30, has <c>venue</c> null (change
+///     add-moex-ideas, the check on the real service)
 ///     with moments of UTC written <c>+00:00</c>; «from» and «to» are both in the answer; a window of more than 366 days is refused, and a day the service does not know is not in the
 ///     answer.
 /// </summary>
@@ -52,7 +54,8 @@ public sealed record FakeScheduleDay(TradingDay Day)
             mainSession = day.Day.Session is { } session
                 ? new { start = Stamp(session.Start), end = Stamp(session.End), closingAuctionEnd = Stamp(session.ClosingAuctionEnd) }
                 : null,
-            source = "calendar"
+            source = "calendar",
+            venue = (string?)null
         })), "application/json");
     }
 

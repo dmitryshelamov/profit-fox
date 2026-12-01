@@ -28,7 +28,7 @@ public sealed class IdeaLibrary(IStrategyRepository strategies, ISignalRepositor
     {
         IdeaSources now = await sources.SourcesAsync(cancellationToken);
         List<StrategyRunSpec> runs = [];
-        foreach (StrategySource source in now.Strategies.OrderBy(source => source.Name, StringComparer.Ordinal))
+        foreach (StrategySource source in now.Strategies.OrderBy(source => source.Name, StringComparer.Ordinal).ThenBy(source => source.Exchange))
         {
             if (!_strategies.TryGetValue(source.StrategyId, out (int Version, TradingStrategy? Strategy) held) || held.Version != source.Version)
             {
@@ -38,7 +38,7 @@ public sealed class IdeaLibrary(IStrategyRepository strategies, ISignalRepositor
 
             if (held.Strategy is { } strategy)
             {
-                runs.AddRange(source.Timeframes.Distinct().Order().Select(timeframe => new StrategyRunSpec(source.StrategyId, source.Name, source.Version, timeframe, strategy)));
+                runs.AddRange(source.Timeframes.Distinct().Order().Select(timeframe => new StrategyRunSpec(source.StrategyId, source.Name, source.Version, timeframe, strategy, source.Exchange)));
             }
         }
 

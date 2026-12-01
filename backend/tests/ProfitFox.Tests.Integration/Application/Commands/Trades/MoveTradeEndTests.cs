@@ -50,7 +50,7 @@ public sealed class MoveTradeEndTests
         (Idea idea, Trade trade) = await Opened();
         TradeBook before = (await _trades.ChangeAsync(trade.Id, null, _ => false, null, CancellationToken.None))!;
         int calls = _bench.Bybit.Calls.Count;
-        DateTimeOffset later = Second(idea.Until.AddHours(2));
+        DateTimeOffset later = Second(idea.Until!.Value.AddHours(2));
 
         Trade moved = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, later));
 
@@ -73,7 +73,7 @@ public sealed class MoveTradeEndTests
     public async Task An_end_earlier_than_the_end_of_the_idea_is_taken()
     {
         (Idea idea, Trade trade) = await Opened();
-        DateTimeOffset earlier = Second(idea.Until.AddMinutes(-15));
+        DateTimeOffset earlier = Second(idea.Until!.Value.AddMinutes(-15));
 
         Trade moved = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, earlier));
 
@@ -127,7 +127,7 @@ public sealed class MoveTradeEndTests
         await _trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddClose(book, TradeCloseReason.Manual, DateTimeOffset.UtcNow), null, CancellationToken.None);
         TradeBook before = (await _trades.ChangeAsync(trade.Id, null, _ => false, null, CancellationToken.None))!;
 
-        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until.AddHours(2))))!;
+        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until!.Value.AddHours(2))))!;
 
         TradeBook after = (await _trades.ChangeAsync(trade.Id, null, _ => false, null, CancellationToken.None))!;
         Assert.That(refusal.Message, Is.EqualTo("Сделка уже закрывается."));
@@ -142,7 +142,7 @@ public sealed class MoveTradeEndTests
         Idea idea = await _bench.Idea(left: TimeSpan.FromMinutes(30));
         Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
 
-        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until.AddHours(2))))!;
+        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until!.Value.AddHours(2))))!;
 
         Assert.That(refusal.Message, Is.EqualTo("Срок меняется только у открытой сделки: эта ещё ждёт входа."));
         Assert.That((await _trades.FindAsync(trade.Id, CancellationToken.None))!.Until, Is.EqualTo(idea.Until));
@@ -171,7 +171,7 @@ public sealed class MoveTradeEndTests
         {
             foreach (Trade trade in new[] { closed, cancelled })
             {
-                TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until.AddHours(2))))!;
+                TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until!.Value.AddHours(2))))!;
                 Assert.That(refusal.Message, Is.EqualTo("Сделка уже закрыта."));
             }
         });
@@ -188,7 +188,7 @@ public sealed class MoveTradeEndTests
             return true;
         }, null, CancellationToken.None);
 
-        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until.AddHours(2))))!;
+        TradeConflictException refusal = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until!.Value.AddHours(2))))!;
 
         Assert.That(refusal.Message, Is.EqualTo("Сделка в „Ошибке“: срок не меняется."));
     }

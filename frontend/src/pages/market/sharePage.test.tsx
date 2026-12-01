@@ -1,9 +1,10 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 
 import type { ChartCandle, MarketPair } from '@/api/market';
 import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
+import { shareIdea } from '@/test/ideas';
 import { share } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -187,6 +188,32 @@ describe('the page of a share of MOEX', () => {
     );
     expect(drawn.candles).toHaveLength(10);
     expect(screen.getByRole('status', { name: 'Живая свеча' })).toHaveTextContent('Торги закрыты');
+  });
+});
+
+// Change add-moex-ideas, task 7.2: spec strategy-ideas «Идеи акций в разделе «Идеи»» in the table of the page of a share.
+describe('the ideas of a share on its page', () => {
+  it('shows prices in roubles, the trading time left with «торги закрыты» and a disabled «Войти»', async () => {
+    routes(sber({ open: false, nextOpen: tuesdayTen }), {
+      'GET /api/market/pairs/SBER/ideas': () =>
+        json({
+          items: [shareIdea({ until: tuesdayTen + 3 * hour, tradingClosed: true })],
+          total: 1,
+          page: 1,
+          pageSize: 50,
+          filterGone: false,
+        }),
+    });
+    renderApp('/market/SBER?timeframe=4h');
+
+    await screen.findByRole('row', { name: /breakout-long 1h открыта/ });
+    await waitFor(() => {
+      const row = within(screen.getByRole('row', { name: /breakout-long 1h открыта/ }));
+      expect(row.getByText('301.50 ₽')).toBeInTheDocument();
+      expect(row.getByText(/открыта · 2 ч торгов · до вт 13:00/)).toBeInTheDocument();
+      expect(row.getByText('торги закрыты')).toBeInTheDocument();
+      expect(row.getByRole('button', { name: 'Войти SBER' })).toBeDisabled();
+    });
   });
 });
 

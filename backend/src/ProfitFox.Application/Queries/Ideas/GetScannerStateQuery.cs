@@ -24,4 +24,11 @@ public sealed record ScannerStateInternal(
     IReadOnlyDictionary<string, int> Burst,
     int Failed = 0,
     string? Failure = null,
-    TimeSpan? WarmupLeft = null);
+    TimeSpan? WarmupLeft = null)
+{
+    /// <summary>
+    ///     The trading and the warm-up of the shares while a strategy is enabled on them and the lease holds (change
+    ///     add-moex-ideas); null otherwise.
+    /// </summary>
+    public Domain.ValueObjects.Ideas.ShareScannerState? Shares { get; init; }
+}

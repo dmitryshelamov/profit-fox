@@ -10,6 +10,7 @@ using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Ideas;
 
 namespace ProfitFox.Application.Commands.Ideas.RunScanner;
 
@@ -29,13 +30,14 @@ internal sealed class RunScannerCommandHandler(
     ScannerSettings settings,
     IdeasSettings ideasSettings,
     ILogger<RunScannerCommandHandler> logger,
-    ITradingCalendarProvider? calendars = null) : IRequestHandler<RunScannerCommand, bool>
+    ITradingCalendarProvider? calendars = null,
+    ProfitFox.Domain.ValueObjects.Trades.ShareCosts? shareCosts = null) : IRequestHandler<RunScannerCommand, bool>
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(5);
 
     public async Task<bool> Handle(RunScannerCommand request, CancellationToken cancellationToken)
     {
-        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars);
+        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts);
         await scanner.StartAsync(cancellationToken);
         logger.LogInformation("The scanner of ideas starts on {Worker} from {Since}.", request.Worker, scanner.CatchUpFrom?.ToString("O", CultureInfo.InvariantCulture) ?? "the whole day the feed holds");
         // A bounded queue (task 18.12): while the scanner is slow the feed is not read on, so the catch-up of a day does not
@@ -73,7 +75,7 @@ internal sealed class RunScannerCommandHandler(
                     {
                         (int warmed, int pairs, TimeSpan? left) = scanner.WarmupProgress();
                         (int failed, string? failure) = scanner.Failures;
-                        await lease.ReportAsync(request.Worker, scanner.LiveSince, warmed, pairs, cancellationToken, failed, failure, left);
+                        await lease.ReportAsync(request.Worker, scanner.LiveSince, warmed, pairs, cancellationToken, failed, failure, left, Shares(scanner));
                         reported = time.GetUtcNow();
                     }
                 }
@@ -106,6 +108,22 @@ internal sealed class RunScannerCommandHandler(
         }
 
         return true;
+    }
+
+    // The shares in the state of the scanner while a strategy is enabled on them (change add-moex-ideas, design.md, decision 8).
+    private ShareScannerState? Shares(IdeaScanner scanner)
+    {
+        if (scanner.ShareTrading(time.GetUtcNow()) is not { } trading)
+        {
+            return null;
+        }
+
+        return new ShareScannerState(
+            trading.Open,
+            trading.NextOpen,
+            trading.Silent,
+            scanner.ShareWarmup.ToDictionary(item => Domain.ValueObjects.MarketData.Timeframes.Name(item.Key), item => item.Value, StringComparer.Ordinal),
+            settings.WarmupCandles);
     }
 
     private async Task Pump(DateTimeOffset? since, ChannelWriter<MarketEvent> queue, CancellationToken cancellationToken)

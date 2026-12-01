@@ -13,6 +13,13 @@ public sealed class ScannerSettings
     public TimeSpan CloseDelay { get; init; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    ///     How long the feed of shares may tell nothing after the close of a candle of shares before that candle counts as closed
+    ///     without a minute after it (change add-moex-ideas, spec market-live-feed «Момент закрытия свечи акции»): the end of
+    ///     the trading of a day, after which the feed tells no minute of the main session.
+    /// </summary>
+    public TimeSpan ShareCloseWait { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
     ///     How many closed candles of its timeframe warm a graph up (spec strategy-ideas «Глубина прогрева»; change
     ///     add-setup-strategies, design.md, decision 8): the windows of the setups take 200 candles and the smoothing of ATR
     ///     and RSI the rest. A window deeper than this has no value until it fills with live candles.

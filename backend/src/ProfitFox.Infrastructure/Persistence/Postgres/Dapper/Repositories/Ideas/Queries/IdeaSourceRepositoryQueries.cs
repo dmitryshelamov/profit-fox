@@ -7,7 +7,7 @@ internal static class IdeaSourceRepositoryQueries
 {
     public const string Sources =
         """
-        SELECT s.id AS "StrategyId", s.name AS "Name", s.version AS "Version", i.timeframes AS "Timeframes"
+        SELECT s.id AS "StrategyId", s.name AS "Name", s.version AS "Version", i.timeframes AS "Timeframes", i.exchange AS "Exchange"
         FROM strategy_ideas i JOIN strategies s ON s.id = i.strategy_id
         WHERE i.enabled AND cardinality(i.timeframes) > 0;
         SELECT g.id AS "SignalId", g.name AS "Name", g.version AS "Version", l.text AS "Text", l.timeframe AS "Timeframe"

@@ -93,7 +93,9 @@ export function IdeasPage({
   };
   const open = Number(state.data?.open ?? 0);
   const closed = Number(state.data?.closed ?? 0);
-  const enabled = (strategies.data ?? []).some((strategy) => strategy.ideas?.enabled === true);
+  const enabled = (strategies.data ?? []).some(
+    (strategy) => strategy.ideas?.enabled === true || strategy.shareIdeas?.enabled === true,
+  );
   const nothing =
     state.data !== undefined &&
     strategies.data !== undefined &&
@@ -353,8 +355,10 @@ function Journal({ filter, onGone, choices, page, onChoices, onPage, onOpen }: L
             columns={summaryColumns}
             rows={summary.data.items}
             sort={summaryList.sort}
-            rowKey={(row) => `${row.strategyId}:${row.version}:${row.timeframe}`}
-            rowLabel={(row) => `${row.strategy} v${String(row.version)} ${row.timeframe}`}
+            rowKey={(row) => `${row.strategyId}:${row.version}:${row.timeframe}:${row.exchange}`}
+            rowLabel={(row) =>
+              `${row.strategy} v${String(row.version)} ${row.timeframe}${row.exchange === 'tinvest' ? ' MOEX' : ''}`
+            }
             onSort={(sort) => {
               summaryList.setSort(sort);
               setSummaryPage(1);

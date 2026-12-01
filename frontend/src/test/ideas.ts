@@ -31,8 +31,32 @@ export function idea(overrides: Partial<Idea> = {}): Idea {
     resultUsdt: null,
     excluded: null,
     score: 0,
+    exchange: 'bybit',
+    currency: 'USDT',
+    left: null,
+    tradingClosed: false,
+    resultRub: null,
     ...overrides,
   };
+}
+
+/**
+ * An idea of a share of MOEX (change add-moex-ideas): `breakout-long` v7 long on `SBER` 1h, in roubles, two trading hours
+ * to go and the end of its term not known yet.
+ */
+export function shareIdea(overrides: Partial<Idea> = {}): Idea {
+  return idea({
+    id: 'idea-sber',
+    symbol: 'SBER',
+    exchange: 'tinvest',
+    currency: 'RUB',
+    entry: 301.5,
+    stop: 295.47,
+    target: 313.56,
+    until: null,
+    left: 2 * 3_600_000,
+    ...overrides,
+  });
 }
 
 /** The state of a scanner that keeps the live data with every pair warmed. */

@@ -109,6 +109,41 @@ export function signedAmount(value: Value): string {
   return `${amount >= 0 ? '+' : ''}${amount.toFixed(2)}`;
 }
 
+/** An amount with its sign and the sign of its currency: `+120 ₽`; whole roubles without kopecks, USDT as `signedAmount`. */
+export function signedMoney(value: Value, currency: string | null | undefined): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  if (currency !== 'RUB') {
+    return signedAmount(value);
+  }
+
+  const amount = Number(value);
+  const text = Number.isInteger(amount) ? String(Math.abs(amount)) : Math.abs(amount).toFixed(2);
+  return `${amount < 0 ? '-' : '+'}${text} ₽`;
+}
+
+/** The days of the week as «вт», from Sunday, as `Date.getDay` counts them. */
+const dayShort = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+
+/** A moment as «вт 12:00»: the short day of the week and the time, in the zone of the browser. */
+export function dayClockText(ms: number): string {
+  return `${dayShort[new Date(ms).getDay()]} ${localClock(ms)}`;
+}
+
+/** Trading time left, in milliseconds, as «2 ч торгов», «1 ч 30 мин торгов» or «45 мин торгов». */
+export function tradingLeftText(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const parts = [
+    ...(hours > 0 ? [`${hours} ч`] : []),
+    ...(rest > 0 || hours === 0 ? [`${rest} мин`] : []),
+  ];
+  return `${parts.join(' ')} торгов`;
+}
+
 // The days of the week as «откроются во вторник», from Sunday, as `Date.getDay` counts them.
 const onDay = [
   'в воскресенье',

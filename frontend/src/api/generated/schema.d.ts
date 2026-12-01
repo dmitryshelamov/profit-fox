@@ -1260,7 +1260,7 @@ export interface components {
             /** Format: int64 */
             moment: number | string;
             /** Format: int64 */
-            until: number | string;
+            until: null | number | string;
             /** Format: double */
             size: number | string;
             /** Format: double */
@@ -1290,6 +1290,16 @@ export interface components {
             /** Format: double */
             score: number | string;
             trade?: null | components["schemas"]["IdeaTradeResponse"];
+            /** @default bybit */
+            exchange: string;
+            /** @default USDT */
+            currency: string;
+            /** Format: int64 */
+            left?: null | number | string;
+            /** @default false */
+            tradingClosed: boolean;
+            /** Format: double */
+            resultRub?: null | number | string;
         };
         IdeaScoreResponse: {
             /** Format: double */
@@ -1303,7 +1313,9 @@ export interface components {
             /** Format: double */
             mean: number | string;
             /** Format: double */
-            sum: number | string;
+            sum: null | number | string;
+            /** Format: double */
+            sumRub?: null | number | string;
         };
         IdeaScoresResponse: {
             rows: components["schemas"]["IdeaScoreResponse"][];
@@ -1344,7 +1356,11 @@ export interface components {
             /** Format: double */
             mean: number | string;
             /** Format: double */
-            sum: number | string;
+            sum: null | number | string;
+            /** Format: double */
+            sumRub?: null | number | string;
+            /** @default bybit */
+            exchange: string;
         };
         IdeaTradeResponse: {
             /** Format: uuid */
@@ -1700,6 +1716,13 @@ export interface components {
             place: null | string;
             conditions: null | components["schemas"]["FilterConditionDto"][];
         };
+        ScannerSharesResponse: {
+            open: boolean;
+            /** Format: int64 */
+            nextOpen: null | number | string;
+            silent: boolean;
+            warmup: components["schemas"]["ShareWarmupResponse"][];
+        };
         ScannerStateResponse: {
             worker: null | string;
             live: boolean;
@@ -1723,6 +1746,7 @@ export interface components {
             failure: null | string;
             /** Format: double */
             warmupLeftSeconds: null | number | string;
+            shares?: null | components["schemas"]["ScannerSharesResponse"];
         };
         ScoringLabelResponse: {
             text: string;
@@ -1788,6 +1812,13 @@ export interface components {
             priceStep: number | string;
             shortEnabled: boolean;
         };
+        ShareWarmupResponse: {
+            timeframe: string;
+            /** Format: int32 */
+            received: number | string;
+            /** Format: int32 */
+            needed: number | string;
+        };
         SignalInUseResponse: {
             errors: components["schemas"]["RequestError"][];
             strategies: string[];
@@ -1850,10 +1881,13 @@ export interface components {
         StrategyIdeasRequest: {
             enabled: boolean;
             timeframes: null | string[];
+            exchange?: null | string;
         };
         StrategyIdeasResponse: {
             enabled: boolean;
             timeframes: string[];
+            /** @default bybit */
+            exchange: string;
         };
         StrategyLastRunResponse: {
             id: string;
@@ -1872,6 +1906,7 @@ export interface components {
             kind?: null | string;
             lastRun?: null | components["schemas"]["StrategyLastRunResponse"];
             ideas?: null | components["schemas"]["StrategyIdeasResponse"];
+            shareIdeas?: null | components["schemas"]["StrategyIdeasResponse"];
         };
         StrategyPreviewResponse: {
             instrument: string;

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { timeLeft } from '@/pages/ideas/ScannerBanner';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
-import { idea, ideaPage, scannerState } from '@/test/ideas';
+import { idea, ideaPage, scannerState, shareIdea } from '@/test/ideas';
 import { pair } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -780,5 +780,205 @@ describe('the row of strategies in «Идеи»', () => {
     expect(within(strategy).getByRole('option', { name: 'Стратегия: все' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Стратегии' })).toBeNull();
     expect(queriesOf(requests, '/api/ideas/strategies')).toHaveLength(0);
+  });
+});
+
+// Change add-moex-ideas, task 7.2: spec strategy-ideas «Идеи акций в разделе «Идеи»».
+describe('the ideas of shares in «Идеи»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tuesdayNoon = Date.UTC(2026, 10, 24, 9);
+
+  // Scenario «Открытая идея ночью».
+  it('shows prices in roubles, the trading time left with the end of the term and «торги закрыты»', async () => {
+    routes({
+      'GET /api/ideas': ideaPage([shareIdea({ until: tuesdayNoon, tradingClosed: true })]),
+    });
+    renderApp('/ideas');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    const texts = cells(row);
+    expect(texts.slice(7, 10)).toEqual(['301.50 ₽', '295.47 ₽', '313.56 ₽']);
+    expect(texts[10]).toContain('2 ч торгов · до вт 12:00');
+    expect(within(row).getByText('торги закрыты')).toBeInTheDocument();
+  });
+
+  // Scenario «Конец срока неизвестен».
+  it('shows only the trading time left when the end of the term is not known', async () => {
+    routes({ 'GET /api/ideas': ideaPage([shareIdea({ until: null, left: 90 * 60_000 })]) });
+    renderApp('/ideas');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(cells(row)[10]).toBe('1 ч 30 мин торгов');
+    expect(within(row).queryByText('торги закрыты')).toBeNull();
+  });
+
+  it('disables «Войти» of a share idea with the reason', async () => {
+    routes({ 'GET /api/ideas': ideaPage([shareIdea()]) });
+    renderApp('/ideas');
+
+    const enter = await screen.findByRole('button', { name: 'Войти SBER' });
+    expect(enter).toBeDisabled();
+    expect(enter).toHaveAttribute('title', 'Вход по акциям ещё не сделан');
+  });
+
+  // Scenario «Журнал в рублях».
+  it('puts the sum of a closed idea of a share with the sign of the currency and the sum of the summary in roubles', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ closed: 2 })),
+      'GET /api/ideas': ideaPage([
+        shareIdea({
+          state: 'closed',
+          exitTime: Date.UTC(2026, 10, 24, 9),
+          exitReason: 'target',
+          result: 0.03,
+          resultRub: 120,
+        }),
+        idea({
+          id: 'b',
+          state: 'closed',
+          exitTime: Date.UTC(2026, 10, 24, 8),
+          exitReason: 'stop',
+          result: -0.02,
+        }),
+      ]),
+      'GET /api/ideas/summary': () =>
+        json({
+          items: [
+            {
+              strategyId: 'strategy-breakout',
+              strategy: 'breakout-long',
+              version: 7,
+              timeframe: '1h',
+              ideas: 1,
+              wins: 0,
+              mean: -0.02,
+              sum: -4.2,
+              exchange: 'bybit',
+            },
+            {
+              strategyId: 'strategy-breakout',
+              strategy: 'breakout-long',
+              version: 7,
+              timeframe: '1h',
+              ideas: 1,
+              wins: 1,
+              mean: 0.03,
+              sum: null,
+              sumRub: 120,
+              exchange: 'tinvest',
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 50,
+          filterGone: false,
+        }),
+    });
+    renderApp('/ideas?tab=journal');
+
+    const closed = within(await screen.findByRole('table', { name: 'Закрытые идеи' }));
+    const rouble = closed.getByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(within(rouble).getByText('+120 ₽')).toHaveClass('text-ok');
+    const pair = closed.getByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(pair).not.toHaveTextContent('₽');
+    const summary = within(screen.getByRole('table', { name: 'Сводка журнала' }));
+    expect(cells(summary.getByRole('row', { name: 'breakout-long v7 1h' })).at(-1)).toBe('-4.20');
+    expect(cells(summary.getByRole('row', { name: 'breakout-long v7 1h MOEX' })).at(-1)).toBe(
+      '+120 ₽',
+    );
+  });
+});
+
+// Change add-moex-ideas, task 7.3: spec strategy-ideas «Состояние сканера по акциям», «Неполный прогрев акций».
+describe('the state of the scanner with shares', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const shares = (overrides: Record<string, unknown> = {}) => ({
+    open: true,
+    nextOpen: null,
+    silent: false,
+    warmup: [],
+    ...overrides,
+  });
+
+  // Scenario «Прогрев с акциями».
+  it('counts the warm-up in instruments', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(scannerState({ warmed: 600, pairs: 1081, shares: shares() })),
+    });
+    renderApp('/ideas');
+
+    expect(await screen.findByRole('status', { name: 'Живые данные' })).toHaveTextContent(
+      'идёт прогрев: 600 из 1 081 инструмента',
+    );
+  });
+
+  // Scenario «Ночь».
+  it('says the trading is closed until the next open from the API, with no warning', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(
+          scannerState({
+            shares: shares({ open: false, nextOpen: Date.UTC(2026, 10, 22, 6) }),
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    const line = await screen.findByRole('status', { name: 'Акции' });
+    expect(line).toHaveTextContent('акции: торги закрыты до 09:00');
+    expect(line).not.toHaveClass('text-warn');
+    expect(screen.getByRole('status', { name: 'Живые данные' })).toHaveTextContent(
+      'идеи считаются без перерыва с 22.11 12:15',
+    );
+  });
+
+  // Scenario «Лента акций молчит днём».
+  it('warns that ideas on shares do not appear when the feed of shares is silent, not about pairs', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ shares: shares({ silent: true }) })),
+    });
+    renderApp('/ideas');
+
+    expect(await screen.findByRole('status', { name: 'Акции' })).toHaveTextContent(
+      'идеи по акциям не появляются',
+    );
+    expect(screen.getByRole('status', { name: 'Живые данные' })).not.toHaveTextContent(
+      'не появляются',
+    );
+  });
+
+  // Scenarios «Год истории на 4h» and «Хватает».
+  it('says which timeframe of shares has a short warm-up, and nothing when it is complete', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(
+          scannerState({
+            shares: shares({
+              warmup: [
+                { timeframe: '1h', received: 500, needed: 500 },
+                { timeframe: '4h', received: 750, needed: 1200 },
+              ],
+            }),
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    const line = await screen.findByRole('status', { name: 'Акции' });
+    expect(line).toHaveTextContent('750 из 1200');
+    expect(line).toHaveTextContent('4h');
+    expect(line).toHaveTextContent('узлы с окном глубже 750 свечей на акциях пока молчат');
+    expect(line).not.toHaveTextContent('500');
+  });
+
+  it('shows no line of shares while no strategy is on for them', async () => {
+    routes();
+    renderApp('/ideas');
+
+    await screen.findByRole('status', { name: 'Живые данные' });
+    expect(screen.queryByRole('status', { name: 'Акции' })).toBeNull();
   });
 });

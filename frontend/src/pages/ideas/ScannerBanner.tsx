@@ -1,5 +1,8 @@
 import type { ScannerState } from '@/api/ideas';
-import { momentText } from '@/pages/market/format';
+import { dayClockText, momentText } from '@/pages/market/format';
+import { localClock } from '@/shared/time';
+
+import { incompleteWarmup, warmupText } from './sharesWarmup';
 
 /** Nobody kept the live data for longer than this, in seconds: new ideas do not come (spec «Сканер не работает»). */
 export const idleWarningSeconds = 60;
@@ -28,6 +31,60 @@ export function timeLeft(seconds: number): string {
  * (task 24.1), the moment ideas count without a break.
  */
 export function ScannerBanner({ state }: { readonly state: ScannerState }) {
+  const shares = state.shares;
+  return (
+    <>
+      <PairsBanner state={state} />
+      {shares != null && <SharesLines shares={shares} />}
+    </>
+  );
+}
+
+/** The count of the warm-up: pairs as before, instruments once shares are in it (change add-moex-ideas). */
+function countText(state: ScannerState, count: number, total: number): string {
+  if (state.shares == null) {
+    return `${count} из ${total} пар`;
+  }
+
+  const last = total % 10;
+  const noun = last === 1 && total % 100 !== 11 ? 'инструмента' : 'инструментов';
+  return `${count} из ${thousands(total)} ${noun}`;
+}
+
+const thousands = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+/**
+ * The state of the shares under the state of the pairs (change add-moex-ideas, spec «Состояние сканера по акциям»):
+ * closed trading is a plain line, never a warning; a silent feed in the session and a short warm-up are warnings.
+ */
+function SharesLines({ shares }: { readonly shares: NonNullable<ScannerState['shares']> }) {
+  const short = incompleteWarmup(shares);
+  const next = shares.nextOpen == null ? null : Number(shares.nextOpen);
+  // A reopening more than a day away (a weekend) names its day.
+  const far = next !== null && next - Date.now() > 24 * 3_600_000;
+  return (
+    <div role="status" aria-label="Акции" className="flex flex-col gap-1.5">
+      {!shares.open && (
+        <p className="text-[12px] text-muted">
+          акции: торги закрыты
+          {next === null ? '' : ` до ${far ? dayClockText(next) : localClock(next)}`}
+        </p>
+      )}
+      {shares.silent && (
+        <p className="rounded-md border border-warn/40 bg-warn-bg px-4 py-2.5 text-warn">
+          лента акций молчит: идеи по акциям не появляются
+        </p>
+      )}
+      {short.length > 0 && (
+        <p className="rounded-md border border-warn/40 bg-warn-bg px-4 py-2.5 text-warn">
+          акции, прогрев неполный: {short.map(warmupText).join('; ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PairsBanner({ state }: { readonly state: ScannerState }) {
   const idle = state.live ? 0 : Number(state.idleSeconds ?? Number.POSITIVE_INFINITY);
   if (!state.live && idle > idleWarningSeconds) {
     return (
@@ -52,7 +109,8 @@ export function ScannerBanner({ state }: { readonly state: ScannerState }) {
         aria-label="Живые данные"
         className="rounded-md border border-warn/40 bg-warn-bg px-4 py-2.5 text-warn"
       >
-        прогрев не идёт у {failed} из {pairs} пар: {state.failure ?? 'сервис данных не ответил'}
+        прогрев не идёт у {countText(state, failed, pairs)}:{' '}
+        {state.failure ?? 'сервис данных не ответил'}
       </p>
     );
   }
@@ -68,7 +126,7 @@ export function ScannerBanner({ state }: { readonly state: ScannerState }) {
           className="mr-2 inline-block size-1.5 rounded-full bg-run align-middle"
           aria-hidden="true"
         />
-        идёт прогрев: {warmed} из {pairs} пар
+        идёт прогрев: {countText(state, warmed, pairs)}
         {state.warmupLeftSeconds == null ? '' : ` · ${timeLeft(Number(state.warmupLeftSeconds))}`}
       </p>
     );

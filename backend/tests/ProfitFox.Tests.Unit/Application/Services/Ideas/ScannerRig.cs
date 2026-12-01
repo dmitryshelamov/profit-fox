@@ -77,6 +77,11 @@ internal sealed class ScannerRig
 
         public int Reads { get; private set; }
 
+        /// <summary>
+        ///     The calendar the next reads answer: a test reads the schedule again with more days (change add-moex-ideas).
+        /// </summary>
+        public TradingCalendar Current { get; set; } = calendar;
+
         public ValueTask<TradingCalendar> Get(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange exchange, CancellationToken cancellation)
         {
             Reads++;
@@ -87,7 +92,7 @@ internal sealed class ScannerRig
 
             return Failing
                 ? throw new ProfitFox.Application.Exceptions.HistoryUnavailableException("the schedule did not answer")
-                : ValueTask.FromResult(exchange == ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest ? calendar : TradingCalendar.Always);
+                : ValueTask.FromResult(exchange == ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest ? Current : TradingCalendar.Always);
         }
     }
 
