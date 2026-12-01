@@ -10,11 +10,15 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База
 
-- [ ] 1.1 Записать базу ветки от `origin/main`: сборка Release без предупреждений, число зелёных тестов Unit,
+- [x] 1.1 Записать базу ветки от `origin/main`: сборка Release без предупреждений, число зелёных тестов Unit,
   Integration и фронтенда, SHA-256 `frontend/src/api/generated/schema.d.ts` — строкой в этот раздел
-- [ ] 1.2 Проверить дельты против синхронных спек: во временной копии `openspec/` архивировать по порядку
+  - База 2026-12-01 (`52d45c0` = `origin/main` 96a17db + артефакты): Release — 0 предупреждений, 0 ошибок; Unit 1461,
+    Integration 1471, фронтенд 780 (46 файлов) — все зелёные; SHA-256 `schema.d.ts` —
+    `7f06d9b2241b245a1c87f278543c449b141e67575e9958fe09cac403c0f94472`.
+- [x] 1.2 Проверить дельты против синхронных спек: во временной копии `openspec/` архивировать по порядку
   `add-moex-shares`, `add-tinvest-accounts`, `add-moex-ideas`, `take-moex-idea-trades`, затем
   `openspec archive edit-share-trade-stop-and-end --yes` — без отказа (проверено 2026-12-01); копию удалить
+  - 2026-12-01, `openspec` 1.15.0: все пять архивов без отказа (у этого изменения: ~1 изменено, +4, −1); копия удалена.
 
 ## 2. Стоп руками у акции (сервер)
 
