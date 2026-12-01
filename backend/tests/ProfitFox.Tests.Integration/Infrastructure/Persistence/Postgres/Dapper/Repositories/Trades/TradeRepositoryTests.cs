@@ -333,7 +333,8 @@ public sealed class TradeRepositoryTests
             Assert.That(read.Trade.Plan, Is.EqualTo(plan));
             Assert.That((read.Trade.BreakevenStop, read.Trade.BreakevenAt, read.Trade.ActiveStop), Is.EqualTo(((decimal?)237.67m, (DateTimeOffset?)moved, 237.67m)));
             Assert.That((read.Trade.Trailing, read.Trade.TrailingRefusal), Is.EqualTo((TrailingState.Refused, "Bybit: TrailingStop:118700000 set for Buy position should be lower than base_price")));
-            Assert.That(read.Orders.Skip(1), Is.EqualTo(new[]
+            // The moments the store writes are checked by their own tests (change add-trade-events, task 2.2).
+            Assert.That(read.Orders.Skip(1).Select(order => order with { SentAt = null, EndedAt = null }), Is.EqualTo(new[]
             {
                 TradeGenerator.Milestone(trade, 2, 1, 239.77m, 0.2m) with { ExchangeOrderId = "order-2" },
                 TradeGenerator.Milestone(trade, 3, 2, 242.15m, 0m, TradeOrderStatus.Rejected, "меньше минимума пары 0.1")
@@ -486,6 +487,136 @@ public sealed class TradeRepositoryTests
             Assert.That(item.Milestones.Select(order => order.Level), Is.EqualTo(new int?[] { 1, 2 }));
         });
         Assert.That(await _trades.ItemAsync(Guid.NewGuid(), CancellationToken.None), Is.Null);
+    }
+
+    // Change add-trade-events, task 2.2 (design.md, decision 1): the store writes when the exchange took an order and when
+    // it ended in the same write that changes its state, and never writes a moment over.
+    [Test]
+    public async Task An_order_gets_its_moments_when_its_state_changes_and_keeps_the_first_ones()
+    {
+        DateTimeOffset start = await DatabaseNow();
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        TradeOrder written = (await Book(trade.Id)).Orders.Single();
+        Assert.That((written.SentAt, written.EndedAt), Is.EqualTo(((DateTimeOffset?)null, (DateTimeOffset?)null)), "an order written and not sent has no moments");
+
+        await Put(trade.Id, order => order with { Status = TradeOrderStatus.Sent, ExchangeOrderId = "b-1" });
+        TradeOrder sent = (await Book(trade.Id)).Orders.Single();
+        await Put(trade.Id, order => order with { Status = TradeOrderStatus.Filled });
+        TradeOrder filled = (await Book(trade.Id)).Orders.Single();
+        await Put(trade.Id, order => order with { Attempts = order.Attempts + 1 });
+        TradeOrder again = (await Book(trade.Id)).Orders.Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sent.SentAt, Is.Not.Null.And.GreaterThanOrEqualTo(start));
+            Assert.That(sent.EndedAt, Is.Null);
+            Assert.That(filled.SentAt, Is.EqualTo(sent.SentAt), "the moment of the take is not written over");
+            Assert.That(filled.EndedAt, Is.Not.Null.And.GreaterThanOrEqualTo(sent.SentAt!.Value));
+            Assert.That((again.SentAt, again.EndedAt), Is.EqualTo((filled.SentAt, filled.EndedAt)), "the same state written again changes no moment");
+        });
+    }
+
+    // Change add-trade-events, task 2.2: an order of a level written at once as refused ends at its write and was never taken.
+    [Test]
+    public async Task An_order_written_at_once_as_refused_ends_at_its_write()
+    {
+        DateTimeOffset start = await DatabaseNow();
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 241.10m, 0.2m, TradeOrderStatus.Rejected, "доля больше остатка"));
+            return true;
+        }, null, CancellationToken.None);
+
+        TradeOrder refused = (await Book(trade.Id)).Orders.Single(order => order.Number == 2);
+        Assert.That(refused.SentAt, Is.Null);
+        Assert.That(refused.EndedAt, Is.Not.Null.And.GreaterThanOrEqualTo(start));
+    }
+
+    // Change add-trade-events, task 4.1 (design.md, decision 3): a trade reads with its orders by their numbers and its own
+    // fills; a trade that is not there is none.
+    [Test]
+    public async Task A_book_reads_the_trade_with_its_orders_by_number_and_only_its_fills()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        Trade other = (await TradeStore.Open(TradeGenerator.Long(account.Id, symbol: "XRPUSDT", created: Now())))!;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Put(TradeGenerator.Milestone(book.Trade, 3, 2, 242.15m, 0.2m));
+            book.Put(TradeGenerator.Milestone(book.Trade, 2, 1, 239.77m, 0.2m));
+            return true;
+        }, null, CancellationToken.None);
+        await Apply(trade.Id, Fill(trade, "e-1", TradeSide.Long, 237.40m, FillKind.Entry, null));
+        await Apply(other.Id, Fill(other, "o-1", TradeSide.Long, 0.52m, FillKind.Entry, null));
+
+        TradeBook? book = await _trades.BookAsync(trade.Id, CancellationToken.None);
+
+        Assert.That(book, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(book!.Trade.Id, Is.EqualTo(trade.Id));
+            Assert.That(book.Orders.Select(order => order.Number), Is.EqualTo(new[] { 1, 2, 3 }));
+            Assert.That(book.Fills.Select(fill => fill.ExecId), Is.EqualTo(new[] { "e-1" }));
+        });
+        Assert.That(await _trades.BookAsync(Guid.NewGuid(), CancellationToken.None), Is.Null);
+    }
+
+    // Change add-trade-events, task 4.1: the read of the feed takes no lock — a change that holds the trade does not hold it.
+    [Test]
+    public async Task A_book_is_read_while_a_change_holds_the_trade()
+    {
+        ExchangeAccount account = await TradeStore.Account();
+        Trade trade = (await TradeStore.Open(TradeGenerator.Long(account.Id, created: Now())))!;
+        using var holding = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Task<TradeBook?> change = Task.Run(() => _trades.ChangeAsync(trade.Id, null, _ =>
+        {
+            holding.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+            return false;
+        }, null, CancellationToken.None));
+        Assert.That(holding.Wait(TimeSpan.FromSeconds(30)), Is.True, "the change holds the trade");
+
+        Task<TradeBook?> read;
+        bool done;
+        try
+        {
+            read = _trades.BookAsync(trade.Id, CancellationToken.None);
+            done = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(5))) == read;
+        }
+        finally
+        {
+            release.Set();
+            await change;
+        }
+
+        Assert.That(done, Is.True, "the read does not wait for the lock of the change");
+        Assert.That((await read)!.Trade.Id, Is.EqualTo(trade.Id));
+    }
+
+    private async Task<TradeBook> Book(Guid id)
+    {
+        return (await _trades.ChangeAsync(id, null, _ => false, null, CancellationToken.None))!;
+    }
+
+    private async Task Put(Guid id, Func<TradeOrder, TradeOrder> change)
+    {
+        await _trades.ChangeAsync(id, null, book =>
+        {
+            book.Put(change(book.Orders.Single()));
+            return true;
+        }, null, CancellationToken.None);
+    }
+
+    // The clock of the database: the moments of an order are its now().
+    private static async Task<DateTimeOffset> DatabaseNow()
+    {
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        return new DateTimeOffset(await connection.ExecuteScalarAsync<DateTime>("SELECT now()"));
     }
 
     private static TradeFill Fill(Trade trade, string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason)

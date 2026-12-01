@@ -173,6 +173,46 @@ public sealed record TradeResponse(
     decimal? BreakevenPrice);
 
 /// <summary>
+///     An order of a trade in its feed of events (change add-trade-events, design.md, decision 3) as it is now: its number,
+///     purpose (<c>entry</c>, <c>close</c>, <c>milestone</c>), the reason of a close, the number of its level, its quantity,
+///     the price of a limit order — empty for a market one —, where it is (<c>pending</c>, <c>sent</c>, <c>filled</c>,
+///     <c>rejected</c>, <c>cancelled</c>), how many sends were tried, and why the exchange refused it.
+/// </summary>
+public sealed record TradeEventOrderResponse(int Number, string Purpose, string? Reason, int? Level, decimal Quantity, decimal? Price, string Status, int Attempts, string? Refusal);
+
+/// <summary>
+///     A fill of a trade in its feed of events: its side, what it is to the trade (<c>entry</c>, <c>exit</c>, <c>increase</c>,
+///     <c>funding</c>), the reason of an exit as a reason of the close, its price, quantity and fee, and whether it was restored
+///     from the snapshot of the position.
+/// </summary>
+public sealed record TradeEventFillResponse(string Side, string Kind, string? Reason, decimal Price, decimal Quantity, decimal Fee, bool Snapshot);
+
+/// <summary>
+///     An event of the feed of a trade (change add-trade-events, design.md, decision 3) at its moment in milliseconds. Its kind:
+///     <c>click</c> with the amount, the leverage and the price of the click; <c>order-written</c>, <c>order-accepted</c>,
+///     <c>order-rejected</c>, <c>order-cancelled</c>, or <c>order-state</c> — an order written before the bench kept its
+///     moments, at its write with its state now — with the order; <c>fill</c> with the fill; <c>funding</c> with the fill and
+///     what the account got — below nought paid; <c>closed</c> with the reason of the close; <c>cancelled</c> with the reason
+///     in words. Fields an event does not have are empty.
+/// </summary>
+public sealed record TradeEventResponse(
+    long At,
+    string Kind,
+    decimal? Amount,
+    int? Leverage,
+    decimal? Price,
+    TradeEventOrderResponse? Order,
+    TradeEventFillResponse? Fill,
+    decimal? Funding,
+    string? Reason);
+
+/// <summary>
+///     The feed of a trade, oldest first, and under it the fees of its fills and the funding paid to the account — the numbers
+///     of the summary of its window (spec idea-trades «Итоги ленты событий»).
+/// </summary>
+public sealed record TradeEventsResponse(IReadOnlyList<TradeEventResponse> Events, decimal Fees, decimal Funding);
+
+/// <summary>
 ///     A page of trades, the number of all of its tab, the page and its size, the numbers of the open and of the closed, and
 ///     over all the closed trades the sum of their outcomes in USDT — net of fees, with funding — and the sum of their fees,
 ///     and over the open trades the sum of their unrealised results now in USDT.

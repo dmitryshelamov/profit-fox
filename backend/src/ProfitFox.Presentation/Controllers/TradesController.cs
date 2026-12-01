@@ -24,7 +24,7 @@ namespace ProfitFox.Presentation.Controllers;
 
 /// <summary>
 ///     <c>/api/trades</c> (change take-idea-trades, design.md, decision 13; spec idea-trades): the count of an entry, the entry,
-///     the lists of the open and the closed trades, one trade, «Сохранить срок» (change add-trade-window), «Закрыть по рынку»,
+///     the lists of the open and the closed trades, one trade and its feed of events (change add-trade-events), «Сохранить срок» (change add-trade-window), «Закрыть по рынку»,
 ///     «Разобрана», and what a new limit of the loss would do to the trades (change apply-loss-limit-to-open-trades). A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
 ///     a trade its state does not allow 409; Bybit that did not answer 503 and another refusal of Bybit 502. The API reads
 ///     Bybit and sends no order: the trading Worker does.
@@ -122,6 +122,18 @@ public class TradesController(ISender sender) : ControllerBase
     public async Task<ActionResult<TradeResponse>> Get(Guid id, CancellationToken cancellation)
     {
         return await Answer<TradeResponse>(async () => await Window(id, cancellation));
+    }
+
+    /// <summary>
+    ///     The feed of events of the trade for its window (change add-trade-events, design.md, decision 3): its click, orders,
+    ///     fills, payments of funding and close, oldest first, with the fees and the funding over them.
+    /// </summary>
+    [HttpGet("{id:guid}/events", Name = "GetTradeEvents")]
+    [ProducesResponseType<TradeEventsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TradeEventsResponse>> Events(Guid id, CancellationToken cancellation)
+    {
+        return await Answer<TradeEventsResponse>(async () => TradeResponses.Of(await sender.Send(new GetTradeEventsQuery(id), cancellation)));
     }
 
     /// <summary>

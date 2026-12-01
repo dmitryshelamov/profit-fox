@@ -509,6 +509,72 @@ public sealed class TradesControllerTests
         Assert.That(expected, Is.GreaterThan(237.40m));
     }
 
+    // Change add-trade-events, task 4.3 (design.md, decision 3): the feed of a closed trade answers 200 with its events, their
+    // kinds and purposes as words in lower case, and the fees and the funding under it; a trade that is not there 404.
+    [Test]
+    public async Task The_feed_of_a_trade_answers_its_events_and_totals_and_404_for_none()
+    {
+        Idea idea = await _bench.Idea();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        await Opened(created.Id);
+        await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(created.Id, null, book =>
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            book.Fills.Add(new TradeFill("f1", book.Trade.Id, TradeSide.Long, 0m, 0m, 0.01m, FillKind.Funding, null, now.AddSeconds(1)));
+            book.Fills.Add(new TradeFill("s1", book.Trade.Id, TradeSide.Short, 239.00m, 0.4m, 0.05m, FillKind.Exit, TradeCloseReason.Stop, now.AddSeconds(2)));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["f1", "s1"], CancellationToken.None);
+
+        HttpResponseMessage answer = await _api.Http.GetAsync($"/api/trades/{created.Id}/events");
+        HttpResponseMessage none = await _api.Http.GetAsync($"/api/trades/{Guid.NewGuid()}/events");
+
+        Assert.That((answer.StatusCode, none.StatusCode), Is.EqualTo((HttpStatusCode.OK, HttpStatusCode.NotFound)));
+        TradeEventsResponse feed = (await answer.Content.ReadFromJsonAsync<TradeEventsResponse>(Json))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(feed.Events.Select(row => row.Kind), Is.EqualTo(new[] { "click", "order-written", "fill", "funding", "fill", "closed" }));
+            Assert.That((feed.Events[0].Amount, feed.Events[0].Leverage, feed.Events[0].Price), Is.EqualTo(((decimal?)100m, (int?)3, (decimal?)237.40m)));
+            Assert.That((feed.Events[1].Order!.Number, feed.Events[1].Order!.Purpose, feed.Events[1].Order!.Status), Is.EqualTo((1, "entry", "pending")));
+            Assert.That((feed.Events[2].Fill!.Side, feed.Events[2].Fill!.Kind, feed.Events[2].Fill!.Price, feed.Events[2].Fill!.Fee, feed.Events[2].Fill!.Snapshot),
+                Is.EqualTo(("long", "entry", 237.40m, 0.05m, false)));
+            Assert.That((feed.Events[3].Funding, feed.Events[3].Fill), Is.EqualTo(((decimal?)-0.01m, (TradeEventFillResponse?)null)));
+            Assert.That((feed.Events[4].Fill!.Kind, feed.Events[4].Fill!.Reason), Is.EqualTo(("exit", "stop")));
+            Assert.That((feed.Events[5].Reason, feed.Events[5].Order, feed.Events[5].Fill), Is.EqualTo(("stop", (TradeEventOrderResponse?)null, (TradeEventFillResponse?)null)));
+            Assert.That(feed.Events.Select(row => row.At), Is.Ordered);
+            Assert.That((feed.Fees, feed.Funding), Is.EqualTo((0.10m, -0.01m)));
+        });
+        TradeResponse window = (await _api.Http.GetFromJsonAsync<TradeResponse>($"/api/trades/{created.Id}", Json))!;
+        Assert.That((feed.Fees, feed.Funding), Is.EqualTo((window.Fees, window.Funding)), "the totals of the feed are the numbers of the window");
+    }
+
+    // Change add-trade-events, task 4.3: the document has the feed on its own path with its answer.
+    [Test]
+    public async Task The_OpenAPI_document_has_the_feed_of_a_trade()
+    {
+        await using WebApplicationFactory<Program> development = _api.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Development);
+            builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Bench"] = BenchDatabase.ConnectionString,
+                ["ExchangeAccounts:MasterKey"] = BenchTestApplication.TestMasterKey
+            }));
+        });
+        using HttpClient http = development.CreateClient();
+
+        JsonNode document = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!;
+
+        JsonObject schemas = document["components"]!["schemas"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)document["paths"]!["/api/trades/{id}/events"]!["get"]!["operationId"], Is.EqualTo("GetTradeEvents"));
+            Assert.That(schemas["TradeEventsResponse"]!["properties"]!.AsObject().Select(property => property.Key), Is.EqualTo(new[] { "events", "fees", "funding" }));
+            Assert.That(schemas["TradeEventResponse"]!["properties"]!.AsObject().Select(property => property.Key),
+                Is.EqualTo(new[] { "at", "kind", "amount", "leverage", "price", "order", "fill", "funding", "reason" }));
+        });
+    }
+
     private async Task Opened(Guid id)
     {
         await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(id, null, book =>

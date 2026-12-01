@@ -130,6 +130,21 @@ public sealed class TradeResultTests
         Assert.That((real.Entered, real.EntryPrice, real.Fees), Is.EqualTo((0.4m, (decimal?)237.42m, 0.05m)));
     }
 
+    // Change add-trade-events, task 3.1 (design.md, decision 2): the fills a trade counts — the ones of the snapshot only while
+    // no real fill of the entry came; a real fill of another kind does not push the snapshot out.
+    [Test]
+    public void The_counted_fills_keep_the_snapshot_only_while_no_real_fill_of_the_entry_came()
+    {
+        var trade = Guid.NewGuid();
+        var snapshot = new TradeFill(TradeResult.SnapshotId(trade), trade, TradeSide.Long, 237.40m, 0.4m, 0m, FillKind.Entry, null, At);
+        TradeFill funding = Kept("f1", TradeSide.Long, 0m, 0m, 0.01m, FillKind.Funding, null, 1);
+        TradeFill entry = Kept("e1", TradeSide.Long, 237.42m, 0.4m, 0.05m, FillKind.Entry, null, 1);
+
+        Assert.That(TradeResult.Counted([snapshot, funding]), Is.EqualTo(new[] { snapshot, funding }));
+        Assert.That(TradeResult.Counted([snapshot, funding, entry]), Is.EqualTo(new[] { funding, entry }));
+        Assert.That(TradeResult.IsSnapshot(snapshot) && !TradeResult.IsSnapshot(entry), Is.True);
+    }
+
     private static (FillKind Kind, TradeCloseReason? Reason) Kind(ExchangeFill fill)
     {
         return FillKinds.Of(fill, TradeGenerator.Long(), []);
