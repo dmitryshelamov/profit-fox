@@ -70,7 +70,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -694,6 +694,39 @@ public sealed class MigrationTests
         });
         Assert.That(() => AddTrade(connection, "LABUSDT", "open", "hand", 95m, Guid.NewGuid(), "long", 100m),
             Throws.InstanceOf<PostgresException>().With.Property(nameof(PostgresException.SqlState)).EqualTo("23514"), "down gives the former check back");
+    }
+
+    /// <summary>
+    ///     Change add-trade-events, task 2.1 (design.md, decision 1): an order keeps when the exchange took it and when it
+    ///     ended; the orders written before the change have neither, and down removes both columns and keeps the orders.
+    /// </summary>
+    [Test]
+    public async Task The_moments_of_an_order_are_empty_columns_for_the_orders_before_and_down_removes_them()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202611300202);
+        await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now())");
+        Guid trade = await AddTrade(connection, "SOLUSDT", "closed", "idea", 95m, Guid.NewGuid(), "long", 100m);
+        await connection.ExecuteAsync(
+            "INSERT INTO trade_orders (trade_id, number, purpose, quantity, status, attempts, next_attempt_at, created_at) VALUES (@Trade, 1, 'entry', 0.4, 'filled', 1, now(), now())",
+            new { Trade = trade });
+
+        runner.MigrateUp(202612010001);
+
+        Assert.That(await ColumnsOf(connection, ["trade_orders"]), Is.SupersetOf(new[] { "trade_orders.sent_at:timestamp with time zone:YES", "trade_orders.ended_at:timestamp with time zone:YES" }));
+        (DateTimeOffset? sent, DateTimeOffset? ended) = await connection.QuerySingleAsync<(DateTimeOffset?, DateTimeOffset?)>("SELECT sent_at, ended_at FROM trade_orders WHERE trade_id = @Trade", new { Trade = trade });
+        Assert.That((sent, ended), Is.EqualTo(((DateTimeOffset?)null, (DateTimeOffset?)null)), "an order written before the change has no moments");
+
+        runner.MigrateDown(202611300202);
+
+        Assert.That(await ColumnsOf(connection, ["trade_orders"]), Has.None.Matches<string>(column => column.StartsWith("trade_orders.sent_at:") || column.StartsWith("trade_orders.ended_at:")));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM trade_orders"), Is.EqualTo(1));
     }
 
     private static Task<int> AddIdea(NpgsqlConnection connection, string id, string side, double stop, double? entry)

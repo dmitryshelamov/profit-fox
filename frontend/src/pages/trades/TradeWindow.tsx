@@ -21,6 +21,7 @@ import {
   stopCell,
   targetCell,
 } from './tradeColumns';
+import { TradeEvents } from './TradeEvents';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -44,7 +45,8 @@ function fieldValue(ms: number): string {
 /**
  * The window of a trade (change add-trade-window, design.md, decisions 7, 8, 9 and 11; spec idea-trades «Окно сделки»,
  * «Срок в окне сделки», «Закрытие из окна сделки»): the summary of the trade with the marks of its row, the end of its idea
- * and its own end — a field with its buttons for an open trade —, the link to the chart, «Закрыть по рынку» and «Готово».
+ * and its own end — a field with its buttons for an open trade —, the feed of its events (change add-trade-events), the link
+ * to the chart, «Закрыть по рынку» and «Готово».
  * It reads the trade by its id, starting from its row when the page of the list has it, and again every 5 s while the
  * trade holds its pair.
  */
@@ -139,6 +141,7 @@ export function TradeWindow({
           )}
         </section>
         <Protection trade={trade} onRefresh={onRefresh} />
+        <TradeEvents trade={trade} />
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-line pt-4">
         <Link {...pairPlace(trade)} className={buttonLook('ghost')}>

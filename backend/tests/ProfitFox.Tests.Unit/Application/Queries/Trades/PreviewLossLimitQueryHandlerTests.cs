@@ -207,6 +207,11 @@ public sealed class PreviewLossLimitQueryHandlerTests
             throw Unused();
         }
 
+        public Task<TradeBook?> BookAsync(Guid id, CancellationToken cancellationToken)
+        {
+            throw Unused();
+        }
+
         public Task<TradeBook?> ChangeAsync(Guid id, string? worker, Func<TradeBook, bool> change, IReadOnlyCollection<string>? probe, CancellationToken cancellationToken)
         {
             throw Unused();

@@ -1,3 +1,5 @@
+using System.Data;
+
 using Dapper;
 
 using Npgsql;
@@ -126,40 +128,28 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             cancellationToken: cancellationToken))).Select(row => row.ToDomain())];
     }
 
+    public async Task<TradeBook?> BookAsync(Guid id, CancellationToken cancellationToken)
+    {
+        // One snapshot without the lock: the trade, its orders and its fills of one moment, and a change does not wait for it.
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        TradeBook? book = await Read(connection, transaction, id, false, null, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return book;
+    }
+
     public async Task<TradeBook?> ChangeAsync(Guid id, string? worker, Func<TradeBook, bool> change, IReadOnlyCollection<string>? probe, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
         await TraderFence.CheckAsync(connection, transaction, worker, cancellationToken);
-        TradeRows.TradeRow? row = await connection.QuerySingleOrDefaultAsync<TradeRows.TradeRow>(new CommandDefinition(
-            $"SELECT {TradeRows.TradeColumns} FROM trades t WHERE t.id = @Id FOR UPDATE",
-            new { Id = id },
-            transaction,
-            cancellationToken: cancellationToken));
-        if (row is null)
+        TradeBook? book = await Read(connection, transaction, id, true, probe, cancellationToken);
+        if (book is null)
         {
             return null;
         }
 
-        List<TradeOrder> orders = [.. (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
-            $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = @Id ORDER BY number",
-            new { Id = id },
-            transaction,
-            cancellationToken: cancellationToken))).Select(order => order.ToDomain())];
-        List<TradeFill> fills = [.. (await connection.QueryAsync<TradeRows.FillRow>(new CommandDefinition(
-            $"SELECT {TradeRows.FillColumns} FROM trade_fills WHERE trade_id = @Id ORDER BY time, exec_id",
-            new { Id = id },
-            transaction,
-            cancellationToken: cancellationToken))).Select(fill => fill.ToDomain())];
-        HashSet<string> known = probe is { Count: > 0 }
-            ? [.. await connection.QueryAsync<string>(new CommandDefinition(
-                "SELECT exec_id FROM trade_fills WHERE exec_id = ANY(@Ids)",
-                new { Ids = probe.ToArray() },
-                transaction,
-                cancellationToken: cancellationToken))]
-            : [];
-        HashSet<string> before = [.. fills.Select(fill => fill.ExecId)];
-        var book = new TradeBook(row.ToDomain(), orders, fills, known);
+        HashSet<string> before = [.. book.Fills.Select(fill => fill.ExecId)];
         if (!change(book))
         {
             return book;
@@ -276,6 +266,40 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             $"SELECT EXISTS (SELECT 1 FROM trades WHERE account_id = @Id AND state IN {TradeRows.Holding})",
             new { Id = accountId },
             cancellationToken: cancellationToken));
+    }
+
+    // The trade with its orders by their numbers and its fills, under its lock for a change; the ids of the executions of the
+    // probe the store keeps for any trade.
+    private static async Task<TradeBook?> Read(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, bool locked, IReadOnlyCollection<string>? probe, CancellationToken cancellationToken)
+    {
+        TradeRows.TradeRow? row = await connection.QuerySingleOrDefaultAsync<TradeRows.TradeRow>(new CommandDefinition(
+            $"SELECT {TradeRows.TradeColumns} FROM trades t WHERE t.id = @Id{(locked ? " FOR UPDATE" : "")}",
+            new { Id = id },
+            transaction,
+            cancellationToken: cancellationToken));
+        if (row is null)
+        {
+            return null;
+        }
+
+        List<TradeOrder> orders = [.. (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+            $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = @Id ORDER BY number",
+            new { Id = id },
+            transaction,
+            cancellationToken: cancellationToken))).Select(order => order.ToDomain())];
+        List<TradeFill> fills = [.. (await connection.QueryAsync<TradeRows.FillRow>(new CommandDefinition(
+            $"SELECT {TradeRows.FillColumns} FROM trade_fills WHERE trade_id = @Id ORDER BY time, exec_id",
+            new { Id = id },
+            transaction,
+            cancellationToken: cancellationToken))).Select(fill => fill.ToDomain())];
+        HashSet<string> known = probe is { Count: > 0 }
+            ? [.. await connection.QueryAsync<string>(new CommandDefinition(
+                "SELECT exec_id FROM trade_fills WHERE exec_id = ANY(@Ids)",
+                new { Ids = probe.ToArray() },
+                transaction,
+                cancellationToken: cancellationToken))]
+            : [];
+        return new TradeBook(row.ToDomain(), orders, fills, known);
     }
 
     // The rows with the orders of the levels of their trades (change add-profit-protection): a trade without a plan has none.

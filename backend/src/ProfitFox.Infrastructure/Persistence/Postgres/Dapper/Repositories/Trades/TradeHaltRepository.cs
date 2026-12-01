@@ -56,7 +56,7 @@ internal sealed class TradeHaltRepository(NpgsqlDataSource database) : ITradeHal
             UPDATE trades SET state = 'closing' WHERE state = 'open';
 
             WITH unsent AS (
-                UPDATE trade_orders o SET status = 'cancelled'
+                UPDATE trade_orders o SET status = 'cancelled', ended_at = @At
                 FROM trades t
                 WHERE o.trade_id = t.id AND t.state = 'pending' AND o.purpose = 'entry' AND o.status = 'pending' AND o.attempts = 0
                 RETURNING o.trade_id)
