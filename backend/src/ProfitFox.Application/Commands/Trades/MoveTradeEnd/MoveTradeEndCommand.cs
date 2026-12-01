@@ -24,13 +24,13 @@ internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, ITradi
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
     /// <exception cref="TradeRequestException">The end is not in the form of the exchange of the trade.</exception>
     /// <exception cref="TradeConflictException">
-    ///     The trade is not open, the end is nearer than a minute — of trading time for a share — or past, or the calendar of
-    ///     the trading is not known.
+    ///     The trade is not open, the end is nearer than a minute — of trading time for a share — or past, the calendar of the
+    ///     trading is not known, or a trade on a share has no duration of its idea in trading time.
     /// </exception>
     public async Task<Trade> Handle(MoveTradeEndCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
-        return trade.OnShare ? await MoveShareAsync(request, cancellationToken) : await MoveAsync(request, cancellationToken);
+        return trade.OnShare ? await MoveShareAsync(trade, request, cancellationToken) : await MoveAsync(request, cancellationToken);
     }
 
     private async Task<Trade> MoveAsync(MoveTradeEndCommand request, CancellationToken cancellationToken)
@@ -60,11 +60,19 @@ internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, ITradi
 
     // The end of a trade on a share in trading time (decision 4): its end in the list is the estimate of the calendar, as at the
     // click — the moment of the idea and the duration on the wall when a day on the way is not known.
-    private async Task<Trade> MoveShareAsync(MoveTradeEndCommand request, CancellationToken cancellationToken)
+    private async Task<Trade> MoveShareAsync(Trade trade, MoveTradeEndCommand request, CancellationToken cancellationToken)
     {
         if (request is not { TradingAfter: { } after, Until: null })
         {
             throw new TradeRequestException("Срок сделки по акции — торговое время: tradingAfter в минутах.");
+        }
+
+        // A trade written without the duration of its idea in trading time has none to move (review of change
+        // edit-share-trade-stop-and-end, round 1); the duration of the idea is fixed at the click, so the trade read before
+        // the lock tells it.
+        if (trade.IdeaAfter is null)
+        {
+            throw new TradeConflictException("У сделки нет срока идеи в торговом времени: срок не меняется.");
         }
 
         TradingCalendar calendar;

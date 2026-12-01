@@ -1,9 +1,14 @@
+using Dapper;
+
+using Npgsql;
+
 using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Trades;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 using ProfitFox.Tests.Shared.Calendars;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
@@ -115,6 +120,24 @@ public sealed class ShareTradeEndCommandTests
         Trade read = await _bench.Read(trade.Id);
         Assert.That(refused!.Message, Is.EqualTo(reason));
         Assert.That((read.TradingAfter, read.Until), Is.EqualTo(((TimeSpan?)null, trade.Until)));
+    }
+
+    // Review of change edit-share-trade-stop-and-end, round 1: a trade on a share without the duration of its idea in trading
+    // time — written before it was kept — has no trading time to move; the end is refused before the trade is touched.
+    [Test]
+    public async Task A_trade_on_a_share_without_the_duration_of_its_idea_refuses_a_new_end()
+    {
+        Trade trade = await _bench.Open();
+        await using (NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync())
+        {
+            await connection.ExecuteAsync("UPDATE trades SET idea_after_seconds = NULL WHERE id = @Id", new { trade.Id });
+        }
+
+        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, null, TimeSpan.FromHours(5))));
+
+        Trade read = await _bench.Read(trade.Id);
+        Assert.That(refused!.Message, Is.EqualTo("У сделки нет срока идеи в торговом времени: срок не меняется."));
+        Assert.That((read.State, read.IdeaAfter, read.TradingAfter, read.Until), Is.EqualTo((TradeState.Open, (TimeSpan?)null, (TimeSpan?)null, trade.Until)));
     }
 
     // Design.md, decision 4: the end of a share is trading time, that of Bybit a moment; the other form is refused.

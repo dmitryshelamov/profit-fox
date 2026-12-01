@@ -113,4 +113,39 @@ public sealed class ShareTradesControllerTests
             Assert.That(near.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
         });
     }
+
+    // Review of change edit-share-trade-stop-and-end, round 1: the duration is more than none and not more than a year of
+    // minutes (525600) — a bigger one overflowed the time and answered 500; a duration out of bounds answers 400 and the end
+    // stays.
+    [TestCase(0L)]
+    [TestCase(-60L)]
+    [TestCase(525601L)]
+    [TestCase(long.MaxValue)]
+    public async Task A_duration_of_a_share_out_of_bounds_answers_400_and_the_end_stays(long minutes)
+    {
+        Trade trade = await _bench.Open();
+
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{trade.Id}/until", new MoveTradeEndRequest(TradingAfter: minutes));
+
+        string text = await moved.Content.ReadAsStringAsync();
+        Trade read = await _bench.Read(trade.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(moved.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(text, Does.Contain("Срок сделки по акции — от 1 до 525600 минут торгового времени."));
+            Assert.That((read.TradingAfter, read.Until), Is.EqualTo(((TimeSpan?)null, trade.Until)));
+        });
+    }
+
+    // The bound itself, a year of minutes, is taken.
+    [Test]
+    public async Task A_duration_of_a_share_of_a_year_of_minutes_is_taken()
+    {
+        Trade trade = await _bench.Open();
+
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{trade.Id}/until", new MoveTradeEndRequest(TradingAfter: 525600));
+
+        Assert.That(moved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await _bench.Read(trade.Id)).TradingAfter, Is.EqualTo(TimeSpan.FromDays(365)));
+    }
 }
