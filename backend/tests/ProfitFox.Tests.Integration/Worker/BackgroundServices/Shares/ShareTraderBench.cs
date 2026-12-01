@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+
 using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Application.Ports.MarketData;
@@ -30,8 +33,11 @@ internal sealed class ShareTraderBench
     public const string BrokerAccount = "2000123456";
     public const string Worker = "trader-shares";
 
-    private ShareTraderBench(FakeTimeProvider time, MemoryBroker broker, ExchangeAccount account, ShareTrader trader, ListLogger log)
+    private readonly StaleHolding _stale;
+
+    private ShareTraderBench(FakeTimeProvider time, MemoryBroker broker, ExchangeAccount account, ShareTrader trader, ListLogger log, StaleHolding stale)
     {
+        _stale = stale;
         Time = time;
         Broker = broker;
         Account = account;
@@ -50,6 +56,17 @@ internal sealed class ShareTraderBench
     public ListLogger Log { get; }
 
     public static ITradeRepository Trades => BenchServices.Get<ITradeRepository>();
+
+    /// <summary>
+    ///     The trades the loop reads as held instead of the base while set: the books of a read made before a change of the
+    ///     base, as a pass sees them when the owner changes a trade between its read and its write. The changes under the lock
+    ///     of a trade go to the base all the same.
+    /// </summary>
+    public IReadOnlyList<TradeBook>? Stale
+    {
+        get => _stale.Books;
+        set => _stale.Books = value;
+    }
 
     public static TradeSettings Limits { get; } = new TradeSettings
     {
@@ -80,8 +97,9 @@ internal sealed class ShareTraderBench
         await BenchServices.Get<ITradeSettingsRepository>().SaveAsync(MarketExchange.TInvest, limits ?? Limits, CancellationToken.None);
         Assert.That(await BenchServices.Get<ITraderLeaseRepository>().TakeAsync(Worker, TimeSpan.FromHours(1), CancellationToken.None), Is.True);
         var log = new ListLogger();
+        var stale = StaleHolding.Over(Trades);
         var trader = new ShareTrader(
-            Trades,
+            (ITradeRepository)stale,
             BenchServices.Get<ITradeHaltRepository>(),
             BenchServices.Get<ITradeSettingsRepository>(),
             BenchServices.Get<IExchangeAccountRepository>(),
@@ -94,7 +112,7 @@ internal sealed class ShareTraderBench
             new TInvestTrading { Enabled = enabled, Shorts = shorts },
             time,
             new ListLogger<ShareTrader>(log)) { Worker = Worker };
-        return new ShareTraderBench(time, broker, account, trader, log);
+        return new ShareTraderBench(time, broker, account, trader, log, stale);
     }
 
     /// <summary>
@@ -192,6 +210,42 @@ internal sealed class ShareTraderBench
             StopAttempts = trade.StopAttempts,
             CreatedAt = trade.CreatedAt
         };
+    }
+
+    /// <summary>
+    ///     The repository of the trades as it is, but for the trades held while <see cref="Books" /> is set.
+    /// </summary>
+    public class StaleHolding : DispatchProxy
+    {
+        private ITradeRepository _inner = null!;
+
+        public IReadOnlyList<TradeBook>? Books { get; set; }
+
+        public static StaleHolding Over(ITradeRepository inner)
+        {
+            var proxy = (StaleHolding)(object)Create<ITradeRepository, StaleHolding>();
+            proxy._inner = inner;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            ArgumentNullException.ThrowIfNull(targetMethod);
+            if (targetMethod.Name == nameof(ITradeRepository.HoldingAsync) && Books is { } books)
+            {
+                return Task.FromResult(books);
+            }
+
+            try
+            {
+                return targetMethod.Invoke(_inner, args);
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException is { } inner)
+            {
+                ExceptionDispatchInfo.Capture(inner).Throw();
+                throw;
+            }
+        }
     }
 
     private sealed class Calendars(TradingCalendar calendar) : ITradingCalendarProvider

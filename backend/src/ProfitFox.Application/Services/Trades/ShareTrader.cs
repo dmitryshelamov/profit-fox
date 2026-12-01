@@ -660,7 +660,11 @@ public sealed class ShareTrader(
                 await UnfinishedEntryAsync(book, feed, now, cancellationToken);
                 if (close is { } reason && !resting)
                 {
-                    TradeBook? closing = await trades.ChangeAsync(trade.Id, _worker, changed => TradeEventHandler.AddClose(changed, reason, now), null, cancellationToken);
+                    // The end is decided on the book read before the pass: under the lock it is checked again, so an end moved
+                    // by «Сохранить срок» in between is not closed by the end (review of change edit-share-trade-stop-and-end,
+                    // round 1), as the close by the end of Bybit checks its end again.
+                    TradeBook? closing = await trades.ChangeAsync(trade.Id, _worker,
+                        changed => (reason != TradeCloseReason.Time || Due(changed.Trade, calendar, now)) && TradeEventHandler.AddClose(changed, reason, now), null, cancellationToken);
                     if (closing?.Trade.State == TradeState.Closing && closing.Orders.FirstOrDefault(order => order is { Purpose: TradeOrderPurpose.Close, Status: TradeOrderStatus.Pending }) is { } written)
                     {
                         logger.LogInformation("Trade {Trade} on {Symbol} closes: {Reason}.", trade.Id, trade.Symbol, reason);
