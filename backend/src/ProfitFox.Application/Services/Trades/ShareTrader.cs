@@ -668,9 +668,13 @@ public sealed class ShareTrader(
                         await CloseAsync(closing, written, feed, calendar, now, cancellationToken);
                     }
                 }
-                else
+                else if (await GuardAsync(book, feed, now, cancellationToken) is { } passed
+                         && passed.Orders.FirstOrDefault(order => order is { Purpose: TradeOrderPurpose.Close, Status: TradeOrderStatus.Pending }) is { } byStop)
                 {
-                    await GuardAsync(book, feed, now, cancellationToken);
+                    // The new stop of the trade the price has passed (change edit-share-trade-stop-and-end, design.md, decision
+                    // 3): the close goes at once as any other, its stop-loss stays until the close cancels it.
+                    logger.LogInformation("Trade {Trade} on {Symbol} closes: the price passed its new stop {Stop}.", trade.Id, trade.Symbol, trade.Stop);
+                    await CloseAsync(passed, byStop, feed, calendar, now, cancellationToken);
                 }
 
                 await FlatAsync(book, feed, now, cancellationToken);
@@ -1381,17 +1385,20 @@ public sealed class ShareTrader(
     /// <summary>
     ///     The stop orders of a trade at the broker (design.md, decision 5; spec trade-risk «Стоп-заявка сделки стоит у
     ///     брокера»): once the entry ended the stop-loss and, once, the take-profit go for the whole quantity; a stop-loss not
-    ///     there, farther than the stop of the trade or on another quantity is cancelled and placed anew; a take-profit taken
-    ///     away by hand is not placed back. Only a refusal with the decision of the broker counts as an attempt.
+    ///     there, whose price is not the stop of the trade — nearer or farther — or on another quantity is cancelled and, once
+    ///     the broker answered, placed anew (change edit-share-trade-stop-and-end, design.md, decision 2); a take-profit taken
+    ///     away by hand is not placed back. Only a refusal with the decision of the broker counts as an attempt. When the last
+    ///     price of the share has passed a new stop of an open trade, the stop-loss stays and the close «по стопу» or «по
+    ///     пределу потери» is written (decision 3): the book of the trade closing is given back, null otherwise.
     /// </summary>
-    private async Task GuardAsync(TradeBook book, Feed feed, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<TradeBook?> GuardAsync(TradeBook book, Feed feed, DateTimeOffset now, CancellationToken cancellationToken)
     {
         Trade trade = book.Trade;
         // An empty position told by the broker: the stop may have filled; nothing is placed until the fills tell.
         // What is held is protected at once, also while the entry is not complete (second round of the review, finding 4).
         if (trade.Numbers.Held <= 0 || trade.FlatSince is not null || trade.State is not (TradeState.Open or TradeState.Closing))
         {
-            return;
+            return null;
         }
 
         IReadOnlyList<BrokerStopOrder> active;
@@ -1401,15 +1408,31 @@ public sealed class ShareTrader(
         }
         catch (ExchangePausedException)
         {
-            return;
+            return null;
         }
 
         long lots = (long)decimal.Floor(trade.Numbers.Held / trade.Lot);
-        int sign = (int)trade.Side;
         TradeSide exit = trade.Side == TradeSide.Long ? TradeSide.Short : TradeSide.Long;
         TradeOrder? stopRow = book.Orders.Where(order => order is { Purpose: TradeOrderPurpose.Stop, Status: TradeOrderStatus.Pending or TradeOrderStatus.Sent }).MaxBy(order => order.Number);
-        bool inPlace = stopRow is { Status: TradeOrderStatus.Sent, ExchangeOrderId: { } placed }
-                       && active.Any(order => order.StopOrderId == placed && order.Kind == BrokerStopKind.StopLoss && order.Lots == lots && (order.StopPrice - trade.Stop) * sign >= 0);
+        BrokerStopOrder? standing = stopRow is { Status: TradeOrderStatus.Sent, ExchangeOrderId: { } placed }
+            ? active.FirstOrDefault(order => order.StopOrderId == placed && order.Kind == BrokerStopKind.StopLoss)
+            : null;
+        // The stop of the trade lies on the step of the price and goes to the broker as it is: equal without a margin (decision 2).
+        bool inPlace = standing is not null && standing.Lots == lots && standing.StopPrice == trade.Stop;
+        if (standing is not null && standing.StopPrice != trade.Stop && await PassedAsync(trade, feed, cancellationToken))
+        {
+            // The price has passed the new stop (decision 3): the stop-loss there is not cancelled for it; an open trade closes
+            // by the market, a closing one keeps the stop-loss until its close goes.
+            if (trade.State != TradeState.Open)
+            {
+                return null;
+            }
+
+            TradeCloseReason reason = trade.StopSource == StopSource.Limit ? TradeCloseReason.LossLimit : TradeCloseReason.Stop;
+            TradeBook? closing = await trades.ChangeAsync(trade.Id, _worker, changed => changed.Trade.Stop == trade.Stop && TradeEventHandler.AddClose(changed, reason, now), null, cancellationToken);
+            return closing?.Trade.State == TradeState.Closing ? closing : null;
+        }
+
         if (!inPlace && stopRow is { Status: TradeOrderStatus.Sent, ExchangeOrderId: { } gone } && active.All(order => order.StopOrderId != gone))
         {
             // Gone from the active ones: it may have filled after the position was read (second round, finding 5). A filled
@@ -1418,29 +1441,35 @@ public sealed class ShareTrader(
             if (feed.Executed.Any(order => order.StopOrderId == gone))
             {
                 await MarkAsync(trade.Id, stopRow.Number, TradeOrderStatus.Filled, null, cancellationToken);
-                return;
+                return null;
             }
         }
 
-        if (!inPlace && await ReplaceAsync(book, stopRow, active, lots, "стоп-лосса у брокера нет или он не на количество сделки", now, cancellationToken))
+        if (!inPlace && await ReplaceAsync(book, stopRow, active, lots, "стоп-лосса у брокера нет, он не по цене стопа сделки или не на количество сделки", now, cancellationToken))
         {
             // A row tried for the same quantity is repeated; one for another quantity was ended by ReplaceAsync.
             TradeOrder? repeat = stopRow is { Status: TradeOrderStatus.Pending } && stopRow.Quantity == lots * trade.Lot ? stopRow : null;
             await PlaceStopAsync(book, repeat, TradeOrderPurpose.Stop, exit, lots, trade.Stop, feed, now, cancellationToken);
         }
-        else if (inPlace && (trade.StopFailures > 0 || trade.StopRefusal is not null))
+        else if (inPlace && (trade.StopFailures > 0 || trade.StopRefusal is not null || trade.StopMoved))
         {
+            // The stop of the trade stands at the broker: the window no longer says it is being set (decision 5).
             await trades.ChangeAsync(trade.Id, _worker, changed =>
             {
                 changed.Trade.StopFailures = 0;
                 changed.Trade.StopRefusal = null;
+                if (changed.Trade.Stop == trade.Stop)
+                {
+                    changed.Trade.StopMoved = false;
+                }
+
                 return true;
             }, null, cancellationToken);
         }
 
         if (trade.Target is not { } target || trade.State != TradeState.Open)
         {
-            return;
+            return null;
         }
 
         TradeOrder? targetRow = book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Target).MaxBy(order => order.Number);
@@ -1466,6 +1495,30 @@ public sealed class ShareTrader(
                 await PlaceStopAsync(book, null, TradeOrderPurpose.Target, exit, lots, target, feed, now, cancellationToken);
             }
         }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Whether the last price of the share has passed the stop of the trade (design.md, decision 3): the price of the stream
+    ///     while it is live, else read at the broker. False when the price is not known — the stop-loss is then moved as usual.
+    /// </summary>
+    private async Task<bool> PassedAsync(Trade trade, Feed feed, CancellationToken cancellationToken)
+    {
+        decimal? price = _pricesLive && _lasts.TryGetValue(trade.InstrumentUid!, out decimal streamed) ? streamed : null;
+        if (price is null)
+        {
+            try
+            {
+                price = await broker.LastPriceAsync(feed.Credentials, trade.InstrumentUid!, cancellationToken);
+            }
+            catch (ExchangeException)
+            {
+                return false;
+            }
+        }
+
+        return price is { } last and > 0 && (last - trade.Stop) * (int)trade.Side <= 0;
     }
 
     // Takes a stop order of the trade that is not right away: cancelled at the broker when still there, ended in the base.
@@ -1707,6 +1760,12 @@ public sealed class ShareTrader(
                     {
                         changed.Trade.StopFailures = 0;
                         changed.Trade.StopRefusal = null;
+                        // The stop of the trade is at the broker: the window no longer says it is being set (change
+                        // edit-share-trade-stop-and-end, design.md, decision 5).
+                        if (changed.Trade.Stop == price)
+                        {
+                            changed.Trade.StopMoved = false;
+                        }
                     }
 
                     return true;

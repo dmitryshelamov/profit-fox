@@ -108,6 +108,13 @@ public sealed class MemoryBroker(TimeProvider? time = null) : IShareBroker, ISha
     public int SilentCancels { get; set; }
 
     /// <summary>
+    ///     The most stop-losses of one share of one account that were active at once since the broker started (change
+    ///     edit-share-trade-stop-and-end, design.md, decision 2): a test sees whether a new stop-loss was placed before the
+    ///     one it replaces was cancelled.
+    /// </summary>
+    public int MostStopLosses { get; private set; }
+
+    /// <summary>
     ///     An exception a call throws by its name, e.g. a pause of the limiter or a broker that does not answer.
     /// </summary>
     public Func<string, Exception?> Fault { get; set; } = _ => null;
@@ -347,6 +354,7 @@ public sealed class MemoryBroker(TimeProvider? time = null) : IShareBroker, ISha
 
             var stop = new StopOrder(credentials.BrokerAccount!, $"s{++_numbers}", order, _time.GetUtcNow());
             _stops.Add(stop);
+            CountStopLosses(stop);
             if (LostStopAnswers > 0)
             {
                 LostStopAnswers--;
@@ -664,6 +672,18 @@ public sealed class MemoryBroker(TimeProvider? time = null) : IShareBroker, ISha
         {
             return [.. Trades.Select(trade => new ExchangeFill($"ti:{OrderId}:{trade.Trade}", Request.Uid, Request.RequestId.ToString(), Request.Side, trade.Price, trade.Lots * lot, 0m, ExchangeFillType.Trade, ExchangeStopType.None, trade.Time))];
         }
+    }
+
+    // Under the gate: the stop-losses of the share of the account active now, the new one with them.
+    private void CountStopLosses(StopOrder placed)
+    {
+        if (placed.Request.Kind != BrokerStopKind.StopLoss)
+        {
+            return;
+        }
+
+        int active = _stops.Count(stop => stop.State == BrokerStopState.Active && stop.Account == placed.Account && stop.Request.Uid == placed.Request.Uid && stop.Request.Kind == BrokerStopKind.StopLoss);
+        MostStopLosses = Math.Max(MostStopLosses, active);
     }
 
     private sealed class StopOrder(string account, string id, BrokerStopOrderRequest request, DateTimeOffset created)
