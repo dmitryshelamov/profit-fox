@@ -1,51 +1,106 @@
 using MediatR;
 
 using ProfitFox.Application.Exceptions;
+using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 
 /// <summary>
 ///     «Сохранить срок» (change add-trade-window, design.md, decision 3; spec idea-trades «Смена срока сделки»): the end of an
-///     open trade moves to <paramref name="Until" />, earlier or later than the end of its idea, not nearer than
-///     <see cref="Trade.EndMargin" />. The trading Worker closes the trade by it from its next pass.
+///     open trade on Bybit moves to <paramref name="Until" />, earlier or later than the end of its idea, not nearer than
+///     <see cref="Trade.EndMargin" />. The end of an open trade on a share is its duration <paramref name="TradingAfter" /> in
+///     trading time from the moment of its idea, not less than <see cref="Trade.EndMargin" /> of trading time from now (change
+///     edit-share-trade-stop-and-end, design.md, decision 4). The trading Worker closes the trade by it from its next pass.
 /// </summary>
-public sealed record MoveTradeEndCommand(Guid Id, DateTimeOffset Until) : IRequest<Trade>;
+public sealed record MoveTradeEndCommand(Guid Id, DateTimeOffset? Until, TimeSpan? TradingAfter = null) : IRequest<Trade>;
 
-internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, TimeProvider time) : IRequestHandler<MoveTradeEndCommand, Trade>
+internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, ITradingCalendarProvider calendars, TimeProvider time) : IRequestHandler<MoveTradeEndCommand, Trade>
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
-    /// <exception cref="TradeConflictException">The trade is not open, or the end is nearer than a minute or past.</exception>
+    /// <exception cref="TradeRequestException">The end is not in the form of the exchange of the trade.</exception>
+    /// <exception cref="TradeConflictException">
+    ///     The trade is not open, the end is nearer than a minute — of trading time for a share — or past, or the calendar of
+    ///     the trading is not known.
+    /// </exception>
     public async Task<Trade> Handle(MoveTradeEndCommand request, CancellationToken cancellationToken)
     {
-        DateTimeOffset now = time.GetUtcNow();
-        TradeState? state = null;
-        // The end of a trade on a share comes in trading time and does not move (change take-moex-idea-trades, design.md,
-        // decision 20).
-        if (await trades.FindAsync(request.Id, cancellationToken) is { OnShare: true } share)
+        Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        return trade.OnShare ? await MoveShareAsync(request, cancellationToken) : await MoveAsync(request, cancellationToken);
+    }
+
+    private async Task<Trade> MoveAsync(MoveTradeEndCommand request, CancellationToken cancellationToken)
+    {
+        if (request is not { Until: { } until, TradingAfter: null })
         {
-            SetTradeHandStop.TradeStops.RefuseShare(share, "У сделки по акции срок не меняется: он идёт в торговом времени.");
+            throw new TradeRequestException("Срок сделки Bybit — момент: until в миллисекундах.");
         }
 
+        DateTimeOffset now = time.GetUtcNow();
+        TradeState? state = null;
         bool taken = true;
         // One change under the lock of the trade, as «Закрыть по рынку»: the end that is already there writes nothing.
         TradeBook book = await trades.ChangeAsync(request.Id, null, changed =>
         {
             state = changed.Trade.State;
-            if (state != TradeState.Open || Trade.WholeSecond(request.Until) == changed.Trade.Until)
+            if (state != TradeState.Open || Trade.WholeSecond(until) == changed.Trade.Until)
             {
                 return false;
             }
 
-            taken = changed.Trade.MoveEnd(request.Until, now);
+            taken = changed.Trade.MoveEnd(until, now);
             return taken;
         }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        return Answer(state, taken, book, "Срок ближе минуты: закройте сделку кнопкой „Закрыть по рынку“.");
+    }
+
+    // The end of a trade on a share in trading time (decision 4): its end in the list is the estimate of the calendar, as at the
+    // click — the moment of the idea and the duration on the wall when a day on the way is not known.
+    private async Task<Trade> MoveShareAsync(MoveTradeEndCommand request, CancellationToken cancellationToken)
+    {
+        if (request is not { TradingAfter: { } after, Until: null })
+        {
+            throw new TradeRequestException("Срок сделки по акции — торговое время: tradingAfter в минутах.");
+        }
+
+        TradingCalendar calendar;
+        try
+        {
+            calendar = await calendars.Get(Exchange.TInvest, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new TradeConflictException("Календарь торгов неизвестен: срок не меняется, попробуйте позже.");
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        TradeState? state = null;
+        bool taken = true;
+        TradeBook book = await trades.ChangeAsync(request.Id, null, changed =>
+        {
+            state = changed.Trade.State;
+            if (state != TradeState.Open || after == changed.Trade.TradingDuration)
+            {
+                return false;
+            }
+
+            DateTimeOffset until = calendar.Add(changed.Trade.IdeaMoment, after) ?? changed.Trade.IdeaMoment + after;
+            taken = changed.Trade.MoveShareEnd(after, calendar.Elapsed(changed.Trade.IdeaMoment, now), until);
+            return taken;
+        }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        return Answer(state, taken, book, "До срока меньше минуты торгового времени: закройте сделку кнопкой „Закрыть по рынку“.");
+    }
+
+    private static Trade Answer(TradeState? state, bool taken, TradeBook book, string near)
+    {
         return state switch
         {
             TradeState.Open when taken => book.Trade,
-            TradeState.Open => throw new TradeConflictException("Срок ближе минуты: закройте сделку кнопкой „Закрыть по рынку“."),
+            TradeState.Open => throw new TradeConflictException(near),
             TradeState.Pending => throw new TradeConflictException("Срок меняется только у открытой сделки: эта ещё ждёт входа."),
             TradeState.Closing => throw new TradeConflictException("Сделка уже закрывается."),
             TradeState.Error => throw new TradeConflictException("Сделка в „Ошибке“: срок не меняется."),

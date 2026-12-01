@@ -85,4 +85,32 @@ public sealed class ShareTradesControllerTests
         });
     }
 
+    // Task 4.4: a trade on a share in the list and its window gives the duration of its idea and its own in minutes, the
+    // trading time left and the length of the main session; «Сохранить срок» takes the duration in minutes and answers the
+    // window; the moment of Bybit answers 400. The session of the bench is 10:00–18:55, the idea of four hours at 11:50.
+    [Test]
+    public async Task The_end_of_a_share_is_told_and_moved_in_trading_time_and_a_moment_answers_400()
+    {
+        Trade trade = await _bench.Open();
+
+        TradeResponse listed = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open", Json))!.Items.Single();
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{trade.Id}/until", new MoveTradeEndRequest(TradingAfter: 300));
+        HttpResponseMessage moment = await _api.Http.PutAsJsonAsync($"/api/trades/{trade.Id}/until", new MoveTradeEndRequest(Until: _bench.Time.GetUtcNow().AddHours(6).ToUnixTimeMilliseconds()));
+        HttpResponseMessage near = await _api.Http.PutAsJsonAsync($"/api/trades/{trade.Id}/until", new MoveTradeEndRequest(TradingAfter: 10));
+
+        TradeResponse window = (await moved.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        string momentText = await moment.Content.ReadAsStringAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That((listed.IdeaAfter, listed.TradingAfter, listed.SessionMinutes), Is.EqualTo(((long?)240, (long?)null, (long?)535)));
+            Assert.That(listed.TradingLeft, Is.EqualTo((long?)TimeSpan.FromMinutes(230).TotalMilliseconds));
+            Assert.That(moved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That((window.IdeaAfter, window.TradingAfter, window.SessionMinutes), Is.EqualTo(((long?)240, (long?)300, (long?)535)));
+            Assert.That(window.TradingLeft, Is.EqualTo((long?)TimeSpan.FromMinutes(290).TotalMilliseconds));
+            Assert.That(window.Until, Is.EqualTo(new DateTimeOffset(2026, 12, 1, 13, 50, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()), "16:50 of Moscow");
+            Assert.That(moment.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(momentText, Does.Contain("Срок сделки по акции — торговое время: tradingAfter в минутах."));
+            Assert.That(near.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        });
+    }
 }

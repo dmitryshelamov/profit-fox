@@ -7,9 +7,11 @@ namespace ProfitFox.Presentation.Contracts.Trades;
 public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount);
 
 /// <summary>
-///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the new end of the trade in milliseconds.
+///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the new end of a trade on Bybit in milliseconds, or
+///     the new duration of a trade on a share in trading time from the moment of its idea, in minutes (change
+///     edit-share-trade-stop-and-end, design.md, decision 4) — one of them, the one of the exchange of the trade.
 /// </summary>
-public sealed record MoveTradeEndRequest(long Until);
+public sealed record MoveTradeEndRequest(long? Until = null, long? TradingAfter = null);
 
 /// <summary>
 ///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decision 6): the stop of this trade set by hand, a price.
@@ -126,7 +128,10 @@ public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quant
 ///     milliseconds. Of the protection of the profit (change add-profit-protection, design.md, decision 9): the stop in force,
 ///     whether it is the breakeven, the orders of the levels — given by the list; empty for a trade without them —, the
 ///     trailing stop (<c>placed</c>, <c>refused</c>, empty for none) with its refusal, and the share of the quantity at the
-///     entry still held. A reason of the close may also be <c>breakeven</c>, <c>trailing</c> or <c>milestone</c>.
+///     entry still held. A reason of the close may also be <c>breakeven</c>, <c>trailing</c> or <c>milestone</c>. A trade on a
+///     share (change edit-share-trade-stop-and-end, design.md, decision 4) gives the duration of its idea and its own one in
+///     trading time, in minutes — the own one empty while it ends by its idea —, and the length of the main session of the
+///     trading day now or the next one in minutes.
 /// </summary>
 public sealed record TradeResponse(
     Guid Id,
@@ -188,7 +193,10 @@ public sealed record TradeResponse(
     long? TradingLeft = null,
     string? Waiting = null,
     long? WaitingUntil = null,
-    IReadOnlyList<TradeStopOrderResponse>? StopOrders = null);
+    IReadOnlyList<TradeStopOrderResponse>? StopOrders = null,
+    long? IdeaAfter = null,
+    long? TradingAfter = null,
+    long? SessionMinutes = null);
 
 /// <summary>
 ///     A stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 12): its kind

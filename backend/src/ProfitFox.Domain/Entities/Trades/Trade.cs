@@ -40,6 +40,7 @@ public sealed class Trade
     public const string Rub = "RUB";
 
     private DateTimeOffset _until;
+    private TimeSpan? _tradingAfter;
     private decimal _amount;
     private decimal _quantity;
     private decimal _stop;
@@ -86,6 +87,22 @@ public sealed class Trade
     ///     session traded this long after the moment of the idea (design.md, decision 3). Null on Bybit.
     /// </summary>
     public TimeSpan? IdeaAfter { get; init; }
+
+    /// <summary>
+    ///     The own duration of a trade on a share in trading time from the moment of the idea, once the owner moved its end
+    ///     (change edit-share-trade-stop-and-end, design.md, decision 4); null while it ends by the duration of its idea.
+    /// </summary>
+    public TimeSpan? TradingAfter
+    {
+        get => _tradingAfter;
+        init => _tradingAfter = value;
+    }
+
+    /// <summary>
+    ///     The duration of a trade on a share in trading time from the moment of the idea: its own, or else that of its idea.
+    ///     Null on Bybit.
+    /// </summary>
+    public TimeSpan? TradingDuration => _tradingAfter ?? IdeaAfter;
 
     /// <summary>
     ///     Whether the trade is on a share at T-Invest.
@@ -548,6 +565,31 @@ public sealed class Trade
         }
 
         _until = end;
+        return true;
+    }
+
+    /// <summary>
+    ///     Moves the end of an open trade on a share in trading time (change edit-share-trade-stop-and-end, design.md, decision
+    ///     4; spec idea-trades «Срок сделки по акции продлевается»): its duration from the moment of the idea becomes
+    ///     <paramref name="after" /> — none of its own when it is that of the idea —, and <see cref="Until" /> the estimate of the
+    ///     calendar <paramref name="until" />. False, the end unchanged, when less than <see cref="EndMargin" /> of trading time
+    ///     is left after <paramref name="elapsed" />, the trading time since the moment of the idea.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open, or not on a share.</exception>
+    public bool MoveShareEnd(TimeSpan after, TimeSpan elapsed, DateTimeOffset until)
+    {
+        if (State != TradeState.Open || !OnShare || IdeaAfter is not { } idea)
+        {
+            throw new InvalidOperationException($"The end of a trade moves in trading time only while it is open and on a share, not {State} on {Exchange}.");
+        }
+
+        if (after - elapsed < EndMargin)
+        {
+            return false;
+        }
+
+        _tradingAfter = after == idea ? null : after;
+        _until = WholeSecond(until);
         return true;
     }
 

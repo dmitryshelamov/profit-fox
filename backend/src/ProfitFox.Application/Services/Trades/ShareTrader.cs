@@ -711,12 +711,36 @@ public sealed class ShareTrader(
     }
 
     /// <summary>
-    ///     Whether the end of a trade on a share came (design.md, decision 3): the main session traded for the duration of its
-    ///     idea after the moment of the idea. A trade without the duration ends by its written end.
+    ///     Whether the end of a trade on a share came (design.md, decision 3): the main session traded for the duration of the
+    ///     trade — its own once the owner moved it, else that of its idea (change edit-share-trade-stop-and-end, design.md,
+    ///     decision 4) — after the moment of the idea. A trade without the duration ends by its written end.
     /// </summary>
     public static bool Due(Trade trade, TradingCalendar calendar, DateTimeOffset now)
     {
-        return trade.IdeaAfter is { } after ? calendar.Elapsed(trade.IdeaMoment, now) >= after : trade.Until <= now;
+        return trade.TradingDuration is { } after ? calendar.Elapsed(trade.IdeaMoment, now) >= after : trade.Until <= now;
+    }
+
+    /// <summary>
+    ///     The length of the main session of the trading day of <paramref name="now" />, or of the next trading day when that
+    ///     day has none (change edit-share-trade-stop-and-end, design.md, decision 4: «+1 д»); null when the calendar does not
+    ///     know a day on the way.
+    /// </summary>
+    public static TimeSpan? SessionLength(TradingCalendar calendar, DateTimeOffset now)
+    {
+        if (calendar.AlwaysOpen)
+        {
+            return null;
+        }
+
+        for (DateOnly day = TradingCalendar.DayOf(now); calendar.Knows(day); day = day.AddDays(1))
+        {
+            if (calendar.SessionOf(day) is { } session)
+            {
+                return session.End - session.Start;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

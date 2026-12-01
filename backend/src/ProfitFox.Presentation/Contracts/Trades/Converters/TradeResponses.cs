@@ -94,6 +94,9 @@ public static class TradeResponses
             FeeEstimated = item.FeeEstimated,
             FeeUnconfirmed = item.FeeUnconfirmed,
             TradingLeft = item.TradingLeft is { } left ? (long)left.TotalMilliseconds : null,
+            IdeaAfter = trade.IdeaAfter is { } idea ? (long)idea.TotalMinutes : null,
+            TradingAfter = trade.TradingAfter is { } own ? (long)own.TotalMinutes : null,
+            SessionMinutes = item.Session is { } session ? (long)session.TotalMinutes : null,
             Waiting = item.Close is { Refusal: { } wait } ? wait : null,
             WaitingUntil = item.Close?.NextAttemptAt.ToUnixTimeMilliseconds(),
             StopOrders = [.. item.StopOrders.Select(order => new TradeStopOrderResponse(order.Purpose == TradeOrderPurpose.Stop ? "stop" : "target", order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal))]

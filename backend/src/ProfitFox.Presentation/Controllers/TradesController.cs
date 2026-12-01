@@ -218,16 +218,33 @@ public class TradesController(ISender sender) : ControllerBase
     }
 
     /// <summary>
-    ///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the end of an open trade moves earlier or later
-    ///     than the end of its idea, not nearer than a minute from now. A refusal answers 409 with its text.
+    ///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the end of an open trade on Bybit moves earlier or
+    ///     later than the end of its idea, not nearer than a minute from now. The end of an open trade on a share is its
+    ///     duration in trading time from the moment of its idea, in minutes, not less than a minute of trading time from now;
+    ///     the answer is its window (change edit-share-trade-stop-and-end, design.md, decision 4). The form of the other
+    ///     exchange answers 400, a refusal 409 with its text.
     /// </summary>
     [HttpPut("{id:guid}/until", Name = "MoveTradeEnd")]
     [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<TradeResponse>> MoveEnd(Guid id, MoveTradeEndRequest request, CancellationToken cancellation)
     {
-        return await Answer<TradeResponse>(async () => TradeResponses.Of(await sender.Send(new MoveTradeEndCommand(id, DateTimeOffset.FromUnixTimeMilliseconds(request.Until)), cancellation)));
+        DateTimeOffset? until = request.Until is { } moment ? DateTimeOffset.FromUnixTimeMilliseconds(moment) : null;
+        TimeSpan? after = request.TradingAfter is { } minutes ? TimeSpan.FromMinutes(minutes) : null;
+        try
+        {
+            return await Answer<TradeResponse>(async () =>
+            {
+                Trade trade = await sender.Send(new MoveTradeEndCommand(id, until, after), cancellation);
+                return trade.OnShare ? await Window(id, cancellation) : TradeResponses.Of(trade);
+            });
+        }
+        catch (TradeRequestException exception)
+        {
+            return Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
     }
 
     /// <summary>

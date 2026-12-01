@@ -1509,7 +1509,9 @@ export interface components {
         };
         MoveTradeEndRequest: {
             /** Format: int64 */
-            until: number | string;
+            until?: null | number | string;
+            /** Format: int64 */
+            tradingAfter?: null | number | string;
         };
         NodeKindResponse: {
             kind: string;
@@ -2243,6 +2245,12 @@ export interface components {
             /** Format: int64 */
             waitingUntil?: null | number | string;
             stopOrders?: null | components["schemas"]["TradeStopOrderResponse"][];
+            /** Format: int64 */
+            ideaAfter?: null | number | string;
+            /** Format: int64 */
+            tradingAfter?: null | number | string;
+            /** Format: int64 */
+            sessionMinutes?: null | number | string;
         };
         TradeSettingsRequest: {
             /** Format: uuid */
@@ -5425,6 +5433,17 @@ export interface operations {
                     "text/plain": components["schemas"]["TradeResponse"];
                     "application/json": components["schemas"]["TradeResponse"];
                     "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Not Found */

@@ -70,7 +70,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -864,10 +864,11 @@ public sealed class MigrationTests
         // The accounts of the generator are not in the table: the check of the reference is off for these rows only.
         await connection.OpenAsync();
         await connection.ExecuteAsync("SET session_replication_role = replica");
-        // The insert of the schema of then: the columns of the exchange of a trade come later (change take-moex-idea-trades).
+        // The insert of the schema of then: the columns of the exchange of a trade come later (change take-moex-idea-trades),
+        // and the own duration of a trade on a share later still (change edit-share-trade-stop-and-end).
         string insert = TradeRows.InsertTrade
-            .Replace(", exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds", "", StringComparison.Ordinal)
-            .Replace(", @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds", "", StringComparison.Ordinal);
+            .Replace(", exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds, trading_after", "", StringComparison.Ordinal)
+            .Replace(", @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds, @TradingAfter", "", StringComparison.Ordinal);
         foreach (Trade trade in new[] { beyond, below, closed })
         {
             await connection.ExecuteAsync(insert, TradeRows.Insert(trade));
