@@ -62,8 +62,9 @@ services:
       Ideas__TInvest__Burst__1h: "4"
       Ideas__TInvest__Burst__4h: "3"
       # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
-      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
-      Trading__TInvest__Enabled: "false"
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
       Trading__TInvest__Shorts: "false"
     volumes:
       - history-cache:/var/cache/profit-fox/history
@@ -114,8 +115,9 @@ services:
       Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
       # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
-      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
-      Trading__TInvest__Enabled: "false"
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
       Trading__TInvest__Shorts: "false"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
@@ -149,8 +151,9 @@ services:
       Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
       # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
-      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
-      Trading__TInvest__Enabled: "false"
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
       Trading__TInvest__Shorts: "false"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
