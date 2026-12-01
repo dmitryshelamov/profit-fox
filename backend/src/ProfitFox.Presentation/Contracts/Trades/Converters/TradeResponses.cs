@@ -5,6 +5,7 @@ using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
+using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
 namespace ProfitFox.Presentation.Contracts.Trades.Converters;
 
@@ -112,6 +113,65 @@ public static class TradeResponses
                 ProfitLevel? level = order.Level is { } number && number >= 1 && number <= plan.Count ? plan[number - 1] : null;
                 return new TradeLevelResponse(order.Level ?? 0, order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal, level?.Trigger, level?.Share);
             });
+    }
+
+    /// <summary>
+    ///     The feed of events of a trade (change add-trade-events, design.md, decision 3).
+    /// </summary>
+    public static TradeEventsResponse Of(TradeEventFeed feed)
+    {
+        return new TradeEventsResponse([.. feed.Events.Select(Of)], feed.Fees, feed.Funding);
+    }
+
+    private static TradeEventResponse Of(TradeEvent row)
+    {
+        return new TradeEventResponse(
+            row.At.ToUnixTimeMilliseconds(),
+            Kind(row.Kind),
+            row.Amount,
+            row.Leverage,
+            row.Price,
+            row.Order is { } order
+                ? new TradeEventOrderResponse(
+                    order.Number,
+                    TradeNames.Of(order.Purpose),
+                    order.Reason is { } reason ? TradeNames.Of(reason) : null,
+                    order.Level,
+                    order.Quantity,
+                    order.Price,
+                    TradeNames.Of(order.Status),
+                    order.Attempts,
+                    order.Refusal)
+                : null,
+            row.Fill is { } fill && row.Kind == TradeEventKind.Fill
+                ? new TradeEventFillResponse(
+                    TradeNames.Of(fill.Side),
+                    TradeNames.Of(fill.Kind),
+                    fill.Reason is { } exit ? TradeNames.Of(exit) : null,
+                    fill.Price,
+                    fill.Quantity,
+                    fill.Fee,
+                    row.Snapshot)
+                : null,
+            row.Funding,
+            row.CloseReason is { } close ? TradeNames.Of(close) : row.Reason);
+    }
+
+    private static string Kind(TradeEventKind kind)
+    {
+        return kind switch
+        {
+            TradeEventKind.Click => "click",
+            TradeEventKind.OrderWritten => "order-written",
+            TradeEventKind.OrderAccepted => "order-accepted",
+            TradeEventKind.OrderRejected => "order-rejected",
+            TradeEventKind.OrderCancelled => "order-cancelled",
+            TradeEventKind.OrderState => "order-state",
+            TradeEventKind.Fill => "fill",
+            TradeEventKind.Funding => "funding",
+            TradeEventKind.Closed => "closed",
+            _ => "cancelled"
+        };
     }
 
     public static EntryProfitPlanResponse Of(EntryProfitPlan profit)

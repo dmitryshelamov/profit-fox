@@ -35,6 +35,26 @@ public sealed record TradeResult(
     }
 
     /// <summary>
+    ///     Whether the fill was restored from the snapshot of the position, not told by the exchange.
+    /// </summary>
+    public static bool IsSnapshot(TradeFill fill)
+    {
+        return fill.ExecId.StartsWith(Snapshot, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     The fills a trade counts (review of the application, N4): the ones restored from the snapshot of the position only
+    ///     while no real fill of the entry came. The outcome and the feed of events of a trade count the same ones (change
+    ///     add-trade-events, design.md, decision 2).
+    /// </summary>
+    public static IReadOnlyList<TradeFill> Counted(IEnumerable<TradeFill> fills)
+    {
+        IReadOnlyList<TradeFill> all = [.. fills];
+        bool real = all.Any(fill => fill.Kind == FillKind.Entry && !IsSnapshot(fill));
+        return real ? [.. all.Where(fill => !IsSnapshot(fill))] : all;
+    }
+
+    /// <summary>
     ///     The numbers of a trade of <paramref name="side" /> from its fills, in the order of their time.
     /// </summary>
     public static TradeResult Of(TradeSide side, IEnumerable<TradeFill> fills)
@@ -42,10 +62,7 @@ public sealed record TradeResult(
         decimal entered = 0m, entryValue = 0m, exited = 0m, exitValue = 0m, fees = 0m, funding = 0m;
         bool increased = false;
         TradeFill? lastExit = null;
-        IReadOnlyCollection<TradeFill> all = [.. fills];
-        bool real = all.Any(fill => fill.Kind == FillKind.Entry && !fill.ExecId.StartsWith(Snapshot, StringComparison.Ordinal));
-        fills = real ? all.Where(fill => !fill.ExecId.StartsWith(Snapshot, StringComparison.Ordinal)) : all;
-        foreach (TradeFill fill in fills.OrderBy(fill => fill.Time).ThenBy(fill => fill.ExecId, StringComparer.Ordinal))
+        foreach (TradeFill fill in Counted(fills).OrderBy(fill => fill.Time).ThenBy(fill => fill.ExecId, StringComparer.Ordinal))
         {
             switch (fill.Kind)
             {

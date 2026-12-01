@@ -50,6 +50,12 @@ public interface ITradeRepository
     Task<IReadOnlyList<TradeFill>> FillsAsync(Guid tradeId, CancellationToken cancellationToken);
 
     /// <summary>
+    ///     The trade of <paramref name="id" /> with its orders by their numbers and its fills, read without its lock for the
+    ///     feed of its window (change add-trade-events, design.md, decision 3); null when there is no trade.
+    /// </summary>
+    Task<TradeBook?> BookAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
     ///     Changes the trade of <paramref name="id" /> in one transaction: reads it under its lock with its orders and fills,
     ///     gives it to <paramref name="change" /> and writes back the trade, every order and the new fills. A fill is written
     ///     once by its id. <paramref name="change" /> returns false to write nothing. Null when there is no trade.

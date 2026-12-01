@@ -2,7 +2,7 @@ using FluentMigrator;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator.Migrations;
 
-[Migration(202612010001)]
+[Migration(202612010101)]
 public sealed class AddTradeExchangeMigration : Migration
 {
     // Change take-moex-idea-trades (design.md, decisions 2, 5, 8): a trade knows its exchange, the uid, the lot and the

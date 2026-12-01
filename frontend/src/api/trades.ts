@@ -34,6 +34,18 @@ export async function getTrade(id: string): Promise<Trade | null> {
   return unwrap(result);
 }
 
+/** The feed of events of a trade and its totals (change add-trade-events, design.md, decision 3). */
+export type TradeEvents = Schemas['TradeEventsResponse'];
+export type TradeEvent = Schemas['TradeEventResponse'];
+
+/**
+ * The feed of events of a trade for its window (change add-trade-events, design.md, decision 4): its click, orders, fills,
+ * payments of funding and close, oldest first, with the fees and the funding under it.
+ */
+export async function getTradeEvents(id: string): Promise<TradeEvents> {
+  return unwrap(await api.GET('/api/trades/{id}/events', { params: { path: { id } } }));
+}
+
 /**
  * What a limit of the loss of `percent` would do to the trades waiting for their entry and open (change
  * apply-loss-limit-to-open-trades, design.md, decision 6): the trades whose stop would change, and which would close by the

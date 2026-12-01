@@ -2,7 +2,7 @@ using FluentMigrator;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator.Migrations;
 
-[Migration(202612010002)]
+[Migration(202612010102)]
 public sealed class RiskByExchangeMigration : Migration
 {
     // Change take-moex-idea-trades (design.md, decision 9): the settings of the risk and the emergency stop are a row per

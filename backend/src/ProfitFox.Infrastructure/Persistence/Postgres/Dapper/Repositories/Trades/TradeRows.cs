@@ -40,7 +40,7 @@ internal static class TradeRows
         """
         trade_id AS "TradeId", number AS "Number", purpose AS "Purpose", reason AS "Reason", quantity AS "Quantity", status AS "Status",
         attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt",
-        price AS "Price", level AS "Level", cancel_requested AS "CancelRequested", request_id AS "RequestId"
+        price AS "Price", level AS "Level", cancel_requested AS "CancelRequested", request_id AS "RequestId", sent_at AS "SentAt", ended_at AS "EndedAt"
         """;
 
     public const string FillColumns =
@@ -74,16 +74,20 @@ internal static class TradeRows
         WHERE id = @Id
         """;
 
+    // When the exchange took the order and when it ended are written by the database in the write that changes its state, and
+    // the first ones are never written over (change add-trade-events, design.md, decision 1).
     public const string UpsertOrder =
         """
         INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level,
-                                  cancel_requested, request_id)
+                                  cancel_requested, request_id, sent_at, ended_at)
         VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level,
-                @CancelRequested, @RequestId)
+                @CancelRequested, @RequestId, CASE WHEN @Status = 'sent' THEN now() END, CASE WHEN @Status IN ('filled', 'rejected', 'cancelled') THEN now() END)
         ON CONFLICT (trade_id, number) DO UPDATE SET reason = EXCLUDED.reason, quantity = EXCLUDED.quantity, status = EXCLUDED.status,
             attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal,
             level = EXCLUDED.level, cancel_requested = EXCLUDED.cancel_requested, price = EXCLUDED.price,
-            request_id = EXCLUDED.request_id
+            request_id = EXCLUDED.request_id,
+            sent_at = coalesce(trade_orders.sent_at, CASE WHEN EXCLUDED.status = 'sent' THEN now() END),
+            ended_at = coalesce(trade_orders.ended_at, CASE WHEN EXCLUDED.status IN ('filled', 'rejected', 'cancelled') THEN now() END)
         """;
 
     public const string InsertFill =
@@ -455,9 +459,13 @@ internal static class TradeRows
 
         public Guid? RequestId { get; init; }
 
+        public DateTimeOffset? SentAt { get; init; }
+
+        public DateTimeOffset? EndedAt { get; init; }
+
         public TradeOrder ToDomain()
         {
-            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested, RequestId);
+            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested, RequestId, SentAt, EndedAt);
         }
     }
 
