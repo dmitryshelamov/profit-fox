@@ -8,19 +8,17 @@ using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
 
-using ProfitFox.Domain.ValueObjects.MarketData.Enums;
-
 namespace ProfitFox.Application.Commands.Trades.DropTradeHandStop;
 
 /// <summary>
 ///     «Вернуть к риску» (change hand-stop-over-loss-limit, design.md, decision 4; spec trade-risk «Вернуть стоп к риску»): the
 ///     stop set by hand of this open trade goes back to the rule of the entry — the nearer of the stop of the idea at the click
 ///     and the limit of the loss of the settings now —, and a new limit counts it anew again. The trading Worker puts it on the
-///     exchange.
+///     exchange — the guard of the stop-loss of a trade on a share moves it at the broker.
 /// </summary>
 public sealed record DropTradeHandStopCommand(Guid Id) : IRequest<Trade>;
 
-internal sealed class DropTradeHandStopCommandHandler(ITradeRepository trades, ITradeSettingsRepository settings, IExchangeMarket market)
+internal sealed class DropTradeHandStopCommandHandler(ITradeRepository trades, ITradeSettingsRepository settings, ITradeQuotes quotes)
     : IRequestHandler<DropTradeHandStopCommand, Trade>
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
@@ -31,11 +29,11 @@ internal sealed class DropTradeHandStopCommandHandler(ITradeRepository trades, I
     public async Task<Trade> Handle(DropTradeHandStopCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
-        TradeStops.RefuseShare(trade, "У сделки по акции стопа руками нет: её стоп у брокера не меняется.");
         Refuse(trade.State, trade.StopSource);
-        decimal price = await TradeStops.PriceAsync(market, trade.Symbol, cancellationToken) ?? throw new TradeConflictException("Цена пары неизвестна.");
-        decimal tick = await TradeStops.TickAsync(market, trade.Symbol, cancellationToken);
-        decimal? percent = (await settings.GetAsync(Exchange.Bybit, cancellationToken)).MaxLossPercent;
+        (decimal price, decimal tick) = await TradeStops.QuoteAsync(quotes, trade, cancellationToken);
+        // The limit of the set of risk of the exchange of the trade, as at the entry (change edit-share-trade-stop-and-end,
+        // design.md, decision 1).
+        decimal? percent = (await settings.GetAsync(trade.Exchange, cancellationToken)).MaxLossPercent;
 
         (TradeState State, StopSource Source)? seen = null;
         string? refusal = null;

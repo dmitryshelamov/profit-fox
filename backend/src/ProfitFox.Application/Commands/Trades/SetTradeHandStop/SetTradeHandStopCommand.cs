@@ -13,11 +13,13 @@ namespace ProfitFox.Application.Commands.Trades.SetTradeHandStop;
 /// <summary>
 ///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decisions 2 and 5; spec trade-risk «Стоп идеи сделки» and
 ///     «Проверка стопа идеи сделки»): the stop of this open trade only, set by hand — it stands as typed, no limit of the loss
-///     cuts it or counts it anew. The trading Worker puts it on the exchange.
+///     cuts it or counts it anew. The trading Worker puts it on the exchange. A trade on a share is checked by the last price
+///     of the share at the broker and the step of its price, and the guard of its stop-loss moves it at the broker (change
+///     edit-share-trade-stop-and-end, design.md, decisions 1 and 2).
 /// </summary>
 public sealed record SetTradeHandStopCommand(Guid Id, decimal Stop) : IRequest<Trade>;
 
-internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IExchangeMarket market) : IRequestHandler<SetTradeHandStopCommand, Trade>
+internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, ITradeQuotes quotes) : IRequestHandler<SetTradeHandStopCommand, Trade>
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
     /// <exception cref="TradeConflictException">
@@ -27,11 +29,8 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
     public async Task<Trade> Handle(SetTradeHandStopCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
-        // The stop of a trade on a share is a stop order of the broker (change take-moex-idea-trades, design.md, decision 20).
-        TradeStops.RefuseShare(trade, "У сделки по акции стоп руками не ставится: стоп-заявка стоит у брокера.");
         TradeStops.RefuseNotOpen(trade.State);
-        decimal price = await TradeStops.PriceAsync(market, trade.Symbol, cancellationToken) ?? throw new TradeConflictException("Цена пары неизвестна.");
-        decimal tick = await TradeStops.TickAsync(market, trade.Symbol, cancellationToken);
+        (decimal price, decimal tick) = await TradeStops.QuoteAsync(quotes, trade, cancellationToken);
         int sign = (int)trade.Side;
         if ((price - request.Stop) * sign <= 0)
         {
@@ -65,8 +64,8 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
 internal static class TradeStops
 {
     /// <summary>
-    ///     Refuses a change of a trade on a share with <paramref name="reason" />: its end, its stop and its plan are not
-    ///     changed (change take-moex-idea-trades, design.md, decision 20).
+    ///     Refuses a change of a trade on a share with <paramref name="reason" />: its plan is not changed (change
+    ///     take-moex-idea-trades, design.md, decision 20; change edit-share-trade-stop-and-end, design.md, decision 1).
     /// </summary>
     /// <exception cref="TradeConflictException">The trade is on a share.</exception>
     public static void RefuseShare(Trade trade, string reason)
@@ -95,32 +94,16 @@ internal static class TradeStops
     }
 
     /// <summary>
-    ///     The step of the price of the pair; without the rules the stop is taken without the step.
+    ///     The last price and the step of the price of the pair of the trade (change edit-share-trade-stop-and-end, design.md,
+    ///     decision 1). A pair of Bybit without its rules takes the stop without the step; a share is never taken without its
+    ///     step, since the broker refuses a price off it.
     /// </summary>
-    public static async Task<decimal> TickAsync(IExchangeMarket market, string symbol, CancellationToken cancellationToken)
+    /// <exception cref="TradeConflictException">The price, or the step of a share, is not known.</exception>
+    public static async Task<(decimal Price, decimal Tick)> QuoteAsync(ITradeQuotes quotes, Trade trade, CancellationToken cancellationToken)
     {
-        try
-        {
-            return (await market.RulesAsync(symbol, cancellationToken))?.TickSize ?? 0m;
-        }
-        catch (ExchangeUnavailableException)
-        {
-            return 0m;
-        }
-    }
-
-    /// <summary>
-    ///     The last price of the pair; null when the exchange does not give it.
-    /// </summary>
-    public static async Task<decimal?> PriceAsync(IExchangeMarket market, string symbol, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await market.PriceAsync(symbol, cancellationToken) is { } price and > 0 ? price : null;
-        }
-        catch (ExchangeUnavailableException)
-        {
-            return null;
-        }
+        decimal price = await quotes.PriceAsync(trade, cancellationToken)
+                        ?? throw new TradeConflictException(trade.OnShare ? "Цена акции у брокера неизвестна." : "Цена пары неизвестна.");
+        decimal tick = await quotes.TickAsync(trade, cancellationToken) ?? throw new TradeConflictException("Шаг цены акции неизвестен.");
+        return (price, tick);
     }
 }
