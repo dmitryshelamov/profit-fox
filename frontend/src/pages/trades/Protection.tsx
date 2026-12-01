@@ -13,7 +13,7 @@ import {
 import { priceWords } from '@/pages/market/format';
 import { Button } from '@/shared/ui/Button';
 
-import { limitPercent } from './tradeColumns';
+import { isShare, limitPercent } from './tradeColumns';
 
 type Level = Trade['levels'][number];
 
@@ -99,15 +99,23 @@ const byHand = (trade: Trade) => trade.stopSource === 'hand';
 /** The stop of the field «Стоп идеи»: the stop set by hand, or else the stop of the idea at the click (decision 9). */
 const fieldStop = (trade: Trade) => (byHand(trade) ? trade.stop : trade.ideaStop);
 
-/** The stop of the trade in force with where it comes from: «стоп идеи», «по пределу N %», «руками» or «в ноль». */
+/** A price of the trade: in roubles for a share (change edit-share-trade-stop-and-end). */
+const priceOf = (trade: Trade, value: number | string | null | undefined) =>
+  isShare(trade) ? `${priceWords(value)} ₽` : priceWords(value);
+
+/**
+ * The stop of the trade in force with where it comes from: «стоп идеи», «по пределу N %» — of a share «по пределу потери N %»,
+ * as its window said before (change take-moex-idea-trades) —, «руками» or «в ноль».
+ */
 function ActiveStop({ trade }: { readonly trade: Trade }) {
+  const limit = limitPercent(trade);
   const note = trade.breakeven
     ? 'в ноль'
     : byHand(trade)
       ? 'руками'
-      : limitPercent(trade) === null
+      : limit === null
         ? 'стоп идеи'
-        : `по пределу ${limitPercent(trade) ?? ''} %`;
+        : `по пределу${isShare(trade) ? ' потери' : ''} ${limit} %`;
   return (
     <>
       {priceWords(trade.activeStop)} · <span className="font-sans text-muted">{note}</span>
@@ -168,9 +176,11 @@ export function Protection({
  * The stop of an open trade (change hand-stop-over-loss-limit, design.md, decision 9): the stop in force with «Вернуть к
  * риску» while it is set by hand, and the field «Стоп идеи» — the stop by hand, or else the stop of the idea at the click —
  * with «Сохранить стоп», which sets the price typed as the stop by hand. The line under the field says the stop is being
- * set at Bybit or gives the refusal of Bybit; a refusal of the server to either button stands under it.
+ * set at Bybit or gives the refusal of Bybit; a refusal of the server to either button stands under it. A trade of a share
+ * (change edit-share-trade-stop-and-end, design.md, decision 5) has the same editor: its prices in roubles, its stop set at
+ * the broker — the server puts it on the step of the price of the share.
  */
-function StopEditor({
+export function StopEditor({
   trade,
   onRefresh,
 }: {
@@ -243,7 +253,7 @@ function StopEditor({
               className={`h-8 w-32 rounded-md border bg-app px-2 font-mono ${text !== '' && !valid ? 'border-err' : 'border-line'}`}
             />
             {isNumber(current) && (
-              <span className="text-xs text-muted">сейчас {priceWords(current)}</span>
+              <span className="text-xs text-muted">сейчас {priceOf(trade, current)}</span>
             )}
             <span className="flex-1" />
             <Button
@@ -260,7 +270,9 @@ function StopEditor({
           </span>
           <span data-testid="stop-state" className="text-xs">
             {trade.stopMoved ? (
-              <span className="text-warn">ставится на бирже</span>
+              <span className="text-warn">
+                {isShare(trade) ? 'ставится у брокера' : 'ставится на бирже'}
+              </span>
             ) : trade.stopRefusal ? (
               <span className="text-err">{trade.stopRefusal}</span>
             ) : null}

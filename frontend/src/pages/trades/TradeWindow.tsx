@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 
 import { riskRefreshMs } from '@/api/risk';
-import { getTrade, moveTradeEnd, type Trade, tradesKey } from '@/api/trades';
+import { getTrade, moveShareTradeEnd, moveTradeEnd, type Trade, tradesKey } from '@/api/trades';
 import { SideBadge } from '@/pages/ideas/ideaColumns';
 import {
   changeText,
@@ -18,7 +18,7 @@ import { Dialog } from '@/shared/ui/Dialog';
 import { useNow } from '@/shared/ui/useNow';
 
 import { opensWords, signedIn, signedPercent, spanText } from './format';
-import { Protection } from './Protection';
+import { Protection, StopEditor } from './Protection';
 import {
   amountText,
   carryText,
@@ -146,8 +146,8 @@ export function TradeWindow({
         {isShare(trade) ? (
           <>
             <ShareWaiting trade={trade} />
-            <ShareEnd trade={trade} />
-            <ShareProtection trade={trade} />
+            <ShareEnd trade={trade} onRefresh={onRefresh} />
+            <ShareProtection trade={trade} onRefresh={onRefresh} />
           </>
         ) : (
           <>
@@ -331,22 +331,38 @@ function ShareWaiting({ trade }: { readonly trade: Trade }) {
 }
 
 /**
- * The end of a trade of a share as text (design.md, decision 20; spec idea-trades «Срок акции без правки»): the moment the
- * calendar closes it or the trading time left, with no field and no buttons — the server does not move it.
+ * The end of a trade of a share (change edit-share-trade-stop-and-end, design.md, decisions 4 and 5; spec idea-trades «Срок
+ * сделки по акции продлевается»): the moment the calendar closes it and the trading time left; an open trade moves it in
+ * trading time of the main session with «+1 ч», «+4 ч», «+1 д» — one main session —, «Срок идеи» and «Сохранить срок», with
+ * no field of a date. The draft is the duration from the moment of the idea in minutes, kept here and sent whole; the line
+ * tells the time left now and after the save.
  */
-function ShareEnd({ trade }: { readonly trade: Trade }) {
+function ShareEnd({
+  trade,
+  onRefresh,
+}: {
+  readonly trade: Trade;
+  readonly onRefresh: () => Promise<void>;
+}) {
   const session = useRiskState('tinvest');
   const holds = ['pending', 'open', 'closing', 'error'].includes(trade.state);
   const left = trade.tradingLeft;
+  const editable =
+    trade.state === 'open' &&
+    trade.ideaAfter !== null &&
+    trade.ideaAfter !== undefined &&
+    left !== null &&
+    left !== undefined;
   return (
     <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
       <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
       <Line label="Срок сделки">
         {momentText(trade.until)}
-        {holds && left !== null && left !== undefined && (
+        {holds && !editable && left !== null && left !== undefined && (
           <span className="font-sans text-muted"> · осталось {tradingLeftText(Number(left))}</span>
         )}
       </Line>
+      {editable && <ShareEndEditor trade={trade} onRefresh={onRefresh} />}
       {holds && session.data?.sessionOpen === false && (
         <p className="text-xs text-warn">
           сессия закрыта
@@ -355,12 +371,98 @@ function ShareEnd({ trade }: { readonly trade: Trade }) {
             : `, откроется ${opensWords(session.data.opens, Date.now())}`}
         </p>
       )}
-      {trade.state === 'open' && (
-        <p className="text-xs text-faint">
-          Срок сделки по акции задаёт календарь торгов: в окне он не меняется.
-        </p>
-      )}
     </section>
+  );
+}
+
+/**
+ * The buttons of the end of an open trade of a share (design.md, decision 4): the draft — the duration of the trade from the
+ * moment of its idea in minutes, its own or that of the idea — moves by an hour, four hours or the length of the main session;
+ * «Срок идеи» puts the duration of the idea back. The line says how much trading time is left and how much would be after the
+ * save, and that less than a minute is not saved; a refusal of the server stands under it.
+ */
+function ShareEndEditor({
+  trade,
+  onRefresh,
+}: {
+  readonly trade: Trade;
+  readonly onRefresh: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const idea = Number(trade.ideaAfter);
+  const saved = Number(trade.tradingAfter ?? trade.ideaAfter);
+  const value = draft ?? saved;
+  const left = Number(trade.tradingLeft);
+  const after = left + (value - saved) * minute;
+  const near = after < minute;
+  const session = trade.sessionMinutes;
+  const save = useMutation({
+    mutationFn: () => moveShareTradeEnd(trade.id, value),
+    onSuccess: async (result) => {
+      if (result.ok) {
+        setRefusal(null);
+        await onRefresh();
+        setDraft(null);
+      } else {
+        setRefusal(result.reason);
+      }
+    },
+    onError: (failure) => setRefusal(failure.message),
+  });
+  const put = (minutes: number) => {
+    setRefusal(null);
+    setDraft(minutes);
+  };
+
+  return (
+    <div className="grid grid-cols-[110px_1fr] items-start gap-3">
+      <span className="pt-1 text-muted">Продлить</span>
+      <div className="flex flex-col gap-2">
+        <span className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => put(value + 60)}>
+            +1 ч
+          </Button>
+          <Button size="sm" onClick={() => put(value + 240)}>
+            +4 ч
+          </Button>
+          <Button
+            size="sm"
+            disabled={session === null || session === undefined}
+            onClick={() => put(value + Number(session))}
+          >
+            +1 д
+          </Button>
+          <Button size="sm" disabled={value === idea} onClick={() => put(idea)}>
+            Срок идеи
+          </Button>
+          <span className="flex-1" />
+          <Button
+            variant="primary"
+            disabled={near || value === saved || save.isPending}
+            onClick={() => save.mutate()}
+          >
+            Сохранить срок
+          </Button>
+        </span>
+        <span data-testid="end-state" className="flex flex-col gap-0.5 text-xs">
+          <span className="text-muted">
+            осталось {tradingLeftText(left)}
+            {value === saved ? '' : ` → станет ${tradingLeftText(Math.max(0, after))}`}
+          </span>
+          {near && (
+            <span className="text-err">
+              до срока меньше минуты торгового времени — сделку закрывает «Закрыть по рынку»
+            </span>
+          )}
+        </span>
+        {refusal !== null && (
+          <p role="alert" className="text-err">
+            {refusal}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -374,24 +476,41 @@ const stopOrderStates: Readonly<Record<string, string>> = {
 };
 
 /**
- * The protection of a trade of a share as text (design.md, decision 20; spec idea-trades «Стоп акции без правки»): the stop
- * with its source, the target, the stop orders at the broker and that there is no plan of the profit — nothing is edited.
+ * The protection of a trade of a share (change edit-share-trade-stop-and-end, design.md, decision 5; spec idea-trades «Стоп
+ * сделки по акции руками», «План сделки по акции не правится»): an open trade edits its stop as on Bybit — the field «Стоп
+ * идеи», «Сохранить стоп», «Вернуть к риску» —, its stop set at the broker; any other state shows the stop as text. The target,
+ * the stop orders at the broker and «без плана» stay text: a trade of a share has no plan of the profit.
  */
-function ShareProtection({ trade }: { readonly trade: Trade }) {
+function ShareProtection({
+  trade,
+  onRefresh,
+}: {
+  readonly trade: Trade;
+  readonly onRefresh: () => Promise<void>;
+}) {
   const limit = limitPercent(trade);
   const orders = trade.stopOrders ?? [];
   return (
     <section aria-label="Защита" className="flex flex-col gap-2">
       <h3 className="text-xs font-semibold text-muted uppercase">Защита</h3>
-      <Line label="Стоп">
-        <span className="font-sans">
-          <span className="font-mono text-err">{priceWords(trade.stop)}</span>
-          <span className="text-muted">
-            {' '}
-            · {limit !== null ? `по пределу потери ${limit} %` : 'стоп идеи'}
+      {trade.state === 'open' ? (
+        <StopEditor trade={trade} onRefresh={onRefresh} />
+      ) : (
+        <Line label="Стоп">
+          <span className="font-sans">
+            <span className="font-mono text-err">{priceWords(trade.stop)}</span>
+            <span className="text-muted">
+              {' '}
+              ·{' '}
+              {trade.stopSource === 'hand'
+                ? 'руками'
+                : limit !== null
+                  ? `по пределу потери ${limit} %`
+                  : 'стоп идеи'}
+            </span>
           </span>
-        </span>
-      </Line>
+        </Line>
+      )}
       <Line label="Цель">
         {trade.target === null || trade.target === undefined ? (
           <span className="font-sans text-muted">нет</span>
@@ -402,8 +521,9 @@ function ShareProtection({ trade }: { readonly trade: Trade }) {
       {orders.length > 0 && (
         <Line label="У брокера">
           <ul aria-label="Стоп-заявки" className="flex flex-col gap-0.5 font-sans">
-            {orders.map((order) => (
-              <li key={`${order.kind}-${String(order.price)}`}>
+            {/* The rows of the stop orders in their order: a stop moved back to a price has two rows of it. */}
+            {orders.map((order, index) => (
+              <li key={`${String(index)}-${order.kind}`}>
                 {order.kind === 'target' ? 'тейк-профит' : 'стоп-лосс'}{' '}
                 <span className="font-mono">{priceWords(order.price)}</span> ·{' '}
                 {Number(order.quantity)} акц. · {stopOrderStates[order.status] ?? order.status}
