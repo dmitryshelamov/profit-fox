@@ -11,7 +11,19 @@ namespace ProfitFox.Application.Queries.Ideas;
 public sealed record IdeaListResult(ListPage<Idea> Page, bool FilterGone)
 {
     public IReadOnlyDictionary<Guid, (Guid TradeId, TradeState State)> Trades { get; init; } = new Dictionary<Guid, (Guid, TradeState)>();
+
+    /// <summary>
+    ///     The trading time of the ideas of shares of the page now (change add-moex-ideas); null without one, or when the
+    ///     schedule was not read.
+    /// </summary>
+    public IdeaClock? Clock { get; init; }
 }
+
+/// <summary>
+///     The trading time of the open ideas of shares of a page at the moment of the answer (change add-moex-ideas, design.md,
+///     decision 3): the trading time each has left, and whether the main session is closed now.
+/// </summary>
+public sealed record IdeaClock(IReadOnlyDictionary<Guid, TimeSpan> Left, bool SharesClosed);
 
 /// <summary>
 ///     The outcomes by score, and whether the saved filter asked for is gone.

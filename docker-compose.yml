@@ -6,7 +6,9 @@
 # does not rename a volume (design merge-bench-and-bot, decision 9).
 # The API and the Worker of the Mac take their settings from appsettings.json and appsettings.Development.json, not from
 # here: the shares of MOEX (change add-moex-shares) are off there by default — MarketData:TInvest:Enabled = false, the costs
-# of a share in Costs:TInvest — and are switched on with MarketData__TInvest__Enabled=true in the environment of both.
+# of a share in Costs:TInvest — and are switched on with MarketData__TInvest__Enabled=true in the environment of both. The
+# ideas of shares (change add-moex-ideas) take Scanner:ShareCloseWait and Ideas:TInvest:Burst from appsettings.json too;
+# Scanner__ShareCloseWait and Ideas__TInvest__Burst__1h change them in the environment of the Worker.
 name: profit-fox-bench-dev
 
 services:

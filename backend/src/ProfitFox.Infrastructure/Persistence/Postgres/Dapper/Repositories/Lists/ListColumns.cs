@@ -65,7 +65,9 @@ internal static class ListColumns
         ["entry"] = "COALESCE(i.entry_price, i.candle_close)",
         ["stop"] = "i.stop_price",
         ["target"] = "i.target_price",
-        ["left"] = "(CASE WHEN i.state = 'open' THEN i.until END)",
+        // An end not known yet — an idea of a share past the schedule — is the most time left (change add-moex-ideas): for the
+        // shares the order of the ends is that of the trading time left.
+        ["left"] = "(CASE WHEN i.state = 'open' THEN COALESCE(i.until, 'infinity'::timestamptz) END)",
         ["now"] = "i.now_result",
         ["exitTime"] = "i.exit_time",
         ["exitReason"] = "i.exit_reason",
@@ -80,7 +82,8 @@ internal static class ListColumns
         ["ideas"] = "\"Ideas\"",
         ["wins"] = "\"Wins\"",
         ["mean"] = "\"Mean\"",
-        ["sum"] = "\"Sum\""
+        ["sum"] = "\"Sum\"",
+        ["sumRub"] = "\"SumRub\""
     };
 
     // The fields of a filter: those of the market over m, those of an idea over i and s.

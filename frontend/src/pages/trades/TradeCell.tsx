@@ -65,7 +65,11 @@ export function TradeCell({ idea }: { readonly idea: Idea }) {
     return null;
   }
 
-  const reason = entryBlock(risk.data, risk.isError ? 'error' : 'pending');
+  // The entry into a share is not made yet (change add-moex-ideas): the button says so before any state of risk.
+  const reason =
+    idea.exchange === 'tinvest'
+      ? 'Вход по акциям ещё не сделан'
+      : entryBlock(risk.data, risk.isError ? 'error' : 'pending');
   return (
     <span className="font-sans" onClick={(event) => event.stopPropagation()}>
       <Button

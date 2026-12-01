@@ -22,7 +22,7 @@ public interface IScannerLeaseRepository
     /// <summary>
     ///     Writes what the holder tells of its work: since when it counts ideas without a break, its warmed and all pairs, and
     ///     how many pairs the warm-up failed on with the last reason, and how long the warm-up has still to go — null when it is
-    ///     not known or over.
+    ///     not known or over; and the shares while a strategy is enabled on them (change add-moex-ideas).
     /// </summary>
     Task ReportAsync(
         string worker,
@@ -32,7 +32,8 @@ public interface IScannerLeaseRepository
         CancellationToken cancellationToken,
         int failed = 0,
         string? failure = null,
-        TimeSpan? warmupLeft = null);
+        TimeSpan? warmupLeft = null,
+        ShareScannerState? shares = null);
 
     /// <summary>
     ///     The lease as it is, with the time of the database; null before anyone took it.

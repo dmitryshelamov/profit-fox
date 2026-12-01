@@ -7,6 +7,7 @@ using ProfitFox.Domain.ValueObjects.Ideas;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Tests.Unit.Application.Services.Ideas;
 
@@ -148,16 +149,16 @@ public sealed class MemoryMarketPairRepository : IMarketPairRepository
 /// </summary>
 public sealed class MemoryStrategyIdeasRepository : IStrategyIdeasRepository
 {
-    private readonly Dictionary<Guid, StrategyIdeas> _ideas = [];
+    private readonly Dictionary<(Guid, Exchange), StrategyIdeas> _ideas = [];
 
-    public Task<StrategyIdeas?> FindAsync(Guid strategyId, CancellationToken cancellationToken)
+    public Task<StrategyIdeas?> FindAsync(Guid strategyId, CancellationToken cancellationToken, Exchange exchange = Exchange.Bybit)
     {
-        return Task.FromResult(_ideas.GetValueOrDefault(strategyId));
+        return Task.FromResult(_ideas.GetValueOrDefault((strategyId, exchange)));
     }
 
     public Task SetAsync(StrategyIdeas ideas, CancellationToken cancellationToken)
     {
-        _ideas[ideas.StrategyId] = ideas;
+        _ideas[(ideas.StrategyId, ideas.Exchange)] = ideas;
         return Task.CompletedTask;
     }
 
@@ -168,7 +169,10 @@ public sealed class MemoryStrategyIdeasRepository : IStrategyIdeasRepository
 
     public void Remove(Guid strategyId)
     {
-        _ideas.Remove(strategyId);
+        foreach ((Guid, Exchange) key in _ideas.Keys.Where(key => key.Item1 == strategyId).ToList())
+        {
+            _ideas.Remove(key);
+        }
     }
 }
 
@@ -251,6 +255,17 @@ public sealed class FakeRecentHistory : IRecentHistory
     private int _shareReads;
 
     /// <summary>
+    ///     The reads of the candles of shares by id and interval (change add-moex-ideas).
+    /// </summary>
+    public List<(string Id, TimeSpan Interval)> ShareAsked { get; } = [];
+
+    /// <summary>
+    ///     How many candles at the start of the history of a share the service tells missing, by id (change add-moex-ideas): a
+    ///     quiet share has windows without trades that are covered and missing nothing.
+    /// </summary>
+    public Dictionary<string, int> ShareMissing { get; } = [];
+
+    /// <summary>
     ///     How many reads of the candles of shares go now.
     /// </summary>
     public int ShareReads => Volatile.Read(ref _shareReads);
@@ -266,7 +281,16 @@ public sealed class FakeRecentHistory : IRecentHistory
                 await hold.Task.WaitAsync(cancellation);
             }
 
-            return await Read($"share-candles {instrumentId}", instrumentId, interval, before, limit);
+            lock (ShareAsked)
+            {
+                ShareAsked.Add((instrumentId, interval));
+            }
+
+            RecentRead<HistoryCandle> read = await Read($"share-candles {instrumentId}", instrumentId, interval, before, limit);
+
+            // Every window of a share of the fake has a candle unless the test says how many are missing: what the limit lacks
+            // is then history the fake does not reach.
+            return read.Loading ? read : read with { Missing = ShareMissing.TryGetValue(instrumentId, out int missing) ? missing : Math.Max(0, limit - read.Items.Count) };
         }
         finally
         {
@@ -312,8 +336,18 @@ public sealed class FakeRecentHistory : IRecentHistory
         return Task.FromResult(new RecentRead<HistoryCandle>(false, [.. candles.Where(candle => (candle.CloseTime ?? candle.OpenTime + interval) <= before).TakeLast(limit)]));
     }
 
+    /// <summary>
+    ///     The ids whose payments were asked for, in order (change add-moex-ideas: a share has none to ask for).
+    /// </summary>
+    public List<string> FundingAsked { get; } = [];
+
     public Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
     {
+        lock (FundingAsked)
+        {
+            FundingAsked.Add(instrumentId);
+        }
+
         IReadOnlyList<HistoryPayment> payments = Payments.TryGetValue(instrumentId, out List<HistoryPayment>? found) ? found : [];
         return Task.FromResult(new RecentRead<HistoryPayment>(false, [.. payments.Where(payment => payment.Time >= from && payment.Time < to)]));
     }
@@ -367,10 +401,10 @@ public sealed class MemoryIdeaSourceRepository(
 {
     public async Task<IdeaSources> SourcesAsync(CancellationToken cancellationToken)
     {
-        var on = (await enabled.AllAsync(cancellationToken)).Where(item => item.Enabled && item.Timeframes.Count > 0).ToDictionary(item => item.StrategyId);
+        StrategyIdeas[] on = [.. (await enabled.AllAsync(cancellationToken)).Where(item => item.Enabled && item.Timeframes.Count > 0)];
         var marked = (await labels.AllAsync(cancellationToken)).Where(label => label.Enabled).ToDictionary(label => label.SignalId);
         return new IdeaSources(
-            [.. strategies.Documents.Where(strategy => on.ContainsKey(strategy.Id)).Select(strategy => new StrategySource(strategy.Id, strategy.Name, strategy.Version, on[strategy.Id].Timeframes))],
+            [.. strategies.Documents.SelectMany(strategy => on.Where(item => item.StrategyId == strategy.Id).Select(item => new StrategySource(strategy.Id, strategy.Name, strategy.Version, item.Timeframes, item.Exchange)))],
             [.. signals.Documents.Where(signal => marked.ContainsKey(signal.Id)).Select(signal => new LabelSource(signal.Id, signal.Name, signal.Version, marked[signal.Id].Text, marked[signal.Id].Timeframe))]);
     }
 }

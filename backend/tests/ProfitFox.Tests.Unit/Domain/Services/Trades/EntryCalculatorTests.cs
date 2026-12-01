@@ -129,7 +129,7 @@ public sealed class EntryCalculatorTests
     public void Half_a_minute_before_the_end_is_less_than_a_minute()
     {
         Idea idea = Idea();
-        EntryCheck check = Checked(Input(idea: idea, now: idea.Until.AddSeconds(-30)), "time");
+        EntryCheck check = Checked(Input(idea: idea, now: idea.Until!.Value.AddSeconds(-30)), "time");
         Assert.That(check, Is.EqualTo(new EntryCheck("time", false, "До срока идеи меньше минуты")));
     }
 
@@ -138,7 +138,7 @@ public sealed class EntryCalculatorTests
     public void Three_minutes_before_the_end_are_less_than_a_margin_of_five()
     {
         Idea idea = Idea();
-        EntryCheck check = Checked(Input(idea: idea, settings: Settings with { ExpiryMargin = TimeSpan.FromMinutes(5) }, now: idea.Until.AddMinutes(-3)), "time");
+        EntryCheck check = Checked(Input(idea: idea, settings: Settings with { ExpiryMargin = TimeSpan.FromMinutes(5) }, now: idea.Until!.Value.AddMinutes(-3)), "time");
         Assert.That(check, Is.EqualTo(new EntryCheck("time", false, "До срока идеи меньше 5 минут")));
     }
 

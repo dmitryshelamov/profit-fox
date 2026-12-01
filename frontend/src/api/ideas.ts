@@ -124,16 +124,20 @@ export async function listPairIdeas(
   );
 }
 
-/** Turns the ideas of a strategy on or off on the timeframes (spec strategy-ideas «Включение идей у стратегии»). */
+/**
+ * Turns the ideas of a strategy on or off on the timeframes (spec strategy-ideas «Включение идей у стратегии»); the
+ * shares of MOEX are their own inclusion, `exchange: 'tinvest'` (change add-moex-ideas), Bybit when not given.
+ */
 export async function setStrategyIdeas(
   name: string,
   enabled: boolean,
   timeframes: readonly string[],
+  exchange?: 'tinvest',
 ): Promise<Written<StrategyIdeas>> {
   return written(
     await api.PUT('/api/strategies/{name}/ideas', {
       params: { path: { name } },
-      body: { enabled, timeframes: [...timeframes] },
+      body: { enabled, timeframes: [...timeframes], ...(exchange ? { exchange } : {}) },
     }),
   );
 }

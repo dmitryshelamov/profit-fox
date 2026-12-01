@@ -103,7 +103,15 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
 
     // A row of the summary is one of a strategy, its version and a timeframe: the order ends with all three, so pages with
     // equal values of the sort neither repeat nor lose a row (task 18.16).
-    private const string SummaryTieBreak = "\"Strategy\", \"Version\", \"Timeframe\", \"StrategyId\"";
+    private const string SummaryTieBreak = "\"Strategy\", \"Version\", \"Timeframe\", \"StrategyId\", \"Exchange\"";
+
+    // The sums of a group without mixing the currencies (change add-moex-ideas, design.md, decision 7): the sum in USDT of its
+    // ideas of pairs and the sum in roubles of its ideas of shares, each empty when the group has no such idea.
+    private const string Sums =
+        """
+        CASE WHEN bool_or(i.exchange = 'bybit') THEN COALESCE(sum(i.result_usdt), 0) END::float8 AS "Sum",
+        CASE WHEN bool_or(i.exchange = 'tinvest') THEN COALESCE(sum(i.result_rub), 0) END::float8 AS "SumRub"
+        """;
 
     public async Task<ListPage<IdeaSummary>> SummaryAsync(IdeaListQuery query, CancellationToken cancellationToken)
     {
@@ -115,9 +123,9 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
             $"""
              SELECT i.strategy_id AS "StrategyId", max({ListColumns.StrategyName}) AS "Strategy", i.strategy_version AS "Version", i.timeframe AS "Timeframe",
                     count(*)::int AS "Ideas", avg(CASE WHEN i.result > 0 THEN 1.0 ELSE 0.0 END)::float8 AS "Wins", avg(i.result)::float8 AS "Mean",
-                    COALESCE(sum(i.result_usdt), 0)::float8 AS "Sum"
+                    {Sums}, i.exchange AS "Exchange"
              {Joined} WHERE {where}
-             GROUP BY i.strategy_id, i.strategy_version, i.timeframe
+             GROUP BY i.strategy_id, i.strategy_version, i.timeframe, i.exchange
              """;
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM ({groups}) g", parameters, cancellationToken: cancellationToken));
@@ -145,8 +153,10 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
             $"""
              SELECT g.band AS "From", g.band + 0.5 AS "To", count(*)::int AS "Ideas",
                     avg(CASE WHEN g.result > 0 THEN 1.0 ELSE 0.0 END)::float8 AS "Wins",
-                    avg(g.result)::float8 AS "Mean", COALESCE(sum(g.result_usdt), 0)::float8 AS "Sum"
-             FROM (SELECT (floor(i.score * 2) / 2)::numeric(7,1) AS band, i.result, i.result_usdt {Joined} WHERE {where}) g
+                    avg(g.result)::float8 AS "Mean",
+                    CASE WHEN bool_or(g.exchange = 'bybit') THEN COALESCE(sum(g.result_usdt), 0) END::float8 AS "Sum",
+                    CASE WHEN bool_or(g.exchange = 'tinvest') THEN COALESCE(sum(g.result_rub), 0) END::float8 AS "SumRub"
+             FROM (SELECT (floor(i.score * 2) / 2)::numeric(7,1) AS band, i.result, i.result_usdt, i.result_rub, i.exchange {Joined} WHERE {where}) g
              GROUP BY g.band
              ORDER BY g.band DESC
              """;
@@ -219,7 +229,8 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
         if (query.From is { } from)
         {
             parameters.Add("From", from);
-            parts.Add("COALESCE(i.exit_time, i.until) >= @From");
+            // An idea of a share whose end the schedule does not reach yet goes on past every window (change add-moex-ideas).
+            parts.Add("COALESCE(i.exit_time, i.until, 'infinity'::timestamptz) >= @From");
         }
 
         if (query.PeriodDays is { } days)

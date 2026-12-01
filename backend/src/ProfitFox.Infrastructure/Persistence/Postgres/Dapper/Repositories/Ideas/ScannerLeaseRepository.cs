@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Dapper;
 
 using Npgsql;
@@ -14,6 +16,8 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Idea
 /// </summary>
 internal sealed class ScannerLeaseRepository(NpgsqlDataSource database) : IScannerLeaseRepository
 {
+    private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
     public async Task<bool> TakeAsync(string worker, TimeSpan duration, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
@@ -38,13 +42,14 @@ internal sealed class ScannerLeaseRepository(NpgsqlDataSource database) : IScann
         CancellationToken cancellationToken,
         int failed = 0,
         string? failure = null,
-        TimeSpan? warmupLeft = null)
+        TimeSpan? warmupLeft = null,
+        ShareScannerState? shares = null)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         int? left = warmupLeft is { } time ? (int)Math.Min(Math.Ceiling(time.TotalSeconds), int.MaxValue) : null;
         await connection.ExecuteAsync(new CommandDefinition(
             ScannerLeaseRepositoryQueries.Report,
-            new { ScannerLeaseRepositoryQueries.Name, Worker = worker, LiveSince = liveSince, Warmed = warmed, Pairs = pairs, Failed = failed, Failure = failure, WarmupLeft = left },
+            new { ScannerLeaseRepositoryQueries.Name, Worker = worker, LiveSince = liveSince, Warmed = warmed, Pairs = pairs, Failed = failed, Failure = failure, WarmupLeft = left, Shares = shares is null ? null : JsonSerializer.Serialize(shares, Json) },
             cancellationToken: cancellationToken));
     }
 
@@ -61,7 +66,7 @@ internal sealed class ScannerLeaseRepository(NpgsqlDataSource database) : IScann
                 row.Pairs,
                 row.Failed,
                 row.Failure,
-                row.WarmupLeft is { } left ? TimeSpan.FromSeconds(left) : null),
+                row.WarmupLeft is { } left ? TimeSpan.FromSeconds(left) : null) { Shares = row.Shares is { } shares ? JsonSerializer.Deserialize<ShareScannerState>(shares, Json) : null },
             row.Now);
     }
 
@@ -82,6 +87,8 @@ internal sealed class ScannerLeaseRepository(NpgsqlDataSource database) : IScann
         public string? Failure { get; init; }
 
         public int? WarmupLeft { get; init; }
+
+        public string? Shares { get; init; }
 
         public DateTimeOffset Now { get; init; }
     }

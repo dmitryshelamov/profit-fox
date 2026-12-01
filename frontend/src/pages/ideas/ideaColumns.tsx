@@ -2,11 +2,14 @@ import type { Idea, IdeaSummary } from '@/api/ideas';
 import { scoreText, scoreTone } from '@/api/scoring';
 import {
   changeText,
+  dayClockText,
   leftText,
   momentText,
-  priceWords,
+  priceIn,
   signedAmount,
+  signedMoney,
   signTone,
+  tradingLeftText,
 } from '@/pages/market/format';
 import { TradeCell } from '@/pages/trades/TradeCell';
 import { zoneLabel } from '@/shared/time';
@@ -121,25 +124,64 @@ const price = (key: 'stop' | 'target', title: string, tone: string): PagedColumn
     idea[key] === null || idea[key] === undefined ? (
       <span className="text-faint">—</span>
     ) : (
-      <span className={tone}>{priceWords(idea[key])}</span>
+      <span className={tone}>{priceIn(idea[key], idea.currency)}</span>
     ),
 });
 const entry: PagedColumn<Idea> = {
   key: 'entry',
   title: 'Вход',
   numeric: true,
-  cell: (idea) => priceWords(idea.entry),
+  cell: (idea) => priceIn(idea.entry, idea.currency),
 };
 
-/** What is left of the term of an open idea, from now. */
+const ofShare = (idea: Idea) => idea.exchange === 'tinvest';
+
+/**
+ * What is left of the term of an open idea, from now; of a share (change add-moex-ideas) — the trading time the API
+ * counts, with the end of the term when it is known.
+ */
 export function leftOf(idea: Idea, now = Date.now()): string {
-  return leftText(Number(idea.until) - now);
+  if (!ofShare(idea)) {
+    return leftText(Number(idea.until) - now);
+  }
+
+  const left =
+    idea.left === null || idea.left === undefined ? '—' : tradingLeftText(Number(idea.left));
+  return idea.until === null || idea.until === undefined
+    ? left
+    : `${left} · до ${dayClockText(Number(idea.until))}`;
 }
 
-/** The result of an idea: «сейчас» while it is open, the outcome once closed. */
+/** The time left of an open idea with the mark «торги закрыты» of a share out of its session. */
+function LeftCell({ idea }: { readonly idea: Idea }) {
+  return (
+    <span className="font-sans">
+      {leftOf(idea)}
+      {idea.tradingClosed === true && <TradingClosed />}
+    </span>
+  );
+}
+
+function TradingClosed() {
+  return <span className="ml-2 text-faint">торги закрыты</span>;
+}
+
+/**
+ * The result of an idea: «сейчас» while it is open, the outcome once closed; a closed idea of a share adds its sum in
+ * roubles with the sign of the currency.
+ */
 export function resultOf(idea: Idea) {
   const value = idea.state === 'open' ? idea.now : idea.result;
-  return <span className={signTone(value)}>{changeText(value)}</span>;
+  return (
+    <>
+      <span className={signTone(value)}>{changeText(value)}</span>
+      {idea.state !== 'open' && ofShare(idea) && idea.resultRub != null && (
+        <span className={`ml-2 ${signTone(idea.resultRub)}`}>
+          {signedMoney(idea.resultRub, idea.currency)}
+        </span>
+      )}
+    </>
+  );
 }
 
 /** The state of the trade of the idea or «Войти» (change take-idea-trades, spec idea-trades «Кнопка „Войти“ у идеи»). */
@@ -172,7 +214,7 @@ export const openColumns: readonly PagedColumn<Idea>[] = [
     key: 'left',
     title: 'Осталось',
     numeric: true,
-    cell: (idea) => <span className="font-sans">{leftOf(idea)}</span>,
+    cell: (idea) => <LeftCell idea={idea} />,
   },
   { key: 'now', title: 'Сейчас', numeric: true, cell: resultOf },
   trade,
@@ -234,7 +276,10 @@ export const pairColumns: readonly PagedColumn<Idea>[] = [
     numeric: true,
     cell: (idea) =>
       idea.state === 'open' ? (
-        <span className="font-sans text-run">открыта · {leftOf(idea)}</span>
+        <span className="font-sans text-run">
+          открыта · {leftOf(idea)}
+          {idea.tradingClosed === true && <TradingClosed />}
+        </span>
       ) : idea.state === 'excluded' ? (
         <span className="font-sans text-faint">исключена</span>
       ) : (
@@ -268,7 +313,7 @@ export const summaryColumns: readonly PagedColumn<IdeaSummary>[] = [
     key: 'timeframe',
     title: 'ТФ',
     className: 'font-mono text-muted',
-    cell: (row) => row.timeframe,
+    cell: (row) => (row.exchange === 'tinvest' ? `${row.timeframe} · MOEX` : row.timeframe),
   },
   { key: 'ideas', title: 'Идей', numeric: true, cell: (row) => String(row.ideas) },
   {
@@ -285,8 +330,13 @@ export const summaryColumns: readonly PagedColumn<IdeaSummary>[] = [
   },
   {
     key: 'sum',
-    title: 'Сумма, USDT',
+    title: 'Сумма',
     numeric: true,
-    cell: (row) => <span className={signTone(row.sum)}>{signedAmount(row.sum)}</span>,
+    cell: (row) =>
+      row.exchange === 'tinvest' ? (
+        <span className={signTone(row.sumRub)}>{signedMoney(row.sumRub, 'RUB')}</span>
+      ) : (
+        <span className={signTone(row.sum)}>{signedAmount(row.sum)}</span>
+      ),
   },
 ];

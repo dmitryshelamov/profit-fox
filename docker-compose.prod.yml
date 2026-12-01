@@ -56,6 +56,11 @@ services:
       Costs__TInvest__Fee: "0.0005"
       Costs__TInvest__Slippage: "0.0005"
       Costs__TInvest__ShortNightFee: "0.0007"
+      # The thresholds of «⚡ всплеск» of the ideas of shares (change add-moex-ideas), as the Workers have them.
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
     volumes:
       - history-cache:/var/cache/profit-fox/history
     ports:
@@ -96,6 +101,13 @@ services:
       Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
+      # The ideas of shares (change add-moex-ideas, README «Идеи по акциям»): how long the feed of shares may be silent after
+      # the close of a candle of shares before it counts as closed, and the thresholds of «⚡ всплеск» of the shares.
+      Scanner__ShareCloseWait: "00:02:00"
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
@@ -120,6 +132,13 @@ services:
       Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
+      # The ideas of shares (change add-moex-ideas, README «Идеи по акциям»): how long the feed of shares may be silent after
+      # the close of a candle of shares before it counts as closed, and the thresholds of «⚡ всплеск» of the shares.
+      Scanner__ShareCloseWait: "00:02:00"
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 

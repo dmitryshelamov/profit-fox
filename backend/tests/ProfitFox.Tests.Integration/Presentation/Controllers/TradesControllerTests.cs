@@ -318,8 +318,8 @@ public sealed class TradesControllerTests
     {
         Idea idea = await _bench.Idea();
         TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades", new EntryRequest(idea.Id, null, null))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
-        long ideaEnd = idea.Until.ToUnixTimeMilliseconds();
-        DateTimeOffset later = idea.Until.AddHours(2);
+        long ideaEnd = idea.Until!.Value.ToUnixTimeMilliseconds();
+        DateTimeOffset later = idea.Until!.Value.AddHours(2);
         later = later.AddTicks(-(later.Ticks % TimeSpan.TicksPerSecond));
         Assert.That((created.Until, created.IdeaUntil), Is.EqualTo((ideaEnd, ideaEnd)));
 

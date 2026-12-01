@@ -20,6 +20,8 @@ using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Trades;
 
+using MarketExchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange;
+
 namespace ProfitFox.Application.Services.Ideas;
 
 /// <summary>
@@ -42,6 +44,14 @@ namespace ProfitFox.Application.Services.Ideas;
 ///         <see cref="ScannerSettings.ShareCloseRetryLimit" />, a share whose read failed
 ///         <see cref="ScannerSettings.ShareCloseFailures" /> times is given up until the set of shares changes, and the reasons
 ///         of the shares are remembered apart from those of the warm-ups of the pairs.
+///     </para>
+///     <para>
+///         Change add-moex-ideas (design.md, decisions 2, 4, 6 and 10): a strategy enabled on the shares runs on the set of
+///         shares as a run of its own — its candles are those of the windows of the calendar from the start of the main
+///         session, its boundaries are the ends of those windows, closed by the minutes of the feed of shares alone or by its
+///         silence (<see cref="ScannerSettings.ShareCloseWait" />), and its warm-up counts the candles of the main session.
+///         The ideas of shares walk the minutes of the main session in the trading time and with the costs of a share; a hole
+///         or an idle bench excludes them only when the main session traded in it. The pairs go as before.
 ///     </para>
 /// </summary>
 public sealed class IdeaScanner
@@ -70,6 +80,18 @@ public sealed class IdeaScanner
     private readonly ScannerSettings _settings;
     private readonly IdeasSettings _burst;
     private readonly TradeCosts _costs = TradeCosts.Default;
+
+    // The costs of an idea of a share (change add-moex-ideas, design.md, decision 4): those of a backtest of shares.
+    private readonly TradeCosts _shareCosts;
+
+    // The last boundary of each timeframe of the shares computed: the end of a window of the calendar.
+    private readonly Dictionary<TimeSpan, DateTimeOffset> _shareBoundaries = [];
+
+    // The holes of the feed of shares told before the calendar came: looked at once it is known.
+    private readonly List<FeedGap> _shareGaps = [];
+
+    // The keys of the runs on shares whose graph is not computed on shares, told once each.
+    private readonly HashSet<string> _notOnShares = new HashSet<string>(StringComparer.Ordinal);
     private readonly SemaphoreSlim _parallel;
     private readonly ConcurrentQueue<Warmup> _warmed = new ConcurrentQueue<Warmup>();
 
@@ -113,6 +135,18 @@ public sealed class IdeaScanner
     private string? _lastFailure;
     private Dictionary<string, string> _pairs = new Dictionary<string, string>(StringComparer.Ordinal);
     private IReadOnlyList<Instrument> _shares = [];
+
+    // The shares of the set by ticker, with their terms (change add-moex-ideas).
+    private Dictionary<string, Instrument> _shareSet = new Dictionary<string, Instrument>(StringComparer.Ordinal);
+    private Dictionary<string, string> _shareIds = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    // The open time of the newest closed minute the feed of shares told, and whether that feed is live: it is not catching
+    // up after a new subscription, so a silence after a boundary closes it.
+    private DateTimeOffset? _lastShareMinute;
+    private bool _shareLive;
+
+    // Whether the open ideas of shares were looked at for the time the bench did not keep the live data.
+    private bool _shareHolesChecked;
     private List<Idea> _open = [];
     private DateTimeOffset _started;
     private DateTimeOffset? _reconciled;
@@ -139,9 +173,11 @@ public sealed class IdeaScanner
         ScannerSettings settings,
         IdeasSettings burst,
         ILogger? logger = null,
-        ITradingCalendarProvider? calendars = null)
+        ITradingCalendarProvider? calendars = null,
+        ShareCosts? shareCosts = null)
     {
         _logger = logger;
+        _shareCosts = TradeCosts.For(MarketExchange.TInvest, shareCosts ?? ShareCosts.Default);
         _calendars = calendars;
         Book = book;
         _history = history;
@@ -164,16 +200,78 @@ public sealed class IdeaScanner
     public DateTimeOffset? LiveSince { get; private set; }
 
     /// <summary>
-    ///     How many pairs of the set every enabled strategy and label is warmed up on, and how many pairs there are.
+    ///     How many instruments of the sets every enabled strategy and label of their exchange is warmed up on, and how many
+    ///     instruments there are: the pairs, and the shares while a strategy is enabled on them (change add-moex-ideas,
+    ///     design.md, decision 8).
     /// </summary>
     public (int Warmed, int Pairs) Progress
     {
         get
         {
             Run[] runs = [.. _slots.Values.Select(slot => slot.Current)];
-            int warmed = _pairs.Keys.Count(symbol => runs.All(run => run.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm));
-            return (warmed, _pairs.Count);
+            Run[] pairRuns = [.. runs.Where(run => run.Exchange == MarketExchange.Bybit)];
+            int warmed = _pairs.Keys.Count(symbol => pairRuns.All(run => run.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm));
+            if (!SharesOn)
+            {
+                return (warmed, _pairs.Count);
+            }
+
+            Run[] shareRuns = [.. runs.Where(run => run.Exchange == MarketExchange.TInvest)];
+            warmed += _shareSet.Keys.Count(symbol => shareRuns.All(run => run.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm));
+            return (warmed, _pairs.Count + _shareSet.Count);
         }
+    }
+
+    /// <summary>
+    ///     Whether a strategy is enabled on the shares: the shares warm up and count among the instruments.
+    /// </summary>
+    public bool SharesOn => _slots.Values.Any(slot => slot.Current.Exchange == MarketExchange.TInvest && slot.Current.Strategy is not null);
+
+    /// <summary>
+    ///     The fewest candles a warm-up of a share got on each timeframe of the shares, among the shares warmed up (change
+    ///     add-moex-ideas, design.md, decision 10): fewer than <see cref="ScannerSettings.WarmupCandles" /> when the history of
+    ///     shares is shorter.
+    /// </summary>
+    public IReadOnlyDictionary<TimeSpan, int> ShareWarmup
+    {
+        get
+        {
+            Dictionary<TimeSpan, int> fewest = [];
+            foreach (Run run in _slots.Values.Select(slot => slot.Current).Where(run => run.Exchange == MarketExchange.TInvest && run.Strategy is not null))
+            {
+                foreach (PairState state in run.Pairs.Values.Where(state => state.State == WarmState.Warm && state.Received is not null))
+                {
+                    fewest[run.Timeframe] = fewest.TryGetValue(run.Timeframe, out int known) ? Math.Min(known, state.Received!.Value) : state.Received!.Value;
+                }
+            }
+
+            return fewest;
+        }
+    }
+
+    /// <summary>
+    ///     The trading of the shares now (change add-moex-ideas, design.md, decision 8): whether the main session goes, the
+    ///     start of the next one when the schedule knows it, and whether the feed of shares is silent within the session for
+    ///     longer than <see cref="ScannerSettings.FeedSilence" />. Null while no strategy is enabled on the shares or the
+    ///     calendar was never read.
+    /// </summary>
+    public (bool Open, DateTimeOffset? NextOpen, bool Silent)? ShareTrading(DateTimeOffset now)
+    {
+        if (!SharesOn || _calendar is not { } calendar)
+        {
+            return null;
+        }
+
+        bool open = calendar.Contains(now);
+        DateTimeOffset? next = open ? null : calendar.NextOpen(now);
+        bool silent = false;
+        if (open && _settings.FeedSilence > TimeSpan.Zero && calendar.SessionOf(TradingCalendar.DayOf(now)) is { } session)
+        {
+            DateTimeOffset heard = _lastShareMinute is { } last && last + OneMinute > session.Start ? last + OneMinute : session.Start;
+            silent = now - heard > _settings.FeedSilence;
+        }
+
+        return (open, next, silent);
     }
 
     /// <summary>
@@ -213,7 +311,8 @@ public sealed class IdeaScanner
         get
         {
             Run[] runs = [.. _slots.Values.Select(slot => slot.Current)];
-            int failed = _pairs.Keys.Count(symbol => runs.Any(run => run.Pairs.TryGetValue(symbol, out PairState? state) && state.Failure is not null));
+            int failed = _pairs.Keys.Count(symbol => runs.Any(run => run.Exchange == MarketExchange.Bybit && run.Pairs.TryGetValue(symbol, out PairState? state) && state.Failure is not null))
+                         + _shareSet.Keys.Count(symbol => runs.Any(run => run.Exchange == MarketExchange.TInvest && run.Pairs.TryGetValue(symbol, out PairState? state) && state.Failure is not null));
             return (failed, failed > 0 ? _lastFailure : null);
         }
     }
@@ -234,7 +333,9 @@ public sealed class IdeaScanner
         {
             DateTimeOffset? from = null;
             DateTimeOffset day = _started - CatchUp + CatchUpMargin;
-            foreach (Idea idea in _open)
+            // An idea of a share is looked at against the trading time once the calendar is known (change add-moex-ideas):
+            // the night and the weekend before the day the feed catches up are no hole of it.
+            foreach (Idea idea in _open.Where(idea => idea.Exchange == MarketExchange.Bybit))
             {
                 DateTimeOffset progress = idea.ComputedUntil is { } until ? until : idea.Moment;
                 if (progress < day && (from is null || progress < from))
@@ -260,12 +361,27 @@ public sealed class IdeaScanner
 
     public Task ApplyAsync(MarketEvent item, CancellationToken cancellationToken)
     {
+        // A minute of a share outside the main session of a day the calendar knows is none of the data (change add-moex-ideas,
+        // design.md, decision 4): the feed tells none, and an idea of a share never sees one.
+        if (item is LiveMinute { Closed: true } told && Book.IsShare(told.Symbol) && _calendar is { } known && known.Knows(TradingCalendar.DayOf(told.OpenTime))
+            && !known.Contains(told.OpenTime))
+        {
+            return Task.CompletedTask;
+        }
+
         Book.Apply(item);
         switch (item)
         {
+            case LiveMinute { Closed: true } minute when Book.IsShare(minute.Symbol):
+                _lastShareMinute = _lastShareMinute is { } newest && newest >= minute.OpenTime ? newest : minute.OpenTime;
+                break;
             case MarketPairs listed:
                 _pairs = listed.Pairs.ToDictionary(pair => pair.Symbol, pair => pair.Id, StringComparer.Ordinal);
-                foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open && !_pairs.ContainsKey(idea.Symbol)))
+                _shareSet = listed.Shares.DistinctBy(share => share.Symbol, StringComparer.Ordinal).ToDictionary(share => share.Symbol, StringComparer.Ordinal);
+                _shareIds = _shareSet.ToDictionary(share => share.Key, share => share.Value.Id, StringComparer.Ordinal);
+                // A share leaves the ideas only when the set of shares is told and does not hold it (change add-moex-ideas).
+                foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open
+                                                          && (idea.Exchange == MarketExchange.Bybit ? !_pairs.ContainsKey(idea.Symbol) : _shareSet.Count > 0 && !_shareSet.ContainsKey(idea.Symbol))))
                 {
                     IdeaCycle.Exclude(idea, IdeaCycle.Delisted);
                     _dirty.Add(idea);
@@ -273,7 +389,7 @@ public sealed class IdeaScanner
 
                 foreach (Run run in Runs())
                 {
-                    foreach (string symbol in run.Pairs.Keys.Where(symbol => !_pairs.ContainsKey(symbol)).ToList())
+                    foreach (string symbol in run.Pairs.Keys.Where(symbol => !SymbolsOf(run.Exchange).ContainsKey(symbol)).ToList())
                     {
                         Forget(run, symbol);
                     }
@@ -305,8 +421,22 @@ public sealed class IdeaScanner
 
                 break;
             case FeedResubscribed { Feed: FeedNames.ShareMinutes }:
-            case FeedGap { Feed: FeedNames.ShareMinutes }:
-                // The feed of the shares (change add-moex-shares) says nothing of the pairs: the scanner computes no share.
+                // The feed of the shares (change add-moex-shares) says nothing of the pairs; it catches up until it is quiet.
+                _shareLive = false;
+                break;
+            case FeedGap { Feed: FeedNames.ShareMinutes } shareGap:
+                // A hole of the feed of shares excludes the ideas of shares only when the main session traded in it (change
+                // add-moex-ideas, design.md, decision 4); it is looked at once the calendar is known.
+                _shareLive = false;
+                if (_calendar is { } calendar)
+                {
+                    ExcludeByHole(calendar, shareGap.From, shareGap.Until);
+                }
+                else
+                {
+                    _shareGaps.Add(shareGap);
+                }
+
                 break;
             case FeedResubscribed:
                 // A new subscription after a break (task 26.2) replays the minutes from a little before the last one, by minute
@@ -318,10 +448,10 @@ public sealed class IdeaScanner
                 _gap = true;
                 _live = false;
                 LiveSince = null;
-                foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open))
+                foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open && idea.Exchange == MarketExchange.Bybit))
                 {
                     DateTimeOffset progress = idea.ComputedUntil is { } until ? until + OneMinute : idea.Moment;
-                    if (progress < gap.Until && gap.From < idea.Until)
+                    if (progress < gap.Until && gap.From < End(idea))
                     {
                         IdeaCycle.Exclude(idea, IdeaCycle.NoData);
                         _dirty.Add(idea);
@@ -347,6 +477,7 @@ public sealed class IdeaScanner
             _reconciled = now;
         }
 
+        KeepCalendar(now, cancellationToken);
         WarmUp(now, cancellationToken);
         ApplyWarmups(now);
         ReadCloses(now, cancellationToken);
@@ -399,9 +530,17 @@ public sealed class IdeaScanner
     /// </summary>
     public void Quiet()
     {
-        if (Book.LastMinute is { } last && last + OneMinute >= _time.GetUtcNow() - PairWait)
+        DateTimeOffset now = _time.GetUtcNow();
+        if (Book.LastMinute is { } last && last + OneMinute >= now - PairWait)
         {
             _live = true;
+        }
+
+        // The feed of shares is live once it is quiet with its newest minute recent, or outside the main session, when it
+        // has nothing to tell (change add-moex-ideas).
+        if ((_lastShareMinute is { } share && share + OneMinute >= now - PairWait) || (_calendar is { } calendar && !calendar.Contains(now - PairWait)))
+        {
+            _shareLive = true;
         }
     }
 
@@ -438,13 +577,23 @@ public sealed class IdeaScanner
     {
         (IReadOnlyList<StrategyRunSpec> strategies, IReadOnlyList<LabelRunSpec> labels) = await _library.CurrentAsync(cancellationToken);
         var wanted = new Dictionary<string, (string Key, Func<Run> Create)>(StringComparer.Ordinal);
+        string[] shareSymbols = [.. _shareSet.Keys];
+        bool onShares = false;
         foreach (StrategyRunSpec spec in strategies)
         {
-            wanted[$"s:{spec.Id}:{spec.Timeframe.Ticks}"] = (spec.Key, () => new Run(spec.Key, spec.Timeframe, StrategyGraph.NamedPairs(spec.Strategy.Graph))
+            bool share = spec.Exchange == MarketExchange.TInvest;
+            if (share && !ComputedOnShares(spec.Key, spec.Name, spec.Strategy.Graph, shareSymbols))
+            {
+                continue;
+            }
+
+            onShares |= share;
+            wanted[share ? $"s:{spec.Id}:{spec.Timeframe.Ticks}:tinvest" : $"s:{spec.Id}:{spec.Timeframe.Ticks}"] = (spec.Key, () => new Run(spec.Key, spec.Timeframe, StrategyGraph.NamedPairs(spec.Strategy.Graph))
             {
                 Strategy = spec,
                 Executor = new StrategyExecutor(spec.Strategy),
-                OpenInterest = GraphNeeds.OpenInterest(spec.Strategy.Graph)
+                OpenInterest = !share && GraphNeeds.OpenInterest(spec.Strategy.Graph),
+                Exchange = spec.Exchange
             });
         }
 
@@ -456,6 +605,18 @@ public sealed class IdeaScanner
                 Signals = new SignalExecutor(spec.Signal),
                 OpenInterest = GraphNeeds.OpenInterest(spec.Signal.Graph)
             });
+
+            // A label is computed on the shares too while a strategy is enabled on them and its graph is computed on shares
+            // (change add-moex-ideas, design.md, decision 6; spec idea-labels «Метка на идее акции»), its 1d included.
+            if (onShares && ShareGraphs.Check(spec.Signal.Graph, shareSymbols).Count == 0)
+            {
+                wanted[$"l:{spec.SignalId}:tinvest"] = (spec.Key, () => new Run(spec.Key, spec.Timeframe, StrategyGraph.NamedPairs(spec.Signal.Graph))
+                {
+                    Label = spec,
+                    Signals = new SignalExecutor(spec.Signal),
+                    Exchange = MarketExchange.TInvest
+                });
+            }
         }
 
         foreach (string slot in _slots.Keys.Where(slot => !wanted.ContainsKey(slot)).ToList())
@@ -473,7 +634,7 @@ public sealed class IdeaScanner
             {
                 _slots[key] = new Slot(create()) { Previous = slot.Current.Pairs.Values.Any(pair => pair.State == WarmState.Warm) ? slot.Current : slot.Previous };
             }
-            else if (slot.Previous is not null && _pairs.Keys.All(symbol => slot.Current.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm))
+            else if (slot.Previous is not null && SymbolsOf(slot.Current.Exchange).Keys.All(symbol => slot.Current.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm))
             {
                 // The new version is warm on every pair: the former one is done.
                 _slots[key] = new Slot(slot.Current);
@@ -481,12 +642,36 @@ public sealed class IdeaScanner
         }
     }
 
+    // Whether the graph of a version enabled on the shares is computed on them (spec strategy-ideas «Исполнение включённой
+    // стратегии на акциях»): one that is not gives no idea of a share, and the journal says so once for the version.
+    private bool ComputedOnShares(string key, string name, Domain.ValueObjects.Graph.GraphDefinition graph, IReadOnlyCollection<string> shares)
+    {
+        List<Domain.ValueObjects.Graph.GraphError> errors = ShareGraphs.Check(graph, shares);
+        if (errors.Count == 0)
+        {
+            return true;
+        }
+
+        if (_notOnShares.Add(key))
+        {
+            _logger?.LogWarning("The strategy {Strategy} is enabled on the shares, but its version is not computed on shares and gives no ideas of shares: {Errors}", name, string.Join("; ", errors.Select(error => error.Reason)));
+        }
+
+        return false;
+    }
+
+    // The instruments of the set of an exchange by symbol: the pairs by their ids, the shares by theirs.
+    private IReadOnlyDictionary<string, string> SymbolsOf(MarketExchange exchange)
+    {
+        return exchange == MarketExchange.TInvest ? _shareIds : _pairs;
+    }
+
     // Starts the reading of the history of every pair a run is not warm on yet, pair after pair: all the runs of a pair are
     // read before the next pair, so the pairs warm up one by one and the progress counts them evenly. The runs of a pair on
     // one timeframe share one read of its candles, payments and named pairs: the strategies of a timeframe ask the same.
     private void WarmUp(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        Run[] runs = [.. _slots.Values.Select(slot => slot.Current)];
+        Run[] runs = [.. _slots.Values.Select(slot => slot.Current).Where(run => run.Exchange == MarketExchange.Bybit)];
         foreach ((string symbol, string instrument) in _pairs)
         {
             foreach (IGrouping<TimeSpan, Run> timeframe in runs.Where(run => ToRead(run, symbol, now)).GroupBy(run => run.Timeframe))
@@ -507,9 +692,95 @@ public sealed class IdeaScanner
             }
         }
 
+        WarmUpShares(runs, now, cancellationToken);
         lock (_fetching)
         {
             _fetching.RemoveAll(task => task.IsCompleted);
+        }
+    }
+
+    // The shares warm up after the pairs (change add-moex-ideas, design.md, decision 10): once no pair is read or still to
+    // be read, under the same limit of reads at once, with the candles of the main session the calendar counts.
+    private void WarmUpShares(Run[] pairRuns, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        Run[] runs = [.. _slots.Values.Select(slot => slot.Current).Where(run => run.Exchange == MarketExchange.TInvest)];
+        if (runs.Length == 0 || _calendar is not { } calendar
+            || _pairs.Keys.Any(symbol => pairRuns.Any(run => !run.Pairs.TryGetValue(symbol, out PairState? state) || state.State == WarmState.Reading)))
+        {
+            return;
+        }
+
+        foreach ((string symbol, string instrument) in _shareIds)
+        {
+            foreach (IGrouping<TimeSpan, Run> timeframe in runs.Where(run => ToRead(run, symbol, now)).GroupBy(run => run.Timeframe))
+            {
+                Run[] reading = [.. timeframe];
+                foreach (Run run in reading)
+                {
+                    PairState state = run.Pairs.TryGetValue(symbol, out PairState? known) ? known : new PairState();
+                    run.Pairs[symbol] = state;
+                    state.State = WarmState.Reading;
+                }
+
+                Task read = ReadShareWarmupAsync(reading, timeframe.Key, symbol, instrument, calendar, now, cancellationToken);
+                lock (_fetching)
+                {
+                    _fetching.Add(read);
+                }
+            }
+        }
+    }
+
+    // The warm-up of a share: the last candles of the main session and those of the shares the graph names, without
+    // payments and points of open interest (spec market-live-feed «Прогрев акции»). A read still loading waits for the retry
+    // and is no failure.
+    private async Task ReadShareWarmupAsync(IReadOnlyList<Run> runs, TimeSpan timeframe, string symbol, string instrument, TradingCalendar calendar, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await _parallel.WaitAsync(cancellationToken);
+        try
+        {
+            RecentRead<HistoryCandle> candles = await _history.ShareCandles(instrument, calendar, timeframe, now, _settings.WarmupCandles, cancellationToken);
+            if (candles.Loading)
+            {
+                foreach (Run run in runs)
+                {
+                    _warmed.Enqueue(new Warmup(run, symbol, Loading: true, [], [], null));
+                }
+
+                return;
+            }
+
+            var named = new Dictionary<string, IReadOnlyList<HistoryCandle>>(StringComparer.Ordinal);
+            foreach (string share in runs.SelectMany(run => run.Named).Distinct(StringComparer.Ordinal))
+            {
+                if (_shareIds.TryGetValue(share, out string? id) && await _history.ShareCandles(id, calendar, timeframe, now, _settings.WarmupCandles, cancellationToken) is { Loading: false } read)
+                {
+                    named[share] = read.Items;
+                }
+            }
+
+            foreach (Run run in runs)
+            {
+                Dictionary<string, IReadOnlyList<HistoryCandle>>? own = null;
+                foreach (string share in run.Named.Where(named.ContainsKey))
+                {
+                    own ??= new Dictionary<string, IReadOnlyList<HistoryCandle>>(StringComparer.Ordinal);
+                    own[share] = named[share];
+                }
+
+                _warmed.Enqueue(new Warmup(run, symbol, Loading: false, candles.Items, [], own) { Missing = candles.Missing });
+            }
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            foreach (Run run in runs)
+            {
+                _warmed.Enqueue(Refused(run, symbol, exception));
+            }
+        }
+        finally
+        {
+            _parallel.Release();
         }
     }
 
@@ -627,7 +898,7 @@ public sealed class IdeaScanner
                 continue;
             }
 
-            if (!warmup.Loading)
+            if (!warmup.Loading && warmup.Run.Exchange == MarketExchange.Bybit)
             {
                 Join join = JoinOf(warmup, out DateTimeOffset at);
                 if (join == Join.Waiting)
@@ -680,7 +951,18 @@ public sealed class IdeaScanner
                     state.WarmedUntil = candle.CloseTime;
                 }
 
-                FillFromBook(warmup.Run, warmup.Symbol, state);
+                if (warmup.Run.Exchange == MarketExchange.TInvest)
+                {
+                    // The windows of the main session history reached (change add-moex-ideas, decision 10): the depth less
+                    // those missing at the start of a shorter history. A quiet window without trades has no candle and is
+                    // no shortage: a share that trades rarely gives fewer candles than windows.
+                    state.Received = Math.Max(0, _settings.WarmupCandles - warmup.Missing);
+                    FillShareFromBook(warmup.Run, warmup.Symbol, state);
+                }
+                else
+                {
+                    FillFromBook(warmup.Run, warmup.Symbol, state);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -794,6 +1076,60 @@ public sealed class IdeaScanner
             lock (_fetching)
             {
                 _fetching.Add(read);
+            }
+        }
+    }
+
+    // The calendar of the shares while a strategy is enabled on them or an idea of a share is open (change add-moex-ideas,
+    // design.md, decision 2): asked in the background at most once a minute, as for the closes. Once it first came, the open
+    // ideas of shares are looked at for the time the bench did not keep the live data, and the holes told before it.
+    private void KeepCalendar(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (_calendars is null || (!SharesOn && !_open.Any(idea => idea.Exchange == MarketExchange.TInvest)))
+        {
+            return;
+        }
+
+        TakeCalendars(now);
+        if ((_calendar is null || now - _calendarAt >= OneMinute) && _calendarReading is not { IsCompleted: false })
+        {
+            AskCalendar(cancellationToken);
+            TakeCalendars(now);
+        }
+
+        if (_calendar is not { } calendar)
+        {
+            return;
+        }
+
+        if (!_shareHolesChecked)
+        {
+            // The feed catches up the day before the start: an idea of a share counted up to earlier lost the minutes of
+            // the main session between, if there were any (spec strategy-ideas «Простой и выходные у идей акций»).
+            _shareHolesChecked = true;
+            ExcludeByHole(calendar, DateTimeOffset.MinValue, _started - CatchUp + CatchUpMargin);
+        }
+
+        foreach (FeedGap gap in _shareGaps)
+        {
+            ExcludeByHole(calendar, gap.From, gap.Until);
+        }
+
+        _shareGaps.Clear();
+    }
+
+    // Excludes the open ideas of shares counted up to a moment before the end of a hole [from, until) of the minutes of
+    // shares, when the main session traded in the part of the hole after that moment.
+    private void ExcludeByHole(TradingCalendar calendar, DateTimeOffset from, DateTimeOffset until)
+    {
+        foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open && idea.Exchange == MarketExchange.TInvest && idea.ExitTime is null))
+        {
+            DateTimeOffset progress = idea.ComputedUntil is { } computed ? computed + OneMinute : idea.Moment;
+            DateTimeOffset start = progress > from ? progress : from;
+            if (start < until && (idea.Until is not { } end || start < end) && calendar.Elapsed(start, until) > TimeSpan.Zero)
+            {
+                IdeaCycle.Exclude(idea, IdeaCycle.NoData);
+                _dirty.Add(idea);
             }
         }
     }
@@ -1007,6 +1343,14 @@ public sealed class IdeaScanner
         return _live || (Book.LastMinuteOf(warmup.Symbol) is { } last && last + OneMinute >= until) ? Join.Joined : Join.Waiting;
     }
 
+    // The last boundary of the timeframe of an idea its exchange computed.
+    private DateTimeOffset FilledUntil(Idea idea)
+    {
+        return idea.Exchange == MarketExchange.TInvest
+            ? _shareBoundaries.TryGetValue(idea.Timeframe, out DateTimeOffset seen) ? seen : _started
+            : FilledUntil(idea.Timeframe);
+    }
+
     private DateTimeOffset FilledUntil(TimeSpan timeframe)
     {
         return _boundaries.TryGetValue(timeframe, out DateTimeOffset seen) ? seen : Floor(_started, timeframe);
@@ -1039,6 +1383,44 @@ public sealed class IdeaScanner
             Step(run, symbol, candle, Facts(run, symbol, close), pairs ?? (run.Named.Count > 0 ? new Dictionary<string, ClosedCandle>() : null));
             state.WarmedUntil = close;
         }
+    }
+
+    // The candles of the windows of a share between the last one of history and the last boundary of the shares computed
+    // come from the book, as those of a pair do; a window the book holds no trade of has no candle.
+    private void FillShareFromBook(Run run, string symbol, PairState state)
+    {
+        if (_calendar is not { } calendar || !_shareBoundaries.TryGetValue(run.Timeframe, out DateTimeOffset until))
+        {
+            return;
+        }
+
+        DateTimeOffset from = state.WarmedUntil == DateTimeOffset.MinValue ? until : state.WarmedUntil;
+        foreach (TimeRange window in calendar.Windows(from, until, run.Timeframe))
+        {
+            if (Book.Candle(symbol, window) is not { } candle)
+            {
+                continue;
+            }
+
+            Step(run, symbol, candle, new CandleFacts(null, null), NamedOf(run, window));
+            state.WarmedUntil = window.Until;
+        }
+    }
+
+    // The candles of the shares the graph names in a window, as a graph of a share reads them.
+    private Dictionary<string, ClosedCandle>? NamedOf(Run run, TimeRange window)
+    {
+        Dictionary<string, ClosedCandle>? named = null;
+        foreach (string share in run.Named)
+        {
+            if (Book.Candle(share, window) is { } other)
+            {
+                named ??= new Dictionary<string, ClosedCandle>(StringComparer.Ordinal);
+                named[share] = other;
+            }
+        }
+
+        return named ?? (run.Named.Count > 0 ? new Dictionary<string, ClosedCandle>() : null);
     }
 
     // The graph of a pair failed: the pair goes back to waiting, with a line in the journal, and is warmed up again later;
@@ -1095,7 +1477,11 @@ public sealed class IdeaScanner
     private void Boundaries(DateTimeOffset now)
     {
         // The former run of a label may be on another timeframe while the new one warms up (task 18.14).
-        TimeSpan[] timeframes = [.. _slots.Values.SelectMany(slot => slot.Previous is { } previous ? [slot.Current.Timeframe, previous.Timeframe] : new[] { slot.Current.Timeframe }).Distinct()];
+        TimeSpan[] timeframes =
+        [
+            .. _slots.Values.Where(slot => slot.Current.Exchange == MarketExchange.Bybit)
+                .SelectMany(slot => slot.Previous is { } previous ? [slot.Current.Timeframe, previous.Timeframe] : new[] { slot.Current.Timeframe }).Distinct()
+        ];
         SortedDictionary<DateTimeOffset, List<TimeSpan>> closes = [];
         foreach (TimeSpan timeframe in timeframes)
         {
@@ -1121,22 +1507,123 @@ public sealed class IdeaScanner
         {
             WalkPending(close);
             Release(close);
-            List<Idea> born = Compute(close, at, [.. _pairs.Keys], now);
+            List<Idea> born = Compute(close, at, [.. _pairs.Keys], now, MarketExchange.Bybit);
+            Burst(born, born);
+            _pending.AddRange(born);
+        }
+
+        ShareBoundaries(now);
+    }
+
+    // The candles of the shares that closed since the last pass (change add-moex-ideas, design.md, decision 2): the ends of
+    // the windows of the calendar, each closed by the rule of the shares; computed in the order of the closes as those of
+    // the pairs. The first boundary of a timeframe is the last end of a window by the start: candles that closed before it
+    // give no ideas.
+    private void ShareBoundaries(DateTimeOffset now)
+    {
+        if (_calendar is not { } calendar)
+        {
+            return;
+        }
+
+        TimeSpan[] timeframes =
+        [
+            .. _slots.Values.Where(slot => slot.Current.Exchange == MarketExchange.TInvest)
+                .SelectMany(slot => slot.Previous is { } previous ? [slot.Current.Timeframe, previous.Timeframe] : new[] { slot.Current.Timeframe }).Distinct()
+        ];
+        SortedDictionary<DateTimeOffset, List<TimeSpan>> closes = [];
+        foreach (TimeSpan timeframe in timeframes)
+        {
+            if (!_shareBoundaries.TryGetValue(timeframe, out DateTimeOffset last))
+            {
+                last = LastWindowEnd(calendar, _started, timeframe) ?? _started;
+            }
+
+            foreach (TimeRange window in calendar.Windows(last, now, timeframe))
+            {
+                if (window.Until <= last)
+                {
+                    continue;
+                }
+
+                if (!ShareBoundaryClosed(window.Until, now))
+                {
+                    break;
+                }
+
+                if (!closes.TryGetValue(window.Until, out List<TimeSpan>? at))
+                {
+                    at = [];
+                    closes[window.Until] = at;
+                }
+
+                at.Add(timeframe);
+                last = window.Until;
+            }
+
+            _shareBoundaries[timeframe] = last;
+        }
+
+        foreach ((DateTimeOffset close, List<TimeSpan> at) in closes)
+        {
+            WalkPending(close);
+            Release(close);
+            List<Idea> born = Compute(close, at, [.. _shareIds.Keys], now, MarketExchange.TInvest);
             Burst(born, born);
             _pending.AddRange(born);
         }
     }
 
-    // The labels, then the strategies, on the candles of the pairs that close at <paramref name="close" />. Gives the ideas.
-    private List<Idea> Compute(DateTimeOffset close, List<TimeSpan> at, IReadOnlyCollection<string> symbols, DateTimeOffset now)
+    // The end of the last window of the timeframe closed by the moment, looked for in the ten days before it; null when the
+    // calendar has none there.
+    private static DateTimeOffset? LastWindowEnd(TradingCalendar calendar, DateTimeOffset moment, TimeSpan timeframe)
     {
-        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Label is not null && Closes(slot, at)))
+        for (DateOnly day = TradingCalendar.DayOf(moment); day >= TradingCalendar.DayOf(moment).AddDays(-10); day = day.AddDays(-1))
+        {
+            DateTimeOffset? end = null;
+            foreach (TimeRange window in calendar.Windows(day, timeframe).Where(window => window.Until <= moment))
+            {
+                end = window.Until;
+            }
+
+            if (end is not null)
+            {
+                return end;
+            }
+        }
+
+        return null;
+    }
+
+    // Whether the candles of the shares with the close <paramref name="close" /> are closed (spec market-live-feed «Момент
+    // закрытия свечи акции»): the delay after the close passed and the feed of shares told a minute that ends at the close or
+    // later — while it catches up, one that opens at the close or later —, or the live feed of shares told nothing for the
+    // wait after the close. A minute of a pair closes no candle of a share.
+    private bool ShareBoundaryClosed(DateTimeOffset close, DateTimeOffset now)
+    {
+        if (now < close + _settings.CloseDelay)
+        {
+            return false;
+        }
+
+        if (_lastShareMinute is { } last && last + OneMinute >= close && (_shareLive || last >= close))
+        {
+            return true;
+        }
+
+        return _shareLive && now >= close + _settings.ShareCloseWait;
+    }
+
+    // The labels, then the strategies, on the candles of the pairs that close at <paramref name="close" />. Gives the ideas.
+    private List<Idea> Compute(DateTimeOffset close, List<TimeSpan> at, IReadOnlyCollection<string> symbols, DateTimeOffset now, MarketExchange exchange)
+    {
+        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Exchange == exchange && slot.Current.Label is not null && Closes(slot, at)))
         {
             StepAll(slot, close, at, now, symbols);
         }
 
         List<Idea> born = [];
-        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Strategy is not null && Closes(slot, at)))
+        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Exchange == exchange && slot.Current.Strategy is not null && Closes(slot, at)))
         {
             born.AddRange(StepAll(slot, close, at, now, symbols));
         }
@@ -1148,9 +1635,10 @@ public sealed class IdeaScanner
     // among the ideas of the candle, <paramref name="candle" />.
     private void Burst(IReadOnlyCollection<Idea> candle, IReadOnlyCollection<Idea> labelled)
     {
-        foreach (IGrouping<(TimeSpan, EntrySide), Idea> group in candle.GroupBy(idea => (idea.Timeframe, idea.Side)))
+        // The ideas of the pairs and of the shares count apart, each by the thresholds of its exchange (change add-moex-ideas).
+        foreach (IGrouping<(TimeSpan, EntrySide, MarketExchange), Idea> group in candle.GroupBy(idea => (idea.Timeframe, idea.Side, idea.Exchange)))
         {
-            if (group.Select(idea => idea.Symbol).Distinct().Count() >= _burst.BurstOf(group.Key.Item1))
+            if (group.Select(idea => idea.Symbol).Distinct().Count() >= _burst.BurstOf(group.Key.Item1, group.Key.Item3))
             {
                 foreach (Idea idea in group.Where(idea => labelled.Contains(idea) && !idea.Labels.Contains(IdeasSettings.BurstLabel)))
                 {
@@ -1170,22 +1658,29 @@ public sealed class IdeaScanner
     // scanner still holds.
     private void Release(DateTimeOffset? before = null)
     {
-        if (_held.Count == 0 || Book.LastMinute is not { } last)
+        if (_held.Count == 0)
         {
             return;
         }
 
+        DateTimeOffset last = Book.LastMinute ?? DateTimeOffset.MinValue;
         List<Idea> born = [];
         foreach (Held held in _held.ToList())
         {
             Idea holding = held.Holding;
+            if (holding.Exchange == MarketExchange.Bybit && Book.LastMinute is null)
+            {
+                // The feed of pairs told nothing yet: no minute of a pair is known.
+                continue;
+            }
+
             if (holding.State == IdeaState.Open && holding.ExitTime is null && !(holding.ComputedUntil >= held.Close))
             {
                 DateTimeOffset from = holding.ComputedUntil is { } until ? until + OneMinute : holding.Moment;
-                DateTimeOffset to = held.Close + OneMinute < holding.Until ? held.Close + OneMinute : holding.Until;
+                DateTimeOffset to = held.Close + OneMinute < End(holding) ? held.Close + OneMinute : End(holding);
                 foreach (LiveMinute minute in Book.Minutes(holding.Symbol, from, to))
                 {
-                    if (IdeaCycle.Minute(holding, Candle(minute), _costs))
+                    if (IdeaCycle.Minute(holding, Candle(minute), CostsOf(holding), CalendarOf(holding)))
                     {
                         break;
                     }
@@ -1202,7 +1697,7 @@ public sealed class IdeaScanner
                 { State: IdeaState.Excluded } => false,
                 { ExitTime: { } exit } => exit <= held.Close,
                 { ComputedUntil: { } until } when until >= held.Close => false,
-                _ when Reached(holding.Symbol, held.Close + OneMinute, last) => false,
+                _ when ReachedOf(holding, held.Close + OneMinute, last) => false,
                 _ when before is { } next && next >= held.Close + held.Idea.Timeframe => false,
                 _ => null
             };
@@ -1243,9 +1738,9 @@ public sealed class IdeaScanner
         foreach (Idea idea in _pending.Where(idea => idea.Moment < close && idea.State == IdeaState.Open && idea.ExitTime is null))
         {
             DateTimeOffset from = idea.ComputedUntil is { } until ? until + OneMinute : idea.Moment;
-            foreach (LiveMinute minute in Book.Minutes(idea.Symbol, from, close < idea.Until ? close : idea.Until))
+            foreach (LiveMinute minute in Book.Minutes(idea.Symbol, from, close < End(idea) ? close : End(idea)))
             {
-                if (IdeaCycle.Minute(idea, Candle(minute), _costs))
+                if (IdeaCycle.Minute(idea, Candle(minute), CostsOf(idea), CalendarOf(idea)))
                 {
                     break;
                 }
@@ -1289,7 +1784,9 @@ public sealed class IdeaScanner
         {
             Run? run = RunAt(slot, symbol, close, at);
             TimeSpan timeframe = run?.Timeframe ?? slot.Current.Timeframe;
-            if (run is null || Book.Candle(symbol, timeframe, close - timeframe) is not { } candle)
+            bool share = slot.Current.Exchange == MarketExchange.TInvest;
+            TimeRange? window = share ? ShareWindow(close, timeframe) : new TimeRange(close - timeframe, close);
+            if (run is null || window is not { } span || Book.Candle(symbol, span.Until - span.From, span.From) is not { } candle)
             {
                 continue;
             }
@@ -1297,7 +1794,7 @@ public sealed class IdeaScanner
             Dictionary<string, ClosedCandle>? pairs = null;
             foreach (string named in run.Named)
             {
-                if (Book.Candle(named, timeframe, close - timeframe) is { } other)
+                if (Book.Candle(named, span.Until - span.From, span.From) is { } other)
                 {
                     pairs ??= new Dictionary<string, ClosedCandle>(StringComparer.Ordinal);
                     pairs[named] = other;
@@ -1307,7 +1804,7 @@ public sealed class IdeaScanner
             StrategyStep? step;
             try
             {
-                step = Step(run, symbol, candle, Facts(run, symbol, close), pairs ?? (run.Named.Count > 0 ? new Dictionary<string, ClosedCandle>() : null));
+                step = Step(run, symbol, candle, share ? new CandleFacts(null, null) : Facts(run, symbol, close), pairs ?? (run.Named.Count > 0 ? new Dictionary<string, ClosedCandle>() : null));
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -1327,13 +1824,16 @@ public sealed class IdeaScanner
             // in the minute of the close exits at the close (task 27.1): while that minute of an open idea is not known, as at a
             // live close, the order is held until it is.
             Idea? holding = _open.Concat(_ended).Concat(_pending).FirstOrDefault(idea => idea.State is (IdeaState.Open or IdeaState.Closed) && idea.StrategyId == strategy.Id
-                                                                                      && idea.Symbol == symbol && idea.Timeframe == timeframe && (idea.ExitTime ?? idea.Until) > close);
+                                                                                      && idea.Symbol == symbol && idea.Timeframe == timeframe && (idea.ExitTime ?? End(idea)) > close);
             if (holding is not null && (holding.State != IdeaState.Open || holding.ExitTime is not null || holding.ComputedUntil >= close))
             {
                 continue;
             }
 
-            if (IdeaBirth.Of(step, candle, strategy.Id, strategy.Name, strategy.Version, timeframe, symbol, LabelsOf(symbol, close)) is not { } idea)
+            Idea? idea = share
+                ? ShareIdea(step, candle, strategy, timeframe, symbol, close)
+                : IdeaBirth.Of(step, candle, strategy.Id, strategy.Name, strategy.Version, timeframe, symbol, LabelsOf(symbol, close, MarketExchange.Bybit));
+            if (idea is null)
             {
                 continue;
             }
@@ -1348,6 +1848,39 @@ public sealed class IdeaScanner
         }
 
         return born;
+    }
+
+    // The idea of a share at a close (change add-moex-ideas, design.md, decisions 3 and 5): born by the rules of a trade of a
+    // backtest of shares — none at a candle of the end of trading, no short of a share without the flag — with the end of its
+    // time in the trading time, empty while the schedule does not reach it.
+    private Idea? ShareIdea(StrategyStep step, ClosedCandle candle, StrategyRunSpec strategy, TimeSpan timeframe, string symbol, DateTimeOffset close)
+    {
+        if (_calendar is not { } calendar || !_shareSet.TryGetValue(symbol, out Instrument? share))
+        {
+            return null;
+        }
+
+        var venue = new TradeVenue(calendar, share.Share?.ShortEnabled ?? false);
+        return IdeaBirth.Of(step, candle, strategy.Id, strategy.Name, strategy.Version, timeframe, symbol, LabelsOf(symbol, close, MarketExchange.TInvest), venue);
+    }
+
+    // The window of the calendar of the shares that ends at the close.
+    private TimeRange? ShareWindow(DateTimeOffset close, TimeSpan timeframe)
+    {
+        if (_calendar is not { } calendar)
+        {
+            return null;
+        }
+
+        foreach (TimeRange window in calendar.Windows(TradingCalendar.DayOf(close - OneMinute), timeframe))
+        {
+            if (window.Until == close)
+            {
+                return window;
+            }
+        }
+
+        return null;
     }
 
     // The run of a slot that computes the pair at the close: the current one where it is ready, else the former one; each on
@@ -1373,15 +1906,17 @@ public sealed class IdeaScanner
         return run.Pairs.TryGetValue(symbol, out PairState? state) && state.State == WarmState.Warm && close > state.WarmedUntil ? run : null;
     }
 
-    // The texts of the labels whose signal is true on the pair at the last candle of their timeframe closed by the moment.
-    private List<string> LabelsOf(string symbol, DateTimeOffset moment)
+    // The texts of the labels whose signal is true on the pair at the last candle of their timeframe closed by the moment; on
+    // a share, the labels computed on the shares, by the windows of the calendar (change add-moex-ideas).
+    private List<string> LabelsOf(string symbol, DateTimeOffset moment, MarketExchange exchange)
     {
         List<string> texts = [];
-        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Label is not null).OrderBy(slot => slot.Current.Label!.Text, StringComparer.Ordinal))
+        foreach (Slot slot in _slots.Values.Where(slot => slot.Current.Label is not null && slot.Current.Exchange == exchange).OrderBy(slot => slot.Current.Label!.Text, StringComparer.Ordinal))
         {
             // The former label while the new one is not warm on the pair (task 18.14).
             Run run = !Warm(slot.Current, symbol) && slot.Previous is { } previous ? previous : slot.Current;
-            if (run.Values.TryGetValue(symbol, out (DateTimeOffset Close, bool? Value) value) && value.Close == Floor(moment, run.Timeframe) && value.Value == true)
+            DateTimeOffset? last = exchange == MarketExchange.TInvest ? _calendar is { } calendar ? LastWindowEnd(calendar, moment, run.Timeframe) : null : Floor(moment, run.Timeframe);
+            if (run.Values.TryGetValue(symbol, out (DateTimeOffset Close, bool? Value) value) && value.Close == last && value.Value == true)
             {
                 texts.Add(run.Label!.Text);
             }
@@ -1394,16 +1929,17 @@ public sealed class IdeaScanner
     // outcome once the payment at the exit could come, and the result now with each new minute.
     private void Walk(DateTimeOffset now)
     {
+        WalkShares(now);
         if (Book.LastMinute is not { } last)
         {
             return;
         }
 
-        foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open))
+        foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open && idea.Exchange == MarketExchange.Bybit))
         {
             DateTimeOffset? before = idea.ComputedUntil;
             DateTimeOffset from = idea.ComputedUntil is { } until ? until + OneMinute : idea.Moment;
-            foreach (LiveMinute minute in Book.Minutes(idea.Symbol, from, idea.Until))
+            foreach (LiveMinute minute in Book.Minutes(idea.Symbol, from, End(idea)))
             {
                 if (IdeaCycle.Minute(idea, Candle(minute), _costs))
                 {
@@ -1412,7 +1948,7 @@ public sealed class IdeaScanner
             }
 
             // The time and a payment wait for the minutes of the pair to reach their moment (task 18.10).
-            if (idea.ExitTime is null && Book.Closed(idea.Until) && Reached(idea.Symbol, idea.Until, last))
+            if (idea.ExitTime is null && Book.Closed(End(idea)) && Reached(idea.Symbol, End(idea), last))
             {
                 IdeaCycle.TimeUp(idea);
             }
@@ -1444,6 +1980,95 @@ public sealed class IdeaScanner
                 _dirty.Add(idea);
             }
         }
+    }
+
+    // The open ideas of shares walked through the minutes of the main session in the book (change add-moex-ideas, design.md,
+    // decision 4): the end of the time set once the schedule reaches it; the time up once the minutes of the share reached
+    // the end, by the rules of a backtest of shares; the outcome with the costs of a share and no payment to wait for; the
+    // result now with each new minute of the share, which outside the main session stays as it was.
+    private void WalkShares(DateTimeOffset now)
+    {
+        if (_calendar is not { } calendar)
+        {
+            return;
+        }
+
+        foreach (Idea idea in _open.Where(idea => idea.State == IdeaState.Open && idea.Exchange == MarketExchange.TInvest))
+        {
+            DateTimeOffset? before = idea.ComputedUntil;
+            bool settled = IdeaCycle.Settle(idea, calendar);
+            DateTimeOffset from = idea.ComputedUntil is { } until ? until + OneMinute : idea.Moment;
+            foreach (LiveMinute minute in Book.Minutes(idea.Symbol, from, End(idea)))
+            {
+                if (IdeaCycle.Minute(idea, Candle(minute), _shareCosts, calendar))
+                {
+                    break;
+                }
+            }
+
+            if (idea.ExitTime is null && idea.Until is { } end && ShareReached(calendar, idea.Symbol, end, now)
+                && calendar.SessionOf(TradingCalendar.DayOf(end)) is { } session)
+            {
+                LiveMinute? after = Book.Minutes(idea.Symbol, end, session.ClosingAuctionEnd).FirstOrDefault();
+                IdeaCycle.ShareTimeUp(idea, calendar, after is null ? null : Candle(after), ShareReached(calendar, idea.Symbol, session.ClosingAuctionEnd, now));
+            }
+
+            if (idea.ExitTime is { } exit && idea.State == IdeaState.Open && now >= exit + _settings.ExitWait && ShareReached(calendar, idea.Symbol, exit + OneMinute, now))
+            {
+                IdeaCycle.Close(idea, _shareCosts);
+            }
+
+            if (idea.State == IdeaState.Open && idea.ExitTime is null && Book.LastMinuteOf(idea.Symbol) is { } last && last + OneMinute is var at && idea.NowAt != at
+                && Book.CloseBefore(idea.Symbol, at) is { } close)
+            {
+                idea.Now = IdeaCycle.Now(idea, IdeaCycle.Price(close), at, _shareCosts);
+                idea.NowAt = at;
+                _dirty.Add(idea);
+            }
+
+            if (settled || idea.ComputedUntil != before || idea.State != IdeaState.Open || idea.ExitTime is not null)
+            {
+                _dirty.Add(idea);
+            }
+        }
+    }
+
+    // Whether the minutes of a share reached the moment: its own minute before the moment came, the live feed of shares is
+    // far enough past it, or the main session the moment is in — or ends with — is over and the feed of shares is live, so
+    // nothing of it is to come.
+    private bool ShareReached(TradingCalendar calendar, string symbol, DateTimeOffset moment, DateTimeOffset now)
+    {
+        if (Book.LastMinuteOf(symbol) is { } own && own + OneMinute >= moment)
+        {
+            return true;
+        }
+
+        if (_shareLive && _lastShareMinute is { } last && last >= moment + PairWait)
+        {
+            return true;
+        }
+
+        DateOnly day = TradingCalendar.DayOf(moment - TimeSpan.FromTicks(1));
+        return _shareLive && calendar.SessionOf(day) is { } session && moment <= session.ClosingAuctionEnd && now >= session.ClosingAuctionEnd + _settings.ShareCloseWait;
+    }
+
+    // The costs and the calendar the cycle of an idea walks by: those of a share, or of a pair round the clock.
+    private TradeCosts CostsOf(Idea idea)
+    {
+        return idea.Exchange == MarketExchange.TInvest ? _shareCosts : _costs;
+    }
+
+    private TradingCalendar? CalendarOf(Idea idea)
+    {
+        return idea.Exchange == MarketExchange.TInvest ? _calendar : null;
+    }
+
+    // Whether the minutes of the instrument of an idea reached the moment, by the clock of its feed.
+    private bool ReachedOf(Idea idea, DateTimeOffset moment, DateTimeOffset last)
+    {
+        return idea.Exchange == MarketExchange.TInvest
+            ? _calendar is { } calendar && ShareReached(calendar, idea.Symbol, moment, _time.GetUtcNow())
+            : Reached(idea.Symbol, moment, last);
     }
 
     // Whether an idea whose exit is known waits on for the payment of its pair at the moment of the exit (task 27.2): a
@@ -1513,9 +2138,15 @@ public sealed class IdeaScanner
         _dirty.Clear();
         // A closed idea whose exit the boundaries of its timeframe have not reached stays for the rule of one open idea (task
         // 26.1); the live feed closes an idea after the boundaries before its exit, so there it stays for no boundary.
-        _ended.AddRange(_open.Where(idea => idea.State == IdeaState.Closed && idea.ExitTime > FilledUntil(idea.Timeframe)));
-        _ended.RemoveAll(idea => idea.ExitTime <= FilledUntil(idea.Timeframe) || (Book.LastMinute is { } last && idea.ExitTime < last - MarketBook.Kept));
+        _ended.AddRange(_open.Where(idea => idea.State == IdeaState.Closed && idea.ExitTime > FilledUntil(idea)));
+        _ended.RemoveAll(idea => idea.ExitTime <= FilledUntil(idea) || (Book.LastMinute is { } last && idea.ExitTime < last - MarketBook.Kept));
         _open.RemoveAll(idea => idea.State != IdeaState.Open);
+    }
+
+    // The end of the time of an idea; one of a share whose end the schedule does not reach yet has none.
+    private static DateTimeOffset End(Idea idea)
+    {
+        return idea.Until ?? DateTimeOffset.MaxValue;
     }
 
     private static ClosedCandle Candle(LiveMinute minute)
@@ -1583,6 +2214,9 @@ public sealed class IdeaScanner
 
         // Why the last warm-up read failed; null when it did not.
         public string? Failure { get; set; }
+
+        // How many candles the warm-up of a share got from history (change add-moex-ideas); null for a pair.
+        public int? Received { get; set; }
     }
 
     // A strategy on one timeframe or a label, with its executor and the state of each pair.
@@ -1606,6 +2240,11 @@ public sealed class IdeaScanner
         ///     Whether the graph has the node «OI» (change add-idea-score): its warm-up reads the points of open interest.
         /// </summary>
         public bool OpenInterest { get; init; }
+
+        /// <summary>
+        ///     The exchange of the instruments the run is computed on (change add-moex-ideas): Bybit, or the shares.
+        /// </summary>
+        public MarketExchange Exchange { get; init; } = MarketExchange.Bybit;
 
         public Dictionary<string, PairState> Pairs { get; } = new Dictionary<string, PairState>(StringComparer.Ordinal);
 
@@ -1640,5 +2279,8 @@ public sealed class IdeaScanner
 
         // The failure without what changes from one read to the next: the key of the journal (task 19.4).
         public string? Reason { get; init; }
+
+        // How many windows of the warm-up of a share history does not reach at its start (change add-moex-ideas).
+        public int Missing { get; init; }
     }
 }

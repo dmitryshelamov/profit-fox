@@ -12,6 +12,7 @@ using ProfitFox.Domain.ValueObjects.Ideas;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.Services.Nodes;
 using ProfitFox.Domain.ValueObjects.Graph;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Application.Queries.Strategies;
 
@@ -34,7 +35,7 @@ internal sealed class GetStrategiesQueryHandler(
     public async Task<IReadOnlyList<StrategyEntryInternal>> Handle(GetStrategiesQuery request, CancellationToken cancellationToken)
     {
         IReadOnlyDictionary<Guid, Backtest> last = await backtests.LastOfStrategiesAsync(cancellationToken);
-        Dictionary<Guid, StrategyIdeas> enabled = ideas is null ? [] : (await ideas.AllAsync(cancellationToken)).ToDictionary(item => item.StrategyId);
+        Dictionary<(Guid, Exchange), StrategyIdeas> enabled = ideas is null ? [] : (await ideas.AllAsync(cancellationToken)).ToDictionary(item => (item.StrategyId, item.Exchange));
         List<(StrategyEntryInternal Entry, GraphDefinition? Graph)> read = [];
         foreach (string name in (await strategies.NamesAsync(cancellationToken)).Order(StringComparer.Ordinal))
         {
@@ -50,13 +51,13 @@ internal sealed class GetStrategiesQueryHandler(
     private async Task<(StrategyEntryInternal Entry, GraphDefinition? Graph)> Entry(
         string name,
         IReadOnlyDictionary<Guid, Backtest> last,
-        Dictionary<Guid, StrategyIdeas> enabled,
+        Dictionary<(Guid, Exchange), StrategyIdeas> enabled,
         CancellationToken cancellationToken)
     {
         try
         {
             StrategyDocument strategy = await StrategyChecks.ReadAsync(strategies, name, cancellationToken);
-            return (strategy.ToEntryInternal() with { LastRun = last.GetValueOrDefault(strategy.Id)?.ToLastInternal(), Ideas = enabled.GetValueOrDefault(strategy.Id) }, strategy.Graph);
+            return (strategy.ToEntryInternal() with { LastRun = last.GetValueOrDefault(strategy.Id)?.ToLastInternal(), Ideas = enabled.GetValueOrDefault((strategy.Id, Exchange.Bybit)), ShareIdeas = enabled.GetValueOrDefault((strategy.Id, Exchange.TInvest)) }, strategy.Graph);
         }
         catch (StrategyLibraryException exception)
         {

@@ -114,7 +114,8 @@ public static class EntryCalculator
             profitAtTarget,
             liquidation,
             needed,
-            idea.Until,
+            // An idea of a share has no entry here (change add-moex-ideas, design.md, decision 9); a pair always has an end.
+            idea.Until ?? idea.Moment + idea.After,
             checks,
             Profit(settings, side, priced ? price : 0m, target, quantity, rules));
     }
@@ -164,7 +165,7 @@ public static class EntryCalculator
     private static EntryCheck TimeLeft(Idea idea, TradeSettings settings, DateTimeOffset now)
     {
         int minutes = (int)Math.Round(settings.ExpiryMargin.TotalMinutes);
-        return Check("time", idea.Until - now >= settings.ExpiryMargin, "До срока идеи больше запаса", $"До срока идеи {TradeTexts.LessThanMinutes(minutes)}");
+        return Check("time", idea.Until is { } until && until - now >= settings.ExpiryMargin, "До срока идеи больше запаса", $"До срока идеи {TradeTexts.LessThanMinutes(minutes)}");
     }
 
     private static EntryCheck PriceLevels(TradeSide side, decimal price, decimal? stop, decimal? target)

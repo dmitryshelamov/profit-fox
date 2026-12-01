@@ -49,14 +49,17 @@ public class StrategiesController(ISender sender) : ControllerBase
                 entry.Exits,
                 entry.Kind is { } kind ? StrategyKinds.Name(kind) : null,
                 entry.LastRun is { } last ? new StrategyLastRunResponse(last.Id, last.Status, last.Version) : null,
-                entry.Ideas is { } ideas ? IdeasOf(ideas) : null))
+                entry.Ideas is { } ideas ? IdeasOf(ideas) : null,
+                entry.ShareIdeas is { } shares ? IdeasOf(shares) : null))
             .ToArray();
     }
 
     /// <summary>
     ///     Turns the ideas of a strategy of the kind «категория идей» on or off on its timeframes (change add-ideas-and-market,
     ///     spec strategy-ideas «Включение идей у стратегии»). A strategy for a bot, a version that does not pass the checks and
-    ///     an empty set of timeframes are refused with every error.
+    ///     an empty set of timeframes are refused with every error. With <c>exchange</c> <c>tinvest</c> the inclusion is that of
+    ///     the shares, apart from that of Bybit (change add-moex-ideas): refused while the shares are off, with <c>1d</c>, and
+    ///     for a graph that is not computed on shares.
     /// </summary>
     [HttpPut("{name}/ideas", Name = "SetStrategyIdeas")]
     [ProducesResponseType<StrategyIdeasResponse>(StatusCodes.Status200OK)]
@@ -66,7 +69,7 @@ public class StrategiesController(ISender sender) : ControllerBase
     {
         try
         {
-            return await Answer(async () => IdeasOf(await sender.Send(new SetStrategyIdeasCommand(name, request.Enabled, request.Timeframes), cancellation)));
+            return await Answer(async () => IdeasOf(await sender.Send(new SetStrategyIdeasCommand(name, request.Enabled, request.Timeframes, request.Exchange), cancellation)));
         }
         catch (IdeasRequestException exception)
         {
@@ -76,7 +79,7 @@ public class StrategiesController(ISender sender) : ControllerBase
 
     private static StrategyIdeasResponse IdeasOf(StrategyIdeas ideas)
     {
-        return new StrategyIdeasResponse(ideas.Enabled, [.. ideas.Timeframes.Select(Timeframes.Name)]);
+        return new StrategyIdeasResponse(ideas.Enabled, [.. ideas.Timeframes.Select(Timeframes.Name)], Exchanges.Name(ideas.Exchange));
     }
 
     [HttpGet("{name}", Name = "GetStrategy")]

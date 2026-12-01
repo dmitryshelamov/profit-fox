@@ -15,7 +15,7 @@ internal static class IdeaRepositoryQueries
         i.entry_raw AS "EntryRaw", i.entry_price AS "EntryPrice", i.entry_time AS "EntryTime", i.stop_price AS "StopPrice", i.target_price AS "TargetPrice",
         i.funding_paid AS "FundingPaid", i.funding_until AS "FundingUntil", i.last_close AS "LastClose", i.computed_until AS "ComputedUntil", i.now_result AS "NowResult", i.now_at AS "NowAt",
         i.exit_time AS "ExitTime", i.exit_reason AS "ExitReason", i.ambiguous AS "Ambiguous", i.exit_price AS "ExitPrice", i.result AS "Result",
-        i.result_usdt AS "ResultUsdt", i.excluded AS "Excluded", i.score AS "Score"
+        i.result_usdt AS "ResultUsdt", i.excluded AS "Excluded", i.score AS "Score", i.exchange AS "Exchange", i.currency AS "Currency", i.result_rub AS "ResultRub"
         """;
 
     // The name of an idea is that of its strategy now, or the one it was born with when the strategy is gone.
@@ -26,9 +26,9 @@ internal static class IdeaRepositoryQueries
     public static readonly string Insert =
         $"""
          INSERT INTO ideas (id, strategy_id, strategy_name, strategy_version, timeframe, symbol, side, moment, size, after_minutes, until, stop, target,
-                            candle_close, labels, state, now_result, now_at, score)
+                            candle_close, labels, state, now_result, now_at, score, exchange, currency)
          VALUES (@Id, @StrategyId, @StrategyName, @StrategyVersion, @Timeframe, @Symbol, @Side, @Moment, @Size, @AfterMinutes, @Until, @Stop, @Target,
-                 @CandleClose, @Labels, @State, @NowResult, @NowAt, {ListColumns.ScoreOf("@Side", "@Labels")})
+                 @CandleClose, @Labels, @State, @NowResult, @NowAt, {ListColumns.ScoreOf("@Side", "@Labels")}, @Exchange, @Currency)
          ON CONFLICT DO NOTHING
          """;
 
@@ -37,7 +37,8 @@ internal static class IdeaRepositoryQueries
         UPDATE ideas SET state = @State, entry_raw = @EntryRaw, entry_price = @EntryPrice, entry_time = @EntryTime, stop_price = @StopPrice,
                          target_price = @TargetPrice, funding_paid = @FundingPaid, funding_until = @FundingUntil, last_close = @LastClose, computed_until = @ComputedUntil,
                          now_result = @NowResult, now_at = @NowAt, exit_time = @ExitTime, exit_reason = @ExitReason, ambiguous = @Ambiguous,
-                         exit_price = @ExitPrice, result = @Result, result_usdt = @ResultUsdt, excluded = @Excluded
+                         exit_price = @ExitPrice, result = @Result, result_usdt = @ResultUsdt, excluded = @Excluded,
+                         until = @Until, result_rub = @ResultRub
         WHERE id = @Id
         """;
 
@@ -49,16 +50,18 @@ internal static class IdeaRepositoryQueries
                               funding_until = v.funding_until, last_close = v.last_close, computed_until = v.computed_until,
                               now_result = v.now_result, now_at = v.now_at, exit_time = v.exit_time, exit_reason = v.exit_reason,
                               ambiguous = v.ambiguous, exit_price = v.exit_price, result = v.result, result_usdt = v.result_usdt,
-                              excluded = v.excluded
+                              excluded = v.excluded, until = v.until, result_rub = v.result_rub
         FROM unnest(
             @Ids::uuid[], @States::text[], @EntryRaws::double precision[], @EntryPrices::double precision[],
             @EntryTimes::timestamp with time zone[], @StopPrices::double precision[], @TargetPrices::double precision[],
             @FundingPaids::double precision[], @FundingUntils::timestamp with time zone[], @LastCloses::double precision[],
             @ComputedUntils::timestamp with time zone[], @NowResults::double precision[], @NowAts::timestamp with time zone[],
             @ExitTimes::timestamp with time zone[], @ExitReasons::text[], @Ambiguous::boolean[], @ExitPrices::double precision[],
-            @Results::double precision[], @ResultUsdts::double precision[], @Excludeds::text[])
+            @Results::double precision[], @ResultUsdts::double precision[], @Excludeds::text[], @Untils::timestamp with time zone[],
+            @ResultRubs::double precision[])
             AS v(id, state, entry_raw, entry_price, entry_time, stop_price, target_price, funding_paid, funding_until, last_close,
-                 computed_until, now_result, now_at, exit_time, exit_reason, ambiguous, exit_price, result, result_usdt, excluded)
+                 computed_until, now_result, now_at, exit_time, exit_reason, ambiguous, exit_price, result, result_usdt, excluded, until,
+                 result_rub)
         WHERE i.id = v.id
         """;
 
