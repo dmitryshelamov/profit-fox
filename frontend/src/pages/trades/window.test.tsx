@@ -1149,8 +1149,9 @@ function shareRoutes(one: Trade, extra: Record<string, FakeRoute> = {}) {
   });
 }
 
-// Change take-moex-idea-trades, task 10.4: spec idea-trades «Сделка по акции в окне сделки», «Срок и защита сделки по акции
-// не правятся».
+// Change take-moex-idea-trades, task 10.4: spec idea-trades «Сделка по акции в окне сделки»; change
+// edit-share-trade-stop-and-end, tasks 5.1 and 5.2: «Стоп сделки по акции руками», «Срок сделки по акции продлевается»,
+// «План сделки по акции не правится».
 describe('the window of a trade of a share', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -1184,14 +1185,129 @@ describe('the window of a trade of a share', () => {
     expect(within(dialog).getByRole('button', { name: 'Закрыть по рынку' })).toBeEnabled();
   });
 
-  // Scenario «Срок акции без правки».
-  it('shows the end as text with no field and no buttons to move it', async () => {
-    shareRoutes(shareTrade());
+  // Change edit-share-trade-stop-and-end, task 5.2: scenario «Плюс час торгового времени» — the end moves in trading time
+  // by the buttons, with no field of a date, and the line tells the time left before and after the save.
+  it('moves the end by an hour of trading time with no field and saves the duration in minutes', async () => {
+    let current = shareTrade({
+      ideaAfter: 240,
+      tradingAfter: null,
+      sessionMinutes: 520,
+      tradingLeft: 163 * minute,
+    });
+    const requests = shareRoutes(current, {
+      'GET /api/trades/trade-sber': () => json(current),
+      'PUT /api/trades/trade-sber/until': async (request) => {
+        const body = (await request.clone().json()) as { tradingAfter: number };
+        current = shareTrade({
+          ideaAfter: 240,
+          tradingAfter: body.tradingAfter,
+          sessionMinutes: 520,
+          tradingLeft: 223 * minute,
+        });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+    const ends = within(dialog).getByTestId('trade-ends');
+    expect(within(dialog).queryByLabelText('Срок сделки')).toBeNull();
+    expect(ends).toHaveTextContent('осталось 2 ч 43 мин торгов');
+    expect(ends).not.toHaveTextContent('в окне он не меняется');
+    expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Срок идеи' })).toBeDisabled();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 ч' }));
+    expect(within(dialog).getByTestId('end-state')).toHaveTextContent(
+      'осталось 2 ч 43 мин торгов → станет 3 ч 43 мин торгов',
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sber/until')).toEqual([
+      { tradingAfter: 300 },
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('end-state')).toHaveTextContent(
+        /^осталось 3 ч 43 мин торгов$/,
+      ),
+    );
+    expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: 'Сделка SBER' })).toBeInTheDocument();
+  });
+
+  // Scenario «Плюс день»: «+1 д» adds the length of the main session; «+4 ч» four hours; «Срок идеи» puts the idea back.
+  it('adds a main session by «+1 д», four hours by «+4 ч» and puts the end of the idea back', async () => {
+    const requests = shareRoutes(
+      shareTrade({
+        ideaAfter: 240,
+        tradingAfter: 480,
+        sessionMinutes: 520,
+        tradingLeft: 90 * minute,
+      }),
+      { 'PUT /api/trades/trade-sber/until': () => json(shareTrade()) },
+    );
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+    const state = within(dialog).getByTestId('end-state');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 д' }));
+    expect(state).toHaveTextContent('→ станет 10 ч 10 мин торгов');
+    await userEvent.click(within(dialog).getByRole('button', { name: '+4 ч' }));
+    expect(state).toHaveTextContent('→ станет 14 ч 10 мин торгов');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Срок идеи' }));
+
+    expect(state).toHaveTextContent('до срока меньше минуты торгового времени');
+    expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: '+4 ч' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 ч' }));
+    expect(state).toHaveTextContent('→ станет 2 ч 30 мин торгов');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sber/until')).toEqual([
+      { tradingAfter: 540 },
+    ]);
+  });
+
+  it('has no «+1 д» while the length of the session is not known', async () => {
+    shareRoutes(shareTrade({ ideaAfter: 240, sessionMinutes: null }));
     renderApp('/trades?trade=trade-sber');
 
     const dialog = await window_('SBER');
-    expect(within(dialog).getByTestId('trade-ends')).toHaveTextContent('Срок сделки');
-    expect(within(dialog).queryByLabelText('Срок сделки')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: '+1 д' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '+1 ч' })).toBeEnabled();
+  });
+
+  // Scenario «Срок идеи уже прошёл»: the refusal of the server stands under the buttons, the window stays.
+  it('shows the refusal of the server to the end of a share and stays open', async () => {
+    shareRoutes(shareTrade({ ideaAfter: 240, tradingAfter: 480, sessionMinutes: 520 }), {
+      'PUT /api/trades/trade-sber/until': () =>
+        json(
+          {
+            status: 409,
+            detail:
+              'До срока меньше минуты торгового времени: закройте сделку кнопкой „Закрыть по рынку“.',
+          },
+          409,
+        ),
+    });
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 ч' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'До срока меньше минуты торгового времени',
+    );
+    expect(screen.getByRole('dialog', { name: 'Сделка SBER' })).toBeInTheDocument();
+  });
+
+  it('shows the end of a share not open as text without the buttons', async () => {
+    shareRoutes(shareTrade({ state: 'closing', ideaAfter: 240 }));
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByTestId('trade-ends')).toHaveTextContent(
+      'осталось 1 ч 30 мин торгов',
+    );
     for (const name of ['+1 ч', '+4 ч', '+1 д', 'Срок идеи', 'Сохранить срок']) {
       expect(within(dialog).queryByRole('button', { name })).toBeNull();
     }
@@ -1238,30 +1354,113 @@ describe('the window of a trade of a share', () => {
     ).toBeInTheDocument();
   });
 
-  // Scenario «Стоп акции без правки».
-  it('shows the stop with its source and the stop orders as text, with no field and no plan to edit', async () => {
+  // Change edit-share-trade-stop-and-end, task 5.1: scenario «Окно без плана» — the stop of an open share is edited as on
+  // Bybit, the stop orders at the broker and «без плана» stay, no plan and no «Добавить».
+  it('edits the stop of an open share with the stop orders and no plan to edit', async () => {
     shareRoutes(shareTrade());
     renderApp('/trades?trade=trade-sber');
 
     const dialog = await window_('SBER');
     const protection = within(dialog).getByRole('region', { name: 'Защита' });
-    expect(protection).toHaveTextContent('Стоп298.00 · стоп идеи');
+    expect(protection).toHaveTextContent('Стоп сделки298.00 · стоп идеи');
+    expect(stopField(dialog).value).toBe('298');
+    expect(protection).toHaveTextContent('сейчас 298.00 ₽');
+    expect(saveStop(dialog)).toBeDisabled();
     expect(protection).toHaveTextContent('Цель318.00');
     expect(protection).toHaveTextContent('стоп-лосс 298.00 · 30 акц. · стоит');
     expect(protection).toHaveTextContent('тейк-профит 318.00 · 30 акц. · стоит');
     expect(protection).toHaveTextContent('без плана');
     expect(within(dialog).queryByTestId('trade-protection')).toBeNull();
-    expect(within(dialog).queryByLabelText('Стоп идеи')).toBeNull();
-    for (const name of [
-      'Сохранить стоп',
-      'Вернуть к риску',
-      'Сохранить план',
-      '+ рубеж',
-      'Добавить',
-    ]) {
+    for (const name of ['Вернуть к риску', 'Сохранить план', '+ рубеж', 'Добавить']) {
       expect(within(dialog).queryByRole('button', { name })).toBeNull();
     }
     expect(within(dialog).queryByText(/Трейлинг/)).toBeNull();
+    expect(within(dialog).queryByText(/Безубыток/)).toBeNull();
+  });
+
+  // Scenario «Стоп ближе у акции», «Стоп акции на шаг цены»: the price typed goes as it is; the server answers the stop on
+  // the step of the share, set at the broker.
+  it('saves the stop of a share, which the server puts on its step, and says it is being set at the broker', async () => {
+    let current = shareTrade();
+    const requests = shareRoutes(current, {
+      'GET /api/trades/trade-sber': () => json(current),
+      'PUT /api/trades/trade-sber/stop': () => {
+        current = shareTrade({ stop: 300, stopSource: 'hand', activeStop: 300, stopMoved: true });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+
+    fireEvent.change(stopField(dialog), { target: { value: '300,02' } });
+    await userEvent.click(saveStop(dialog));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-sber/stop')).toEqual([
+      { stop: 300.02 },
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('stop-state')).toHaveTextContent('ставится у брокера'),
+    );
+    const protection = within(dialog).getByRole('region', { name: 'Защита' });
+    expect(protection).toHaveTextContent('Стоп сделки300.00 · руками');
+    expect(stopField(dialog).value).toBe('300');
+    expect(within(dialog).getByRole('button', { name: 'Вернуть к риску' })).toBeEnabled();
+  });
+
+  // Scenario «Вернули к риску Т-Инвест».
+  it('takes the stop of a share back to the risk', async () => {
+    let current = shareTrade({ stop: 297, stopSource: 'hand', activeStop: 297 });
+    const requests = shareRoutes(current, {
+      'GET /api/trades/trade-sber': () => json(current),
+      'DELETE /api/trades/trade-sber/stop': () => {
+        current = shareTrade({ stopMoved: true });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Вернуть к риску' }));
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole('region', { name: 'Защита' })).toHaveTextContent(
+        'Стоп сделки298.00 · стоп идеи',
+      ),
+    );
+    expect(requests.filter((request) => request.method === 'DELETE')).toHaveLength(1);
+    expect(within(dialog).queryByRole('button', { name: 'Вернуть к риску' })).toBeNull();
+  });
+
+  // Scenario «Стоп акции за ценой»: the refusal of the server under the field; the refusal of the broker on the line.
+  it('shows the refusal of the server and of the broker to the stop of a share', async () => {
+    shareRoutes(shareTrade({ stopRefusal: 'Т-Инвест: брокер не принял цену (код 30017)' }), {
+      'PUT /api/trades/trade-sber/stop': () =>
+        json({ status: 409, detail: 'Стоп лонга должен быть ниже цены 299.5.' }, 409),
+    });
+    renderApp('/trades?trade=trade-sber');
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByTestId('stop-state')).toHaveTextContent(
+      'Т-Инвест: брокер не принял цену (код 30017)',
+    );
+
+    fireEvent.change(stopField(dialog), { target: { value: '300' } });
+    await userEvent.click(saveStop(dialog));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Стоп лонга должен быть ниже цены 299.5.',
+    );
+  });
+
+  it('shows the stop of a share not open as text without the field', async () => {
+    shareRoutes(shareTrade({ state: 'closing', stopSource: 'hand', stop: 300 }));
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByRole('region', { name: 'Защита' })).toHaveTextContent(
+      'Стоп300.00 · руками',
+    );
+    expect(within(dialog).queryByLabelText('Стоп идеи')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Сохранить стоп' })).toBeNull();
   });
 
   it('names a stop at the limit by its percent', async () => {

@@ -111,6 +111,20 @@ export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
   );
 }
 
+/**
+ * «Сохранить срок» of a trade of a share (change edit-share-trade-stop-and-end, design.md, decision 4): its duration in trading
+ * time from the moment of its idea becomes `tradingAfter` minutes, sent whole, so a repeat moves nothing more; the server
+ * refuses less than a minute of trading time left and a trade not open with 409 and its text.
+ */
+export async function moveShareTradeEnd(id: string, tradingAfter: number): Promise<Acted> {
+  return acted(
+    await api.PUT('/api/trades/{id}/until', {
+      params: { path: { id } },
+      body: { tradingAfter },
+    }),
+  );
+}
+
 /** The answer to «Сохранить стоп» and «Вернуть к риску»: the trade, or why the server refused. */
 export type StopChanged =
   { readonly ok: true; readonly trade: Trade } | { readonly ok: false; readonly reason: string };

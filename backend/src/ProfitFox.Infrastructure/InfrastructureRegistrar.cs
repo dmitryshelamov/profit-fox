@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 using ProfitFox.Application.Commands.Backtests.ExecuteBacktest;
+using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Queries.Preview;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
@@ -40,6 +41,8 @@ public static class InfrastructureRegistrar
         services.AddTransient<IdeaLibrary>();
         services.AddTransient<EntryContextReader>();
         services.AddSingleton<ShareReads>();
+        // The price and the step of the pair of a trade for its stop by hand (change edit-share-trade-stop-and-end, decision 1).
+        services.AddTransient<ITradeQuotes, TradeQuotes>();
         services.AddSingleton<LiveCandleHub>();
         // The limit of the reads of the page of a pair, one for the process: the journal tells of each step once a minute.
         services.AddSingleton<PageReads>();

@@ -53,6 +53,61 @@ public sealed class ShareTradeRepositoryTests
         });
     }
 
+    // Change edit-share-trade-stop-and-end, task 4.1 (design.md, decision 4): the own duration of a trade on a share in
+    // trading time and its end are written by a change and read back; the duration of the idea back is none of its own.
+    [Test]
+    public async Task The_own_duration_of_a_trade_on_a_share_is_written_and_read_back()
+    {
+        ExchangeAccount account = await TradeStore.Account("Акции");
+        Trade share = (await TradeStore.Open(TradeGenerator.Share(account.Id, created: Now())))!;
+        Trade before = (await _trades.FindAsync(share.Id, CancellationToken.None))!;
+        DateTimeOffset until = Trade.WholeSecond(Now().AddHours(6));
+        await _trades.ChangeAsync(share.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("ti:o1:t1", share.Id, TradeSide.Long, 306.70m, 30m, 4.60m, FillKind.Entry, null, Now()));
+            book.Trade.Apply(book.Fills);
+            return book.Trade.MoveShareEnd(TimeSpan.FromMinutes(375), TimeSpan.FromMinutes(10), until);
+        }, null, CancellationToken.None);
+
+        Trade moved = (await _trades.FindAsync(share.Id, CancellationToken.None))!;
+        await _trades.ChangeAsync(share.Id, null, book => book.Trade.MoveShareEnd(TimeSpan.FromHours(4), TimeSpan.FromMinutes(10), until.AddHours(-2)), null, CancellationToken.None);
+        Trade back = (await _trades.FindAsync(share.Id, CancellationToken.None))!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.TradingAfter, Is.Null);
+            Assert.That((moved.TradingAfter, moved.TradingDuration, moved.Until), Is.EqualTo(((TimeSpan?)TimeSpan.FromMinutes(375), (TimeSpan?)TimeSpan.FromMinutes(375), until)));
+            Assert.That((back.TradingAfter, back.TradingDuration, back.Until), Is.EqualTo(((TimeSpan?)null, (TimeSpan?)TimeSpan.FromHours(4), until.AddHours(-2))));
+            Assert.That(back.IdeaAfter, Is.EqualTo(TimeSpan.FromHours(4)));
+        });
+    }
+
+    // Review of change edit-share-trade-stop-and-end, round 1: a duration longer than a day — «+1 д» three times — goes
+    // through the column interval as it is, not as a time of the day, and is read back as a whole interval of Postgres.
+    [Test]
+    public async Task An_own_duration_of_a_trade_on_a_share_longer_than_a_day_is_written_and_read_back()
+    {
+        ExchangeAccount account = await TradeStore.Account("Акции");
+        Trade share = (await TradeStore.Open(TradeGenerator.Share(account.Id, created: Now())))!;
+        TimeSpan after = TimeSpan.FromHours(30) + TimeSpan.FromMinutes(5);
+        await _trades.ChangeAsync(share.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("ti:o1:t1", share.Id, TradeSide.Long, 306.70m, 30m, 4.60m, FillKind.Entry, null, Now()));
+            book.Trade.Apply(book.Fills);
+            return book.Trade.MoveShareEnd(after, TimeSpan.FromMinutes(10), Trade.WholeSecond(Now().AddDays(4)));
+        }, null, CancellationToken.None);
+
+        Trade read = (await _trades.FindAsync(share.Id, CancellationToken.None))!;
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        double seconds = await connection.ExecuteScalarAsync<double>("SELECT EXTRACT(EPOCH FROM trading_after) FROM trades WHERE id = @Id", new { share.Id });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((read.TradingAfter, read.TradingDuration), Is.EqualTo(((TimeSpan?)after, (TimeSpan?)after)));
+            Assert.That(seconds, Is.EqualTo(after.TotalSeconds), "30 h 5 min in the column");
+        });
+    }
+
     // Spec idea-trades «Прежние сделки»: a row written before the exchange of a trade reads as one of Bybit in USDT.
     [Test]
     public async Task A_trade_written_before_the_exchange_is_of_Bybit_in_usdt()

@@ -37,4 +37,10 @@ public sealed record TradeListItem(Trade Trade, double? IdeaResult)
     ///     The trading time left until the end of a trade on a share; null on Bybit or when not counted.
     /// </summary>
     public TimeSpan? TradingLeft { get; init; }
+
+    /// <summary>
+    ///     The length of the main session of the trading day now, or of the next one, for «+1 д» of a trade on a share (change
+    ///     edit-share-trade-stop-and-end, design.md, decision 4); null on Bybit or when the calendar does not know it.
+    /// </summary>
+    public TimeSpan? Session { get; init; }
 }

@@ -93,8 +93,11 @@ internal sealed class GetTradesQueryHandler(ITradeRepository trades, ITradeSetti
 
         DateTimeOffset now = time.GetUtcNow();
         (bool open, DateTimeOffset? next) = ShareTrader.Session(calendar, now);
-        TradeListItem[] items = [.. page.Items.Select(item => item.Trade is { OnShare: true, IdeaAfter: { } after } trade
-            ? item with { TradingLeft = after - calendar.Elapsed(trade.IdeaMoment, now) is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero }
+        TimeSpan? session = ShareTrader.SessionLength(calendar, now);
+        // The duration of the trade — its own once the owner moved its end (change edit-share-trade-stop-and-end, design.md,
+        // decision 4).
+        TradeListItem[] items = [.. page.Items.Select(item => item.Trade is { OnShare: true, TradingDuration: { } after } trade
+            ? item with { TradingLeft = after - calendar.Elapsed(trade.IdeaMoment, now) is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, Session = session }
             : item)];
         return (page with { Items = items }, open, next);
     }

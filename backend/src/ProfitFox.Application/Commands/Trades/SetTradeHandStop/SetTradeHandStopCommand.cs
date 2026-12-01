@@ -13,11 +13,13 @@ namespace ProfitFox.Application.Commands.Trades.SetTradeHandStop;
 /// <summary>
 ///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decisions 2 and 5; spec trade-risk «Стоп идеи сделки» and
 ///     «Проверка стопа идеи сделки»): the stop of this open trade only, set by hand — it stands as typed, no limit of the loss
-///     cuts it or counts it anew. The trading Worker puts it on the exchange.
+///     cuts it or counts it anew. The trading Worker puts it on the exchange. A trade on a share is checked by the last price
+///     of the share at the broker and the step of its price, and the guard of its stop-loss moves it at the broker (change
+///     edit-share-trade-stop-and-end, design.md, decisions 1 and 2).
 /// </summary>
 public sealed record SetTradeHandStopCommand(Guid Id, decimal Stop) : IRequest<Trade>;
 
-internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IExchangeMarket market) : IRequestHandler<SetTradeHandStopCommand, Trade>
+internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, ITradeQuotes quotes) : IRequestHandler<SetTradeHandStopCommand, Trade>
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
     /// <exception cref="TradeConflictException">
@@ -27,13 +29,13 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
     public async Task<Trade> Handle(SetTradeHandStopCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
-        // The stop of a trade on a share is a stop order of the broker (change take-moex-idea-trades, design.md, decision 20).
-        TradeStops.RefuseShare(trade, "У сделки по акции стоп руками не ставится: стоп-заявка стоит у брокера.");
         TradeStops.RefuseNotOpen(trade.State);
-        decimal price = await TradeStops.PriceAsync(market, trade.Symbol, cancellationToken) ?? throw new TradeConflictException("Цена пары неизвестна.");
-        decimal tick = await TradeStops.TickAsync(market, trade.Symbol, cancellationToken);
+        (decimal price, decimal tick) = await TradeStops.QuoteAsync(quotes, trade, cancellationToken);
+        // The stop is checked as it is stored, on the step of the price (review of change edit-share-trade-stop-and-end, round
+        // 1): the typed 68.03 below the price 68.04 is 68.05 on the step 0.05, above it.
+        decimal stop = ProtectiveStop.ToStep(request.Stop, tick, MidpointRounding.AwayFromZero);
         int sign = (int)trade.Side;
-        if ((price - request.Stop) * sign <= 0)
+        if ((price - stop) * sign <= 0)
         {
             throw new TradeConflictException(trade.Side == TradeSide.Long
                 ? $"Стоп лонга должен быть ниже цены {TradeTexts.Price(price)}."
@@ -41,7 +43,7 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
         }
 
         // Decision 5: the guard of the liquidation stands at any limit — before, the limit capped the stop instead.
-        if ((trade.ClickPrice - request.Stop) * sign / trade.ClickPrice * 100m >= 100m / (2 * trade.Leverage))
+        if ((trade.ClickPrice - stop) * sign / trade.ClickPrice * 100m >= 100m / (2 * trade.Leverage))
         {
             throw new TradeConflictException("Стоп должен быть ближе половины пути до ликвидации.");
         }
@@ -51,7 +53,7 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
         TradeBook book = await trades.ChangeAsync(request.Id, null, changed =>
         {
             state = changed.Trade.State;
-            return state == TradeState.Open && changed.Trade.SetHandStop(request.Stop, tick);
+            return state == TradeState.Open && changed.Trade.SetHandStop(stop, tick);
         }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
         TradeStops.RefuseNotOpen(state ?? book.Trade.State);
         return book.Trade;
@@ -65,8 +67,8 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
 internal static class TradeStops
 {
     /// <summary>
-    ///     Refuses a change of a trade on a share with <paramref name="reason" />: its end, its stop and its plan are not
-    ///     changed (change take-moex-idea-trades, design.md, decision 20).
+    ///     Refuses a change of a trade on a share with <paramref name="reason" />: its plan is not changed (change
+    ///     take-moex-idea-trades, design.md, decision 20; change edit-share-trade-stop-and-end, design.md, decision 1).
     /// </summary>
     /// <exception cref="TradeConflictException">The trade is on a share.</exception>
     public static void RefuseShare(Trade trade, string reason)
@@ -95,32 +97,16 @@ internal static class TradeStops
     }
 
     /// <summary>
-    ///     The step of the price of the pair; without the rules the stop is taken without the step.
+    ///     The last price and the step of the price of the pair of the trade (change edit-share-trade-stop-and-end, design.md,
+    ///     decision 1). A pair of Bybit without its rules takes the stop without the step; a share is never taken without its
+    ///     step, since the broker refuses a price off it.
     /// </summary>
-    public static async Task<decimal> TickAsync(IExchangeMarket market, string symbol, CancellationToken cancellationToken)
+    /// <exception cref="TradeConflictException">The price, or the step of a share, is not known.</exception>
+    public static async Task<(decimal Price, decimal Tick)> QuoteAsync(ITradeQuotes quotes, Trade trade, CancellationToken cancellationToken)
     {
-        try
-        {
-            return (await market.RulesAsync(symbol, cancellationToken))?.TickSize ?? 0m;
-        }
-        catch (ExchangeUnavailableException)
-        {
-            return 0m;
-        }
-    }
-
-    /// <summary>
-    ///     The last price of the pair; null when the exchange does not give it.
-    /// </summary>
-    public static async Task<decimal?> PriceAsync(IExchangeMarket market, string symbol, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await market.PriceAsync(symbol, cancellationToken) is { } price and > 0 ? price : null;
-        }
-        catch (ExchangeUnavailableException)
-        {
-            return null;
-        }
+        decimal price = await quotes.PriceAsync(trade, cancellationToken)
+                        ?? throw new TradeConflictException(trade.OnShare ? "Цена акции у брокера неизвестна." : "Цена пары неизвестна.");
+        decimal tick = await quotes.TickAsync(trade, cancellationToken) ?? throw new TradeConflictException("Шаг цены акции неизвестен.");
+        return (price, tick);
     }
 }

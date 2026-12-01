@@ -33,7 +33,7 @@ internal static class TradeRows
         t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal",
         t.idea_stop AS "IdeaStop", t.loss_limit AS "LossLimit", t.stop_moved AS "StopMoved", t.stop_refusal AS "StopRefusal",
         t.exchange AS "Exchange", t.instrument_uid AS "InstrumentUid", t.lot AS "Lot", t.currency AS "Currency", t.fee_rate AS "FeeRate",
-        t.idea_after_seconds AS "IdeaAfterSeconds"
+        t.idea_after_seconds AS "IdeaAfterSeconds", t.trading_after AS "TradingAfter"
         """;
 
     public const string OrderColumns =
@@ -54,11 +54,11 @@ internal static class TradeRows
         INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, idea_until, until, idea_entry,
                             account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, target, state, reason,
                             entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance,
-                            idea_stop, loss_limit, stop_moved, exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds)
+                            idea_stop, loss_limit, stop_moved, exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds, trading_after)
         VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @IdeaUntil, @Until, @IdeaEntry,
                 @AccountId, @AccountName, @Amount, @Leverage, @ClickPrice, @Quantity, @Stop, @StopSource, @Target, @State, @Reason,
                 @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance,
-                @IdeaStop, @LossLimit, @StopMoved, @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds)
+                @IdeaStop, @LossLimit, @StopMoved, @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds, @TradingAfter)
         """;
 
     public const string UpdateTrade =
@@ -70,7 +70,7 @@ internal static class TradeRows
                           breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal,
                           stop = @Stop, stop_source = @StopSource, loss_limit = @LossLimit, stop_moved = @StopMoved,
                           idea_stop = @IdeaStop, stop_refusal = @StopRefusal, profit_levels = @ProfitLevels::jsonb,
-                          trailing_trigger = @TrailingTrigger, trailing_distance = @TrailingDistance
+                          trailing_trigger = @TrailingTrigger, trailing_distance = @TrailingDistance, trading_after = @TradingAfter
         WHERE id = @Id
         """;
 
@@ -145,7 +145,8 @@ internal static class TradeRows
             trade.Lot,
             trade.Currency,
             trade.FeeRate,
-            IdeaAfterSeconds = trade.IdeaAfter is { } after ? (long?)after.TotalSeconds : null
+            IdeaAfterSeconds = trade.IdeaAfter is { } after ? (long?)after.TotalSeconds : null,
+            trade.TradingAfter
         };
     }
 
@@ -185,7 +186,8 @@ internal static class TradeRows
             trade.StopRefusal,
             ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
             trade.Plan.TrailingTrigger,
-            trade.Plan.TrailingDistance
+            trade.Plan.TrailingDistance,
+            trade.TradingAfter
         };
     }
 
@@ -374,6 +376,8 @@ internal static class TradeRows
 
         public long? IdeaAfterSeconds { get; init; }
 
+        public TimeSpan? TradingAfter { get; init; }
+
         public Trade ToDomain()
         {
             var trade = new Trade
@@ -420,7 +424,8 @@ internal static class TradeRows
                 Lot = Lot,
                 Currency = Currency,
                 FeeRate = FeeRate,
-                IdeaAfter = IdeaAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null
+                IdeaAfter = IdeaAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
+                TradingAfter = TradingAfter
             };
             var numbers = new TradeResult(Entered, Held, EntryPrice, ExitPrice, Fees, Funding, Result ?? 0m, false, null);
             return trade.Restore(TradeNames.State(State), Reason, TradeNames.Reason(CloseReason), numbers, Result, OpenedAt, ClosedAt);

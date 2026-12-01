@@ -1,7 +1,4 @@
 using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
-using ProfitFox.Application.Commands.Trades.DropTradeHandStop;
-using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
-using ProfitFox.Application.Commands.Trades.SetTradeHandStop;
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Trades;
@@ -19,8 +16,9 @@ using MarketExchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange;
 namespace ProfitFox.Tests.Integration.Application.Commands.Trades;
 
 /// <summary>
-///     Change take-moex-idea-trades, task 8.9 (design.md, decision 20): the end, the stop by hand, the return to the risk and
-///     the plan of a trade on a share do not change; the limit of the loss of T-Invest moves no stop of an open trade.
+///     Change take-moex-idea-trades, task 8.9 (design.md, decision 20), as change edit-share-trade-stop-and-end, task 2.4,
+///     rewrote it: the plan of a trade on a share does not change; the limit of the loss of T-Invest moves no stop of an open
+///     trade.
 /// </summary>
 [NonParallelizable]
 public sealed class ShareWindowCommandsTests
@@ -41,23 +39,19 @@ public sealed class ShareWindowCommandsTests
         }, null, CancellationToken.None);
     }
 
-    // Spec idea-trades «Сервер не меняет срок сделки по акции».
+    // Spec idea-trades «Сервер не меняет план сделки по акции» (change edit-share-trade-stop-and-end, task 2.4: the end and
+    // the stop are edited now — ShareHandStopTests, ShareTradeEndTests).
     [Test]
-    public async Task The_end_the_hand_stop_the_return_to_the_risk_and_the_plan_of_a_share_are_refused()
+    public async Task The_plan_of_a_share_is_refused_and_the_trade_stays()
     {
-        TradeConflictException? end = Assert.ThrowsAsync<TradeConflictException>(() => BenchServices.Sender.Send(new MoveTradeEndCommand(_share.Id, DateTimeOffset.UtcNow.AddHours(5))));
-        TradeConflictException? stop = Assert.ThrowsAsync<TradeConflictException>(() => BenchServices.Sender.Send(new SetTradeHandStopCommand(_share.Id, 299.00m)));
-        TradeConflictException? risk = Assert.ThrowsAsync<TradeConflictException>(() => BenchServices.Sender.Send(new DropTradeHandStopCommand(_share.Id)));
         TradeConflictException? plan = Assert.ThrowsAsync<TradeConflictException>(() => BenchServices.Sender.Send(new ChangeTradePlanCommand(_share.Id, [new ProfitLevel(2m, 50m)], null, null)));
 
-        Trade read = (await BenchServices.Get<ITradeRepository>().FindAsync(_share.Id, CancellationToken.None))!;
+        TradeBook book = (await BenchServices.Get<ITradeRepository>().ChangeAsync(_share.Id, null, _ => false, null, CancellationToken.None))!;
         Assert.Multiple(() =>
         {
-            Assert.That(end!.Message, Is.EqualTo("У сделки по акции срок не меняется: он идёт в торговом времени."));
-            Assert.That(stop!.Message, Is.EqualTo("У сделки по акции стоп руками не ставится: стоп-заявка стоит у брокера."));
-            Assert.That(risk!.Message, Is.EqualTo("У сделки по акции стопа руками нет: её стоп у брокера не меняется."));
             Assert.That(plan!.Message, Is.EqualTo("У сделки по акции плана фиксации прибыли нет."));
-            Assert.That((read.Until, read.Stop, read.StopSource, read.Plan.Empty), Is.EqualTo((_share.Until, 298.00m, StopSource.Idea, true)));
+            Assert.That((book.Trade.Until, book.Trade.Stop, book.Trade.StopSource, book.Trade.Plan.Empty, book.Trade.StopMoved), Is.EqualTo((_share.Until, 298.00m, StopSource.Idea, true, false)));
+            Assert.That(book.Orders.Select(order => order.Purpose), Is.EqualTo(new[] { TradeOrderPurpose.Entry }), "no order is written");
         });
     }
 
