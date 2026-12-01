@@ -12,6 +12,11 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
   return {
     id: 'trade-sol',
     ideaId: 'idea-sol',
+    exchange: 'bybit',
+    currency: 'USDT',
+    lot: 1,
+    feeEstimated: false,
+    feeUnconfirmed: false,
     symbol: 'SOLUSDT',
     side: 'long',
     strategy: 'breakout-long',
@@ -73,6 +78,11 @@ export function tradePage(
     closedResult?: number;
     closedFees?: number;
     openUnrealised?: number;
+    shareClosedResult?: number;
+    shareClosedFees?: number;
+    shareOpenUnrealised?: number;
+    sessionOpen?: boolean;
+    opens?: number;
   } = {},
 ): FakeRoute {
   return () =>
@@ -86,6 +96,11 @@ export function tradePage(
       closedResult: counts.closedResult ?? 0,
       closedFees: counts.closedFees ?? 0,
       openUnrealised: counts.openUnrealised ?? 0,
+      shareClosedResult: counts.shareClosedResult ?? 0,
+      shareClosedFees: counts.shareClosedFees ?? 0,
+      shareOpenUnrealised: counts.shareOpenUnrealised ?? 0,
+      ...(counts.sessionOpen === undefined ? {} : { sessionOpen: counts.sessionOpen }),
+      ...(counts.opens === undefined ? {} : { opens: counts.opens }),
     } satisfies TradePage);
 }
 
@@ -109,8 +124,89 @@ export function riskState(overrides: Partial<RiskState> = {}): RiskState {
     bybitAccounts: 1,
     streamed: 1,
     polled: [],
+    exchange: 'bybit',
+    currency: 'USDT',
+    exchangeAccounts: 1,
+    tradingEnabled: true,
+    shortsEnabled: true,
     ...overrides,
   };
+}
+
+/**
+ * The state of the risk module of T-Invest with limits set (roubles): −1 200 of −5 000, 1 of 5 trades, 9 201 of 100 000, the
+ * main session open, one account of T-Invest.
+ */
+export function shareRiskState(overrides: Partial<RiskState> = {}): RiskState {
+  return riskState({
+    exchange: 'tinvest',
+    currency: 'RUB',
+    dayLoss: 1200,
+    daySum: -1200,
+    dayLimit: 5000,
+    openTrades: 1,
+    maxOpenTrades: 5,
+    openAmount: 9201,
+    maxTotalAmount: 100000,
+    accounts: 1,
+    bybitAccounts: 0,
+    exchangeAccounts: 1,
+    sessionOpen: true,
+    ...overrides,
+  });
+}
+
+/** The set of T-Invest as saved: roubles, no leverage, a fee of 0.05 % a side. */
+export function shareSettings(overrides: Partial<RiskSettings> = {}): RiskSettings {
+  return riskSettings({
+    defaultAccountId: 'a9',
+    defaultAmount: 10000,
+    leverage: null,
+    maxAmount: 20000,
+    maxOpenTrades: 5,
+    maxTotalAmount: 100000,
+    maxLossPercent: 3,
+    maxDayLoss: 5000,
+    feePercent: 0.05,
+    ...overrides,
+  });
+}
+
+/**
+ * An open long `SBER` of 3 lots of 10 shares worth 9 201 ₽ at 306.70, stop 298.00, target 318.00, 90 minutes of trading time
+ * left, with the stop and the target standing at the broker.
+ */
+export function shareTrade(overrides: Partial<Trade> = {}): Trade {
+  return trade({
+    id: 'trade-sber',
+    ideaId: 'idea-sber',
+    symbol: 'SBER',
+    exchange: 'tinvest',
+    currency: 'RUB',
+    company: 'Сбер Банк',
+    lot: 10,
+    accountId: 'a9',
+    accountName: 'Акции',
+    amount: 9201,
+    leverage: 1,
+    clickPrice: 306.7,
+    quantity: 30,
+    held: 9201,
+    entryPrice: 306.7,
+    stop: 298,
+    stopSource: 'idea',
+    target: 318,
+    ideaStop: 298,
+    limitStop: 297.5,
+    activeStop: 298,
+    unrealised: 120,
+    tradingLeft: 90 * 60_000,
+    stopOrders: [
+      { kind: 'stop', price: 298, quantity: 30, status: 'sent', refusal: null },
+      { kind: 'target', price: 318, quantity: 30, status: 'sent', refusal: null },
+    ],
+    ...overrides,
+  });
 }
 
 /** The settings of the tests: 3×, 100 USDT, limits 200 / 5 / 1 000 / 3 % / 50, the defaults of time and attempts. */
@@ -166,6 +262,9 @@ export function preview(overrides: Partial<EntryPreview> = {}): EntryPreview {
     stop: 231.38,
     stopSource: 'idea',
     limitStop: 230.28,
+    exchange: 'bybit',
+    currency: 'USDT',
+    untilKnown: true,
     stopDistance: -0.0254,
     target: 245.54,
     targetDistance: 0.0343,

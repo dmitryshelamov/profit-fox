@@ -35,7 +35,8 @@ public sealed record TradeSettingsResponse(
     decimal? BreakevenTrigger = null,
     IReadOnlyList<ProfitLevelResponse>? ProfitLevels = null,
     decimal? TrailingTrigger = null,
-    decimal? TrailingDistance = null);
+    decimal? TrailingDistance = null,
+    decimal? FeePercent = null);
 
 /// <summary>
 ///     The settings to save; an empty time or number of attempts is its default, an empty switch is off, an empty part of the
@@ -57,7 +58,8 @@ public sealed record TradeSettingsRequest(
     decimal? BreakevenTrigger = null,
     IReadOnlyList<ProfitLevelRequest>? ProfitLevels = null,
     decimal? TrailingTrigger = null,
-    decimal? TrailingDistance = null);
+    decimal? TrailingDistance = null,
+    decimal? FeePercent = null);
 
 /// <summary>
 ///     The emergency stop: when it went off, the loss and the limit — empty while entries are allowed —, the pairs of the trades
@@ -94,4 +96,17 @@ public sealed record RiskStateResponse(
     int Accounts,
     int Streamed,
     IReadOnlyList<PolledAccountResponse> Polled,
-    int BybitAccounts = 0);
+    int BybitAccounts = 0,
+    string Exchange = "bybit",
+    string Currency = "USDT",
+    int ExchangeAccounts = 0,
+    bool TradingEnabled = true,
+    bool ShortsEnabled = true,
+    bool? SessionOpen = null,
+    long? Opens = null);
+
+/// <summary>
+///     The rate of the fee the broker names now in percent per side, the rate saved, whether they differ, and why there is
+///     no rate (change take-moex-idea-trades, spec trade-risk «Подсказка ставки комиссии»).
+/// </summary>
+public sealed record FeeProbeResponse(decimal? Percent, decimal? Saved, bool Differs, string? Problem);

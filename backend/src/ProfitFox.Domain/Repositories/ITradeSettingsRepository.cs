@@ -1,3 +1,4 @@
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Domain.Repositories;
@@ -8,10 +9,10 @@ namespace ProfitFox.Domain.Repositories;
 /// </summary>
 public interface ITradeSettingsRepository
 {
-    Task<TradeSettings> GetAsync(CancellationToken cancellationToken);
+    Task<TradeSettings> GetAsync(Exchange exchange, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Keeps the settings in place of those before.
     /// </summary>
-    Task SaveAsync(TradeSettings settings, CancellationToken cancellationToken);
+    Task SaveAsync(Exchange exchange, TradeSettings settings, CancellationToken cancellationToken);
 }

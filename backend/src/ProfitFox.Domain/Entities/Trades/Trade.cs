@@ -1,5 +1,6 @@
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -34,7 +35,13 @@ public sealed class Trade
     /// </summary>
     public static readonly TimeSpan EndMargin = TimeSpan.FromMinutes(1);
 
+    public const string Usdt = "USDT";
+
+    public const string Rub = "RUB";
+
     private DateTimeOffset _until;
+    private decimal _amount;
+    private decimal _quantity;
     private decimal _stop;
     private StopSource _stopSource;
     private decimal? _lossLimit;
@@ -46,6 +53,44 @@ public sealed class Trade
     public required Guid IdeaId { get; init; }
 
     public required string Symbol { get; init; }
+
+    /// <summary>
+    ///     The exchange of the trade (change take-moex-idea-trades, design.md, decision 2): Bybit for the trades before it.
+    /// </summary>
+    public Exchange Exchange { get; init; } = Exchange.Bybit;
+
+    /// <summary>
+    ///     The <c>uid</c> of the share at T-Invest; null for a trade on Bybit.
+    /// </summary>
+    public string? InstrumentUid { get; init; }
+
+    /// <summary>
+    ///     The shares in a lot of the share at the click; 1 for a trade on Bybit. The quantity of the trade is in shares, a
+    ///     whole number of lots.
+    /// </summary>
+    public decimal Lot { get; init; } = 1m;
+
+    /// <summary>
+    ///     The currency of the amount and the result: <c>USDT</c> on Bybit, <c>RUB</c> for a share.
+    /// </summary>
+    public string Currency { get; init; } = Usdt;
+
+    /// <summary>
+    ///     The rate of the fee of the broker of the risk set at the click: the fee of a fill of a share is estimated by it until
+    ///     the broker tells it (design.md, decision 8). Null on Bybit.
+    /// </summary>
+    public decimal? FeeRate { get; init; }
+
+    /// <summary>
+    ///     The duration of the idea in trading time (change add-moex-ideas): the end of a trade on a share comes once the main
+    ///     session traded this long after the moment of the idea (design.md, decision 3). Null on Bybit.
+    /// </summary>
+    public TimeSpan? IdeaAfter { get; init; }
+
+    /// <summary>
+    ///     Whether the trade is on a share at T-Invest.
+    /// </summary>
+    public bool OnShare => Exchange == Exchange.TInvest;
 
     public required TradeSide Side { get; init; }
 
@@ -85,7 +130,11 @@ public sealed class Trade
 
     public required string AccountName { get; init; }
 
-    public required decimal Amount { get; init; }
+    public required decimal Amount
+    {
+        get => _amount;
+        init => _amount = value;
+    }
 
     public required int Leverage { get; init; }
 
@@ -94,7 +143,11 @@ public sealed class Trade
     /// <summary>
     ///     The quantity of the entry order.
     /// </summary>
-    public required decimal Quantity { get; init; }
+    public required decimal Quantity
+    {
+        get => _quantity;
+        init => _quantity = value;
+    }
 
     /// <summary>
     ///     The stop of the loss and where it comes from: counted at the click, anew by <see cref="Recount" />, set by hand by
@@ -443,6 +496,36 @@ public sealed class Trade
         {
             Close(last.Reason ?? TradeCloseReason.Exchange, last.Time, numbers.Result);
         }
+    }
+
+    /// <summary>
+    ///     Counts the numbers of the trade anew from its fills after a fee of the broker or a charge for the carry came (change
+    ///     take-moex-idea-trades, design.md, decision 8): the state does not change, and the result of a closed trade follows.
+    /// </summary>
+    public void Reprice(IReadOnlyCollection<TradeFill> fills)
+    {
+        Numbers = TradeResult.Of(Side, fills);
+        if (State == TradeState.Closed)
+        {
+            Result = Numbers.Result;
+        }
+    }
+
+    /// <summary>
+    ///     Makes a trade whose entry the exchange ended short as large as what it executed (change take-moex-idea-trades, fourth
+    ///     round of the review, finding 4): the quantity is <paramref name="executed" />, and the amount follows by the share.
+    ///     The limits, the result in percent, the carry and the check of a position larger than the trade count by them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The quantity would grow or be nought.</exception>
+    public void EndEntryAt(decimal executed)
+    {
+        if (executed <= 0 || executed > _quantity)
+        {
+            throw new InvalidOperationException($"The quantity of a trade only shrinks to what its entry executed: {executed} of {_quantity}.");
+        }
+
+        _amount = decimal.Round(_amount * executed / _quantity, 2);
+        _quantity = executed;
     }
 
     /// <summary>

@@ -37,4 +37,32 @@ public sealed record EntryCalculation(
     EntryProfitPlan Profit)
 {
     public bool Passed => Checks.All(check => check.Passed);
+
+    /// <summary>
+    ///     The currency of the amounts: <c>USDT</c>, or <c>RUB</c> for a share (change take-moex-idea-trades).
+    /// </summary>
+    public string Currency { get; init; } = "USDT";
+
+    /// <summary>
+    ///     The whole lots of a share and the shares in a lot; null on Bybit.
+    /// </summary>
+    public long? Lots { get; init; }
+
+    public decimal? Lot { get; init; }
+
+    /// <summary>
+    ///     The trading time left until the end of the idea of a share; null on Bybit.
+    /// </summary>
+    public TimeSpan? TradingLeft { get; init; }
+
+    /// <summary>
+    ///     Whether <see cref="Until" /> is known: false for a share whose end falls past the days the calendar knows (spec
+    ///     idea-trades «Конец срока ещё неизвестен»); the end shown is then a guess and the trading time left is told.
+    /// </summary>
+    public bool UntilKnown { get; init; } = true;
+
+    /// <summary>
+    ///     When the main session opens next, for a share outside it; null when it is open or the calendar does not know.
+    /// </summary>
+    public DateTimeOffset? Opens { get; init; }
 }

@@ -243,6 +243,22 @@ public sealed class TradeTests
         return trade;
     }
 
+    // Change take-moex-idea-trades, fourth round of the review, finding 4: an entry ended short makes the trade of 2 lots of 3,
+    // its amount by the same share; the trade never grows.
+    [Test]
+    public void An_entry_ended_short_shrinks_the_trade_and_its_amount_and_never_grows_it()
+    {
+        Trade trade = TradeGenerator.Share();
+        trade.EndEntryAt(20m);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((trade.Quantity, trade.Amount), Is.EqualTo((20m, 6134.00m)));
+            Assert.That(() => trade.EndEntryAt(30m), Throws.InvalidOperationException);
+            Assert.That(() => trade.EndEntryAt(0m), Throws.InvalidOperationException);
+        });
+    }
+
     private static TradeFill Fill(string id, TradeSide side, decimal price, FillKind kind, TradeCloseReason? reason, int seconds, decimal quantity = 0.4m, decimal fee = 0m)
     {
         return new TradeFill(id, Guid.Empty, side, price, quantity, fee, kind, reason, At.AddSeconds(seconds));

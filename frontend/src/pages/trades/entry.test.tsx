@@ -2,12 +2,20 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { Account } from '@/api/accounts';
+import type { EntryPreview } from '@/api/trades';
 import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
-import { idea, ideaPage, scannerState } from '@/test/ideas';
+import { idea, ideaPage, scannerState, shareIdea } from '@/test/ideas';
 import { pair } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
-import { preview, riskSettings, riskState, trade } from '@/test/trades';
+import {
+  preview,
+  riskSettings,
+  riskState,
+  shareRiskState,
+  shareSettings,
+  trade,
+} from '@/test/trades';
 
 const main: Account = {
   id: 'a1',
@@ -42,8 +50,8 @@ function routes(extra: Record<string, FakeRoute> = {}) {
     'GET /api/ideas/summary': () =>
       json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
     'GET /api/accounts': () => json([main]),
-    'GET /api/risk/state': () => json(riskState()),
-    'GET /api/risk/settings': () => json(riskSettings()),
+    'GET /api/risk/bybit/state': () => json(riskState()),
+    'GET /api/risk/bybit/settings': () => json(riskSettings()),
     'POST /api/trades/preview': () => json(preview()),
     ...extra,
   });
@@ -94,7 +102,7 @@ describe('the column «Сделка» of the ideas', () => {
 
   // Scenario «Аккаунтов нет».
   it('disables «Войти» with the reason when there is no account', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ accounts: 0 })) });
+    routes({ 'GET /api/risk/bybit/state': () => json(riskState({ accounts: 0 })) });
     renderApp('/ideas');
 
     const button = await enter();
@@ -104,7 +112,9 @@ describe('the column «Сделка» of the ideas', () => {
 
   // Change add-tinvest-accounts, task 6.3: spec exchange-accounts «Только аккаунт Т-Инвест».
   it('disables «Войти» with a hint to add an account of Bybit when there is only an account of T-Invest', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ accounts: 1, bybitAccounts: 0 })) });
+    routes({
+      'GET /api/risk/bybit/state': () => json(riskState({ accounts: 1, bybitAccounts: 0 })),
+    });
     renderApp('/ideas');
 
     const button = await enter();
@@ -117,7 +127,7 @@ describe('the column «Сделка» of the ideas', () => {
   // Scenario «Стоп-кран».
   it('disables «Войти» with the halt as the reason', async () => {
     routes({
-      'GET /api/risk/state': () =>
+      'GET /api/risk/bybit/state': () =>
         json(
           riskState({
             halt: { haltedAt: Date.now(), loss: 52.1, limit: 50, notClosed: [], liftedAt: null },
@@ -133,7 +143,7 @@ describe('the column «Сделка» of the ideas', () => {
 
   // Scenario «Свежий стенд».
   it('disables «Войти» when the limits are not set', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ limitsSet: false })) });
+    routes({ 'GET /api/risk/bybit/state': () => json(riskState({ limitsSet: false })) });
     renderApp('/ideas');
 
     const button = await enter();
@@ -144,7 +154,9 @@ describe('the column «Сделка» of the ideas', () => {
   });
 
   it('disables «Войти» when no trading Worker works', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ traderAlive: false, trader: null })) });
+    routes({
+      'GET /api/risk/bybit/state': () => json(riskState({ traderAlive: false, trader: null })),
+    });
     renderApp('/ideas');
 
     const button = await enter();
@@ -578,6 +590,342 @@ describe('the block «Фиксация прибыли» of the entry dialog', ()
     const asked = requests.filter((request) => new URL(request.url).pathname === '/api/accounts');
     expect(asked.map((request) => new URL(request.url).searchParams.get('exchange'))).toEqual(
       asked.map(() => 'bybit'),
+    );
+  });
+});
+
+const stocks: Account = {
+  ...main,
+  id: 'a9',
+  name: 'Акции',
+  exchange: 'tinvest',
+  uid: null,
+  apiKey: null,
+  brokerAccount: '2000123456',
+  brokerAccountName: 'Брокерский счёт',
+};
+
+/** The routes of a share idea `SBER`: the risk of T-Invest and its set, the accounts of both exchanges, the count of a long. */
+function shareRoutes(extra: Record<string, FakeRoute> = {}) {
+  return routes({
+    'GET /api/ideas': ideaPage([shareIdea()]),
+    'GET /api/accounts': (request) => {
+      const exchange = new URL(request.url).searchParams.get('exchange');
+      return json([main, stocks].filter((account) => !exchange || account.exchange === exchange));
+    },
+    'GET /api/risk/tinvest/state': () => json(shareRiskState()),
+    'GET /api/risk/tinvest/settings': () => json(shareSettings()),
+    'POST /api/trades/preview': () => json(sharePreview()),
+    ...extra,
+  });
+}
+
+function sharePreview(overrides: Partial<EntryPreview> = {}): EntryPreview {
+  const passed = (code: string, text: string) => ({ code, passed: true, text });
+  return preview({
+    exchange: 'tinvest',
+    currency: 'RUB',
+    company: 'Сбер Банк',
+    lots: 3,
+    lot: 10,
+    price: 306.7,
+    amount: 10000,
+    leverage: 1,
+    quantity: 30,
+    value: 9201,
+    margin: 9201,
+    ideaEntry: 301.5,
+    ideaStop: 295.47,
+    ideaTarget: 313.56,
+    stop: 298,
+    limitStop: 297.5,
+    target: 313.56,
+    accountId: 'a9',
+    accountName: 'Акции',
+    free: 15000,
+    lossAtStop: -261,
+    profitAtTarget: 211.9,
+    checks: [
+      passed('amount', 'Сумма не больше 20 000 ₽'),
+      passed('session', 'Основная сессия открыта'),
+      passed('free', 'Свободных рублей хватает'),
+    ],
+    ...overrides,
+  });
+}
+
+const shareRow = () => screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+const shareButton = async () => within(await shareRow()).findByRole('button', { name: /^Войти/ });
+
+// Change take-moex-idea-trades, tasks 7.4 and 7.5: spec idea-trades «Кнопка „Войти“ у идеи акции».
+describe('the column «Сделка» of the ideas of shares', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('has an enabled «Войти» when the set of T-Invest, its account, the switch and the session allow it', async () => {
+    shareRoutes();
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  // Scenario «Основная сессия закрыта».
+  it('disables «Войти» with the time the main session opens when it is closed', async () => {
+    const opens = new Date();
+    opens.setDate(opens.getDate() + 1);
+    opens.setHours(10, 0, 0, 0);
+    shareRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ sessionOpen: false, opens: opens.getTime() })),
+    });
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'основная сессия закрыта, откроется завтра в 10:00'),
+    );
+    expect(button).toBeDisabled();
+  });
+
+  // Scenario «Аккаунта Т-Инвест нет».
+  it('disables «Войти» with a hint to add an account of T-Invest when there is only an account of Bybit', async () => {
+    shareRoutes({
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ exchangeAccounts: 0 })),
+    });
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'добавьте аккаунт Т-Инвест в «Аккаунтах»'),
+    );
+    expect(button).toBeDisabled();
+  });
+
+  // Scenario «Торговля выключена на сервере».
+  it('disables «Войти» when the trading of shares is off on the server', async () => {
+    shareRoutes({
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ tradingEnabled: false })),
+    });
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'торговля по акциям выключена на сервере'),
+    );
+    expect(button).toBeDisabled();
+  });
+
+  // Scenario «Задан только набор Bybit».
+  it('disables «Войти» of a share while the set of T-Invest is empty, and leaves the idea of a pair enabled', async () => {
+    shareRoutes({
+      'GET /api/ideas': ideaPage([shareIdea(), idea()]),
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ limitsSet: false })),
+    });
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'задайте пределы Т-Инвест в разделе «Риск»'),
+    );
+    await waitFor(() => expect(enter()).resolves.toBeEnabled());
+  });
+
+  it('disables «Войти» of a short share when the shorts are off, but not of a long one', async () => {
+    shareRoutes({
+      'GET /api/ideas': ideaPage([
+        shareIdea({ side: 'short', symbol: 'GAZP', id: 'idea-gazp' }),
+        shareIdea(),
+      ]),
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ shortsEnabled: false })),
+    });
+    renderApp('/ideas');
+
+    const short = await within(
+      await screen.findByRole('row', { name: 'GAZP breakout-long 1h' }),
+    ).findByRole('button', { name: /^Войти/ });
+    await waitFor(() =>
+      expect(short).toHaveAttribute('title', 'шорты по акциям выключены на сервере'),
+    );
+    expect(short).toBeDisabled();
+    await waitFor(async () => expect(await shareButton()).toBeEnabled());
+  });
+
+  // Scenario «Стоп-кран Bybit».
+  it('keeps «Войти» of a share enabled while Bybit is halted, and halts only the idea of a pair', async () => {
+    shareRoutes({
+      'GET /api/ideas': ideaPage([shareIdea(), idea()]),
+      'GET /api/risk/bybit/state': () =>
+        json(
+          riskState({
+            halt: { haltedAt: Date.now(), loss: 52.1, limit: 50, notClosed: [], liftedAt: null },
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    await waitFor(async () => expect(await shareButton()).toBeEnabled());
+    const pairButton = await enter();
+    await waitFor(() => expect(pairButton).toHaveAttribute('title', 'вход запрещён стоп-краном'));
+  });
+
+  it('disables «Войти» of a share while T-Invest is halted, and keeps the idea of a pair enabled', async () => {
+    shareRoutes({
+      'GET /api/ideas': ideaPage([shareIdea(), idea()]),
+      'GET /api/risk/tinvest/state': () =>
+        json(
+          shareRiskState({
+            halt: { haltedAt: Date.now(), loss: 5200, limit: 5000, notClosed: [], liftedAt: null },
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    const button = await shareButton();
+    await waitFor(() =>
+      expect(button).toHaveAttribute('title', 'вход по акциям запрещён стоп-краном Т-Инвест'),
+    );
+    await waitFor(async () => expect(await enter()).toBeEnabled());
+  });
+});
+
+// Change take-moex-idea-trades, task 10.3: spec idea-trades «Диалог входа по акции».
+describe('the entry dialog of a share', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function openShareDialog() {
+    const button = await shareButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    return within(await screen.findByRole('dialog', { name: 'Вход в сделку' }));
+  }
+
+  // Scenario «Кнопка покупки акции».
+  it('names the company in the header, the lots and the shares, and «Купить на 10 000 ₽»', async () => {
+    shareRoutes();
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+
+    expect(await dialog.findByText('SBER · Сбер Банк')).toBeInTheDocument();
+    expect(await dialog.findByText(/3 лота · 30 акций/)).toBeInTheDocument();
+    expect(await dialog.findByRole('button', { name: 'Купить на 10 000 ₽' })).toBeEnabled();
+    const levels = within(dialog.getByRole('table', { name: 'Уровни входа' }));
+    expect(levels.getByText('306.70 ₽')).toBeInTheDocument();
+    expect(dialog.getByText('свободно 15 000.00 ₽')).toBeInTheDocument();
+    expect(dialog.getByLabelText('Сумма сделки')).toHaveValue('10000');
+  });
+
+  it('offers the accounts of T-Invest only', async () => {
+    const requests = shareRoutes();
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+
+    const choice = dialog.getByLabelText('Аккаунт');
+    await waitFor(() =>
+      expect(
+        within(choice)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['Акции']),
+    );
+    expect(
+      requests
+        .filter((request) => new URL(request.url).pathname === '/api/accounts')
+        .map((request) => new URL(request.url).searchParams.get('exchange')),
+    ).toContain('tinvest');
+  });
+
+  // Scenario «Сделка по акции без плана».
+  it('has no leverage and no block «Фиксация прибыли»', async () => {
+    shareRoutes();
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+
+    await dialog.findByText(/3 лота · 30 акций/);
+    expect(dialog.queryByLabelText('Плечо')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Фиксация прибыли' })).toBeNull();
+    expect(dialog.queryByText(/Залог/)).toBeNull();
+  });
+
+  // Scenario «Кнопка шорта акции».
+  it('names «Продать на 10 000 ₽» of a short and says it is on a margin account without the carry fee', async () => {
+    shareRoutes({
+      'GET /api/ideas': ideaPage([shareIdea({ side: 'short', symbol: 'GAZP', id: 'idea-gazp' })]),
+      'POST /api/trades/preview': () => json(sharePreview({ side: 'short' })),
+    });
+    renderApp('/ideas');
+    const button = await within(
+      await screen.findByRole('row', { name: 'GAZP breakout-long 1h' }),
+    ).findByRole('button', { name: /^Войти/ });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Вход в сделку' }));
+
+    expect(await dialog.findByRole('button', { name: 'Продать на 10 000 ₽' })).toBeEnabled();
+    expect(dialog.getByText(/шорт на маржинальном счёте/)).toHaveTextContent(
+      'плата за перенос позиции через ночь в расчёт не входит',
+    );
+  });
+
+  it('shows the trading time left in place of the moment when the end of the term is not known', async () => {
+    shareRoutes({
+      'POST /api/trades/preview': () =>
+        json(sharePreview({ untilKnown: false, tradingLeft: 90 * 60_000, until: 0 })),
+    });
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+
+    expect(await dialog.findByText('через 1 ч 30 мин торгов · по рынку')).toBeInTheDocument();
+  });
+
+  // Scenario «Сессия закрылась при открытом диалоге».
+  it('turns the check of the session red with the time of the opening and shuts the button', async () => {
+    let closed = false;
+    shareRoutes({
+      'POST /api/trades/preview': () =>
+        json(
+          closed
+            ? sharePreview({
+                passed: false,
+                checks: [
+                  {
+                    code: 'session',
+                    passed: false,
+                    text: 'Основная сессия закрыта, откроется завтра в 10:00',
+                  },
+                ],
+              })
+            : sharePreview(),
+        ),
+    });
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+    expect(await dialog.findByRole('button', { name: 'Купить на 10 000 ₽' })).toBeEnabled();
+
+    closed = true;
+    const check = await dialog.findByText(
+      /Основная сессия закрыта, откроется завтра в 10:00/,
+      undefined,
+      {
+        timeout: 8000,
+      },
+    );
+    expect(check.closest('li')).toHaveAttribute('data-passed', 'false');
+    expect(dialog.getByRole('button', { name: 'Купить на 10 000 ₽' })).toBeDisabled();
+  }, 15000);
+
+  it('sends the entry with the account of T-Invest and the amount in roubles', async () => {
+    const requests = shareRoutes({
+      'POST /api/trades': () => json(trade({ exchange: 'tinvest', currency: 'RUB' })),
+    });
+    renderApp('/ideas');
+    const dialog = await openShareDialog();
+
+    await userEvent.click(await dialog.findByRole('button', { name: 'Купить на 10 000 ₽' }));
+
+    await waitFor(async () =>
+      expect(await bodiesOf(requests, 'POST', '/api/trades')).toEqual([
+        { ideaId: 'idea-sber', accountId: 'a9', amount: 10000 },
+      ]),
     );
   });
 });

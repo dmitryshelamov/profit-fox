@@ -91,7 +91,15 @@ public sealed record EntryPreviewResponse(
     decimal? Free,
     IReadOnlyList<EntryCheckResponse> Checks,
     bool Passed,
-    EntryProfitPlanResponse ProfitPlan);
+    EntryProfitPlanResponse ProfitPlan,
+    string Exchange = "bybit",
+    string Currency = "USDT",
+    long? Lots = null,
+    decimal? Lot = null,
+    string? Company = null,
+    long? TradingLeft = null,
+    bool UntilKnown = true,
+    long? Opens = null);
 
 /// <summary>
 ///     The entry was refused: the checks that did not pass.
@@ -170,7 +178,23 @@ public sealed record TradeResponse(
     decimal? BreakevenTrigger,
     decimal? TrailingTrigger,
     decimal? TrailingDistance,
-    decimal? BreakevenPrice);
+    decimal? BreakevenPrice,
+    string Exchange = "bybit",
+    string Currency = "USDT",
+    decimal Lot = 1m,
+    string? Company = null,
+    bool FeeEstimated = false,
+    bool FeeUnconfirmed = false,
+    long? TradingLeft = null,
+    string? Waiting = null,
+    long? WaitingUntil = null,
+    IReadOnlyList<TradeStopOrderResponse>? StopOrders = null);
+
+/// <summary>
+///     A stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 12): its kind
+///     (<c>stop</c> or <c>target</c>), price, quantity in shares, state and the refusal or the note kept with it.
+/// </summary>
+public sealed record TradeStopOrderResponse(string Kind, decimal? Price, decimal Quantity, string Status, string? Refusal);
 
 /// <summary>
 ///     An order of a trade in its feed of events (change add-trade-events, design.md, decision 3) as it is now: its number,
@@ -226,7 +250,12 @@ public sealed record TradePageResponse(
     int Closed,
     decimal ClosedResult,
     decimal ClosedFees,
-    decimal OpenUnrealised);
+    decimal OpenUnrealised,
+    decimal ShareClosedResult = 0m,
+    decimal ShareClosedFees = 0m,
+    decimal ShareOpenUnrealised = 0m,
+    bool? SessionOpen = null,
+    long? Opens = null);
 
 /// <summary>
 ///     A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision

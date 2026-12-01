@@ -5,7 +5,13 @@ import type { Account } from '@/api/accounts';
 import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
-import { emptySettings, riskSettings, riskState } from '@/test/trades';
+import {
+  emptySettings,
+  riskSettings,
+  riskState,
+  shareRiskState,
+  shareSettings,
+} from '@/test/trades';
 
 const main: Account = {
   id: 'a1',
@@ -24,8 +30,8 @@ function routes(extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
     'GET /api/accounts': () => json([main]),
-    'GET /api/risk/state': () => json(riskState()),
-    'GET /api/risk/settings': () => json(riskSettings()),
+    'GET /api/risk/bybit/state': () => json(riskState()),
+    'GET /api/risk/bybit/settings': () => json(riskSettings()),
     ...extra,
   });
 }
@@ -64,8 +70,8 @@ describe('the section «Риск»', () => {
   // Scenario «Пределы не заданы».
   it('asks to set the limits instead of the state and leaves the limit fields empty', async () => {
     routes({
-      'GET /api/risk/state': () => json(riskState({ limitsSet: false })),
-      'GET /api/risk/settings': () => json(emptySettings()),
+      'GET /api/risk/bybit/state': () => json(riskState({ limitsSet: false })),
+      'GET /api/risk/bybit/settings': () => json(emptySettings()),
     });
     renderApp('/risk');
 
@@ -143,7 +149,7 @@ describe('the section «Риск»', () => {
 
   // Scenario «Значения по умолчанию».
   it('has 1 minute, 30 seconds and 3 attempts in «Сроки и попытки» on a fresh bench', async () => {
-    routes({ 'GET /api/risk/settings': () => json(emptySettings()) });
+    routes({ 'GET /api/risk/bybit/settings': () => json(emptySettings()) });
     renderApp('/risk');
 
     expect(await field('Не входить, если до срока идеи меньше')).toHaveValue('1');
@@ -188,7 +194,7 @@ describe('the section «Риск»', () => {
 
   it('saves all the parameters with one request and takes the saved ones as the base', async () => {
     const requests = routes({
-      'PUT /api/risk/settings': async (request) =>
+      'PUT /api/risk/bybit/settings': async (request) =>
         json({
           ...riskSettings(),
           ...(await request.json()),
@@ -202,7 +208,7 @@ describe('the section «Риск»', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(async () =>
-      expect(await bodiesOf(requests, 'PUT', '/api/risk/settings')).toEqual([
+      expect(await bodiesOf(requests, 'PUT', '/api/risk/bybit/settings')).toEqual([
         expect.objectContaining({
           defaultAccountId: 'a1',
           defaultAmount: 100,
@@ -225,7 +231,7 @@ describe('the section «Риск»', () => {
   // Scenarios «Отказ под полем» and «Ожидание вне границ».
   it('tells a refusal under its field and keeps the other edits', async () => {
     routes({
-      'PUT /api/risk/settings': () =>
+      'PUT /api/risk/bybit/settings': () =>
         json(
           {
             status: 422,
@@ -280,7 +286,7 @@ describe('the section «Риск»', () => {
   // Review R2: a refusal whose errors are not a list is one general reason; the page and the draft stay.
   it('shows a refusal of another form as one reason and keeps the draft', async () => {
     routes({
-      'PUT /api/risk/settings': () =>
+      'PUT /api/risk/bybit/settings': () =>
         json(
           {
             title: 'One or more validation errors occurred.',
@@ -304,8 +310,8 @@ describe('the section «Риск»', () => {
   it('shows the halt with its moment, loss, limit and the pairs not closed, and lifts it', async () => {
     let state = halted;
     const requests = routes({
-      'GET /api/risk/state': () => json(state),
-      'POST /api/risk/halt/lift': () => {
+      'GET /api/risk/bybit/state': () => json(state),
+      'POST /api/risk/bybit/halt/lift': () => {
         state = riskState();
         return new Response(null, { status: 204 });
       },
@@ -322,13 +328,15 @@ describe('the section «Риск»', () => {
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Баннер стоп-крана' })).toBeNull(),
     );
-    expect(requests.some((request) => request.url.endsWith('/api/risk/halt/lift'))).toBe(true);
+    expect(requests.some((request) => request.url.endsWith('/api/risk/bybit/halt/lift'))).toBe(
+      true,
+    );
   });
 
   it('shows why the ban cannot be lifted', async () => {
     routes({
-      'GET /api/risk/state': () => json(halted),
-      'POST /api/risk/halt/lift': () =>
+      'GET /api/risk/bybit/state': () => json(halted),
+      'POST /api/risk/bybit/halt/lift': () =>
         json({ status: 409, detail: 'сделка DOGEUSDT ещё закрывается' }, 409),
     });
     renderApp('/risk');
@@ -358,7 +366,7 @@ describe('the section «Риск»', () => {
 
     // Scenario «Параметры по группам».
     it('has the switch, the trigger of the breakeven, the rows of the levels and the trailing', async () => {
-      routes({ 'GET /api/risk/settings': () => json(planned) });
+      routes({ 'GET /api/risk/bybit/settings': () => json(planned) });
       renderApp('/risk');
 
       await screen.findByRole('region', { name: 'Фиксация прибыли' });
@@ -387,7 +395,9 @@ describe('the section «Риск»', () => {
 
     // Scenario «Фиксация выключена».
     it('keeps the saved values editable while off and says they do not act on new trades', async () => {
-      routes({ 'GET /api/risk/settings': () => json({ ...planned, profitProtection: false }) });
+      routes({
+        'GET /api/risk/bybit/settings': () => json({ ...planned, profitProtection: false }),
+      });
       renderApp('/risk');
 
       await screen.findByRole('region', { name: 'Фиксация прибыли' });
@@ -408,7 +418,7 @@ describe('the section «Риск»', () => {
 
     // Scenario «Выключатель не сохранён».
     it('marks the switch turned and not saved as an edit and sends nothing', async () => {
-      const requests = routes({ 'GET /api/risk/settings': () => json(planned) });
+      const requests = routes({ 'GET /api/risk/bybit/settings': () => json(planned) });
       renderApp('/risk');
 
       await screen.findByRole('region', { name: 'Фиксация прибыли' });
@@ -424,7 +434,7 @@ describe('the section «Риск»', () => {
     // Scenario «Строка рубежа».
     it('adds a row of a level with its trigger, share and removal, not acting before «Сохранить»', async () => {
       const requests = routes({
-        'PUT /api/risk/settings': async (request) =>
+        'PUT /api/risk/bybit/settings': async (request) =>
           json({
             ...riskSettings(),
             ...(await request.json()),
@@ -444,7 +454,7 @@ describe('the section «Риск»', () => {
 
       await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
       await waitFor(async () =>
-        expect(await bodiesOf(requests, 'PUT', '/api/risk/settings')).toEqual([
+        expect(await bodiesOf(requests, 'PUT', '/api/risk/bybit/settings')).toEqual([
           expect.objectContaining({
             profitProtection: false,
             breakevenTrigger: null,
@@ -457,7 +467,7 @@ describe('the section «Риск»', () => {
     });
 
     it('removes a row of a level by its button', async () => {
-      routes({ 'GET /api/risk/settings': () => json(planned) });
+      routes({ 'GET /api/risk/bybit/settings': () => json(planned) });
       renderApp('/risk');
 
       await screen.findByRole('region', { name: 'Фиксация прибыли' });
@@ -470,7 +480,7 @@ describe('the section «Риск»', () => {
     // Scenario «Пятый рубеж».
     it('makes «Добавить рубеж» unavailable at five levels', async () => {
       routes({
-        'GET /api/risk/settings': () =>
+        'GET /api/risk/bybit/settings': () =>
           json(
             riskSettings({
               profitLevels: [1, 2, 3, 4, 5].map((trigger) => ({ trigger, share: 10 })),
@@ -504,7 +514,7 @@ describe('the section «Риск»', () => {
     // Scenario «Отказ под рубежами».
     it('tells a refusal of the levels under their list and keeps the other edits', async () => {
       routes({
-        'PUT /api/risk/settings': () =>
+        'PUT /api/risk/bybit/settings': () =>
           json(
             {
               status: 422,
@@ -611,7 +621,7 @@ describe('the warning of a new loss limit', () => {
   // Scenario «Две сделки подтянутся, одна закроется».
   it('tells under the field the stops that change and the trades that close by the market', async () => {
     const requests = routes({
-      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/risk/bybit/settings': () => json(riskSettings({ maxLossPercent: 10 })),
       'GET /api/trades/settings/loss-limit-preview': () => json(rows),
     });
     renderApp('/risk');
@@ -630,7 +640,7 @@ describe('the warning of a new loss limit', () => {
 
   it('marks a pair whose price Bybit did not give', async () => {
     routes({
-      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/risk/bybit/settings': () => json(riskSettings({ maxLossPercent: 10 })),
       'GET /api/trades/settings/loss-limit-preview': () =>
         json([{ ...rows[2], closes: false, lossPercent: null, priceKnown: false }]),
     });
@@ -663,7 +673,7 @@ describe('the warning of a new loss limit', () => {
 
   it('shows nothing when no trade would change', async () => {
     const requests = routes({
-      'GET /api/risk/settings': () => json(riskSettings({ maxLossPercent: 10 })),
+      'GET /api/risk/bybit/settings': () => json(riskSettings({ maxLossPercent: 10 })),
       'GET /api/trades/settings/loss-limit-preview': () => json([]),
     });
     renderApp('/risk');
@@ -674,5 +684,373 @@ describe('the warning of a new loss limit', () => {
 
     expect(screen.queryByText(/Стоп сменится/)).toBeNull();
     expect(screen.queryByText(/Закроются по рынку/)).toBeNull();
+  });
+});
+
+const stocks: Account = {
+  ...main,
+  id: 'a9',
+  name: 'Акции',
+  exchange: 'tinvest',
+  uid: null,
+  apiKey: null,
+  brokerAccount: '2000123456',
+  brokerAccountName: 'Брокерский счёт',
+};
+
+/** The routes of both tabs: the state and the set of Bybit and of T-Invest, the accounts of both. */
+function bothRoutes(extra: Record<string, FakeRoute> = {}) {
+  return routes({
+    'GET /api/accounts': (request) => {
+      const exchange = new URL(request.url).searchParams.get('exchange');
+      return json([main, stocks].filter((account) => !exchange || account.exchange === exchange));
+    },
+    'GET /api/risk/tinvest/state': () => json(shareRiskState()),
+    'GET /api/risk/tinvest/settings': () => json(shareSettings()),
+    ...extra,
+  });
+}
+
+const haltedShares = shareRiskState({
+  halt: {
+    haltedAt: Date.UTC(2026, 10, 28, 12, 42),
+    loss: 5200,
+    limit: 5000,
+    notClosed: [],
+    liftedAt: null,
+  },
+});
+
+// Change take-moex-idea-trades, task 10.1: spec trade-risk «Вкладки раздела „Риск“», «Набор Т-Инвест».
+describe('the tabs of the section «Риск»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Две вкладки».
+  it('opens the tab «Bybit» with its groups in USDT and offers the tab «Т-Инвест» beside it', async () => {
+    bothRoutes();
+    renderApp('/risk');
+
+    const tabs = await screen.findByRole('tablist', { name: 'Биржи' });
+    expect(within(tabs).getByRole('tab', { name: 'Bybit' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(within(tabs).getByRole('tab', { name: 'Т-Инвест' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    expect(await screen.findByRole('region', { name: 'Состояние риска' })).toHaveTextContent(
+      '−4.20 из −50.00 USDT',
+    );
+    expect(await field('Плечо')).toHaveValue('3');
+  });
+
+  it('opens the tab of T-Invest by its address and by a click, and the address follows the click', async () => {
+    bothRoutes();
+    const app = renderApp('/risk');
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Т-Инвест' }));
+
+    expect(await field('Комиссия брокера')).toHaveValue('0.05');
+    expect(app.history.location.search).toBe('?exchange=tinvest');
+    await userEvent.click(screen.getByRole('tab', { name: 'Bybit' }));
+    expect(app.history.location.search).toBe('');
+  });
+
+  // Scenario «Состояние набора Т-Инвест».
+  it('shows the state of the set of T-Invest in roubles, with no leverage and no profit protection', async () => {
+    bothRoutes();
+    renderApp('/risk?exchange=tinvest');
+
+    const strip = await screen.findByRole('region', { name: 'Состояние риска Т-Инвест' });
+    expect(strip).toHaveTextContent('−1 200 из −5 000 ₽');
+    expect(strip).toHaveTextContent('1 из 5');
+    expect(strip).toHaveTextContent('9 201 из 100 000 ₽');
+    expect(strip).toHaveTextContent('Т-Инвест: поток · 1 аккаунт');
+    const group = (name: string) => within(screen.getByRole('region', { name }));
+    expect(group('Размер сделки').getByLabelText('Сумма по умолчанию')).toBeInTheDocument();
+    expect(group('Пределы входа').getByLabelText('Сумма на сделку')).toHaveValue('20000');
+    expect(group('Защита сделки').getByLabelText('Потеря на сделку не больше')).toHaveValue('3');
+    expect(group('Издержки').getByLabelText('Комиссия брокера')).toHaveValue('0.05');
+    expect(group('Стоп-кран').getByLabelText('Убыток за день не больше')).toHaveValue('5000');
+    expect(group('Сроки и попытки')).toBeTruthy();
+    expect(screen.queryByLabelText('Плечо')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Фиксация прибыли' })).toBeNull();
+  });
+
+  it('offers as the default account only the accounts of T-Invest', async () => {
+    bothRoutes();
+    renderApp('/risk?exchange=tinvest');
+
+    const choice = await screen.findByLabelText('Аккаунт по умолчанию');
+    await waitFor(() => expect(choice).toHaveValue('a9'));
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Не выбран', 'Акции']);
+  });
+
+  // Scenario «Набор Т-Инвест не задан».
+  it('asks to set the limits of T-Invest while the tab «Bybit» shows its own state', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ limitsSet: false })),
+      'GET /api/risk/tinvest/settings': () =>
+        json(shareSettings({ defaultAccountId: null, maxAmount: null, maxDayLoss: null })),
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    expect(await screen.findByText(/Пределы Т-Инвест не заданы/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Состояние риска Т-Инвест' })).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'Bybit' }));
+    expect(await screen.findByRole('region', { name: 'Состояние риска' })).toBeInTheDocument();
+  });
+
+  // Scenario «Запрет на вкладке своей биржи».
+  it('puts the halt of T-Invest with its button on its tab only, and lifts it on its own address', async () => {
+    let state = haltedShares;
+    const requests = bothRoutes({
+      'GET /api/risk/tinvest/state': () => json(state),
+      'POST /api/risk/tinvest/halt/lift': () => {
+        state = shareRiskState();
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    const banner = await screen.findByRole('region', { name: 'Баннер стоп-крана' });
+    expect(banner).toHaveTextContent('Стоп-кран Т-Инвест · 28.11 15:42');
+    expect(banner).toHaveTextContent('Убыток за день 5200.00 ₽ при пределе 5000.00');
+    await userEvent.click(screen.getByRole('tab', { name: 'Bybit' }));
+    expect(screen.queryByRole('region', { name: 'Баннер стоп-крана' })).toBeNull();
+    await userEvent.click(screen.getByRole('tab', { name: 'Т-Инвест' }));
+    await userEvent.click(
+      within(await screen.findByRole('region', { name: 'Баннер стоп-крана' })).getByRole('button', {
+        name: 'Снять запрет',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Баннер стоп-крана' })).toBeNull(),
+    );
+    expect(requests.some((request) => request.url.endsWith('/api/risk/tinvest/halt/lift'))).toBe(
+      true,
+    );
+    expect(requests.some((request) => request.url.endsWith('/api/risk/bybit/halt/lift'))).toBe(
+      false,
+    );
+  });
+
+  it('has no halt of T-Invest on the tab «Bybit» when only Bybit is halted', async () => {
+    bothRoutes({ 'GET /api/risk/bybit/state': () => json(halted) });
+    renderApp('/risk');
+
+    expect(await screen.findByRole('region', { name: 'Баннер стоп-крана' })).toHaveTextContent(
+      'Стоп-кран · 28.11 15:42',
+    );
+    await userEvent.click(screen.getByRole('tab', { name: 'Т-Инвест' }));
+    await screen.findByRole('region', { name: 'Состояние риска Т-Инвест' });
+    expect(screen.queryByRole('region', { name: 'Баннер стоп-крана' })).toBeNull();
+  });
+
+  // Scenario «Правки на другой вкладке».
+  it('keeps the edits of the tab «Bybit», marked not saved, after a visit to the tab of T-Invest', async () => {
+    const requests = bothRoutes();
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Плечо'));
+    await userEvent.type(await field('Плечо'), '5');
+    await userEvent.click(screen.getByRole('tab', { name: 'Т-Инвест' }));
+    expect(await field('Комиссия брокера')).toHaveValue('0.05');
+    expect(screen.getByText('Правок нет.', { exact: false })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Bybit' }));
+
+    expect(await field('Плечо')).toHaveValue('5');
+    expect(
+      screen.getByText('1 несохранённая правка · вход считает по прежним'),
+    ).toBeInTheDocument();
+    expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+  });
+
+  it('keeps the edits of one tab from leaking into the request of the other', async () => {
+    const requests = bothRoutes({
+      'PUT /api/risk/tinvest/settings': async (request) =>
+        json({ ...shareSettings(), ...(await request.json()) }),
+    });
+    renderApp('/risk');
+
+    await userEvent.clear(await field('Плечо'));
+    await userEvent.type(await field('Плечо'), '5');
+    await userEvent.click(screen.getByRole('tab', { name: 'Т-Инвест' }));
+    await userEvent.clear(await field('Комиссия брокера'));
+    await userEvent.type(await field('Комиссия брокера'), '0.1');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(async () =>
+      expect(await bodiesOf(requests, 'PUT', '/api/risk/tinvest/settings')).toEqual([
+        expect.objectContaining({
+          defaultAccountId: 'a9',
+          defaultAmount: 10000,
+          maxAmount: 20000,
+          maxLossPercent: 3,
+          maxDayLoss: 5000,
+          feePercent: 0.1,
+          profitProtection: false,
+          profitLevels: [],
+        }),
+      ]),
+    );
+    const [body] = (await bodiesOf(requests, 'PUT', '/api/risk/tinvest/settings')) as Record<
+      string,
+      unknown
+    >[];
+    expect(body?.leverage).toBeUndefined();
+    expect(
+      requests.some(
+        (request) => request.url.endsWith('/api/risk/bybit/settings') && request.method === 'PUT',
+      ),
+    ).toBe(false);
+  });
+
+  it('tells a refusal of the fee at its field', async () => {
+    bothRoutes({
+      'PUT /api/risk/tinvest/settings': () =>
+        json(
+          {
+            status: 422,
+            errors: [{ code: 'OutOfRange', field: 'feePercent', reason: 'от 0 до 1 %' }],
+          },
+          422,
+        ),
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    await userEvent.clear(await field('Комиссия брокера'));
+    await userEvent.type(await field('Комиссия брокера'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    expect(await field('Комиссия брокера')).toHaveAccessibleDescription('от 0 до 1 %');
+  });
+
+  // Scenario «Строка в „Риске“».
+  it('says over the tab that the shorts of shares are off on the server while the set can be edited', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ shortsEnabled: false })),
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    expect(await screen.findByText(/Шорты по акциям выключены на сервере/)).toBeInTheDocument();
+    expect(await field('Комиссия брокера')).toBeEnabled();
+  });
+
+  it('says that the trading of shares is off on the server', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ tradingEnabled: false })),
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    expect(await screen.findByText(/Торговля по акциям выключена на сервере/)).toBeInTheDocument();
+  });
+
+  it('has no line of the switches when both are on', async () => {
+    bothRoutes();
+    renderApp('/risk?exchange=tinvest');
+
+    await field('Комиссия брокера');
+    expect(screen.queryByText(/выключена на сервере/)).toBeNull();
+    expect(screen.queryByText(/выключены на сервере/)).toBeNull();
+  });
+});
+
+// Change take-moex-idea-trades, task 10.1: spec trade-risk «Подсказка ставки комиссии».
+describe('the hint of the fee of the broker', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ask = async () => {
+    await field('Комиссия брокера');
+    await userEvent.click(screen.getByRole('button', { name: 'Спросить у брокера' }));
+  };
+
+  // Scenario «Подсказка совпала».
+  it('shows the rate of the broker without a mark when it is the saved one', async () => {
+    bothRoutes({
+      'POST /api/risk/tinvest/fee-probe': () =>
+        json({ percent: 0.05, saved: 0.05, differs: false, problem: null }),
+    });
+    renderApp('/risk?exchange=tinvest');
+    await ask();
+
+    const hint = await screen.findByRole('status', { name: 'Подсказка комиссии' });
+    expect(hint).toHaveTextContent('по ответу брокера сейчас: 0.05 %');
+    expect(hint).not.toHaveTextContent('отличается');
+  });
+
+  // Scenario «Подсказка расходится».
+  it('marks the rate of the broker that differs and leaves the field and the saved rate as they were', async () => {
+    const requests = bothRoutes({
+      'POST /api/risk/tinvest/fee-probe': () =>
+        json({ percent: 0.3, saved: 0.05, differs: true, problem: null }),
+    });
+    renderApp('/risk?exchange=tinvest');
+    await ask();
+
+    const hint = await screen.findByRole('status', { name: 'Подсказка комиссии' });
+    expect(hint).toHaveTextContent('по ответу брокера сейчас: 0.30 %');
+    expect(hint).toHaveTextContent('отличается от сохранённой 0.05 %');
+    expect(await field('Комиссия брокера')).toHaveValue('0.05');
+    expect(requests.some((request) => request.method === 'PUT')).toBe(false);
+  });
+
+  // Scenario «Брокер не ответил на подсказку».
+  it('shows the problem when the broker did not answer', async () => {
+    bothRoutes({
+      'POST /api/risk/tinvest/fee-probe': () =>
+        json({
+          percent: null,
+          saved: 0.05,
+          differs: false,
+          problem: 'брокер не отвечает на запрос комиссии',
+        }),
+    });
+    renderApp('/risk?exchange=tinvest');
+    await ask();
+
+    expect(await screen.findByText('брокер не отвечает на запрос комиссии')).toBeInTheDocument();
+    expect(await field('Комиссия брокера')).toHaveValue('0.05');
+  });
+});
+
+// Change take-moex-idea-trades, task 10.4: spec trade-risk «Предел потери Т-Инвест у открытых сделок».
+describe('the warning of a new loss limit on the tab of T-Invest', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Предупреждение на вкладке „Т-Инвест“».
+  it('says the open trades of shares keep their stops and lists no trades', async () => {
+    const requests = bothRoutes({
+      'GET /api/trades/settings/loss-limit-preview': () =>
+        json([{ symbol: 'SBER', stop: 298, newStop: 299, closes: false, priceKnown: true }]),
+    });
+    renderApp('/risk?exchange=tinvest');
+
+    await userEvent.clear(await field('Потеря на сделку не больше'));
+    await userEvent.type(await field('Потеря на сделку не больше'), '2');
+
+    expect(await screen.findByRole('status', { name: 'Смена предела потери' })).toHaveTextContent(
+      'Открытые сделки по акциям сохраняют свои стопы',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(screen.queryByText(/Стоп сменится/)).toBeNull();
+    expect(screen.queryByText(/Закроются по рынку/)).toBeNull();
+    expect(requests.filter((request) => request.url.includes('loss-limit-preview'))).toHaveLength(
+      0,
+    );
+  });
+
+  it('says nothing while the limit is as saved', async () => {
+    bothRoutes();
+    renderApp('/risk?exchange=tinvest');
+
+    await field('Потеря на сделку не больше');
+    expect(screen.queryByRole('status', { name: 'Смена предела потери' })).toBeNull();
   });
 });

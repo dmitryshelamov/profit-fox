@@ -194,10 +194,10 @@ public sealed class TradeEventsTests
         Trade trade = TradeGenerator.Long(created: Click);
         DateTimeOffset written = Click.AddMilliseconds(900);
         var entry = new TradeOrder(trade.Id, 1, TradeOrderPurpose.Entry, null, 0.4m, TradeOrderStatus.Filled, 1, written, null, null, written, null, null, false,
-            Click.AddMilliseconds(1300), Click.AddMilliseconds(1300));
+            null, Click.AddMilliseconds(1300), Click.AddMilliseconds(1300));
         DateTimeOffset levelWritten = Click.AddMilliseconds(1500);
         var level = new TradeOrder(trade.Id, 2, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, 0.2m, TradeOrderStatus.Sent, 1, levelWritten, null, null, levelWritten,
-            241.10m, 1, false, Click.AddMilliseconds(1999));
+            241.10m, 1, false, null, Click.AddMilliseconds(1999));
         TradeFill[] fills =
         [
             new TradeFill("e1", trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, Click.AddMilliseconds(1100)),
@@ -301,6 +301,7 @@ public sealed class TradeEventsTests
             price,
             level,
             false,
+            null,
             sent is { } s ? At(s) : null,
             ended is { } e ? At(e) : null);
     }

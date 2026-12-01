@@ -276,11 +276,27 @@ const tradesRoute = createRoute({
   },
 });
 
-/** «Риск», under the header: the state of the risk module and all its parameters. */
+/**
+ * «Риск», under the header: the state of the risk module and all its parameters, a tab for each exchange; `?exchange=tinvest`
+ * opens the tab of T-Invest (change take-moex-idea-trades, design.md, decision 12).
+ */
 const riskRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/risk',
-  component: RiskPage,
+  validateSearch: (search: Record<string, unknown>): { exchange?: 'tinvest' } =>
+    search.exchange === 'tinvest' ? { exchange: 'tinvest' as const } : {},
+  component: function RiskRoute() {
+    const { exchange } = riskRoute.useSearch();
+    const navigate = riskRoute.useNavigate();
+    return (
+      <RiskPage
+        exchange={exchange ?? 'bybit'}
+        onExchange={(next) =>
+          void navigate({ search: next === 'tinvest' ? { exchange: 'tinvest' as const } : {} })
+        }
+      />
+    );
+  },
 });
 
 const routeTree = rootRoute.addChildren([

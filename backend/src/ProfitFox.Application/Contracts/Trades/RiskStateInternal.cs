@@ -1,4 +1,5 @@
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Contracts.Trades;
@@ -28,4 +29,31 @@ public sealed record RiskStateInternal(
     int Accounts,
     int Streamed,
     IReadOnlyList<PolledAccountInternal> Polled,
-    int BybitAccounts = 0);
+    int BybitAccounts = 0)
+{
+    /// <summary>
+    ///     The exchange of the set (change take-moex-idea-trades, design.md, decision 9).
+    /// </summary>
+    public Exchange Exchange { get; init; } = Exchange.Bybit;
+
+    /// <summary>
+    ///     The accounts of the exchange of the set.
+    /// </summary>
+    public int ExchangeAccounts { get; init; }
+
+    /// <summary>
+    ///     The switches of the server for the trades on the shares; both true on Bybit, where there are none.
+    /// </summary>
+    public bool TradingEnabled { get; init; } = true;
+
+    public bool ShortsEnabled { get; init; } = true;
+
+    /// <summary>
+    ///     Whether the continuous trading of the main session goes now by the calendar of the bench, and when it opens next
+    ///     (change take-moex-idea-trades, spec idea-trades «Кнопка „Войти“ у идеи акции»); null on Bybit and while the
+    ///     calendar is not read.
+    /// </summary>
+    public bool? SessionOpen { get; init; }
+
+    public DateTimeOffset? Opens { get; init; }
+}

@@ -5,7 +5,14 @@ import type { Trade, TradeEvent } from '@/api/trades';
 import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
-import { riskSettings, riskState, trade, tradePage } from '@/test/trades';
+import {
+  riskSettings,
+  riskState,
+  shareRiskState,
+  shareTrade,
+  trade,
+  tradePage,
+} from '@/test/trades';
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -23,8 +30,8 @@ function local(ms: number): string {
 function routes(one: Trade | null, extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
-    'GET /api/risk/state': () => json(riskState()),
-    'GET /api/risk/settings': () => json(riskSettings()),
+    'GET /api/risk/bybit/state': () => json(riskState()),
+    'GET /api/risk/bybit/settings': () => json(riskSettings()),
     'GET /api/trades': tradePage(
       one === null || one.state === 'closed' || one.state === 'cancelled' ? [] : [one],
       {
@@ -1131,6 +1138,210 @@ describe('the plan in the protection of a trade', () => {
     expect(body).not.toContainElement(dialog.querySelector('header'));
     expect(body).not.toContainElement(dialog.querySelector('footer'));
     expect(dialog.querySelector('footer')).toHaveClass('shrink-0');
+  });
+});
+
+/** The routes of a window of a share trade: the risk of both exchanges and the trade. */
+function shareRoutes(one: Trade, extra: Record<string, FakeRoute> = {}) {
+  return routes(one, {
+    'GET /api/risk/tinvest/state': () => json(shareRiskState()),
+    ...extra,
+  });
+}
+
+// Change take-moex-idea-trades, task 10.4: spec idea-trades «Сделка по акции в окне сделки», «Срок и защита сделки по акции
+// не правятся».
+describe('the window of a trade of a share', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Окно открытой сделки по акции».
+  it('shows the ticker with the company, the roubles with the lots without leverage, the carry charge and the time left', async () => {
+    shareRoutes(shareTrade({ fees: 9.2, feeEstimated: true, funding: -28 }));
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByRole('heading', { name: 'SBER' })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Сбер Банк');
+    expect(dialog).toHaveTextContent('лонг');
+    expect(dialog).toHaveTextContent('Открыта');
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Сумма · лоты9 201 ₽ · 3 лота',
+    );
+    expect(within(dialog).getByTestId('trade-summary')).not.toHaveTextContent('×');
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent('Вход306.70');
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Сейчас+120.00 ₽ · +1.3 %',
+    );
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent('Комиссии9.20 ₽');
+    expect(within(dialog).getByText('комиссия уточняется')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Плата за перенос28.00 ₽',
+    );
+    expect(within(dialog).queryByText('Фандинг')).toBeNull();
+    expect(within(dialog).getByTestId('trade-ends')).toHaveTextContent(
+      'осталось 1 ч 30 мин торгов',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Закрыть по рынку' })).toBeEnabled();
+  });
+
+  // Scenario «Срок акции без правки».
+  it('shows the end as text with no field and no buttons to move it', async () => {
+    shareRoutes(shareTrade());
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByTestId('trade-ends')).toHaveTextContent('Срок сделки');
+    expect(within(dialog).queryByLabelText('Срок сделки')).toBeNull();
+    for (const name of ['+1 ч', '+4 ч', '+1 д', 'Срок идеи', 'Сохранить срок']) {
+      expect(within(dialog).queryByRole('button', { name })).toBeNull();
+    }
+  });
+
+  it('says the session is closed with its opening when the main session is closed', async () => {
+    const opens = new Date();
+    opens.setDate(opens.getDate() + 1);
+    opens.setHours(10, 0, 0, 0);
+    shareRoutes(shareTrade(), {
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ sessionOpen: false, opens: opens.getTime() })),
+    });
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(
+      await within(dialog).findByText(/сессия закрыта, откроется завтра в 10:00/),
+    ).toBeInTheDocument();
+  });
+
+  // Scenario «Стоп акции без правки».
+  it('shows the stop with its source and the stop orders as text, with no field and no plan to edit', async () => {
+    shareRoutes(shareTrade());
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    const protection = within(dialog).getByRole('region', { name: 'Защита' });
+    expect(protection).toHaveTextContent('Стоп298.00 · стоп идеи');
+    expect(protection).toHaveTextContent('Цель318.00');
+    expect(protection).toHaveTextContent('стоп-лосс 298.00 · 30 акц. · стоит');
+    expect(protection).toHaveTextContent('тейк-профит 318.00 · 30 акц. · стоит');
+    expect(protection).toHaveTextContent('без плана');
+    expect(within(dialog).queryByTestId('trade-protection')).toBeNull();
+    expect(within(dialog).queryByLabelText('Стоп идеи')).toBeNull();
+    for (const name of [
+      'Сохранить стоп',
+      'Вернуть к риску',
+      'Сохранить план',
+      '+ рубеж',
+      'Добавить',
+    ]) {
+      expect(within(dialog).queryByRole('button', { name })).toBeNull();
+    }
+    expect(within(dialog).queryByText(/Трейлинг/)).toBeNull();
+  });
+
+  it('names a stop at the limit by its percent', async () => {
+    shareRoutes(
+      shareTrade({ stopSource: 'limit', clickPrice: 306.7, stop: 297.5, activeStop: 297.5 }),
+    );
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByRole('region', { name: 'Защита' })).toHaveTextContent(
+      'по пределу потери 3 %',
+    );
+  });
+
+  it('shows a trade of a share without a target as such', async () => {
+    shareRoutes(
+      shareTrade({
+        target: null,
+        stopOrders: [{ kind: 'stop', price: 298, quantity: 30, status: 'sent', refusal: null }],
+      }),
+    );
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(within(dialog).getByRole('region', { name: 'Защита' })).toHaveTextContent('Цельнет');
+    expect(within(dialog).queryByText(/тейк-профит/)).toBeNull();
+  });
+
+  // Scenario «Закрыть из окна вечером».
+  it('shows «ждёт открытия основной сессии» with the time on a trade whose close waits, its orders standing', async () => {
+    shareRoutes(
+      shareTrade({
+        state: 'closing',
+        waiting: 'ждёт открытия основной сессии, завтра 10:00',
+        waitingUntil: Date.now() + 13 * hour,
+      }),
+    );
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    expect(dialog).toHaveTextContent('Закрывается');
+    expect(
+      within(dialog).getByText('ждёт открытия основной сессии, завтра 10:00'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('region', { name: 'Защита' })).toHaveTextContent('стоит');
+  });
+
+  it('asks the question of the row and closes a share by the market from the window', async () => {
+    const requests = shareRoutes(shareTrade(), {
+      'POST /api/trades/trade-sber/close': () => json(shareTrade({ state: 'closing' })),
+    });
+    renderApp('/trades?trade=trade-sber');
+
+    await userEvent.click(
+      within(await window_('SBER')).getByRole('button', { name: 'Закрыть по рынку' }),
+    );
+    const question = await screen.findByRole('dialog', { name: 'Закрыть SBER по рынку?' });
+    expect(question).toHaveTextContent('Лонг на 9 201 ₽ · 3 лота, сейчас +120.00 ₽');
+    await userEvent.click(within(question).getByRole('button', { name: 'Закрыть по рынку' }));
+
+    await waitFor(() =>
+      expect(requests.some((request) => request.url.endsWith('/api/trades/trade-sber/close'))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('shows a closed trade of a share in roubles with the carry charge and the fee mark', async () => {
+    shareRoutes(
+      shareTrade({
+        state: 'closed',
+        closeReason: 'target',
+        exitPrice: 318,
+        fees: 9.26,
+        feeUnconfirmed: true,
+        funding: -28,
+        result: 120,
+        resultShare: 0.013,
+        ideaResult: 0.037,
+        openedAt: Date.UTC(2026, 10, 28, 8, 30),
+        closedAt: Date.UTC(2026, 10, 28, 9, 2),
+      }),
+    );
+    renderApp('/trades?trade=trade-sber');
+
+    const dialog = await window_('SBER');
+    const summary = within(dialog).getByTestId('trade-summary');
+    expect(summary).toHaveTextContent('Итог+120.00 ₽ · +1.3 %');
+    expect(summary).toHaveTextContent('Комиссии9.26 ₽');
+    expect(summary).toHaveTextContent('Плата за перенос28.00 ₽');
+    expect(within(dialog).getByText('комиссия не подтверждена брокером')).toBeInTheDocument();
+  });
+
+  // Scenario «Ссылка на график акции».
+  it('leads to the page of the share on the timeframe of the idea with the idea chosen', async () => {
+    shareRoutes(shareTrade());
+    const app = renderApp('/trades?trade=trade-sber');
+
+    await userEvent.click(
+      within(await window_('SBER')).getByRole('link', { name: 'График пары →' }),
+    );
+
+    await waitFor(() => expect(app.history.location.pathname).toBe('/market/SBER'));
+    expect(app.history.location.search).toContain('timeframe=1h');
+    expect(app.history.location.search).toContain('idea=idea-sber');
   });
 });
 

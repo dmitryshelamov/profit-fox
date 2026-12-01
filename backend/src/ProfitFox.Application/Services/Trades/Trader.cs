@@ -199,7 +199,7 @@ public sealed class Trader(
 
     private async Task HandleAsync(Feed feed, ExchangeMessage message, MessageSource source, CancellationToken cancellationToken)
     {
-        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(cancellationToken);
+        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(Exchange.Bybit, cancellationToken);
         StopRequest? stop = await _handler.HandleAsync(_worker, feed.Account.Id, message, source, holding, cancellationToken);
         if (message is ExchangePosition position)
         {
@@ -250,13 +250,13 @@ public sealed class Trader(
     private async Task TickAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = time.GetUtcNow();
-        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(cancellationToken);
+        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(Exchange.Bybit, cancellationToken);
         // Each part on its own: a failure of one — Bybit or the base did not answer — does not stop the others.
         await Guard(() => FeedsAsync(holding, now, cancellationToken), cancellationToken);
-        holding = await trades.HoldingAsync(cancellationToken);
+        holding = await trades.HoldingAsync(Exchange.Bybit, cancellationToken);
         Watch(holding);
-        TradeHalt ban = await halt.GetAsync(cancellationToken);
-        TradeSettings risk = await settings.GetAsync(cancellationToken);
+        TradeHalt ban = await halt.GetAsync(Exchange.Bybit, cancellationToken);
+        TradeSettings risk = await settings.GetAsync(Exchange.Bybit, cancellationToken);
         foreach (TradeBook book in holding)
         {
             if (book.Trade.AccountId is { } account && _feeds.TryGetValue(account, out Feed? feed) && feed.Mode != FeedMode.Opening)
@@ -443,7 +443,7 @@ public sealed class Trader(
     {
         // From the cursor, but never before the earliest trade that holds a pair of the account: an old cursor would read a
         // window of Bybit that ends before the fills of now.
-        DateTimeOffset? earliest = (await trades.HoldingAsync(cancellationToken)).Where(book => book.Trade.AccountId == feed.Account.Id).Select(book => (DateTimeOffset?)book.Trade.CreatedAt).Min();
+        DateTimeOffset? earliest = (await trades.HoldingAsync(Exchange.Bybit, cancellationToken)).Where(book => book.Trade.AccountId == feed.Account.Id).Select(book => (DateTimeOffset?)book.Trade.CreatedAt).Min();
         DateTimeOffset cursor = feed.Cursor ?? earliest ?? time.GetUtcNow();
         DateTimeOffset from = (earliest is { } first && first > cursor ? first : cursor) - Overlap;
         IReadOnlyList<ExchangeFill> fills = await trading.FillsAsync(feed.Credentials, from, cancellationToken);
@@ -459,7 +459,7 @@ public sealed class Trader(
         }
 
         IReadOnlyList<ExchangePosition> positions = await trading.PositionsAsync(feed.Credentials, null, cancellationToken);
-        IReadOnlyList<TradeBook> holding = [.. (await trades.HoldingAsync(cancellationToken)).Where(book => book.Trade.AccountId == feed.Account.Id)];
+        IReadOnlyList<TradeBook> holding = [.. (await trades.HoldingAsync(Exchange.Bybit, cancellationToken)).Where(book => book.Trade.AccountId == feed.Account.Id)];
         foreach (TradeBook book in holding.Where(book => book.Trade.State is TradeState.Open or TradeState.Closing))
         {
             ExchangePosition position = positions.FirstOrDefault(found => found.Symbol == book.Trade.Symbol && found.OneWay) ?? ExchangePosition.Empty(book.Trade.Symbol);
@@ -1282,7 +1282,7 @@ public sealed class Trader(
     /// </summary>
     private async Task BreakevenAsync(string symbol, decimal last, CancellationToken cancellationToken)
     {
-        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(cancellationToken);
+        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(Exchange.Bybit, cancellationToken);
         foreach (TradeBook book in holding.Where(book => book.Trade is { State: TradeState.Open, Plan.BreakevenTrigger: not null, BreakevenStop: null, BreakevenAt: null } && book.Trade.Symbol == symbol))
         {
             Trade trade = book.Trade;
@@ -1428,7 +1428,7 @@ public sealed class Trader(
     // while the bench led them or did not run.
     private async Task SettleAsync(CancellationToken cancellationToken)
     {
-        foreach (TradeBook book in await trades.UnsettledAsync(cancellationToken))
+        foreach (TradeBook book in await trades.UnsettledAsync(Exchange.Bybit, cancellationToken))
         {
             await Guard(async () => await CancelLevelsAsync(book, await CredentialsAsync(book.Trade.AccountId, cancellationToken), cancellationToken), cancellationToken);
         }
@@ -1516,7 +1516,7 @@ public sealed class Trader(
 
     private async Task DayAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(cancellationToken);
+        IReadOnlyList<TradeBook> holding = await trades.HoldingAsync(Exchange.Bybit, cancellationToken);
         var unrealised = new Dictionary<Guid, decimal>();
         foreach (TradeBook book in holding.Where(book => book.Trade.Numbers.Held > 0))
         {
@@ -1540,8 +1540,8 @@ public sealed class Trader(
         // A trade still without any price counts with the result written last; one never counted counts nought.
         IEnumerable<decimal> counted = unrealised.Values.Concat(holding.Where(book => book.Trade.Numbers.Held > 0 && !unrealised.ContainsKey(book.Trade.Id)).Select(book => book.Trade.Unrealised ?? 0m));
 
-        TradeSettings risk = await settings.GetAsync(cancellationToken);
-        TradeHalt ban = await halt.GetAsync(cancellationToken);
+        TradeSettings risk = await settings.GetAsync(Exchange.Bybit, cancellationToken);
+        TradeHalt ban = await halt.GetAsync(Exchange.Bybit, cancellationToken);
         if (unrealised.Count > 0 && now - _marked >= options.MarkInterval)
         {
             _marked = now;
@@ -1553,9 +1553,9 @@ public sealed class Trader(
             return;
         }
 
-        (IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> closed, _) = await trades.DayAsync(DayLoss.Start(now, ban.LiftedAt), cancellationToken);
+        (IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> closed, _) = await trades.DayAsync(Exchange.Bybit, DayLoss.Start(now, ban.LiftedAt), cancellationToken);
         var day = DayLoss.Count(closed, counted, now, ban.LiftedAt);
-        if (day.Loss >= limit && await halt.HaltAsync(_worker, decimal.Round(day.Loss, 2), limit, now, cancellationToken))
+        if (day.Loss >= limit && await halt.HaltAsync(Exchange.Bybit, _worker, decimal.Round(day.Loss, 2), limit, now, cancellationToken))
         {
             logger.LogWarning("The emergency stop went off: the loss of the day {Loss} USDT reached {Limit} USDT. Every trade closes by the market.", decimal.Round(day.Loss, 2), limit);
         }

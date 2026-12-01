@@ -14,6 +14,8 @@ using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Application.Queries.Trades;
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Errors.Converters;
@@ -51,11 +53,18 @@ public class TradesController(ISender sender) : ControllerBase
     [HttpGet("settings/loss-limit-preview", Name = "PreviewLossLimit")]
     [ProducesResponseType<IReadOnlyList<LossLimitPreviewResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
-    public async Task<ActionResult<IReadOnlyList<LossLimitPreviewResponse>>> PreviewLossLimit([FromQuery] decimal percent, CancellationToken cancellation)
+    public async Task<ActionResult<IReadOnlyList<LossLimitPreviewResponse>>> PreviewLossLimit([FromQuery] decimal percent, [FromQuery] string? exchange, CancellationToken cancellation)
     {
+        // The set of Bybit without the exchange, as before (change take-moex-idea-trades, design.md, decision 20).
+        Exchange known = Exchange.Bybit;
+        if (exchange is not null && !Exchanges.TryParse(exchange, out known))
+        {
+            return Problem($"Биржи «{exchange}» нет: {Exchanges.Listed}.", statusCode: StatusCodes.Status404NotFound);
+        }
+
         try
         {
-            return (await sender.Send(new PreviewLossLimitQuery(percent), cancellation)).Select(TradeResponses.Of).ToList();
+            return (await sender.Send(new PreviewLossLimitQuery(percent, known), cancellation)).Select(TradeResponses.Of).ToList();
         }
         catch (TradeSettingsRequestException exception)
         {
@@ -104,7 +113,7 @@ public class TradesController(ISender sender) : ControllerBase
         {
             TradeListResult result = await sender.Send(new GetTradesQuery(state != "closed", new ListRequest(sort, direction, page, pageSize)), cancellation);
             return new TradePageResponse(
-                [.. result.Page.Items.Select(item => TradeResponses.Of(item.Trade, item.IdeaResult, item.Milestones))],
+                [.. result.Page.Items.Select(item => TradeResponses.Of(item))],
                 result.Page.Total,
                 result.Page.Page,
                 result.Page.PageSize,
@@ -112,7 +121,12 @@ public class TradesController(ISender sender) : ControllerBase
                 result.Closed,
                 decimal.Round(result.ClosedResult, 2),
                 decimal.Round(result.ClosedFees, 2),
-                decimal.Round(result.OpenUnrealised, 2));
+                decimal.Round(result.OpenUnrealised, 2),
+                decimal.Round(result.Shares.ClosedResult, 2),
+                decimal.Round(result.Shares.ClosedFees, 2),
+                decimal.Round(result.Shares.OpenUnrealised, 2),
+                result.SessionOpen,
+                result.Opens?.ToUnixTimeMilliseconds());
         });
     }
 
@@ -200,7 +214,7 @@ public class TradesController(ISender sender) : ControllerBase
     private async Task<TradeResponse> Window(Guid id, CancellationToken cancellation)
     {
         TradeWindowInternal window = await sender.Send(new GetTradeQuery(id), cancellation);
-        return TradeResponses.Of(window.Item.Trade, window.Item.IdeaResult, window.Item.Milestones, window.LimitStop, window.Breakeven);
+        return TradeResponses.Of(window.Item, window.LimitStop, window.Breakeven);
     }
 
     /// <summary>

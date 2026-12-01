@@ -32,6 +32,10 @@ public static class FillKinds
                 return (FillKind.Exit, TradeCloseReason.Adl);
             case ExchangeFillType.Funding:
                 return (FillKind.Funding, null);
+            case ExchangeFillType.MarginCall:
+                // The forced close of the broker goes first, whoever sent the order (change take-moex-idea-trades, design.md,
+                // decision 7).
+                return (FillKind.Exit, TradeCloseReason.MarginCall);
         }
 
         if (TradeOrderId.Parse(fill.OrderLinkId) is { } link && link.TradeId == trade.Id
@@ -66,6 +70,6 @@ public static class FillKinds
     public static TradeFill ToTrade(ExchangeFill fill, Trade trade, IReadOnlyCollection<TradeOrder> orders)
     {
         (FillKind kind, TradeCloseReason? reason) = Of(fill, trade, orders);
-        return new TradeFill(fill.ExecId, trade.Id, fill.Side, fill.Price, fill.Quantity, fill.Fee, kind, reason, fill.Time);
+        return new TradeFill(fill.ExecId, trade.Id, fill.Side, fill.Price, fill.Quantity, fill.Fee, kind, reason, fill.Time, fill.FeeState);
     }
 }

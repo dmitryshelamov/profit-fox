@@ -27,6 +27,8 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
     public async Task<Trade> Handle(SetTradeHandStopCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        // The stop of a trade on a share is a stop order of the broker (change take-moex-idea-trades, design.md, decision 20).
+        TradeStops.RefuseShare(trade, "У сделки по акции стоп руками не ставится: стоп-заявка стоит у брокера.");
         TradeStops.RefuseNotOpen(trade.State);
         decimal price = await TradeStops.PriceAsync(market, trade.Symbol, cancellationToken) ?? throw new TradeConflictException("Цена пары неизвестна.");
         decimal tick = await TradeStops.TickAsync(market, trade.Symbol, cancellationToken);
@@ -62,6 +64,19 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IE
 /// </summary>
 internal static class TradeStops
 {
+    /// <summary>
+    ///     Refuses a change of a trade on a share with <paramref name="reason" />: its end, its stop and its plan are not
+    ///     changed (change take-moex-idea-trades, design.md, decision 20).
+    /// </summary>
+    /// <exception cref="TradeConflictException">The trade is on a share.</exception>
+    public static void RefuseShare(Trade trade, string reason)
+    {
+        if (trade.OnShare)
+        {
+            throw new TradeConflictException(reason);
+        }
+    }
+
     /// <exception cref="TradeConflictException">The trade is not open.</exception>
     public static void RefuseNotOpen(TradeState state)
     {

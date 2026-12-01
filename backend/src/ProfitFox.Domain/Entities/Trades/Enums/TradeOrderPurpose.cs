@@ -8,5 +8,15 @@ public enum TradeOrderPurpose
 {
     Entry,
     Close,
-    Milestone
+    Milestone,
+
+    /// <summary>
+    ///     The stop-loss stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 5).
+    /// </summary>
+    Stop,
+
+    /// <summary>
+    ///     The take-profit stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 5).
+    /// </summary>
+    Target
 }

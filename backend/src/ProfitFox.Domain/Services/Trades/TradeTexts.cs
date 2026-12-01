@@ -1,5 +1,7 @@
 using System.Globalization;
 
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+
 namespace ProfitFox.Domain.Services.Trades;
 
 /// <summary>
@@ -9,6 +11,32 @@ namespace ProfitFox.Domain.Services.Trades;
 public static class TradeTexts
 {
     private static readonly NumberFormatInfo Format = new NumberFormatInfo { NumberGroupSeparator = " ", NumberDecimalSeparator = "." };
+
+    /// <summary>
+    ///     The sign of a currency of a trade in the texts of the bench: <c>USDT</c>, or <c>₽</c> for the roubles of a share
+    ///     (change take-moex-idea-trades).
+    /// </summary>
+    public static string Currency(string currency)
+    {
+        return currency == "RUB" ? "₽" : currency;
+    }
+
+    /// <summary>
+    ///     The name of an exchange in the reasons of the trades: Bybit, or Т-Инвест for the broker of the shares.
+    /// </summary>
+    public static string Venue(Exchange exchange)
+    {
+        return exchange == Exchange.TInvest ? "Т-Инвест" : "Bybit";
+    }
+
+    /// <summary>
+    ///     «лот», «лота» or «лотов» for <paramref name="count" />.
+    /// </summary>
+    public static string Lots(long count)
+    {
+        long last = count % 10, tens = count % 100;
+        return last == 1 && tens != 11 ? "лот" : last is >= 2 and <= 4 && tens is < 12 or > 14 ? "лота" : "лотов";
+    }
 
     public static string Money(decimal value)
     {

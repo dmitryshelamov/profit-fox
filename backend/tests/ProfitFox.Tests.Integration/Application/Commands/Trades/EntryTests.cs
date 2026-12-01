@@ -93,37 +93,6 @@ public sealed class EntryTests
         Assert.That(refused!.Failed, Is.EqualTo(new[] { new EntryCheck("trader", false, "Торговый Worker не работает") }));
     }
 
-    // Change add-moex-ideas, task 6.3 (design.md, decision 9): until the trades in roubles come, an idea of a share is no entry.
-    [Test]
-    public async Task An_idea_of_a_share_is_refused_with_its_reason_and_nothing_is_written()
-    {
-        var idea = new Idea
-        {
-            Id = Guid.NewGuid(),
-            StrategyId = Guid.NewGuid(),
-            StrategyName = "breakout-long",
-            StrategyVersion = 7,
-            Timeframe = TimeSpan.FromHours(1),
-            Symbol = "SBER",
-            Exchange = ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest,
-            Side = EntrySide.Long,
-            Moment = DateTimeOffset.UtcNow.AddMinutes(-5),
-            Size = 10_000,
-            After = TimeSpan.FromHours(4),
-            CandleClose = 300
-        };
-        await _bench.Services.GetRequiredService<IIdeaRepository>().AddAsync(idea, CancellationToken.None);
-
-        TradeEntryRefusedException? refused = Assert.ThrowsAsync<TradeEntryRefusedException>(() => _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null)));
-        TradeEntryRefusedException? counted = Assert.ThrowsAsync<TradeEntryRefusedException>(() => _bench.Sender.Send(new PreviewEntryQuery(idea.Id, null, null)));
-
-        Assert.That(refused!.Failed, Is.EqualTo(new[] { new EntryCheck("exchange", false, "Вход по акциям ещё не сделан") }));
-        Assert.That(counted!.Failed, Is.EqualTo(refused.Failed));
-        Assert.That((await _bench.Services.GetRequiredService<ITradeRepository>().CountsAsync(CancellationToken.None)).Open, Is.Zero);
-        Assert.That(_bench.Bybit.Calls, Is.Empty, "Bybit is not asked of a share");
-    }
-
-    // Spec «Кросс-маржа».
     [Test]
     public async Task An_account_of_the_cross_margin_is_refused_and_its_mode_is_kept()
     {

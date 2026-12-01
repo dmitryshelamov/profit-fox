@@ -18,4 +18,5 @@ public sealed record TradeFill(
     decimal Fee,
     FillKind Kind,
     TradeCloseReason? Reason,
-    DateTimeOffset Time);
+    DateTimeOffset Time,
+    FillFeeState FeeState = FillFeeState.Fact);

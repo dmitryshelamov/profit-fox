@@ -13,31 +13,63 @@ export type ProfitLevel = Schemas['ProfitLevelRequest'];
 /** The most levels of a plan (spec trade-profit-protection «Параметры фиксации прибыли»). */
 export const maxProfitLevels = 5;
 
-/** The key of the state of the risk module. */
+/** The exchange of a set of the risk (change take-moex-idea-trades, design.md, decision 9): each has its own state and settings. */
+export type RiskExchange = 'bybit' | 'tinvest';
+
+/** The name of an exchange as the screens call it. */
+export const exchangeNames: Readonly<Record<RiskExchange, string>> = {
+  bybit: 'Bybit',
+  tinvest: 'Т-Инвест',
+};
+
+/** The key of the state of the risk module of every exchange; a prefix, so one invalidation renews both. */
 export const riskStateKey = ['risk', 'state'] as const;
-/** The key of the settings of the risk module. */
+/** The key of the settings of the risk module of every exchange. */
 export const riskSettingsKey = ['risk', 'settings'] as const;
+/** The key of the state of one exchange. */
+export const riskStateKeyOf = (exchange: RiskExchange) => [...riskStateKey, exchange] as const;
+/** The key of the settings of one exchange. */
+export const riskSettingsKeyOf = (exchange: RiskExchange) =>
+  [...riskSettingsKey, exchange] as const;
 
-export async function getRiskState(): Promise<RiskState> {
-  return unwrap(await api.GET('/api/risk/state'));
+export async function getRiskState(exchange: RiskExchange): Promise<RiskState> {
+  return unwrap(await api.GET('/api/risk/{exchange}/state', { params: { path: { exchange } } }));
 }
 
-export async function getRiskSettings(): Promise<RiskSettings> {
-  return unwrap(await api.GET('/api/risk/settings'));
+export async function getRiskSettings(exchange: RiskExchange): Promise<RiskSettings> {
+  return unwrap(await api.GET('/api/risk/{exchange}/settings', { params: { path: { exchange } } }));
 }
 
-/** Saves the settings; a refused field comes back as an error at it. */
+/** Saves the settings of an exchange; a refused field comes back as an error at it. */
 export async function saveRiskSettings(
+  exchange: RiskExchange,
   request: RiskSettingsRequest,
 ): Promise<Written<RiskSettings>> {
-  return written(await api.PUT('/api/risk/settings', { body: request }));
+  return written(
+    await api.PUT('/api/risk/{exchange}/settings', {
+      params: { path: { exchange } },
+      body: request,
+    }),
+  );
 }
 
-/** «Снять запрет»: refused (409) while a trade still closes, with the reason. */
-export async function liftHalt(): Promise<
-  { readonly ok: true } | { readonly ok: false; readonly reason: string }
-> {
-  const result = await api.POST('/api/risk/halt/lift');
+/** What the broker says of the rate of its fee now (spec trade-risk «Подсказка ставки комиссии»). */
+export type FeeProbe = Schemas['FeeProbeResponse'];
+
+/** «Спросить у брокера»: the rate of the fee by a preview of a purchase; nothing is placed and nothing saved. */
+export async function probeFee(): Promise<FeeProbe> {
+  return unwrap(
+    await api.POST('/api/risk/{exchange}/fee-probe', { params: { path: { exchange: 'tinvest' } } }),
+  );
+}
+
+/** «Снять запрет» of one exchange: refused (409) while a trade still closes, with the reason. */
+export async function liftHalt(
+  exchange: RiskExchange,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+  const result = await api.POST('/api/risk/{exchange}/halt/lift', {
+    params: { path: { exchange } },
+  });
   if (result.response.ok) {
     return { ok: true };
   }

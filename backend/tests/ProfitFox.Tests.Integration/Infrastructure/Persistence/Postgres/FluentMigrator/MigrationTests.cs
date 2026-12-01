@@ -38,7 +38,7 @@ public sealed class MigrationTests
 
     private static readonly string[] AccountTables = ["exchange_accounts"];
 
-    private static readonly string[] TradeTables = ["trade_fills", "trade_halt", "trade_orders", "trade_settings", "trader_lease", "trades"];
+    private static readonly string[] TradeTables = ["trade_carry", "trade_fills", "trade_halt", "trade_orders", "trade_settings", "trader_lease", "trades"];
 
     private static readonly string[] Tables = [.. BacktestTables.Concat(IdeaTables).Concat(ScoreTables).Concat(AccountTables).Concat(TradeTables).Order(StringComparer.Ordinal)];
 
@@ -70,7 +70,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -539,7 +539,8 @@ public sealed class MigrationTests
         string[] accounts = await ColumnsOf(connection, ["exchange_accounts"]);
         runner.MigrateUp(202611280008);
         string[] all = await TablesOf(connectionString);
-        Assert.That(all, Is.EqualTo(Tables));
+        // The charges for the carry come later (change take-moex-idea-trades).
+        Assert.That(all, Is.EqualTo(Tables.Except(["trade_carry"]).ToArray()));
 
         await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now()), ('00000000-0000-0000-0000-00000000000b', 'Суб', 'k2', '\\x00', '\\x00', '\\x00', 2, now())");
         await AddTrade(connection, "00000000-0000-0000-0000-00000000000a", "BTCUSDT", "open");
@@ -863,9 +864,13 @@ public sealed class MigrationTests
         // The accounts of the generator are not in the table: the check of the reference is off for these rows only.
         await connection.OpenAsync();
         await connection.ExecuteAsync("SET session_replication_role = replica");
+        // The insert of the schema of then: the columns of the exchange of a trade come later (change take-moex-idea-trades).
+        string insert = TradeRows.InsertTrade
+            .Replace(", exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds", "", StringComparison.Ordinal)
+            .Replace(", @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds", "", StringComparison.Ordinal);
         foreach (Trade trade in new[] { beyond, below, closed })
         {
-            await connection.ExecuteAsync(TradeRows.InsertTrade, TradeRows.Insert(trade));
+            await connection.ExecuteAsync(insert, TradeRows.Insert(trade));
         }
 
         await connection.ExecuteAsync("SET session_replication_role = DEFAULT");

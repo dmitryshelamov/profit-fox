@@ -66,6 +66,7 @@ public static class TradeNames
             TradeCloseReason.Trailing => "trailing",
             TradeCloseReason.Milestone => "milestone",
             TradeCloseReason.LossLimit => "lossLimit",
+            TradeCloseReason.MarginCall => "marginCall",
             _ => "exchange"
         };
     }
@@ -121,6 +122,8 @@ public static class TradeNames
         {
             TradeOrderPurpose.Entry => "entry",
             TradeOrderPurpose.Milestone => "milestone",
+            TradeOrderPurpose.Stop => "stop",
+            TradeOrderPurpose.Target => "target",
             _ => "close"
         };
     }
@@ -131,6 +134,8 @@ public static class TradeNames
         {
             "entry" => TradeOrderPurpose.Entry,
             "milestone" => TradeOrderPurpose.Milestone,
+            "stop" => TradeOrderPurpose.Stop,
+            "target" => TradeOrderPurpose.Target,
             _ => TradeOrderPurpose.Close
         };
     }

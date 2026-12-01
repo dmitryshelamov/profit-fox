@@ -33,8 +33,13 @@ public static class InfrastructureRegistrar
         services.AddSingleton(new ScannerSettings());
         services.AddSingleton(new IdeasSettings());
         services.AddSingleton(new TradingSettings());
+        // The switches of the trades on the shares (change take-moex-idea-trades, design.md, decision 17): read by the API — the
+        // entry, the button and the state of the risk — and by the trading Worker; off unless the host turns them on.
+        // Read when first resolved, from the configuration the host ends with.
+        services.AddSingleton(_ => configuration.GetSection("Trading:TInvest").Get<TInvestTrading>() ?? new TInvestTrading());
         services.AddTransient<IdeaLibrary>();
         services.AddTransient<EntryContextReader>();
+        services.AddSingleton<ShareReads>();
         services.AddSingleton<LiveCandleHub>();
         // The limit of the reads of the page of a pair, one for the process: the journal tells of each step once a minute.
         services.AddSingleton<PageReads>();

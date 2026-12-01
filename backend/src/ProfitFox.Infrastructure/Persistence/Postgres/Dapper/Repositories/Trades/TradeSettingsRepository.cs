@@ -3,6 +3,8 @@ using Dapper;
 using Npgsql;
 
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
@@ -14,7 +16,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 /// </summary>
 internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITradeSettingsRepository
 {
-    public async Task<TradeSettings> GetAsync(CancellationToken cancellationToken)
+    public async Task<TradeSettings> GetAsync(Exchange exchange, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         Row? row = await connection.QuerySingleOrDefaultAsync<Row>(new CommandDefinition(
@@ -23,9 +25,10 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
                    max_open_trades AS "MaxOpenTrades", max_total_amount AS "MaxTotalAmount", max_loss_percent AS "MaxLossPercent", max_day_loss AS "MaxDayLoss",
                    expiry_margin_minutes AS "ExpiryMarginMinutes", entry_wait_seconds AS "EntryWaitSeconds", stop_attempts AS "StopAttempts", saved_at AS "SavedAt",
                    profit_protection AS "ProfitProtection", breakeven_trigger AS "BreakevenTrigger", profit_levels::text AS "ProfitLevels",
-                   trailing_trigger AS "TrailingTrigger", trailing_distance AS "TrailingDistance"
-            FROM trade_settings WHERE id = 1
+                   trailing_trigger AS "TrailingTrigger", trailing_distance AS "TrailingDistance", fee_percent AS "FeePercent"
+            FROM trade_settings WHERE id = @Id
             """,
+            new { Id = TradeHaltRepository.Id(exchange) },
             cancellationToken: cancellationToken));
         return row is null
             ? TradeSettings.Empty
@@ -44,19 +47,20 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
                 StopAttempts = row.StopAttempts ?? TradeSettings.DefaultStopAttempts,
                 SavedAt = row.SavedAt,
                 ProfitProtection = row.ProfitProtection,
-                Profit = ProfitPlanColumns.Of(row.BreakevenTrigger, row.ProfitLevels, row.TrailingTrigger, row.TrailingDistance)
+                Profit = ProfitPlanColumns.Of(row.BreakevenTrigger, row.ProfitLevels, row.TrailingTrigger, row.TrailingDistance),
+                FeePercent = row.FeePercent
             };
     }
 
-    public async Task SaveAsync(TradeSettings settings, CancellationToken cancellationToken)
+    public async Task SaveAsync(Exchange exchange, TradeSettings settings, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO trade_settings (id, default_account_id, default_amount, leverage, max_amount, max_open_trades, max_total_amount, max_loss_percent, max_day_loss,
+            INSERT INTO trade_settings (id, exchange, fee_percent, default_account_id, default_amount, leverage, max_amount, max_open_trades, max_total_amount, max_loss_percent, max_day_loss,
                                         expiry_margin_minutes, entry_wait_seconds, stop_attempts, saved_at,
                                         profit_protection, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
-            VALUES (1, @DefaultAccountId, @DefaultAmount, @Leverage, @MaxAmount, @MaxOpenTrades, @MaxTotalAmount, @MaxLossPercent, @MaxDayLoss,
+            VALUES (@Id, @Exchange, @FeePercent, @DefaultAccountId, @DefaultAmount, @Leverage, @MaxAmount, @MaxOpenTrades, @MaxTotalAmount, @MaxLossPercent, @MaxDayLoss,
                     @ExpiryMarginMinutes, @EntryWaitSeconds, @StopAttempts, @SavedAt,
                     @ProfitProtection, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
             ON CONFLICT (id) DO UPDATE SET
@@ -65,10 +69,13 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
                 max_loss_percent = EXCLUDED.max_loss_percent, max_day_loss = EXCLUDED.max_day_loss, expiry_margin_minutes = EXCLUDED.expiry_margin_minutes,
                 entry_wait_seconds = EXCLUDED.entry_wait_seconds, stop_attempts = EXCLUDED.stop_attempts, saved_at = EXCLUDED.saved_at,
                 profit_protection = EXCLUDED.profit_protection, breakeven_trigger = EXCLUDED.breakeven_trigger, profit_levels = EXCLUDED.profit_levels,
-                trailing_trigger = EXCLUDED.trailing_trigger, trailing_distance = EXCLUDED.trailing_distance
+                trailing_trigger = EXCLUDED.trailing_trigger, trailing_distance = EXCLUDED.trailing_distance, fee_percent = EXCLUDED.fee_percent
             """,
             new
             {
+                Id = TradeHaltRepository.Id(exchange),
+                Exchange = Exchanges.Name(exchange),
+                settings.FeePercent,
                 settings.DefaultAccountId,
                 settings.DefaultAmount,
                 settings.Leverage,
@@ -125,5 +132,7 @@ internal sealed class TradeSettingsRepository(NpgsqlDataSource database) : ITrad
         public decimal? TrailingTrigger { get; init; }
 
         public decimal? TrailingDistance { get; init; }
+
+        public decimal? FeePercent { get; init; }
     }
 }

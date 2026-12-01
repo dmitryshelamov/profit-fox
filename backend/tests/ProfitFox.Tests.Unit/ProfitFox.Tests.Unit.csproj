@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <Using Include="NUnit.Framework"/>
+        <Using Include="ProfitFox.Tests.Shared.Repositories"/>
     </ItemGroup>
 
     <ItemGroup>

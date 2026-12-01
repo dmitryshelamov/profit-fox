@@ -25,8 +25,13 @@ namespace ProfitFox.Tests.Integration.Exchange;
 ///     broker in <c>Status.Detail</c> and its text in the trailer <c>message</c>, as T-Invest does, or keeps silent; and
 ///     refuses <c>GetMarginAttributes</c> and <c>GetPositions</c> of an account <c>GetAccounts</c> does not name; answers a page of HTML with an HTTP status in place of gRPC; and records every call with its headers. The package of T-Invest has the clients only, so the services are bound here by
 ///     the names of the contract. Its certificate is that of <see cref="TestCertificates.Server" /> unless another is given.
+///     Change take-moex-idea-trades, task 5.1: it also keeps the books of the broker — the orders per account with the
+///     idempotency by <c>order_id</c>, the stop orders, the positions in shares with <c>balance</c> and <c>blocked</c>, the
+///     operations —, answers the services of the orders, the stop orders, the market data and the operations, and serves the
+///     three streams; where the behaviour of the broker is not known, it is a switch of this class (see
+///     <c>FakeTInvest.Broker.cs</c>).
 /// </summary>
-public sealed class FakeTInvest : IAsyncDisposable
+public sealed partial class FakeTInvest : IAsyncDisposable
 {
     /// <summary>
     ///     The text of the broker a refusal sends in its trailers; it must reach neither the journal nor an answer.
@@ -50,6 +55,7 @@ public sealed class FakeTInvest : IAsyncDisposable
         Answer("GetInfo", new GetInfoResponse { Tariff = "investor" });
         Answer("GetMarginAttributes", new GetMarginAttributesResponse());
         Positions(0m);
+        BrokerDefaults();
     }
 
     /// <summary>
@@ -92,6 +98,12 @@ public sealed class FakeTInvest : IAsyncDisposable
         host.Use(fake.Page);
         host.MapGrpcService<FakeUsersService>();
         host.MapGrpcService<FakeOperationsService>();
+        host.MapGrpcService<FakeOrdersService>();
+        host.MapGrpcService<FakeStopOrdersService>();
+        host.MapGrpcService<FakeMarketDataService>();
+        host.MapGrpcService<FakeOrdersStreamService>();
+        host.MapGrpcService<FakeOperationsStreamService>();
+        host.MapGrpcService<FakeMarketDataStreamService>();
         await host.StartAsync();
         int port = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()).Port;
         fake._host = host;
@@ -225,20 +237,38 @@ public sealed class FakeTInvest : IAsyncDisposable
     internal async Task<TResponse> Handle<TResponse>(string method, IMessage request, ServerCallContext context)
         where TResponse : IMessage
     {
-        Func<IMessage, ServerCallContext, Task<IMessage>> answer;
+        Func<IMessage, ServerCallContext, Task<IMessage>> answer = Begin(method, request, context);
+        var response = (TResponse)await answer(request, context);
+        if (RateHeaders is { } headers)
+        {
+            await context.WriteResponseHeadersAsync(headers);
+        }
+
+        return response;
+    }
+
+    // The record of a call and the checks that come before any answer: the token the broker does not take, the account the token
+    // does not see. Returns the answer given for the method.
+    private Func<IMessage, ServerCallContext, Task<IMessage>> Begin(string method, IMessage request, ServerCallContext context)
+    {
         lock (_gate)
         {
-            Calls.Add((method, context.RequestHeaders.ToDictionary(header => header.Key, header => header.Value, StringComparer.Ordinal), request, context.Deadline));
-            answer = _answers[method];
+            IReadOnlyDictionary<string, string> headers = context.RequestHeaders.ToDictionary(header => header.Key, header => header.Value, StringComparer.Ordinal);
+            Calls.Add((method, headers, request, context.Deadline));
+            if (headers.TryGetValue("authorization", out string? authorization) && _rejected.Contains(authorization))
+            {
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "40003"), new Metadata { { "message", BrokerText } });
+            }
+
             if (AccountOf(request) is { } account && !_known.Contains(account))
             {
                 // As the real broker does, an account the token does not see is not answered for (second round of the review,
                 // finding 4). Which status and number the real one gives is task 7.2; NOT_FOUND 50002 until then.
                 throw new RpcException(new Status(StatusCode.NotFound, UnknownAccount), new Metadata { { "message", BrokerText } });
             }
-        }
 
-        return (TResponse)await answer(request, context);
+            return _answers[method];
+        }
     }
 
     // The account at the broker a request is about, for the requests that have one.
@@ -248,25 +278,35 @@ public sealed class FakeTInvest : IAsyncDisposable
         {
             GetMarginAttributesRequest margin => margin.AccountId,
             PositionsRequest positions => positions.AccountId,
+            PostOrderRequest post => post.AccountId,
+            GetOrderStateRequest state => state.AccountId,
+            GetMaxLotsRequest maxLots => maxLots.AccountId,
+            GetOrderPriceRequest price => price.AccountId,
+            PostStopOrderRequest stop => stop.AccountId,
+            GetStopOrdersRequest stops => stops.AccountId,
+            CancelStopOrderRequest cancel => cancel.AccountId,
+            GetOperationsByCursorRequest operations => operations.AccountId,
+            OrderStateStreamRequest orders => orders.Accounts.FirstOrDefault(),
+            PositionsStreamRequest positions => positions.Accounts.FirstOrDefault(),
             _ => null
         };
     }
 
-    internal static Method<TRequest, TResponse> Unary<TRequest, TResponse>(string service, string name)
+    internal static Method<TRequest, TResponse> Unary<TRequest, TResponse>(string service, string name, MethodType type = MethodType.Unary)
         where TRequest : class, IMessage<TRequest>, new()
         where TResponse : class, IMessage<TResponse>, new()
     {
         var requests = new MessageParser<TRequest>(() => new TRequest());
         var responses = new MessageParser<TResponse>(() => new TResponse());
         return new Method<TRequest, TResponse>(
-            MethodType.Unary,
+            type,
             service,
             name,
             Marshallers.Create(message => message.ToByteArray(), requests.ParseFrom),
             Marshallers.Create(message => message.ToByteArray(), responses.ParseFrom));
     }
 
-    private static MoneyValue Rubles(decimal value)
+    internal static MoneyValue Rubles(decimal value)
     {
         long units = (long)decimal.Truncate(value);
         return new MoneyValue { Currency = "rub", Units = units, Nano = (int)((value - units) * 1_000_000_000m) };
@@ -325,10 +365,17 @@ public class FakeOperationsService(FakeTInvest fake)
     public static void BindService(ServiceBinderBase binder, FakeOperationsService? service)
     {
         binder.AddMethod(FakeTInvest.Unary<PositionsRequest, PositionsResponse>(Service, "GetPositions"), service is null ? null! : service.GetPositions);
+        binder.AddMethod(FakeTInvest.Unary<GetOperationsByCursorRequest, GetOperationsByCursorResponse>(Service, "GetOperationsByCursor"), service is null ? null! : service.GetOperationsByCursor);
     }
 
-    public virtual Task<PositionsResponse> GetPositions(PositionsRequest request, ServerCallContext context)
+    public virtual async Task<PositionsResponse> GetPositions(PositionsRequest request, ServerCallContext context)
     {
-        return fake.Handle<PositionsResponse>("GetPositions", request, context);
+        PositionsResponse answer = await fake.Handle<PositionsResponse>("GetPositions", request, context);
+        return fake.WithSecurities(request.AccountId, answer);
+    }
+
+    public virtual Task<GetOperationsByCursorResponse> GetOperationsByCursor(GetOperationsByCursorRequest request, ServerCallContext context)
+    {
+        return fake.Handle<GetOperationsByCursorResponse>("GetOperationsByCursor", request, context);
     }
 }

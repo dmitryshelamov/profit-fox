@@ -2,17 +2,18 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
-import { riskStateKey } from '@/api/risk';
-import { riskRefreshMs } from '@/api/risk';
+import { riskRefreshMs, riskStateKey } from '@/api/risk';
 import {
+  brokerLines,
   closeTrade,
   listTrades,
   notPlaced,
   resolveTrade,
+  tokenRefusedTrade,
   type Trade,
   tradesKey,
 } from '@/api/trades';
-import { HaltBanner, RiskStrip } from '@/pages/risk/RiskStrip';
+import { HaltBanner, RiskLink, RiskStrip } from '@/pages/risk/RiskStrip';
 import { useRiskState } from '@/pages/risk/useRiskState';
 import { localClock } from '@/shared/time';
 import { Button, buttonLook } from '@/shared/ui/Button';
@@ -24,8 +25,8 @@ import { Tabs } from '@/shared/ui/Tabs';
 import { useListSettings } from '@/shared/ui/useListSettings';
 import { useNow } from '@/shared/ui/useNow';
 
-import { amountWords, signedUsdt } from './format';
-import { closedTradeColumns, openTradeColumns } from './tradeColumns';
+import { moneyWords, opensWords, signedIn } from './format';
+import { amountText, closedTradeColumns, isShare, openTradeColumns } from './tradeColumns';
 import { TradeWindow } from './TradeWindow';
 
 export type TradesTab = 'open' | 'closed';
@@ -52,7 +53,8 @@ export function TradesPage({
 }) {
   const client = useQueryClient();
   const now = useNow(15_000);
-  const risk = useRiskState();
+  const risk = useRiskState('bybit');
+  const shareRisk = useRiskState('tinvest');
   const openList = useListSettings('trades-open', { field: 'created', descending: true });
   const closedList = useListSettings('trades-closed', { field: 'exitTime', descending: true });
   const open = useQuery({
@@ -107,31 +109,63 @@ export function TradesPage({
 
   const openWindow = (row: Trade) => onTrade(row.id);
   const rows = open.data?.items ?? [];
-  const errored = rows.filter((trade) => trade.state === 'error' && trade.reason);
+  const closedRows = closed.data?.items ?? [];
+  const errored = rows.filter(
+    (trade) => trade.state === 'error' && trade.reason && !tokenRefusedTrade(trade),
+  );
+  const tokens = rows.filter(tokenRefusedTrade);
   const unplaced = rows.flatMap(notPlaced);
-  const polled = risk.data?.polled ?? [];
+  const loose = [...rows, ...closedRows].flatMap(brokerLines);
+  const polled = [
+    ...(risk.data?.polled ?? []).map((account) => ({ ...account, exchange: 'Bybit' })),
+    ...(shareRisk.data?.polled ?? []).map((account) => ({ ...account, exchange: 'Т-Инвест' })),
+  ];
+
+  // A strip for each exchange whose set is given or that has trades or accounts (spec trade-risk «Полосы риска по биржам»).
+  const shares = [...rows, ...closedRows].some(isShare);
+  const shareStrip =
+    shareRisk.data !== undefined &&
+    (shareRisk.data.limitsSet ||
+      Number(shareRisk.data.exchangeAccounts) > 0 ||
+      Number(shareRisk.data.openTrades) > 0 ||
+      shares ||
+      Number(counts?.shareClosedResult ?? 0) !== 0 ||
+      Number(counts?.shareClosedFees ?? 0) !== 0 ||
+      Number(counts?.shareOpenUnrealised ?? 0) !== 0);
+  const bothStrips =
+    shareStrip && risk.data?.limitsSet === true && shareRisk.data?.limitsSet === true;
+  const sessionOpen = open.data?.sessionOpen ?? shareRisk.data?.sessionOpen;
+  const opens = open.data?.opens ?? shareRisk.data?.opens;
 
   return (
     <Page>
       <PageTitle
         title="Сделки"
-        hint="Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок сделку закрывает стенд."
+        hint="Реальные сделки по идеям на Bybit и по акциям через Т-Инвест. Стоп и цель стоят у биржи или брокера, в срок сделку закрывает стенд."
       >
         <Link to="/risk" className={buttonLook('ghost')}>
           Риск →
         </Link>
       </PageTitle>
       {risk.data?.halt.haltedAt != null && (
-        <HaltBanner halt={risk.data.halt}>
+        <HaltBanner halt={risk.data.halt} exchange="bybit" named={shareStrip}>
           <Link to="/risk" className={buttonLook('ghost')}>
             Открыть «Риск» →
           </Link>
+        </HaltBanner>
+      )}
+      {shareRisk.data?.halt.haltedAt != null && (
+        <HaltBanner halt={shareRisk.data.halt} exchange="tinvest">
+          <RiskLink exchange="tinvest" className={buttonLook('ghost')}>
+            Открыть «Риск» →
+          </RiskLink>
         </HaltBanner>
       )}
       {risk.data &&
         (risk.data.limitsSet ? (
           <RiskStrip
             state={risk.data}
+            named={bothStrips}
             closed={
               counts === undefined
                 ? undefined
@@ -151,12 +185,52 @@ export function TradesPage({
             , чтобы входить в идеи.
           </p>
         ))}
+      {shareStrip &&
+        shareRisk.data &&
+        (shareRisk.data.limitsSet ? (
+          <RiskStrip
+            state={shareRisk.data}
+            named={bothStrips}
+            closed={
+              counts === undefined
+                ? undefined
+                : { result: counts.shareClosedResult, fees: counts.shareClosedFees }
+            }
+            unrealised={counts?.shareOpenUnrealised}
+          />
+        ) : (
+          <p
+            role="status"
+            className="rounded-[10px] border border-line bg-panel px-6 py-5 text-warn"
+          >
+            Задайте пределы Т-Инвест в разделе{' '}
+            <RiskLink exchange="tinvest" className="underline">
+              Риск
+            </RiskLink>
+            , чтобы входить в идеи акций.
+          </p>
+        ))}
       {polled.length > 0 && (
         <ul aria-label="Связь с биржей" className="flex flex-col gap-1 text-warn">
           {polled.map((account) => (
             <li key={account.id}>
-              {account.name} ведётся опросом с {localClock(Number(account.since))}: поток Bybit
-              оборван
+              {account.name} ведётся опросом с {localClock(Number(account.since))}: поток{' '}
+              {account.exchange} оборван
+            </li>
+          ))}
+        </ul>
+      )}
+      {(loose.length > 0 || tokens.length > 0) && (
+        <ul aria-label="Брокер" className="flex flex-col gap-1 text-warn">
+          {loose.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+          {tokens.map((trade) => (
+            <li key={trade.id}>
+              {trade.reason}{' '}
+              <Link to="/accounts" className="underline">
+                Аккаунты →
+              </Link>
             </li>
           ))}
         </ul>
@@ -207,6 +281,7 @@ export function TradesPage({
                   setAsked,
                   (trade) => resolve.mutate({ trade, skipCheck: false }),
                   resolving,
+                  sessionOpen,
                 )}
                 dense
                 rows={open.data.items}
@@ -328,6 +403,8 @@ export function TradesPage({
       {asked !== null && (
         <CloseDialog
           trade={asked}
+          sessionOpen={sessionOpen}
+          opens={opens}
           onClose={() => setAsked(null)}
           onDone={(reason) => {
             setAsked(null);
@@ -343,10 +420,14 @@ export function TradesPage({
 /** The question before «Закрыть по рынку» (spec idea-trades «Закрытие вручную»): it names the pair, side, amount, result. */
 function CloseDialog({
   trade,
+  sessionOpen,
+  opens,
   onClose,
   onDone,
 }: {
   readonly trade: Trade;
+  readonly sessionOpen: boolean | null | undefined;
+  readonly opens: number | string | null | undefined;
   readonly onClose: () => void;
   readonly onDone: (refusal: string | null) => void;
 }) {
@@ -363,10 +444,19 @@ function CloseDialog({
       onClose={onClose}
     >
       <p className="text-muted">
-        {side} на {amountWords(trade.amount)} USDT, сейчас {signedUsdt(trade.unrealised)} USDT.
-        Стенд {trade.side === 'short' ? 'купит' : 'продаст'} всю позицию по рынку; стоп и цель
-        снимет биржа.
+        {side} на{' '}
+        {isShare(trade) ? amountText(trade) : `${moneyWords(trade.amount, trade.currency)}`}, сейчас{' '}
+        {signedIn(trade.unrealised, trade.currency)}. Стенд{' '}
+        {trade.side === 'short' ? 'купит' : 'продаст'} всю позицию по рынку; стоп и цель{' '}
+        {isShare(trade) ? 'снимет стенд' : 'снимет биржа'}.
       </p>
+      {isShare(trade) && sessionOpen === false && (
+        <p className="text-warn">
+          Основная сессия закрыта: заявка уйдёт после открытия
+          {opens === null || opens === undefined ? '' : `, ${opensWords(opens, Date.now())}`}; стоп
+          и цель у брокера стоят до этого.
+        </p>
+      )}
       <span className="flex justify-end gap-2">
         <Button onClick={onClose}>Не закрывать</Button>
         <Button

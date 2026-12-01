@@ -1,5 +1,8 @@
 /** The words of the numbers of «Сделки», «Риск» and the entry dialog (change take-idea-trades). */
 
+import { onDayClockText } from '@/pages/market/format';
+import { localClock } from '@/shared/time';
+
 type Value = number | string | null | undefined;
 
 const none = (value: Value): value is null | undefined =>
@@ -85,4 +88,70 @@ export function spanText(ms: number): string {
   }
 
   return `${rest} мин`;
+}
+
+/** The sign of a currency in a sum: `USDT`, `₽`. */
+export const currencyWord = (currency: string | null | undefined): string =>
+  currency === 'RUB' ? '₽' : 'USDT';
+
+/** A sum with its currency: `9 201 ₽`, `300 USDT`. */
+export function moneyWords(value: Value, currency: string | null | undefined): string {
+  return none(value) ? '—' : `${amountWords(value)} ${currencyWord(currency)}`;
+}
+
+/**
+ * A loss as a negative number without the currency: `−4.20` of USDT as before, `−1 200` of roubles — whole roubles without
+ * kopecks (change take-moex-idea-trades, spec trade-risk «Состояние набора Т-Инвест»).
+ */
+export function lossIn(value: Value, currency: string | null | undefined): string {
+  if (currency !== 'RUB') {
+    return lossWords(value);
+  }
+
+  if (none(value)) {
+    return '—';
+  }
+
+  const amount = Math.abs(Number(value));
+  return amount === 0 ? '0' : `−${amountWords(amount)}`;
+}
+
+/** A signed result with its currency: `+1.18 USDT` as before, `−28.50 ₽` for roubles with the thousands apart. */
+export function signedIn(value: Value, currency: string | null | undefined): string {
+  if (currency !== 'RUB') {
+    return `${signedUsdt(value)} USDT`;
+  }
+
+  if (none(value)) {
+    return '—';
+  }
+
+  const amount = Number(value);
+  return `${amount < 0 ? '−' : '+'}${grouped(Math.abs(amount).toFixed(2))} ₽`;
+}
+
+/** A count of lots: `3 лота`. */
+export const lotsWords = (lots: number): string =>
+  `${lots} ${plural(lots, ['лот', 'лота', 'лотов'])}`;
+
+/**
+ * The moment the main session opens, said from now: `сегодня в 10:00`, `завтра в 10:00`, else the day of the week and the
+ * time (`во вторник в 10:00`), in the zone of the browser.
+ */
+export function opensWords(ms: Value, now: number): string {
+  if (none(ms)) {
+    return '';
+  }
+
+  const at = new Date(Number(ms));
+  const today = new Date(now);
+  const midnight = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((midnight(at) - midnight(today)) / 86_400_000);
+  const clock = localClock(at.getTime());
+  if (days === 0) {
+    return `сегодня в ${clock}`;
+  }
+
+  return days === 1 ? `завтра в ${clock}` : onDayClockText(at.getTime());
 }

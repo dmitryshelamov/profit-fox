@@ -695,8 +695,8 @@ describe('the accounts of Bybit read elsewhere after a change in «Аккаун�
         accounts = [{ ...ideas, name: 'Запасной' }];
         return json(accounts[0]);
       },
-      'GET /api/risk/state': () => json(riskState()),
-      'GET /api/risk/settings': () => json(riskSettings()),
+      'GET /api/risk/bybit/state': () => json(riskState()),
+      'GET /api/risk/bybit/settings': () => json(riskSettings()),
     });
     const { history } = renderApp('/risk');
     await waitFor(async () => expect(await offered()).toContain('Основной'));

@@ -29,6 +29,7 @@ public sealed record TradeOrder(
     decimal? Price = null,
     int? Level = null,
     bool CancelRequested = false,
+    Guid? RequestId = null,
     DateTimeOffset? SentAt = null,
     DateTimeOffset? EndedAt = null)
 {

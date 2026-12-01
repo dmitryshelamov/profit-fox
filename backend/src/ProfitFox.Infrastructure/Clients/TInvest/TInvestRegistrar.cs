@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
+using ProfitFox.Application.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Accounts;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
@@ -37,7 +38,46 @@ internal static class TInvestRegistrar
             provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
             provider.GetRequiredService<TInvestCertificates>()));
         services.AddSingleton(Reader);
+        ShareBroker(configuration, services);
         services.AddTransient(provider => new Lazy<ITInvestAccountReader>(provider.GetRequiredService<ITInvestAccountReader>));
+    }
+
+    /// <summary>
+    ///     The broker of the trades on the shares (change take-moex-idea-trades, design.md, decisions 1, 11, 14, 15 and 19): the
+    ///     limiter of the requests with the budgets <c>Trading:TInvest:Limits</c>, the metrics, the wrapper of the calls, the
+    ///     broker and its two streams, one of each for the process. They share the channel of the reader, and a root file that
+    ///     does not read leaves them answering as a broker that is unavailable.
+    /// </summary>
+    private static void ShareBroker(IConfiguration configuration, IServiceCollection services)
+    {
+        services.AddSingleton(configuration.GetSection("Trading:TInvest:Limits").Get<TInvestLimits>() ?? new TInvestLimits());
+        services.AddSingleton(provider => new TInvestRequestGate(provider.GetRequiredService<TInvestLimits>(), provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddSingleton<TInvestMetrics>();
+        services.AddSingleton(provider => new TInvestCall(
+            provider.GetRequiredService<IOptions<TInvestSettings>>().Value,
+            provider.GetRequiredService<TInvestRequestGate>(),
+            provider.GetRequiredService<TInvestMetrics>(),
+            provider.GetService<ILogger<TInvestCall>>()));
+        services.AddSingleton(provider => new TInvestClients(() => provider.GetRequiredService<TInvestChannel>()));
+        services.AddSingleton(provider => new TInvestStreamLoop(
+            provider.GetRequiredService<TInvestCall>(),
+            provider.GetRequiredService<TInvestRequestGate>(),
+            provider.GetRequiredService<TInvestMetrics>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<ILogger<TInvestStreamLoop>>()));
+        services.AddSingleton<IShareBroker>(provider => new TInvestShareBroker(
+            provider.GetRequiredService<TInvestClients>(),
+            provider.GetRequiredService<TInvestCall>(),
+            provider.GetService<TInvestTrading>() ?? new TInvestTrading(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddSingleton<IShareBrokerStream>(provider => new TInvestAccountStream(
+            provider.GetRequiredService<TInvestClients>(),
+            provider.GetRequiredService<TInvestStreamLoop>(),
+            provider.GetService<ILogger<TInvestAccountStream>>()));
+        services.AddSingleton<ISharePriceStream>(provider => new TInvestPriceStream(
+            provider.GetRequiredService<TInvestClients>(),
+            provider.GetRequiredService<TInvestStreamLoop>(),
+            provider.GetService<ILogger<TInvestPriceStream>>()));
     }
 
     /// <summary>

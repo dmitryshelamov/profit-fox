@@ -8,10 +8,11 @@ import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 
 import { EntryDialog } from './EntryDialog';
+import { opensWords } from './format';
 
 /**
- * Why an entry is impossible by the state of the risk module alone (spec idea-trades «Кнопка „Войти“ у идеи»), or none:
- * no request to the exchange is made for it.
+ * Why an entry into a pair of Bybit is impossible by the state of the risk module alone (spec idea-trades «Кнопка „Войти“ у
+ * идеи»), or none: no request to the exchange is made for it.
  */
 export function entryBlock(
   state: RiskState | undefined,
@@ -43,12 +44,57 @@ export function entryBlock(
 }
 
 /**
+ * Why an entry into a share is impossible by the state of the risk module of T-Invest alone (change take-moex-idea-trades,
+ * spec idea-trades «Кнопка „Войти“ у идеи акции»), or none: the switches of the server, the account, the limits, the halt
+ * of T-Invest — a halt of Bybit is not here —, the shorts for a short and the main session.
+ */
+export function shareEntryBlock(
+  state: RiskState | undefined,
+  reading: 'pending' | 'error' | 'ready',
+  side: string,
+  now: number,
+): string | null {
+  if (state === undefined) {
+    return reading === 'error' ? 'не удалось прочитать состояние риска' : 'читаем состояние риска';
+  }
+
+  if (!state.tradingEnabled) {
+    return 'торговля по акциям выключена на сервере';
+  }
+
+  if (Number(state.exchangeAccounts) === 0) {
+    return 'добавьте аккаунт Т-Инвест в «Аккаунтах»';
+  }
+
+  if (!state.limitsSet) {
+    return 'задайте пределы Т-Инвест в разделе «Риск»';
+  }
+
+  if (state.halt.haltedAt !== null && state.halt.haltedAt !== undefined) {
+    return 'вход по акциям запрещён стоп-краном Т-Инвест';
+  }
+
+  if (side === 'short' && !state.shortsEnabled) {
+    return 'шорты по акциям выключены на сервере';
+  }
+
+  if (state.sessionOpen === false) {
+    return state.opens === null || state.opens === undefined
+      ? 'основная сессия закрыта'
+      : `основная сессия закрыта, откроется ${opensWords(state.opens, now)}`;
+  }
+
+  return state.traderAlive ? null : 'нет торгового Worker’а: вход некому отправить';
+}
+
+/**
  * The column «Сделка» of the tables of ideas (spec idea-trades «Кнопка „Войти“ у идеи»): the state of the trade of the
  * idea, or «Войти» of an open idea — disabled with the reason in its hint — which opens the entry dialog. A click in it
  * is not a click on the row.
  */
 export function TradeCell({ idea }: { readonly idea: Idea }) {
-  const risk = useRiskState();
+  const share = idea.exchange === 'tinvest';
+  const risk = useRiskState(share ? 'tinvest' : 'bybit');
   const [entering, setEntering] = useState(false);
   const trade = idea.trade;
   if (trade) {
@@ -65,11 +111,11 @@ export function TradeCell({ idea }: { readonly idea: Idea }) {
     return null;
   }
 
-  // The entry into a share is not made yet (change add-moex-ideas): the button says so before any state of risk.
-  const reason =
-    idea.exchange === 'tinvest'
-      ? 'Вход по акциям ещё не сделан'
-      : entryBlock(risk.data, risk.isError ? 'error' : 'pending');
+  // An idea of a share reads the risk of T-Invest, an idea of a pair the risk of Bybit: a halt of one does not shut the other.
+  const reading = risk.isError ? 'error' : 'pending';
+  const reason = share
+    ? shareEntryBlock(risk.data, reading, idea.side, Date.now())
+    : entryBlock(risk.data, reading);
   return (
     <span className="font-sans" onClick={(event) => event.stopPropagation()}>
       <Button

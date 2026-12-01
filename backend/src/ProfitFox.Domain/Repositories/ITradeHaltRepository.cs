@@ -1,4 +1,5 @@
 using ProfitFox.Domain.Exceptions;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Domain.Repositories;
@@ -8,7 +9,7 @@ namespace ProfitFox.Domain.Repositories;
 /// </summary>
 public interface ITradeHaltRepository
 {
-    Task<TradeHalt> GetAsync(CancellationToken cancellationToken);
+    Task<TradeHalt> GetAsync(Exchange exchange, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Sets the emergency stop off in one transaction under the lease of <paramref name="worker" />: the row of the ban with
@@ -17,10 +18,10 @@ public interface ITradeHaltRepository
     ///     before it gives it up. Under the advisory lock of the entry. False when the ban already holds: it goes off once.
     /// </summary>
     /// <exception cref="LeaseLostException">The Worker does not hold the lease; nothing is written.</exception>
-    Task<bool> HaltAsync(string worker, decimal loss, decimal limit, DateTimeOffset at, CancellationToken cancellationToken);
+    Task<bool> HaltAsync(Exchange exchange, string worker, decimal loss, decimal limit, DateTimeOffset at, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Lifts the ban at <paramref name="at" />; false when a trade still closes, and nothing is written then.
     /// </summary>
-    Task<bool> LiftAsync(DateTimeOffset at, CancellationToken cancellationToken);
+    Task<bool> LiftAsync(Exchange exchange, DateTimeOffset at, CancellationToken cancellationToken);
 }

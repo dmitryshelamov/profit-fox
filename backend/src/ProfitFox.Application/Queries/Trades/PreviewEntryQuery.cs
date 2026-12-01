@@ -24,6 +24,6 @@ internal sealed class PreviewEntryQueryHandler(EntryContextReader reader) : IReq
     {
         EntryContext context = await reader.ReadAsync(request.IdeaId, request.AccountId, request.Amount, cancellationToken);
         EntryCalculation calculation = EntryCalculator.Count(context.Input);
-        return new EntryPreviewInternal(calculation, context.Account?.Id, context.Account?.Name, context.Input.Account?.Free);
+        return new EntryPreviewInternal(calculation, context.Account?.Id, context.Account?.Name, context.Input.Account?.Free) { Company = context.Terms?.Name };
     }
 }
