@@ -820,6 +820,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetTradeEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades/{id}/stop": {
         parameters: {
             query?: never;
@@ -1957,6 +1973,57 @@ export interface components {
         };
         TInvestBrokersRequest: {
             token: null | string;
+        };
+        TradeEventFillResponse: {
+            side: string;
+            kind: string;
+            reason: null | string;
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            quantity: number | string;
+            /** Format: double */
+            fee: number | string;
+            snapshot: boolean;
+        };
+        TradeEventOrderResponse: {
+            /** Format: int32 */
+            number: number | string;
+            purpose: string;
+            reason: null | string;
+            /** Format: int32 */
+            level: null | number | string;
+            /** Format: double */
+            quantity: number | string;
+            /** Format: double */
+            price: null | number | string;
+            status: string;
+            /** Format: int32 */
+            attempts: number | string;
+            refusal: null | string;
+        };
+        TradeEventResponse: {
+            /** Format: int64 */
+            at: number | string;
+            kind: string;
+            /** Format: double */
+            amount: null | number | string;
+            /** Format: int32 */
+            leverage: null | number | string;
+            /** Format: double */
+            price: null | number | string;
+            order: null | components["schemas"]["TradeEventOrderResponse"];
+            fill: null | components["schemas"]["TradeEventFillResponse"];
+            /** Format: double */
+            funding: null | number | string;
+            reason: null | string;
+        };
+        TradeEventsResponse: {
+            events: components["schemas"]["TradeEventResponse"][];
+            /** Format: double */
+            fees: number | string;
+            /** Format: double */
+            funding: number | string;
         };
         TradeLevelRequest: {
             /** Format: double */
@@ -4927,6 +4994,41 @@ export interface operations {
                     "text/plain": components["schemas"]["TradeResponse"];
                     "application/json": components["schemas"]["TradeResponse"];
                     "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetTradeEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeEventsResponse"];
+                    "application/json": components["schemas"]["TradeEventsResponse"];
+                    "text/json": components["schemas"]["TradeEventsResponse"];
                 };
             };
             /** @description Not Found */

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { Trade } from '@/api/trades';
+import type { Trade, TradeEvent } from '@/api/trades';
 import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -31,7 +31,13 @@ function routes(one: Trade | null, extra: Record<string, FakeRoute> = {}) {
         closed: 1,
       },
     ),
-    ...(one === null ? {} : { [`GET /api/trades/${one.id}`]: () => json(one) }),
+    ...(one === null
+      ? {}
+      : {
+          [`GET /api/trades/${one.id}`]: () => json(one),
+          // Change add-trade-events: the feed of the window, empty unless the test gives it.
+          [`GET /api/trades/${one.id}/events`]: () => json({ events: [], fees: 0, funding: 0 }),
+        }),
     ...extra,
   });
 }
@@ -1125,5 +1131,376 @@ describe('the plan in the protection of a trade', () => {
     expect(body).not.toContainElement(dialog.querySelector('header'));
     expect(body).not.toContainElement(dialog.querySelector('footer'));
     expect(dialog.querySelector('footer')).toHaveClass('shrink-0');
+  });
+});
+
+/** A moment of 1 December 2026 in the zone of the browser. */
+const today = (hours: number, minutes: number, seconds = 0) =>
+  new Date(2026, 11, 1, hours, minutes, seconds).getTime();
+
+function event(kind: string, at: number, extra: Partial<TradeEvent> = {}): TradeEvent {
+  return {
+    at,
+    kind,
+    amount: null,
+    leverage: null,
+    price: null,
+    order: null,
+    fill: null,
+    funding: null,
+    reason: null,
+    ...extra,
+  };
+}
+
+function order(
+  number: number,
+  purpose: string,
+  extra: Partial<NonNullable<TradeEvent['order']>> = {},
+): NonNullable<TradeEvent['order']> {
+  return {
+    number,
+    purpose,
+    reason: null,
+    level: null,
+    quantity: 0.4,
+    price: null,
+    status: 'filled',
+    attempts: 1,
+    refusal: null,
+    ...extra,
+  };
+}
+
+function fill(
+  kind: string,
+  quantity: number,
+  price: number,
+  fee: number,
+  extra: Partial<NonNullable<TradeEvent['fill']>> = {},
+): NonNullable<TradeEvent['fill']> {
+  return {
+    side: kind === 'entry' ? 'long' : 'short',
+    kind,
+    reason: null,
+    price,
+    quantity,
+    fee,
+    snapshot: false,
+    ...extra,
+  };
+}
+
+/** The entry of scenario «Закрытая сделка с рубежом»: the click, the order of the entry and its fill. */
+const entered: readonly TradeEvent[] = [
+  event('click', today(12, 0, 41), { amount: 100, leverage: 1, price: 237.4 }),
+  event('order-written', today(12, 0, 41), { order: order(1, 'entry', { status: 'sent' }) }),
+  event('order-accepted', today(12, 0, 42), { order: order(1, 'entry', { status: 'sent' }) }),
+  event('fill', today(12, 0, 42), { fill: fill('entry', 0.4, 237.4, 0.05) }),
+];
+
+/** The feed of scenario «Закрытая сделка с рубежом». */
+const closedFeed = {
+  events: [
+    ...entered,
+    event('funding', today(16, 0), { funding: -0.01 }),
+    event('order-written', today(16, 0, 41), {
+      order: order(2, 'milestone', { level: 1, quantity: 0.2, price: 241.1, reason: 'milestone' }),
+    }),
+    event('order-accepted', today(16, 0, 42), {
+      order: order(2, 'milestone', { level: 1, quantity: 0.2, price: 241.1, reason: 'milestone' }),
+    }),
+    event('fill', today(16, 10), { fill: fill('exit', 0.2, 241.1, 0.03, { reason: 'milestone' }) }),
+    event('fill', today(17, 0), { fill: fill('exit', 0.2, 239, 0.02, { reason: 'stop' }) }),
+    event('closed', today(17, 0), { reason: 'stop' }),
+  ],
+  fees: 0.1,
+  funding: -0.01,
+};
+
+const eventRows = (dialog: HTMLElement) =>
+  within(within(dialog).getByTestId('trade-events'))
+    .getAllByTestId('trade-event')
+    .map((row) => row.textContent);
+
+const closedTrade = (overrides: Partial<Trade> = {}) =>
+  trade({
+    state: 'closed',
+    closeReason: 'stop',
+    leverage: 1,
+    fees: 0.1,
+    funding: -0.01,
+    unrealised: null,
+    ...overrides,
+  });
+
+const eventsOf = (requests: readonly Request[]) =>
+  requests.filter((request) => new URL(request.url).pathname === '/api/trades/trade-sol/events');
+
+// Change add-trade-events, tasks 5.1 and 5.2: spec idea-trades «Лента событий сделки», «Итоги ленты событий», «Лента
+// открытой сделки».
+describe('the events of a trade in its window', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: today(18, 0) });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // Scenario «Закрытая сделка с рубежом», «Итоги закрытой сделки».
+  it('shows the events of a closed trade with a level in order, and the fees and the funding of the summary', async () => {
+    routes(closedTrade(), { 'GET /api/trades/trade-sol/events': () => json(closedFeed) });
+    renderApp('/trades?tab=closed&trade=trade-sol');
+
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(10));
+    expect(eventRows(dialog)).toEqual([
+      '12:00:41Вход по клику100 · 1×',
+      '12:00:41Заявка #1 вход — записана0.4 · рынок',
+      '12:00:42Заявка #1 вход — принята биржей',
+      '12:00:42Исполнение · вход0.4 @ 237.400.05',
+      '16:00:00Фандинг-0.01 USDT',
+      '16:00:41Заявка #2 рубеж 1 — записана0.2 @ 241.10',
+      '16:00:42Заявка #2 рубеж 1 — принята биржей',
+      '16:10:00Исполнение · по рубежу0.2 @ 241.100.03',
+      '17:00:00Исполнение · по стопу0.2 @ 239.000.02',
+      '17:00:00Сделка закрыта · по стопу',
+    ]);
+    const totals = within(dialog).getByTestId('trade-event-totals');
+    expect(totals).toHaveTextContent('Комиссии 0.10 USDT');
+    expect(totals).toHaveTextContent('Фандинг -0.01 USDT');
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Комиссии0.10 USDTФандинг-0.01 USDT',
+    );
+    expect(within(dialog).getByTestId('trade-body')).toContainElement(
+      within(dialog).getByTestId('trade-events'),
+    );
+  });
+
+  // Scenario «Заявка отклонена».
+  it('shows a refused order with its reason', async () => {
+    routes(closedTrade(), {
+      'GET /api/trades/trade-sol/events': () =>
+        json({
+          events: [
+            ...entered,
+            event('order-written', today(14, 5, 12), {
+              order: order(4, 'milestone', {
+                level: 3,
+                quantity: 0.2,
+                price: 241.1,
+                status: 'rejected',
+              }),
+            }),
+            event('order-rejected', today(14, 5, 12), {
+              order: order(4, 'milestone', {
+                level: 3,
+                quantity: 0.2,
+                price: 241.1,
+                status: 'rejected',
+                refusal: 'доля больше остатка',
+              }),
+            }),
+          ],
+          fees: 0.05,
+          funding: 0,
+        }),
+    });
+    renderApp('/trades?tab=closed&trade=trade-sol');
+
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(6));
+    expect(eventRows(dialog).at(-1)).toBe(
+      '14:05:12Заявка #4 рубеж 3 — отклоненадоля больше остатка',
+    );
+    expect(within(dialog).getByText('Заявка #4 рубеж 3 — отклонена')).toHaveClass('text-err');
+  });
+
+  // Scenario «Вход не состоялся».
+  it('shows an entry the emergency stop cancelled without totals of fees', async () => {
+    routes(
+      closedTrade({
+        state: 'cancelled',
+        closeReason: null,
+        reason: 'стоп-кран',
+        fees: 0,
+        funding: 0,
+      }),
+      {
+        'GET /api/trades/trade-sol/events': () =>
+          json({
+            events: [
+              event('click', today(9, 14, 2), { amount: 100, leverage: 3, price: 1.26 }),
+              event('order-written', today(9, 14, 2), {
+                order: order(1, 'entry', { quantity: 1.26, status: 'cancelled' }),
+              }),
+              event('order-cancelled', today(9, 14, 5), {
+                order: order(1, 'entry', { quantity: 1.26, status: 'cancelled' }),
+              }),
+              event('cancelled', today(9, 14, 5), { reason: 'стоп-кран' }),
+            ],
+            fees: 0,
+            funding: 0,
+          }),
+      },
+    );
+    renderApp('/trades?tab=closed&trade=trade-sol');
+
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(4));
+    expect(eventRows(dialog)).toEqual([
+      '09:14:02Вход по клику100 · 3×',
+      '09:14:02Заявка #1 вход — записана1.26 · рынок',
+      '09:14:05Заявка #1 вход — отменена',
+      '09:14:05Сделка отменена · стоп-кран',
+    ]);
+    expect(within(dialog).queryByTestId('trade-event-totals')).toBeNull();
+    expect(within(dialog).getByTestId('trade-events')).toHaveTextContent(
+      'Исполнений нет — итогов комиссий и фандинга нет.',
+    );
+  });
+
+  // Scenario «Вход по снимку позиции».
+  it('marks an entry from the snapshot of the position', async () => {
+    routes(trade({ fees: 0.16 }), {
+      'GET /api/trades/trade-sol/events': () =>
+        json({
+          events: [
+            event('fill', today(12, 0, 42), {
+              fill: fill('entry', 1.26, 237.42, 0.16, { snapshot: true }),
+            }),
+          ],
+          fees: 0.16,
+          funding: 0,
+        }),
+    });
+    renderApp('/trades?trade=trade-sol');
+
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(1));
+    expect(eventRows(dialog)[0]).toBe(
+      '12:00:42Исполнение · входпо снимку позиции1.26 @ 237.420.16',
+    );
+    expect(within(dialog).getByTestId('trade-event-totals')).toHaveTextContent(
+      'Комиссии 0.16 USDT',
+    );
+  });
+
+  // Scenario «Событие другого дня», «Заявка до изменения».
+  it('shows the day at the events of another day and the time alone today', async () => {
+    vi.setSystemTime(today(10, 0));
+    routes(closedTrade({ closeReason: 'target' }), {
+      'GET /api/trades/trade-sol/events': () =>
+        json({
+          events: [
+            event('order-state', new Date(2026, 10, 30, 22, 10, 3).getTime(), {
+              order: order(1, 'entry', { quantity: 1.26 }),
+            }),
+            event('fill', new Date(2026, 10, 30, 22, 10, 4).getTime(), {
+              fill: fill('entry', 1.26, 237.42, 0.16),
+            }),
+            event('fill', today(3, 5, 20), {
+              fill: fill('exit', 1.26, 245.54, 0.17, { reason: 'target' }),
+            }),
+            event('closed', today(3, 5, 21), { reason: 'target' }),
+          ],
+          fees: 0.33,
+          funding: 0,
+        }),
+    });
+    renderApp('/trades?tab=closed&trade=trade-sol');
+
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(4));
+    expect(eventRows(dialog)).toEqual([
+      '30.11 22:10:03Заявка #1 вход — исполненаодна строка: моментов приёма и окончания нет1.26 · рынок',
+      '30.11 22:10:04Исполнение · вход1.26 @ 237.420.16',
+      '03:05:20Исполнение · по цели1.26 @ 245.540.17',
+      '03:05:21Сделка закрыта · по цели',
+    ]);
+  });
+
+  // A feed that does not read leaves the summary and the buttons of the window.
+  it('tells in the section that the feed did not read and keeps the window working', async () => {
+    routes(trade(), {
+      'GET /api/trades/trade-sol/events': () =>
+        json({ status: 500, detail: 'сервер не ответил' }, 500),
+    });
+    renderApp('/trades?trade=trade-sol');
+
+    const dialog = await window_();
+    // The app asks once more after a second before it gives up.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(await within(dialog).findByTestId('trade-events-error')).toHaveTextContent(
+      'Не удалось прочитать события',
+    );
+    expect(within(dialog).getByTestId('trade-summary')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Закрыть по рынку' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Готово' })).toBeInTheDocument();
+  });
+
+  // Scenario «Открытая сделка»: a fill of a level shows within 5 seconds with the fees grown by its fee.
+  it('reads the feed of an open trade again within 5 seconds', async () => {
+    let feed = { events: [...entered], fees: 0.05, funding: 0 };
+    const requests = routes(trade(), { 'GET /api/trades/trade-sol/events': () => json(feed) });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(4));
+
+    feed = {
+      events: [
+        ...entered,
+        event('fill', today(17, 59), {
+          fill: fill('exit', 0.2, 241.1, 0.03, { reason: 'milestone' }),
+        }),
+      ],
+      fees: 0.08,
+      funding: 0,
+    };
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(5));
+    expect(eventRows(dialog).at(-1)).toBe('17:59:00Исполнение · по рубежу0.2 @ 241.100.03');
+    expect(within(dialog).getByTestId('trade-event-totals')).toHaveTextContent(
+      'Комиссии 0.08 USDT',
+    );
+    expect(eventsOf(requests).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not read the feed of a closed trade again', async () => {
+    const requests = routes(closedTrade(), {
+      'GET /api/trades/trade-sol/events': () => json(closedFeed),
+    });
+    renderApp('/trades?tab=closed&trade=trade-sol');
+    const dialog = await window_();
+    await waitFor(() => expect(eventRows(dialog)).toHaveLength(10));
+
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+
+    expect(eventsOf(requests)).toHaveLength(1);
+  });
+
+  it('reads the feed again after «Сохранить срок»', async () => {
+    const until = Date.now() + 150 * minute;
+    let current = trade({ until, ideaUntil: until });
+    const requests = routes(current, {
+      'GET /api/trades': () => tradePage([current])(new Request('http://x')),
+      'GET /api/trades/trade-sol': () => json(current),
+      'PUT /api/trades/trade-sol/until': async (request) => {
+        const body = (await request.clone().json()) as { until: number };
+        current = trade({ until: body.until, ideaUntil: until });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    await waitFor(() => expect(eventsOf(requests)).toHaveLength(1));
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 ч' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
+
+    await waitFor(() => expect(eventsOf(requests)).toHaveLength(2));
   });
 });
