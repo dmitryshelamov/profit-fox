@@ -77,6 +77,21 @@ public sealed class ShareHandStopTests
         Assert.That((read.Stop, read.StopSource, read.StopMoved), Is.EqualTo((67.70m, StopSource.Idea, false)));
     }
 
+    // Review, round 1: the stop is checked against the price on the step of the share, as it is stored — the typed 68.03 is
+    // below the price 68.04, but on the step 0.05 it is 68.05, above it, and the guard would close the trade by the stop.
+    [Test]
+    public async Task A_stop_of_a_long_of_a_share_that_goes_above_the_price_on_the_step_is_refused()
+    {
+        Trade trade = await _bench.Open();
+        _bench.Broker.Prices[ShareCommandBench.Uid] = 68.04m;
+
+        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 68.03m)));
+
+        Trade read = await _bench.Read(trade.Id);
+        Assert.That(refused!.Message, Is.EqualTo("Стоп лонга должен быть ниже цены 68.04."));
+        Assert.That((read.Stop, read.StopSource, read.StopMoved), Is.EqualTo((67.70m, StopSource.Idea, false)));
+    }
+
     // Spec «Стоп акции на шаг цены».
     [Test]
     public async Task A_stop_of_a_share_goes_on_the_step_of_its_price()

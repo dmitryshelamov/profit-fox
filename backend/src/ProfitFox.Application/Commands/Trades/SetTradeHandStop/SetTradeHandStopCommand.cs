@@ -31,8 +31,11 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IT
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
         TradeStops.RefuseNotOpen(trade.State);
         (decimal price, decimal tick) = await TradeStops.QuoteAsync(quotes, trade, cancellationToken);
+        // The stop is checked as it is stored, on the step of the price (review of change edit-share-trade-stop-and-end, round
+        // 1): the typed 68.03 below the price 68.04 is 68.05 on the step 0.05, above it.
+        decimal stop = ProtectiveStop.ToStep(request.Stop, tick, MidpointRounding.AwayFromZero);
         int sign = (int)trade.Side;
-        if ((price - request.Stop) * sign <= 0)
+        if ((price - stop) * sign <= 0)
         {
             throw new TradeConflictException(trade.Side == TradeSide.Long
                 ? $"Стоп лонга должен быть ниже цены {TradeTexts.Price(price)}."
@@ -40,7 +43,7 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IT
         }
 
         // Decision 5: the guard of the liquidation stands at any limit — before, the limit capped the stop instead.
-        if ((trade.ClickPrice - request.Stop) * sign / trade.ClickPrice * 100m >= 100m / (2 * trade.Leverage))
+        if ((trade.ClickPrice - stop) * sign / trade.ClickPrice * 100m >= 100m / (2 * trade.Leverage))
         {
             throw new TradeConflictException("Стоп должен быть ближе половины пути до ликвидации.");
         }
@@ -50,7 +53,7 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IT
         TradeBook book = await trades.ChangeAsync(request.Id, null, changed =>
         {
             state = changed.Trade.State;
-            return state == TradeState.Open && changed.Trade.SetHandStop(request.Stop, tick);
+            return state == TradeState.Open && changed.Trade.SetHandStop(stop, tick);
         }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
         TradeStops.RefuseNotOpen(state ?? book.Trade.State);
         return book.Trade;

@@ -105,6 +105,21 @@ public sealed class SetTradeHandStopTests
         });
     }
 
+    // Review of change edit-share-trade-stop-and-end, round 1: the stop is checked on the step of the pair, as it is stored —
+    // the typed 235.995 is below the price 236, but on the step 0.01 it is 236.00, at the price.
+    [Test]
+    public async Task A_stop_of_a_long_that_goes_to_the_price_on_the_step_is_refused()
+    {
+        (_, Trade trade) = await Opened();
+        _bench.Bybit.Price("SOLUSDT", 236.00m);
+
+        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 235.995m)));
+
+        Trade read = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
+        Assert.That(refused!.Message, Is.EqualTo("Стоп лонга должен быть ниже цены 236."));
+        Assert.That((read.Stop, read.StopSource, read.StopMoved), Is.EqualTo((trade.Stop, trade.StopSource, false)));
+    }
+
     // Spec «Предела нет, стоп у ликвидации».
     [Test]
     public async Task Without_a_limit_a_stop_half_the_way_to_the_liquidation_is_refused_and_a_nearer_one_stands()
