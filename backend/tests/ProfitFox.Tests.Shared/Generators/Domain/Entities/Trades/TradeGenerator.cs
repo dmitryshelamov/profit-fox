@@ -99,7 +99,9 @@ public static class TradeGenerator
         decimal feeRate = 0.0005m,
         string uid = "e6123145-9665-43e0-8413-cd61b8aa9b13")
     {
-        DateTimeOffset at = created ?? Click;
+        // Postgres keeps microseconds: a time with finer ticks would not read back equal.
+        DateTimeOffset at = Microseconds(created ?? Click);
+        until = until is { } end ? Microseconds(end) : null;
         decimal quantity = lots * lot;
         return new Trade
         {
@@ -166,6 +168,11 @@ public static class TradeGenerator
             StopAttempts = 3,
             CreatedAt = at.AddTicks(-(at.Ticks % TimeSpan.TicksPerMicrosecond))
         };
+    }
+
+    private static DateTimeOffset Microseconds(DateTimeOffset at)
+    {
+        return at.AddTicks(-(at.Ticks % TimeSpan.TicksPerMicrosecond));
     }
 
     public static TradeOrder Order(Trade trade, int number, TradeOrderPurpose purpose, TradeCloseReason? reason = null, TradeOrderStatus status = TradeOrderStatus.Pending)
