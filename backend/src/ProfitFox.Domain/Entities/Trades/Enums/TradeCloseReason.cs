@@ -22,5 +22,10 @@ public enum TradeCloseReason
     Breakeven,
     Trailing,
     Milestone,
-    LossLimit
+    LossLimit,
+
+    /// <summary>
+    ///     The broker closed the position by its margin call (change take-moex-idea-trades, design.md, decision 7).
+    /// </summary>
+    MarginCall
 }

@@ -7,17 +7,26 @@ import type { Idea } from '@/api/ideas';
 import { riskRefreshMs, riskStateKey } from '@/api/risk';
 import { scoreText } from '@/api/scoring';
 import { type EntryPreview, openTrade, previewEntry, tradesKey } from '@/api/trades';
-import { changeText, momentText, priceWords, signTone } from '@/pages/market/format';
+import {
+  changeText,
+  momentText,
+  priceIn,
+  priceWords,
+  signTone,
+  tradingLeftText,
+} from '@/pages/market/format';
 import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import { Dialog } from '@/shared/ui/Dialog';
 import { SelectField } from '@/shared/ui/SelectField';
 import { TextField } from '@/shared/ui/TextField';
 
-import { amountWords, plainPercent, signedUsdt } from './format';
+import { amountWords, currencyWord, lotsWords, plainPercent, plural, signedIn } from './format';
 
 /** The checks shown in the left column, in this order; every other check, a failed one whatever its code, in the right. */
 const leftChecks = ['amount', 'total', 'position', 'margin'];
+/** The same for a share: the sums and the places in the left, the switches, the session and the broker in the right. */
+const leftShareChecks = ['amount', 'total', 'open', 'position', 'pairTrade', 'minimum'];
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -45,9 +54,10 @@ function Row({ label, children }: { readonly label: string; readonly children: R
   );
 }
 
-function Checks({ preview }: { readonly preview: EntryPreview }) {
-  const left = preview.checks.filter((check) => leftChecks.includes(check.code));
-  const right = preview.checks.filter((check) => !leftChecks.includes(check.code));
+function Checks({ preview, share }: { readonly preview: EntryPreview; readonly share: boolean }) {
+  const places = share ? leftShareChecks : leftChecks;
+  const left = preview.checks.filter((check) => places.includes(check.code));
+  const right = preview.checks.filter((check) => !places.includes(check.code));
   const column = (label: string, items: typeof left) => (
     <ul aria-label={label} className="flex flex-col gap-1.5">
       {items.map((check) => (
@@ -79,16 +89,23 @@ function Checks({ preview }: { readonly preview: EntryPreview }) {
 
 function Count({ preview, idea }: { readonly preview: EntryPreview; readonly idea: Idea }) {
   const price = Number(preview.price);
+  const stock = idea.exchange === 'tinvest';
   const coin = idea.symbol.replace(/USDT$/, '');
+  const currency = preview.currency;
+  const word = currencyWord(currency);
+  const priced = (value: number | string | null | undefined) =>
+    stock ? priceIn(value, currency) : priceWords(value);
+  const quantity = Number(preview.quantity);
+  const lots = Number(preview.lots ?? 0);
   const amount = Number(preview.amount);
   const share = (value: number) =>
     amount > 0 ? plainPercent((Math.abs(value) / amount) * 100) : '0';
   const protective =
     preview.stopSource === 'idea'
-      ? `стоп идеи ${priceWords(preview.stop)} (предел ${percentOf(price, Number(preview.limitStop))} % — ${priceWords(preview.limitStop)})`
+      ? `стоп идеи ${priced(preview.stop)} (предел ${percentOf(price, Number(preview.limitStop))} % — ${priced(preview.limitStop)})`
       : preview.ideaStop === null || preview.ideaStop === undefined
-        ? `у идеи стопа нет · по пределу ${percentOf(price, Number(preview.stop))} % — ${priceWords(preview.stop)}`
-        : `стоп идеи ${priceWords(preview.ideaStop)} дальше предела · по пределу ${percentOf(price, Number(preview.stop))} % — ${priceWords(preview.stop)}`;
+        ? `у идеи стопа нет · по пределу ${percentOf(price, Number(preview.stop))} % — ${priced(preview.stop)}`
+        : `стоп идеи ${priced(preview.ideaStop)} дальше предела · по пределу ${percentOf(price, Number(preview.stop))} % — ${priced(preview.stop)}`;
   const toward = (value: number | string | null | undefined) =>
     value === null || value === undefined ? '—' : changeText(value);
 
@@ -107,22 +124,22 @@ function Count({ preview, idea }: { readonly preview: EntryPreview; readonly ide
           <tbody className="font-mono">
             <tr>
               <td className="font-sans text-muted">Цена входа</td>
-              <td>{priceWords(preview.ideaEntry)}</td>
-              <td>{priceWords(preview.price)}</td>
+              <td>{priced(preview.ideaEntry)}</td>
+              <td>{priced(preview.price)}</td>
               <td className="text-muted">
                 {changeText(price / Number(preview.ideaEntry) - 1)} к идее
               </td>
             </tr>
             <tr>
               <td className="font-sans text-muted">Стоп</td>
-              <td className="text-err">{priceWords(preview.ideaStop)}</td>
-              <td className="text-err">{priceWords(preview.stop)}</td>
+              <td className="text-err">{priced(preview.ideaStop)}</td>
+              <td className="text-err">{priced(preview.stop)}</td>
               <td className="text-err">{toward(preview.stopDistance)}</td>
             </tr>
             <tr>
               <td className="font-sans text-muted">Цель</td>
-              <td className="text-ok">{priceWords(preview.ideaTarget)}</td>
-              <td className="text-ok">{priceWords(preview.target)}</td>
+              <td className="text-ok">{priced(preview.ideaTarget)}</td>
+              <td className="text-ok">{priced(preview.target)}</td>
               <td className="text-ok">{toward(preview.targetDistance)}</td>
             </tr>
           </tbody>
@@ -130,15 +147,24 @@ function Count({ preview, idea }: { readonly preview: EntryPreview; readonly ide
       </div>
       <dl aria-label="Расчёт входа" className="flex flex-col border-t border-line pt-3">
         <Row label="Количество">
-          {Number(preview.quantity)} {coin} ≈ {Number(preview.value).toFixed(2)} USDT
+          {stock ? (
+            <>
+              {lotsWords(lots)} · {quantity} {plural(quantity, ['акция', 'акции', 'акций'])} ≈{' '}
+              {Number(preview.value).toFixed(2)} {word}
+            </>
+          ) : (
+            <>
+              {quantity} {coin} ≈ {Number(preview.value).toFixed(2)} USDT
+            </>
+          )}
         </Row>
-        <Row label="Залог">{Number(preview.margin).toFixed(2)} USDT</Row>
+        {!stock && <Row label="Залог">{Number(preview.margin).toFixed(2)} USDT</Row>}
         <Row label="Потеря на стопе">
           {preview.lossAtStop === null || preview.lossAtStop === undefined ? (
             '—'
           ) : (
             <span className="text-err">
-              −{Math.abs(Number(preview.lossAtStop)).toFixed(2)} USDT · −
+              −{Math.abs(Number(preview.lossAtStop)).toFixed(2)} {word} · −
               {share(Number(preview.lossAtStop))} % суммы
             </span>
           )}
@@ -148,7 +174,7 @@ function Count({ preview, idea }: { readonly preview: EntryPreview; readonly ide
             '—'
           ) : (
             <span className={signTone(preview.profitAtTarget)}>
-              {signedUsdt(preview.profitAtTarget)} USDT ·{' '}
+              {signedIn(preview.profitAtTarget, currency)} ·{' '}
               {Number(preview.profitAtTarget) < 0 ? '−' : '+'}
               {share(Number(preview.profitAtTarget))} % суммы
             </span>
@@ -157,7 +183,13 @@ function Count({ preview, idea }: { readonly preview: EntryPreview; readonly ide
         <Row label="Защитный стоп">
           <span className={preview.stopSource === 'limit' ? 'text-warn' : ''}>{protective}</span>
         </Row>
-        <Row label="Закрытие по сроку">{momentText(preview.until)} по рынку</Row>
+        <Row label="Закрытие по сроку">
+          {stock && preview.untilKnown === false ? (
+            <>через {tradingLeftText(Number(preview.tradingLeft ?? 0))} · по рынку</>
+          ) : (
+            <>{momentText(preview.until)} по рынку</>
+          )}
+        </Row>
       </dl>
     </>
   );
@@ -254,10 +286,12 @@ export function EntryDialog({
   readonly onClose: () => void;
 }) {
   const client = useQueryClient();
-  // Only the accounts of Bybit: an idea of a pair of Bybit is entered by one of them (change add-tinvest-accounts).
+  // Only the accounts of the exchange of the idea: a pair of Bybit is entered by an account of Bybit, a share by one of
+  // T-Invest (change add-tinvest-accounts, take-moex-idea-trades).
+  const share = idea.exchange === 'tinvest';
   const accounts = useQuery({
-    queryKey: exchangeAccountsKey('bybit'),
-    queryFn: () => listExchangeAccounts('bybit'),
+    queryKey: exchangeAccountsKey(share ? 'tinvest' : 'bybit'),
+    queryFn: () => listExchangeAccounts(share ? 'tinvest' : 'bybit'),
   });
   // Empty until the owner changes them: the server fills them from the settings of «Риск».
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -325,7 +359,9 @@ export function EntryDialog({
       </div>
       <div className="flex flex-col gap-1">
         <span className="flex items-center gap-3">
-          <span className="font-mono text-[15px] font-bold">{idea.symbol}</span>
+          <span className="font-mono text-[15px] font-bold">
+            {share && data?.company ? `${idea.symbol} · ${data.company}` : idea.symbol}
+          </span>
           <Badge tone={idea.side === 'short' ? 'err' : 'ok'}>
             {idea.side === 'short' ? 'шорт' : 'лонг'}
           </Badge>
@@ -358,8 +394,10 @@ export function EntryDialog({
           </SelectField>
           <span className="text-faint">
             {data?.free === null || data?.free === undefined
-              ? 'свободные USDT не прочитаны'
-              : `свободно ${freeText(Number(data.free))} USDT`}
+              ? share
+                ? 'свободные рубли не прочитаны'
+                : 'свободные USDT не прочитаны'
+              : `свободно ${freeText(Number(data.free))} ${share ? '₽' : 'USDT'}`}
           </span>
         </label>
         <label className="flex w-[150px] flex-col gap-1.5 text-xs text-muted">
@@ -368,7 +406,7 @@ export function EntryDialog({
             aria-label="Сумма сделки"
             mono
             inputMode="decimal"
-            unit="USDT"
+            unit={share ? '₽' : 'USDT'}
             value={shownAmount}
             aria-invalid={invalid}
             className={invalid ? 'border-err' : ''}
@@ -377,21 +415,25 @@ export function EntryDialog({
               setAmountText(event.target.value);
             }}
           />
-          <span className="text-faint">стоимость позиции</span>
+          <span className="text-faint">
+            {share ? 'стоимость позиции, целые лоты' : 'стоимость позиции'}
+          </span>
         </label>
-        <label className="flex w-[90px] flex-col gap-1.5 text-xs text-muted">
-          Плечо
-          <TextField
-            aria-label="Плечо"
-            mono
-            readOnly
-            value={data ? `${String(data.leverage)}×` : ''}
-          />
-          <span className="text-faint">из настроек</span>
-        </label>
+        {!share && (
+          <label className="flex w-[90px] flex-col gap-1.5 text-xs text-muted">
+            Плечо
+            <TextField
+              aria-label="Плечо"
+              mono
+              readOnly
+              value={data ? `${String(data.leverage)}×` : ''}
+            />
+            <span className="text-faint">из настроек</span>
+          </label>
+        )}
       </div>
-      {data && <ProfitPlanBlock preview={data} coin={idea.symbol.replace(/USDT$/, '')} />}
-      {data && <Checks preview={data} />}
+      {data && !share && <ProfitPlanBlock preview={data} coin={idea.symbol.replace(/USDT$/, '')} />}
+      {data && <Checks preview={data} share={share} />}
       {refusal.length > 0 && (
         <div
           role="alert"
@@ -401,6 +443,14 @@ export function EntryDialog({
             <p key={reason}>{reason}</p>
           ))}
         </div>
+      )}
+      {share && idea.side === 'short' && (
+        <p className="text-xs text-muted">
+          Это шорт на маржинальном счёте: плата за перенос позиции через ночь в расчёт не входит.
+        </p>
+      )}
+      {share && idea.side !== 'short' && (
+        <p className="text-xs text-muted">Плата брокера за перенос в расчёт не входит.</p>
       )}
       <span className="flex justify-end gap-2">
         <Button onClick={onClose}>Отмена</Button>
@@ -412,7 +462,7 @@ export function EntryDialog({
             enter.mutate();
           }}
         >
-          {side} на {typed === null ? '—' : amountWords(typed)} USDT
+          {side} на {typed === null ? '—' : amountWords(typed)} {share ? '₽' : 'USDT'}
         </Button>
       </span>
     </Dialog>

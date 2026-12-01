@@ -7,6 +7,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Queries.Trades;
@@ -18,7 +19,7 @@ namespace ProfitFox.Application.Queries.Trades;
 ///     trade whose new stop is not on the side of the loss from the price of Bybit now closes; one at the breakeven does not. A trade whose stop stays is not told. Nothing is written; Bybit is only
 ///     read.
 /// </summary>
-public sealed record PreviewLossLimitQuery(decimal Percent) : IRequest<IReadOnlyList<LossLimitPreviewRow>>;
+public sealed record PreviewLossLimitQuery(decimal Percent, Exchange Exchange = Exchange.Bybit) : IRequest<IReadOnlyList<LossLimitPreviewRow>>;
 
 internal sealed class PreviewLossLimitQueryHandler(ITradeRepository trades, ITradeSettingsRepository settings, IExchangeMarket market)
     : IRequestHandler<PreviewLossLimitQuery, IReadOnlyList<LossLimitPreviewRow>>
@@ -26,15 +27,22 @@ internal sealed class PreviewLossLimitQueryHandler(ITradeRepository trades, ITra
     /// <exception cref="TradeSettingsRequestException">The limit is refused by the rules of the settings, at its field.</exception>
     public async Task<IReadOnlyList<LossLimitPreviewRow>> Handle(PreviewLossLimitQuery request, CancellationToken cancellationToken)
     {
-        TradeSettings risk = await settings.GetAsync(cancellationToken);
-        SettingsProblem[] problems = [.. TradeSettingsRules.Check(risk with { MaxLossPercent = request.Percent }).Where(problem => problem.Field == "maxLossPercent")];
+        TradeSettings risk = await settings.GetAsync(request.Exchange, cancellationToken);
+        SettingsProblem[] problems = [.. TradeSettingsRules.Check(risk with { MaxLossPercent = request.Percent }, request.Exchange).Where(problem => problem.Field == "maxLossPercent")];
         if (problems.Length > 0)
         {
             throw new TradeSettingsRequestException(problems);
         }
 
+        if (request.Exchange != Exchange.Bybit)
+        {
+            // The limit of T-Invest does not move the stop orders of the open trades on the shares (change
+            // take-moex-idea-trades, design.md, decision 20): nothing changes and nothing closes.
+            return [];
+        }
+
         var rows = new List<LossLimitPreviewRow>();
-        foreach (TradeBook book in await trades.HoldingAsync(cancellationToken))
+        foreach (TradeBook book in await trades.HoldingAsync(Exchange.Bybit, cancellationToken))
         {
             if (book.Trade.State is not (TradeState.Pending or TradeState.Open))
             {

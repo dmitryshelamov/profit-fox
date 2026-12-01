@@ -1,11 +1,15 @@
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.Exchange;
+using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.Security;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Accounts;
 using ProfitFox.Domain.ValueObjects.Accounts;
+using ProfitFox.Domain.ValueObjects.Accounts.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
@@ -32,28 +36,31 @@ public sealed class EntryContextReader(
     IExchangeTrading trading,
     IExchangeKeyInspector keys,
     ISecretProtector protector,
+    IShareBroker broker,
+    ITInvestAccountReader tinvest,
+    IInstrumentCatalog catalog,
+    ITradingCalendarProvider calendars,
+    TInvestTrading switches,
+    ShareReads reads,
     TimeProvider time)
 {
     /// <summary>
-    ///     Why an idea of a share is no entry yet (change add-moex-ideas, design.md, decision 9).
+    ///     Reads what the entry into an idea counts by. An idea of a share is read at T-Invest (change take-moex-idea-trades,
+    ///     design.md, decision 4): the dialog keeps the reads of the account 5 seconds, the entry — <paramref name="fresh" />
+    ///     — reads all anew.
     /// </summary>
-    public const string SharesNotYet = "Вход по акциям ещё не сделан";
-
     /// <exception cref="KeyNotFoundException">There is no idea or no account of the id.</exception>
-    /// <exception cref="TradeEntryRefusedException">The idea is of a share: no entry by it yet.</exception>
-    /// <exception cref="ExchangeUnavailableException">Bybit did not answer.</exception>
-    /// <exception cref="ExchangeException">Bybit refused a read for another reason.</exception>
-    public async Task<EntryContext> ReadAsync(Guid ideaId, Guid? accountId, decimal? amount, CancellationToken cancellationToken)
+    /// <exception cref="ExchangeUnavailableException">The exchange did not answer.</exception>
+    /// <exception cref="ExchangeException">The exchange refused a read for another reason.</exception>
+    public async Task<EntryContext> ReadAsync(Guid ideaId, Guid? accountId, decimal? amount, CancellationToken cancellationToken, bool fresh = false)
     {
         Idea idea = await ideas.FindAsync(ideaId, cancellationToken) ?? throw new KeyNotFoundException($"There is no idea {ideaId}.");
-        if (idea.Exchange != Domain.ValueObjects.MarketData.Enums.Exchange.Bybit)
+        if (idea.Exchange == Exchange.TInvest)
         {
-            // Change add-moex-ideas (design.md, decision 9): the trades in roubles are a change of their own; until then an
-            // idea of a share is refused before anything is read of Bybit.
-            throw new TradeEntryRefusedException([new EntryCheck("exchange", false, SharesNotYet)]);
+            return await ReadShareAsync(idea, accountId, amount, fresh, cancellationToken);
         }
 
-        TradeSettings risk = await settings.GetAsync(cancellationToken);
+        TradeSettings risk = await settings.GetAsync(Exchange.Bybit, cancellationToken);
         ExchangeAccount? account = await Account(accountId ?? risk.DefaultAccountId, accountId is not null, cancellationToken);
         decimal chosen = amount ?? risk.DefaultAmount ?? risk.MaxAmount ?? 0m;
 
@@ -61,8 +68,8 @@ public sealed class EntryContextReader(
         PairRules? rules = await market.RulesAsync(idea.Symbol, cancellationToken);
         (EntryAccount? state, ExchangeCredentials? credentials) = account is null ? (null, null) : await Read(account, idea.Symbol, cancellationToken);
 
-        (int open, decimal openAmount, bool taken) = await trades.CountersAsync(account?.Id, idea.Symbol, cancellationToken);
-        TradeHalt ban = await halt.GetAsync(cancellationToken);
+        (int open, decimal openAmount, bool taken) = await trades.CountersAsync(Exchange.Bybit, account?.Id, idea.Symbol, cancellationToken);
+        TradeHalt ban = await halt.GetAsync(Exchange.Bybit, cancellationToken);
         bool alive = (await trader.StateAsync(cancellationToken))?.Alive ?? false;
         var input = new EntryInput(idea, risk, chosen, state, price, rules, new EntryCounters(ban.Halted, alive, open, openAmount, taken), time.GetUtcNow());
         return new EntryContext(input, account, credentials);
@@ -123,6 +130,124 @@ public sealed class EntryContextReader(
         return (new EntryAccount(account.Id, account.Name, null, mode, positions, free), credentials);
     }
 
+    // An idea of a share (change take-moex-idea-trades, design.md, decisions 3, 4 and 17): the set, the ban and the counters of
+    // T-Invest; the account of T-Invest asked for, the default of the set or the first one; the terms of the share from the
+    // catalog, the calendar, and the reads of the broker by the token of the account.
+    private async Task<EntryContext> ReadShareAsync(Idea idea, Guid? accountId, decimal? amount, bool fresh, CancellationToken cancellationToken)
+    {
+        TradeSettings risk = await settings.GetAsync(Exchange.TInvest, cancellationToken);
+        ExchangeAccount? account = await ShareAccount(accountId ?? risk.DefaultAccountId, accountId is not null, cancellationToken);
+        decimal chosen = amount ?? risk.DefaultAmount ?? risk.MaxAmount ?? 0m;
+        ShareTerms? terms = (await catalog.Shares(cancellationToken)).FirstOrDefault(instrument => instrument.Symbol == idea.Symbol)?.Share;
+        TradingCalendar calendar = await calendars.Get(Exchange.TInvest, cancellationToken);
+        EntryAccount? state = null;
+        ExchangeCredentials? credentials = null;
+        decimal price = 0m;
+        bool? open = null, margin = null;
+        long? shortLots = null;
+        decimal? free = null;
+        bool recounting = false;
+        decimal foreign = 0m;
+        string? paused = null;
+        if (account is not null && account.Exchange != Exchange.TInvest)
+        {
+            state = Refused(account, $"Аккаунт «{account.Name}» — Bybit, а {idea.Symbol} торгуется через Т-Инвест");
+        }
+        else if (account is { BrokerAccount: { } number })
+        {
+            string? problem = null;
+            try
+            {
+                ProtectedSecret secret = await accounts.SecretAsync(account.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no account {account.Id}.");
+                credentials = ExchangeCredentials.TInvest(protector.Reveal(account.Id, secret), number);
+            }
+            catch (SecretUnreadableException)
+            {
+                problem = "Токен аккаунта не читается: удалите аккаунт и добавьте его заново";
+            }
+
+            if (credentials is { } token)
+            {
+                try
+                {
+                    IReadOnlyList<BrokerAccountInfo> told = await reads.GetAsync(account.Id, "accounts", fresh, () => tinvest.AccountsAsync(token.Secret, cancellationToken));
+                    problem = TokenProblem(told.FirstOrDefault(found => found.Id == number));
+                    if (terms is not null)
+                    {
+                        price = await broker.LastPriceAsync(token, terms.Uid, cancellationToken) ?? 0m;
+                        open = (await broker.TradingStatusAsync(token, terms.Uid, cancellationToken)).Open;
+                        IReadOnlyList<ExchangePosition> positions = await reads.GetAsync(account.Id, "positions", fresh, () => broker.PositionsAsync(token, cancellationToken));
+                        foreign = positions.FirstOrDefault(position => position.Symbol == terms.Uid)?.Size ?? 0m;
+                        if (idea.Side == EntrySide.Short)
+                        {
+                            MarginTrading trading = await reads.GetAsync(account.Id, "margin", fresh, () => tinvest.MarginAsync(token.Secret, number, cancellationToken));
+                            margin = trading switch
+                            {
+                                MarginTrading.Enabled => true,
+                                MarginTrading.Disabled => false,
+                                _ => null
+                            };
+                            shortLots = price > 0 ? await reads.GetAsync(account.Id, $"short:{terms.Uid}", fresh, () => broker.MaxShortLotsAsync(token, terms.Uid, price, cancellationToken)) : null;
+                        }
+                        else
+                        {
+                            TInvestFree money = await reads.GetAsync(account.Id, "free", fresh, () => tinvest.FreeAsync(token.Secret, number, cancellationToken));
+                            (free, recounting) = (money.Rubles, money.Recounting);
+                        }
+                    }
+                }
+                catch (ExchangeKeyRejectedException)
+                {
+                    problem = "Т-Инвест не принимает токен аккаунта";
+                }
+                catch (ExchangePausedException exception)
+                {
+                    // A read the limiter put off is a reason of a check, not a wait (design.md, decision 4).
+                    int seconds = Math.Max(1, (int)Math.Ceiling((exception.RetryAt - time.GetUtcNow()).TotalSeconds));
+                    paused = $"Т-Инвест ограничил запросы, повторите через {seconds} с";
+                }
+            }
+
+            state = new EntryAccount(account.Id, account.Name, problem, null, [], free);
+        }
+
+        (int open, decimal openAmount, bool taken) counters = await trades.CountersAsync(Exchange.TInvest, account?.Id, idea.Symbol, cancellationToken);
+        TradeHalt ban = await halt.GetAsync(Exchange.TInvest, cancellationToken);
+        bool alive = (await trader.StateAsync(cancellationToken))?.Alive ?? false;
+        var input = new EntryInput(idea, risk, chosen, state, price, null, new EntryCounters(ban.Halted, alive, counters.open, counters.openAmount, counters.taken), time.GetUtcNow())
+        {
+            Share = new ShareEntry(terms, calendar, switches.Enabled, switches.ShortsOn, open, margin, shortLots, free, recounting, foreign, paused)
+        };
+        return new EntryContext(input, account, credentials) { Terms = terms };
+    }
+
+    // The token may trade on the account (spec trade-risk «Токен счёта действует»): the account is the token's, open, and the
+    // access is full.
+    private static string? TokenProblem(BrokerAccountInfo? account)
+    {
+        return account switch
+        {
+            null => "Счёта аккаунта нет среди счетов токена",
+            { Status: not BrokerAccountStatus.Open } => "Счёт брокера закрыт",
+            { Access: not BrokerAccess.Full } => "Токен аккаунта не может торговать: доступ к счёту не полный",
+            _ => null
+        };
+    }
+
+    private async Task<ExchangeAccount?> ShareAccount(Guid? id, bool asked, CancellationToken cancellationToken)
+    {
+        if (id is { } wanted)
+        {
+            ExchangeAccount? found = await accounts.FindAsync(wanted, cancellationToken);
+            if (found is not null || asked)
+            {
+                return found ?? throw new KeyNotFoundException($"There is no account {wanted}.");
+            }
+        }
+
+        return (await accounts.AllAsync(cancellationToken)).FirstOrDefault(account => account.Exchange == Exchange.TInvest);
+    }
+
     private static EntryAccount Refused(ExchangeAccount account, string reason)
     {
         return new EntryAccount(account.Id, account.Name, reason, null, [], null);
@@ -133,4 +258,10 @@ public sealed class EntryContextReader(
 ///     What an entry was counted from, with the account and its key for the calls that follow; the key is null when the secret
 ///     could not be read.
 /// </summary>
-public sealed record EntryContext(EntryInput Input, ExchangeAccount? Account, ExchangeCredentials? Credentials);
+public sealed record EntryContext(EntryInput Input, ExchangeAccount? Account, ExchangeCredentials? Credentials)
+{
+    /// <summary>
+    ///     The terms of the share of an idea of a share (change take-moex-idea-trades); null on Bybit.
+    /// </summary>
+    public ShareTerms? Terms { get; init; }
+}

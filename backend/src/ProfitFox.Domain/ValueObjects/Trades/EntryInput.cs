@@ -19,4 +19,10 @@ public sealed record EntryCounters(bool Halted, bool TraderAlive, int OpenTrades
 ///     risk module, the amount, the account — null when there is none —, the last price of the exchange, the rules of the
 ///     pair — null when the exchange does not know it —, the counters and the moment.
 /// </summary>
-public sealed record EntryInput(Idea Idea, TradeSettings Settings, decimal Amount, EntryAccount? Account, decimal Price, PairRules? Rules, EntryCounters Counters, DateTimeOffset Now);
+public sealed record EntryInput(Idea Idea, TradeSettings Settings, decimal Amount, EntryAccount? Account, decimal Price, PairRules? Rules, EntryCounters Counters, DateTimeOffset Now)
+{
+    /// <summary>
+    ///     What an entry into an idea of a share reads besides (change take-moex-idea-trades); null for an idea of Bybit.
+    /// </summary>
+    public ShareEntry? Share { get; init; }
+}

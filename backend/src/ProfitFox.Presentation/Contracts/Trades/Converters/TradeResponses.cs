@@ -3,6 +3,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Presentation.Contracts.Trades.Converters;
@@ -67,6 +68,35 @@ public static class TradeResponses
             trade.Plan.Trailing ? trade.Plan.TrailingTrigger : null,
             trade.Plan.Trailing ? trade.Plan.TrailingDistance : null,
             breakevenPrice ?? trade.BreakevenStop);
+    }
+
+    /// <summary>
+    ///     A row of the list or the window of a trade with what a trade on a share adds (change take-moex-idea-trades,
+    ///     design.md, decision 12): the exchange, the currency, the lot, the company, the marks of the fee, the trading time
+    ///     left, the wait of a close outside the main session and the stop orders at the broker.
+    /// </summary>
+    public static TradeResponse Of(TradeListItem item, decimal? limitStop = null, decimal? breakevenPrice = null)
+    {
+        Trade trade = item.Trade;
+        TradeResponse response = Of(trade, item.IdeaResult, item.Milestones, limitStop, breakevenPrice);
+        if (!trade.OnShare)
+        {
+            return response;
+        }
+
+        return response with
+        {
+            Exchange = Exchanges.Name(trade.Exchange),
+            Currency = trade.Currency,
+            Lot = trade.Lot,
+            Company = item.Company,
+            FeeEstimated = item.FeeEstimated,
+            FeeUnconfirmed = item.FeeUnconfirmed,
+            TradingLeft = item.TradingLeft is { } left ? (long)left.TotalMilliseconds : null,
+            Waiting = item.Close is { Refusal: { } wait } ? wait : null,
+            WaitingUntil = item.Close?.NextAttemptAt.ToUnixTimeMilliseconds(),
+            StopOrders = [.. item.StopOrders.Select(order => new TradeStopOrderResponse(order.Purpose == TradeOrderPurpose.Stop ? "stop" : "target", order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal))]
+        };
     }
 
     // The orders of the levels of the plan as it is: the ones the owner took out of it are not told (change
@@ -144,7 +174,17 @@ public static class TradeResponses
             preview.Free,
             [.. count.Checks.Select(Of)],
             count.Passed,
-            Of(count.Profit));
+            Of(count.Profit))
+        {
+            Exchange = count.Lots is null ? "bybit" : "tinvest",
+            Currency = count.Currency,
+            Lots = count.Lots,
+            Lot = count.Lot,
+            Company = preview.Company,
+            TradingLeft = count.TradingLeft is { } left ? (long)left.TotalMilliseconds : null,
+            UntilKnown = count.UntilKnown,
+            Opens = count.Opens?.ToUnixTimeMilliseconds()
+        };
     }
 
     public static LossLimitPreviewResponse Of(LossLimitPreviewRow row)
@@ -176,7 +216,8 @@ public static class TradeResponses
             settings.Profit.BreakevenTrigger,
             settings.Profit.Levels.Count == 0 ? null : [.. settings.Profit.Levels.Select(level => new ProfitLevelResponse(level.Trigger, level.Share))],
             settings.Profit.TrailingTrigger,
-            settings.Profit.TrailingDistance);
+            settings.Profit.TrailingDistance,
+            settings.FeePercent);
     }
 
     public static TradeSettings Of(TradeSettingsRequest request)
@@ -194,6 +235,7 @@ public static class TradeResponses
             ExpiryMargin = request.ExpiryMarginMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : TradeSettings.DefaultExpiryMargin,
             EntryWait = request.EntryWaitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : TradeSettings.DefaultEntryWait,
             StopAttempts = request.StopAttempts ?? TradeSettings.DefaultStopAttempts,
+            FeePercent = request.FeePercent,
             ProfitProtection = request.ProfitProtection ?? false,
             Profit = new ProfitPlan
             {
@@ -229,6 +271,13 @@ public static class TradeResponses
             state.Accounts,
             state.Streamed,
             [.. state.Polled.Select(account => new PolledAccountResponse(account.Id, account.Name, account.Since.ToUnixTimeMilliseconds()))],
-            state.BybitAccounts);
+            state.BybitAccounts,
+            Exchanges.Name(state.Exchange),
+            state.Exchange == Exchange.TInvest ? "RUB" : "USDT",
+            state.ExchangeAccounts,
+            state.TradingEnabled,
+            state.ShortsEnabled,
+            state.SessionOpen,
+            state.Opens?.ToUnixTimeMilliseconds());
     }
 }

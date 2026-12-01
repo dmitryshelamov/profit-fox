@@ -5,16 +5,27 @@ import { type ReactNode, useState } from 'react';
 import { riskRefreshMs } from '@/api/risk';
 import { getTrade, moveTradeEnd, type Trade, tradesKey } from '@/api/trades';
 import { SideBadge } from '@/pages/ideas/ideaColumns';
-import { changeText, momentText, priceWords, signTone } from '@/pages/market/format';
+import {
+  changeText,
+  momentText,
+  priceWords,
+  signTone,
+  tradingLeftText,
+} from '@/pages/market/format';
+import { useRiskState } from '@/pages/risk/useRiskState';
 import { Button, buttonLook } from '@/shared/ui/Button';
 import { Dialog } from '@/shared/ui/Dialog';
 import { useNow } from '@/shared/ui/useNow';
 
-import { signedPercent, signedUsdt, spanText } from './format';
+import { opensWords, signedIn, signedPercent, spanText } from './format';
 import { Protection } from './Protection';
 import {
   amountText,
+  carryText,
   exitReasonCell,
+  FeeMarks,
+  isShare,
+  limitPercent,
   openAmountCell,
   pairPlace,
   StateBadge,
@@ -111,6 +122,7 @@ export function TradeWindow({
         <span className="flex flex-1 flex-col gap-1">
           <span className="flex items-center gap-2">
             <h2 className="font-mono text-base font-bold">{trade.symbol}</h2>
+            {isShare(trade) && trade.company && <span className="text-muted">{trade.company}</span>}
             <SideBadge side={trade.side} />
             <StateBadge state={trade.state} />
           </span>
@@ -129,16 +141,26 @@ export function TradeWindow({
       >
         <Summary trade={trade} />
         {trade.state === 'error' && trade.reason && <p className="text-err">{trade.reason}</p>}
-        <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
-          <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
-          <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>
-          {trade.state === 'open' ? (
-            <EndEditor trade={trade} onRefresh={onRefresh} />
-          ) : (
-            <Line label="Срок сделки">{momentText(trade.until)}</Line>
-          )}
-        </section>
-        <Protection trade={trade} onRefresh={onRefresh} />
+        {isShare(trade) ? (
+          <>
+            <ShareWaiting trade={trade} />
+            <ShareEnd trade={trade} />
+            <ShareProtection trade={trade} />
+          </>
+        ) : (
+          <>
+            <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
+              <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
+              <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>
+              {trade.state === 'open' ? (
+                <EndEditor trade={trade} onRefresh={onRefresh} />
+              ) : (
+                <Line label="Срок сделки">{momentText(trade.until)}</Line>
+              )}
+            </section>
+            <Protection trade={trade} onRefresh={onRefresh} />
+          </>
+        )}
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-line pt-4">
         <Link {...pairPlace(trade)} className={buttonLook('ghost')}>
@@ -185,14 +207,34 @@ function Line({
 
 /** The summary in two columns by the state of the trade (design.md, decision 11), with the cells of its row. */
 function Summary({ trade }: { readonly trade: Trade }) {
+  const share = isShare(trade);
   const usdt = (value: number | string | null | undefined) =>
-    `${Number(value ?? 0).toFixed(2)} USDT`;
+    `${Number(value ?? 0).toFixed(2)} ${share ? '₽' : 'USDT'}`;
+  const amountLabel = share ? 'Сумма · лоты' : 'Сумма · плечо';
+  // The funding of Bybit is, for a share, the carry charge of the broker (spec idea-trades «Плата за перенос позиции»).
+  const fundingLine = share ? (
+    <Line narrow label="Плата за перенос">
+      {carryText(trade) ?? usdt(0)}
+    </Line>
+  ) : (
+    <Line narrow label="Фандинг">
+      {usdt(trade.funding)}
+    </Line>
+  );
+  const feesLine = (
+    <Line narrow label="Комиссии">
+      <span className="flex flex-col">
+        <span>{usdt(trade.fees)}</span>
+        <FeeMarks trade={trade} />
+      </span>
+    </Line>
+  );
   let left: ReactNode;
   let right: ReactNode = null;
   if (trade.state === 'cancelled') {
     left = (
       <>
-        <Line narrow label="Сумма · плечо">
+        <Line narrow label={amountLabel}>
           {amountText(trade)}
         </Line>
         <Line narrow label="Причина отмены">
@@ -203,7 +245,7 @@ function Summary({ trade }: { readonly trade: Trade }) {
   } else if (trade.state === 'closed') {
     left = (
       <>
-        <Line narrow label="Сумма · плечо">
+        <Line narrow label={amountLabel}>
           {amountText(trade)}
         </Line>
         <Line narrow label="Вход">
@@ -221,15 +263,11 @@ function Summary({ trade }: { readonly trade: Trade }) {
       <>
         <Line narrow label="Итог">
           <span className={signTone(trade.result)}>
-            {signedUsdt(trade.result)} USDT · {changeText(trade.resultShare, 1)}
+            {signedIn(trade.result, trade.currency)} · {changeText(trade.resultShare, 1)}
           </span>
         </Line>
-        <Line narrow label="Комиссии">
-          {usdt(trade.fees)}
-        </Line>
-        <Line narrow label="Фандинг">
-          {usdt(trade.funding)}
-        </Line>
+        {feesLine}
+        {fundingLine}
         <Line narrow label="Итог идеи">
           <span className={signTone(trade.ideaResult)}>{changeText(trade.ideaResult)}</span>
         </Line>
@@ -242,7 +280,7 @@ function Summary({ trade }: { readonly trade: Trade }) {
         : (Number(trade.unrealised) / Number(trade.amount)) * 100;
     left = (
       <>
-        <Line narrow label="Сумма · плечо">
+        <Line narrow label={amountLabel}>
           <span className="inline-flex">{openAmountCell(trade)}</span>
         </Line>
         <Line narrow label="Вход">
@@ -262,15 +300,11 @@ function Summary({ trade }: { readonly trade: Trade }) {
           <span className={signTone(trade.unrealised)}>
             {percent === null
               ? '—'
-              : `${signedUsdt(trade.unrealised)} USDT · ${signedPercent(percent)}`}
+              : `${signedIn(trade.unrealised, trade.currency)} · ${signedPercent(percent)}`}
           </span>
         </Line>
-        <Line narrow label="Комиссии">
-          {usdt(trade.fees)}
-        </Line>
-        <Line narrow label="Фандинг">
-          {usdt(trade.funding)}
-        </Line>
+        {feesLine}
+        {fundingLine}
       </>
     );
   }
@@ -285,6 +319,103 @@ function Summary({ trade }: { readonly trade: Trade }) {
         <dl className="grid h-fit grid-cols-[auto_auto] items-start gap-x-3 gap-y-1.5">{right}</dl>
       )}
     </div>
+  );
+}
+
+/** A close that waits for the main session: what the server says of it, with the time of the opening. */
+function ShareWaiting({ trade }: { readonly trade: Trade }) {
+  return trade.waiting ? <p className="text-warn">{trade.waiting}</p> : null;
+}
+
+/**
+ * The end of a trade of a share as text (design.md, decision 20; spec idea-trades «Срок акции без правки»): the moment the
+ * calendar closes it or the trading time left, with no field and no buttons — the server does not move it.
+ */
+function ShareEnd({ trade }: { readonly trade: Trade }) {
+  const session = useRiskState('tinvest');
+  const holds = ['pending', 'open', 'closing', 'error'].includes(trade.state);
+  const left = trade.tradingLeft;
+  return (
+    <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
+      <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
+      <Line label="Срок сделки">
+        {momentText(trade.until)}
+        {holds && left !== null && left !== undefined && (
+          <span className="font-sans text-muted"> · осталось {tradingLeftText(Number(left))}</span>
+        )}
+      </Line>
+      {holds && session.data?.sessionOpen === false && (
+        <p className="text-xs text-warn">
+          сессия закрыта
+          {session.data.opens === null || session.data.opens === undefined
+            ? ''
+            : `, откроется ${opensWords(session.data.opens, Date.now())}`}
+        </p>
+      )}
+      {trade.state === 'open' && (
+        <p className="text-xs text-faint">
+          Срок сделки по акции задаёт календарь торгов: в окне он не меняется.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** What a stop order of the broker says of itself. */
+const stopOrderStates: Readonly<Record<string, string>> = {
+  pending: 'ставится у брокера',
+  sent: 'стоит',
+  filled: 'исполнена',
+  cancelled: 'снята',
+  rejected: 'не принята',
+};
+
+/**
+ * The protection of a trade of a share as text (design.md, decision 20; spec idea-trades «Стоп акции без правки»): the stop
+ * with its source, the target, the stop orders at the broker and that there is no plan of the profit — nothing is edited.
+ */
+function ShareProtection({ trade }: { readonly trade: Trade }) {
+  const limit = limitPercent(trade);
+  const orders = trade.stopOrders ?? [];
+  return (
+    <section aria-label="Защита" className="flex flex-col gap-2">
+      <h3 className="text-xs font-semibold text-muted uppercase">Защита</h3>
+      <Line label="Стоп">
+        <span className="font-sans">
+          <span className="font-mono text-err">{priceWords(trade.stop)}</span>
+          <span className="text-muted">
+            {' '}
+            · {limit !== null ? `по пределу потери ${limit} %` : 'стоп идеи'}
+          </span>
+        </span>
+      </Line>
+      <Line label="Цель">
+        {trade.target === null || trade.target === undefined ? (
+          <span className="font-sans text-muted">нет</span>
+        ) : (
+          <span className="text-ok">{priceWords(trade.target)}</span>
+        )}
+      </Line>
+      {orders.length > 0 && (
+        <Line label="У брокера">
+          <ul aria-label="Стоп-заявки" className="flex flex-col gap-0.5 font-sans">
+            {orders.map((order) => (
+              <li key={`${order.kind}-${String(order.price)}`}>
+                {order.kind === 'target' ? 'тейк-профит' : 'стоп-лосс'}{' '}
+                <span className="font-mono">{priceWords(order.price)}</span> ·{' '}
+                {Number(order.quantity)} акц. · {stopOrderStates[order.status] ?? order.status}
+                {order.refusal ? <span className="text-warn"> · {order.refusal}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </Line>
+      )}
+      <Line label="План">
+        <span className="font-sans text-muted">
+          без плана: у сделки по акции нет фиксации прибыли
+        </span>
+      </Line>
+    </section>
   );
 }
 

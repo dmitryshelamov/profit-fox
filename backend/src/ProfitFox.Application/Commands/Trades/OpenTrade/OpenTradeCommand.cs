@@ -6,6 +6,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Trades.OpenTrade;
@@ -28,7 +29,9 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
     /// <exception cref="ExchangeException">Bybit refused a read for another reason.</exception>
     public async Task<Trade> Handle(OpenTradeCommand request, CancellationToken cancellationToken)
     {
-        EntryContext context = await reader.ReadAsync(request.IdeaId, request.AccountId, request.Amount, cancellationToken);
+        // The entry reads all anew, the dialog keeps the reads of an account of T-Invest 5 seconds (change take-moex-idea-trades,
+        // design.md, decision 4).
+        EntryContext context = await reader.ReadAsync(request.IdeaId, request.AccountId, request.Amount, cancellationToken, fresh: true);
         EntryCalculation count = EntryCalculator.Count(context.Input);
         if (!count.Passed || context.Account is null || count.Stop is null || count.StopSource is null)
         {
@@ -72,7 +75,50 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             Plan = settings.ProfitProtection && !settings.Profit.Empty ? settings.Profit : ProfitPlan.None,
             CreatedAt = now
         };
-        var entry = new TradeOrder(trade.Id, 1, TradeOrderPurpose.Entry, null, trade.Quantity, TradeOrderStatus.Pending, 0, now, null, null, now);
+        if (context.Terms is { } terms)
+        {
+            // A trade on a share (change take-moex-idea-trades, design.md, decision 2): roubles, whole lots, no leverage and no
+            // plan, the end in trading time, the rate of the fee of the set for the estimates, the key of the request of its
+            // entry written with it.
+            trade = new Trade
+            {
+                Id = trade.Id,
+                IdeaId = trade.IdeaId,
+                Symbol = trade.Symbol,
+                Exchange = Exchange.TInvest,
+                InstrumentUid = terms.Uid,
+                Lot = terms.Lot,
+                Currency = Trade.Rub,
+                FeeRate = (settings.FeePercent ?? 0m) / 100m,
+                IdeaAfter = context.Input.Idea.After,
+                Side = trade.Side,
+                StrategyId = trade.StrategyId,
+                Strategy = trade.Strategy,
+                Version = trade.Version,
+                Timeframe = trade.Timeframe,
+                IdeaMoment = trade.IdeaMoment,
+                IdeaUntil = count.Until,
+                Until = count.Until,
+                IdeaEntry = trade.IdeaEntry,
+                AccountId = trade.AccountId,
+                AccountName = trade.AccountName,
+                Amount = count.Value,
+                Leverage = 1,
+                ClickPrice = trade.ClickPrice,
+                Quantity = trade.Quantity,
+                Stop = trade.Stop,
+                StopSource = trade.StopSource,
+                IdeaStop = trade.IdeaStop,
+                LossLimit = trade.LossLimit,
+                Target = trade.Target,
+                EntryWait = trade.EntryWait,
+                StopAttempts = trade.StopAttempts,
+                Plan = ProfitPlan.None,
+                CreatedAt = trade.CreatedAt
+            };
+        }
+
+        var entry = new TradeOrder(trade.Id, 1, TradeOrderPurpose.Entry, null, trade.Quantity, TradeOrderStatus.Pending, 0, now, null, null, now, RequestId: trade.OnShare ? Guid.NewGuid() : null);
         if (await trades.OpenAsync(trade, entry, settings.MaxOpenTrades!.Value, settings.MaxTotalAmount!.Value, cancellationToken) is { } refusal)
         {
             throw new TradeEntryRefusedException([refusal.Check]);

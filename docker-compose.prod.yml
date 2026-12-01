@@ -61,6 +61,10 @@ services:
       Ideas__TInvest__Burst__15m: "8"
       Ideas__TInvest__Burst__1h: "4"
       Ideas__TInvest__Burst__4h: "3"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
+      Trading__TInvest__Enabled: "false"
+      Trading__TInvest__Shorts: "false"
     volumes:
       - history-cache:/var/cache/profit-fox/history
     ports:
@@ -109,6 +113,10 @@ services:
       Ideas__TInvest__Burst__1h: "4"
       Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
+      Trading__TInvest__Enabled: "false"
+      Trading__TInvest__Shorts: "false"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
   worker-2:
@@ -140,6 +148,10 @@ services:
       Ideas__TInvest__Burst__1h: "4"
       Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site.
+      Trading__TInvest__Enabled: "false"
+      Trading__TInvest__Shorts: "false"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
 volumes:

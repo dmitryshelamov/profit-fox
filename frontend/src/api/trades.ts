@@ -217,6 +217,39 @@ function reasonsOf(error: unknown, response: Response): string[] {
   return [body.detail ?? body.title ?? new ApiError(response.status, response.statusText).message];
 }
 
+/** The words the broker gives a token it does not take (spec exchange-accounts): the line over «Сделки» leads to «Аккаунты». */
+export const tokenRefused = 'Т-Инвест не принимает токен аккаунта';
+
+/**
+ * The lines over the table about a trade of a share that the broker leaves loose (spec idea-trades «Парная стоп-заявка
+ * снимается»): a stop order still standing at the broker after the trade closed, and a position of the account that no
+ * trade opened because the order filled after the trade closed.
+ */
+export function brokerLines(trade: Trade): readonly string[] {
+  if (trade.exchange !== 'tinvest' || (trade.state !== 'closed' && trade.state !== 'cancelled')) {
+    return [];
+  }
+
+  const lines: string[] = [];
+  for (const order of trade.stopOrders ?? []) {
+    if (order.status === 'sent') {
+      lines.push(
+        `У закрытой сделки ${trade.symbol} у брокера ещё стоит стоп-заявка${order.refusal ? ` (${order.refusal})` : ''}; стенд повторяет снятие`,
+      );
+    } else if (order.status === 'filled' && order.refusal) {
+      lines.push(
+        `Позиция ${trade.symbol} на счёте «${trade.accountName}» открыта не сделкой: ${order.refusal}. Вход по ${trade.symbol} этим счётом невозможен.`,
+      );
+    }
+  }
+
+  return lines;
+}
+
+/** Whether the trade stands in «Ошибка» because the broker does not take the token of its account. */
+export const tokenRefusedTrade = (trade: Trade): boolean =>
+  trade.state === 'error' && (trade.reason ?? '').startsWith(tokenRefused);
+
 /** The state of a trade in words (spec idea-trades «Состояния сделки»). */
 export const tradeStates: Readonly<Record<string, string>> = {
   pending: 'Ждёт входа',

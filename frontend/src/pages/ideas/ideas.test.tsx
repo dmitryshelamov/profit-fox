@@ -8,6 +8,7 @@ import { idea, ideaPage, scannerState, shareIdea } from '@/test/ideas';
 import { pair } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
+import { shareRiskState } from '@/test/trades';
 
 const enabled = {
   name: 'breakout-long',
@@ -813,13 +814,18 @@ describe('the ideas of shares in «Идеи»', () => {
     expect(within(row).queryByText('торги закрыты')).toBeNull();
   });
 
-  it('disables «Войти» of a share idea with the reason', async () => {
-    routes({ 'GET /api/ideas': ideaPage([shareIdea()]) });
+  // Change take-moex-idea-trades, task 7.4: the guard «вход по акциям ещё не сделан» is gone; spec idea-trades «Кнопка „Войти“
+  // у идеи акции», scenario «Торговля выключена на сервере».
+  it('asks the risk of T-Invest for «Войти» of a share idea instead of refusing it outright', async () => {
+    routes({
+      'GET /api/ideas': ideaPage([shareIdea()]),
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ sessionOpen: true })),
+    });
     renderApp('/ideas');
 
     const enter = await screen.findByRole('button', { name: 'Войти SBER' });
-    expect(enter).toBeDisabled();
-    expect(enter).toHaveAttribute('title', 'Вход по акциям ещё не сделан');
+    await waitFor(() => expect(enter).toBeEnabled());
+    expect(enter).not.toHaveAttribute('title');
   });
 
   // Scenario «Журнал в рублях».

@@ -500,7 +500,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/risk/state": {
+    "/api/risk/{exchange}/state": {
         parameters: {
             query?: never;
             header?: never;
@@ -516,7 +516,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/risk/settings": {
+    "/api/risk/{exchange}/settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -532,7 +532,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/risk/halt/lift": {
+    "/api/risk/{exchange}/halt/lift": {
         parameters: {
             query?: never;
             header?: never;
@@ -542,6 +542,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["LiftHalt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/risk/{exchange}/fee-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ProbeFee"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1136,6 +1152,21 @@ export interface components {
             checks: components["schemas"]["EntryCheckResponse"][];
             passed: boolean;
             profitPlan: components["schemas"]["EntryProfitPlanResponse"];
+            /** @default bybit */
+            exchange: string;
+            /** @default USDT */
+            currency: string;
+            /** Format: int64 */
+            lots?: null | number | string;
+            /** Format: double */
+            lot?: null | number | string;
+            company?: null | string;
+            /** Format: int64 */
+            tradingLeft?: null | number | string;
+            /** @default true */
+            untilKnown: boolean;
+            /** Format: int64 */
+            opens?: null | number | string;
         };
         EntryProfitPlanResponse: {
             state: string;
@@ -1184,6 +1215,14 @@ export interface components {
             session: number | string;
             /** Format: int32 */
             short: number | string;
+        };
+        FeeProbeResponse: {
+            /** Format: double */
+            percent: null | number | string;
+            /** Format: double */
+            saved: null | number | string;
+            differs: boolean;
+            problem: null | string;
         };
         FilterConditionDto: {
             field: string;
@@ -1710,6 +1749,22 @@ export interface components {
              * @default 0
              */
             bybitAccounts: number | string;
+            /** @default bybit */
+            exchange: string;
+            /** @default USDT */
+            currency: string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            exchangeAccounts: number | string;
+            /** @default true */
+            tradingEnabled: boolean;
+            /** @default true */
+            shortsEnabled: boolean;
+            sessionOpen?: null | boolean;
+            /** Format: int64 */
+            opens?: null | number | string;
         };
         SaveFilterRequest: {
             name: null | string;
@@ -1996,6 +2051,24 @@ export interface components {
             closedFees: number | string;
             /** Format: double */
             openUnrealised: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            shareClosedResult: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            shareClosedFees: number | string;
+            /**
+             * Format: double
+             * @default 0
+             */
+            shareOpenUnrealised: number | string;
+            sessionOpen?: null | boolean;
+            /** Format: int64 */
+            opens?: null | number | string;
         };
         TradeResponse: {
             /** Format: uuid */
@@ -2083,6 +2156,26 @@ export interface components {
             trailingDistance: null | number | string;
             /** Format: double */
             breakevenPrice: null | number | string;
+            /** @default bybit */
+            exchange: string;
+            /** @default USDT */
+            currency: string;
+            /**
+             * Format: double
+             * @default 1
+             */
+            lot: number | string;
+            company?: null | string;
+            /** @default false */
+            feeEstimated: boolean;
+            /** @default false */
+            feeUnconfirmed: boolean;
+            /** Format: int64 */
+            tradingLeft?: null | number | string;
+            waiting?: null | string;
+            /** Format: int64 */
+            waitingUntil?: null | number | string;
+            stopOrders?: null | components["schemas"]["TradeStopOrderResponse"][];
         };
         TradeSettingsRequest: {
             /** Format: uuid */
@@ -2115,6 +2208,8 @@ export interface components {
             trailingTrigger?: null | number | string;
             /** Format: double */
             trailingDistance?: null | number | string;
+            /** Format: double */
+            feePercent?: null | number | string;
         };
         TradeSettingsResponse: {
             /** Format: uuid */
@@ -2150,6 +2245,17 @@ export interface components {
             trailingTrigger?: null | number | string;
             /** Format: double */
             trailingDistance?: null | number | string;
+            /** Format: double */
+            feePercent?: null | number | string;
+        };
+        TradeStopOrderResponse: {
+            kind: string;
+            /** Format: double */
+            price: null | number | string;
+            /** Format: double */
+            quantity: number | string;
+            status: string;
+            refusal: null | string;
         };
         TradingStateResponse: {
             open: boolean;
@@ -3770,7 +3876,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                exchange: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -3786,13 +3894,26 @@ export interface operations {
                     "text/json": components["schemas"]["RiskStateResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     GetRiskSettings: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                exchange: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -3808,13 +3929,26 @@ export interface operations {
                     "text/json": components["schemas"]["TradeSettingsResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     SaveRiskSettings: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                exchange: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -3836,6 +3970,17 @@ export interface operations {
                     "text/json": components["schemas"]["TradeSettingsResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -3853,7 +3998,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                exchange: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -3869,8 +4016,54 @@ export interface operations {
                     "text/json": components["schemas"]["HaltResponse"];
                 };
             };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ProbeFee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exchange: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["FeeProbeResponse"];
+                    "application/json": components["schemas"]["FeeProbeResponse"];
+                    "text/json": components["schemas"]["FeeProbeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4765,6 +4958,7 @@ export interface operations {
         parameters: {
             query?: {
                 percent?: number | string;
+                exchange?: string;
             };
             header?: never;
             path?: never;

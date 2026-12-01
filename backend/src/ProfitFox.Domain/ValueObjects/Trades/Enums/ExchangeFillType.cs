@@ -10,5 +10,11 @@ public enum ExchangeFillType
     Liquidation,
     Adl,
     Funding,
-    Other
+    Other,
+
+    /// <summary>
+    ///     An order of the broker marked as the forced close of the positions of the account (change take-moex-idea-trades,
+    ///     design.md, decision 7).
+    /// </summary>
+    MarginCall
 }

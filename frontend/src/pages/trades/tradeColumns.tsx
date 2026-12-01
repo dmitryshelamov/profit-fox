@@ -2,13 +2,21 @@ import { Link } from '@tanstack/react-router';
 
 import { closeReasons, type Trade, tradeStates } from '@/api/trades';
 import { SideBadge } from '@/pages/ideas/ideaColumns';
-import { changeText, leftText, momentText, priceWords, signTone } from '@/pages/market/format';
+import {
+  changeText,
+  leftText,
+  momentText,
+  priceWords,
+  signedAmount,
+  signTone,
+  tradingLeftText,
+} from '@/pages/market/format';
 import { zoneLabel } from '@/shared/time';
 import { Badge, type BadgeTone } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import type { PagedColumn } from '@/shared/ui/PagedTable';
 
-import { plainPercent, signedPercent, signedUsdt } from './format';
+import { lotsWords, moneyWords, plainPercent, signedIn, signedPercent } from './format';
 
 const stateTone: Record<string, BadgeTone> = {
   pending: 'run',
@@ -33,7 +41,28 @@ const closeTone: Record<string, string> = {
   halt: 'text-warn',
 };
 
-/** The result of an open trade now: USDT and the share of the amount. */
+/** Whether the trade is one of a share of MOEX through T-Invest: roubles, lots, no leverage (change take-moex-idea-trades). */
+export const isShare = (trade: Pick<Trade, 'exchange'>): boolean => trade.exchange === 'tinvest';
+
+/** The count of lots of a share trade: its quantity in shares over the lot. */
+export function lotsOf(trade: Trade): number {
+  const lot = Number(trade.lot);
+  return lot > 0 ? Math.round(Number(trade.quantity) / lot) : 0;
+}
+
+/** The ticker of a share trade with the name of its company under it; a pair is its symbol alone. */
+export function SymbolWords({ trade }: { readonly trade: Trade }) {
+  return isShare(trade) && trade.company ? (
+    <span className="flex flex-col">
+      <span>{trade.symbol}</span>
+      <span className="font-sans text-[11px] font-normal text-muted">{trade.company}</span>
+    </span>
+  ) : (
+    <>{trade.symbol}</>
+  );
+}
+
+/** The result of an open trade now: in the currency of the trade and the share of the amount. */
 export function nowOf(trade: Trade) {
   if (trade.unrealised === null || trade.unrealised === undefined) {
     return <span className="text-faint">—</span>;
@@ -42,7 +71,7 @@ export function nowOf(trade: Trade) {
   const percent = (Number(trade.unrealised) / Number(trade.amount)) * 100;
   return (
     <span className={`flex flex-col items-end ${signTone(trade.unrealised)}`}>
-      <span>{signedUsdt(trade.unrealised)} USDT</span>
+      <span>{signedIn(trade.unrealised, trade.currency)}</span>
       <span className="text-xs">{signedPercent(percent)}</span>
     </span>
   );
@@ -72,7 +101,7 @@ const pair: PagedColumn<Trade> = {
       className="hover:underline"
       onClick={(event) => event.stopPropagation()}
     >
-      {trade.symbol}
+      <SymbolWords trade={trade} />
     </Link>
   ),
 };
@@ -102,9 +131,11 @@ const side: PagedColumn<Trade> = {
   text: true,
   cell: (trade) => <SideBadge side={trade.side} />,
 };
-/** The amount and the leverage of a trade: `100 · 3×`. */
+/** The amount and the leverage of a trade: `100 · 3×`; of a share the amount in roubles and the lots: `3 690 ₽ · 3 лота`. */
 export function amountText(trade: Trade): string {
-  return `${Number(trade.amount)} · ${String(trade.leverage)}×`;
+  return isShare(trade)
+    ? `${moneyWords(trade.amount, trade.currency)} · ${lotsWords(lotsOf(trade))}`
+    : `${Number(trade.amount)} · ${String(trade.leverage)}×`;
 }
 
 /**
@@ -207,12 +238,79 @@ const amount: PagedColumn<Trade> = {
 
 const openAmount: PagedColumn<Trade> = { ...amount, cell: openAmountCell };
 
+/**
+ * The state of a trade with what it waits for (spec idea-trades «Закрытие вне основной сессии»): a close written outside
+ * the main session says «ждёт открытия основной сессии» with the time the server names.
+ */
+export function stateCell(trade: Trade) {
+  return trade.waiting ? (
+    <span className="flex flex-col items-start gap-1">
+      <StateBadge state={trade.state} />
+      <span className="max-w-[170px] font-sans text-[11px] whitespace-normal text-warn">
+        {trade.waiting}
+      </span>
+    </span>
+  ) : (
+    <StateBadge state={trade.state} />
+  );
+}
+
+/**
+ * The time left of an open trade: the end of its idea, or for a share the trading time left — with «сессия закрыта» when the
+ * main session is closed and the clock of the end does not run (spec idea-trades «Открытая сделка по акции»).
+ */
+export function leftCell(trade: Trade, now: number, sessionOpen: boolean | null | undefined) {
+  if (isShare(trade)) {
+    const left = trade.tradingLeft;
+    return (
+      <span className="flex flex-col items-end font-sans">
+        <span>
+          {left === null || left === undefined
+            ? leftText(Number(trade.until) - now)
+            : tradingLeftText(Number(left))}
+        </span>
+        {sessionOpen === false && <span className="text-[11px] text-warn">сессия закрыта</span>}
+      </span>
+    );
+  }
+
+  // «срок изменён» once the owner moved the end of the trade off the end of its idea (change add-trade-window).
+  return (
+    <span className="flex flex-col items-end font-sans">
+      <span>{leftText(Number(trade.until) - now)}</span>
+      {endMoved(trade) && <span className="text-[11px] text-warn">срок изменён</span>}
+    </span>
+  );
+}
+
+/** The marks of the fee of a trade: «комиссия уточняется» while the broker has not named it, «не подтверждена» after three days. */
+export function FeeMarks({ trade }: { readonly trade: Trade }) {
+  return (
+    <>
+      {trade.feeUnconfirmed ? (
+        <span className="font-sans text-[11px] text-warn">комиссия не подтверждена брокером</span>
+      ) : (
+        trade.feeEstimated && (
+          <span className="font-sans text-[11px] text-warn">комиссия уточняется</span>
+        )
+      )}
+    </>
+  );
+}
+
+/** The carry charge of a share trade, the funding of Bybit in the place of a share: `28.00 ₽`; none when it is nought. */
+export const carryText = (trade: Trade): string | null =>
+  isShare(trade) && Number(trade.funding) !== 0
+    ? `${Math.abs(Number(trade.funding)).toFixed(2)} ₽`
+    : null;
+
 /** The columns of the open trades; `actions` draws the button of a row (spec idea-trades «Раздел „Сделки“»). */
 export function openTradeColumns(
   now: number,
   onClose: (trade: Trade) => void,
   onResolve: (trade: Trade) => void,
   resolving: string | null = null,
+  sessionOpen: boolean | null | undefined = undefined,
 ): readonly PagedColumn<Trade>[] {
   return [
     pair,
@@ -232,20 +330,14 @@ export function openTradeColumns(
       key: 'left',
       title: 'До срока',
       numeric: true,
-      // «срок изменён» once the owner moved the end of the trade off the end of its idea (change add-trade-window).
-      cell: (trade) => (
-        <span className="flex flex-col items-end font-sans">
-          <span>{leftText(Number(trade.until) - now)}</span>
-          {endMoved(trade) && <span className="text-[11px] text-warn">срок изменён</span>}
-        </span>
-      ),
+      cell: (trade) => leftCell(trade, now, sessionOpen),
     },
     { key: 'now', title: 'Сейчас', numeric: true, cell: nowOf },
     {
       key: 'state',
       title: 'Состояние',
       text: true,
-      cell: (trade) => <StateBadge state={trade.state} />,
+      cell: stateCell,
     },
     {
       key: 'action',
@@ -312,13 +404,32 @@ export const closedTradeColumns: readonly PagedColumn<Trade>[] = [
     key: 'fees',
     title: 'Комиссии',
     numeric: true,
-    cell: (trade) => (trade.state === 'cancelled' ? '—' : Number(trade.fees).toFixed(2)),
+    cell: (trade) => {
+      if (trade.state === 'cancelled') {
+        return '—';
+      }
+
+      const carry = carryText(trade);
+      return (
+        <span className="flex flex-col items-end">
+          <span>{Number(trade.fees).toFixed(2)}</span>
+          <FeeMarks trade={trade} />
+          {carry !== null && (
+            <span className="font-sans text-[11px] text-muted">плата за перенос {carry}</span>
+          )}
+        </span>
+      );
+    },
   },
   {
     key: 'result',
-    title: 'Итог, USDT',
+    title: 'Итог, USDT · ₽',
     numeric: true,
-    cell: (trade) => <span className={signTone(trade.result)}>{signedUsdt(trade.result)}</span>,
+    cell: (trade) => (
+      <span className={signTone(trade.result)}>
+        {isShare(trade) ? signedIn(trade.result, trade.currency) : signedAmount(trade.result)}
+      </span>
+    ),
   },
   {
     key: 'share',

@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Domain.Services.Trades;
@@ -35,6 +36,67 @@ public static class TradeSettingsRules
     ///     Every problem of the settings; empty when they can be saved. A limit may be left empty: the entry then is refused,
     ///     not the save.
     /// </summary>
+    // The bounds of the set of T-Invest (change take-moex-idea-trades, spec trade-risk «Набор риска Т-Инвест»): the loss on a
+    // trade below half the way to the liquidation at the leverage 1, the fee of the broker per side in percent.
+    public const decimal MaxShareLossPercent = 50m;
+    public const decimal MaxFeePercent = 1m;
+
+    /// <summary>
+    ///     The problems of the set of an exchange (change take-moex-idea-trades, design.md, decision 9): the set of Bybit as
+    ///     before; the set of T-Invest has no leverage and no plan, a loss on a trade below 50 % and the fee of the broker from
+    ///     0 to 1 %.
+    /// </summary>
+    public static IReadOnlyList<SettingsProblem> Check(TradeSettings settings, Exchange exchange)
+    {
+        if (exchange == Exchange.Bybit)
+        {
+            return Check(settings);
+        }
+
+        var problems = Check(settings with { Leverage = null, Profit = ProfitPlan.None, ProfitProtection = false }).Select(problem => problem with { Reason = problem.Reason.Replace(" USDT", " ₽", StringComparison.Ordinal) }).ToList();
+        if (settings.Leverage is not null)
+        {
+            problems.Add(new SettingsProblem("leverage", "NotShares", "у акций плеча нет"));
+        }
+
+        if (settings.ProfitProtection || !settings.Profit.Empty)
+        {
+            problems.Add(new SettingsProblem("profitProtection", "NotShares", "фиксация прибыли на акции не действует"));
+        }
+
+        if (settings.MaxLossPercent is { } loss && loss >= MaxShareLossPercent)
+        {
+            problems.Add(new SettingsProblem("maxLossPercent", "TooWide", $"предел потери должен быть меньше {Number(MaxShareLossPercent)} %"));
+        }
+
+        if (settings.FeePercent is { } fee && fee is < 0 or > MaxFeePercent)
+        {
+            problems.Add(new SettingsProblem("feePercent", "Range", "комиссия брокера — от 0 до 1 %"));
+        }
+
+        return problems;
+    }
+
+    /// <summary>
+    ///     The limits not set of the set of an exchange: of Bybit as before; of T-Invest the same without the leverage and with
+    ///     the fee of the broker.
+    /// </summary>
+    public static IReadOnlyList<string> Missing(TradeSettings settings, Exchange exchange)
+    {
+        if (exchange == Exchange.Bybit)
+        {
+            return Missing(settings);
+        }
+
+        var missing = Missing(settings with { Leverage = 1 }).ToList();
+        if (settings.FeePercent is null)
+        {
+            missing.Add("комиссия брокера");
+        }
+
+        return missing;
+    }
+
     public static IReadOnlyList<SettingsProblem> Check(TradeSettings settings)
     {
         var problems = new List<SettingsProblem>();

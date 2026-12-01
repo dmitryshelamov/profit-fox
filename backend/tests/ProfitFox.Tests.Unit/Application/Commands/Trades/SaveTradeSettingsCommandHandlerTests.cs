@@ -117,14 +117,17 @@ public sealed class SaveTradeSettingsCommandHandlerTests
     {
         public TradeSettings? Saved { get; private set; }
 
-        public Task<TradeSettings> GetAsync(CancellationToken cancellationToken)
+        public Exchange? SavedOn { get; private set; }
+
+        public Task<TradeSettings> GetAsync(Exchange exchange, CancellationToken cancellationToken)
         {
             return Task.FromResult(Saved ?? TradeSettings.Empty);
         }
 
-        public Task SaveAsync(TradeSettings settings, CancellationToken cancellationToken)
+        public Task SaveAsync(Exchange exchange, TradeSettings settings, CancellationToken cancellationToken)
         {
             Saved = settings;
+            SavedOn = exchange;
             return Task.CompletedTask;
         }
     }

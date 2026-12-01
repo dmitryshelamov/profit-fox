@@ -240,7 +240,7 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             Move(book, order.Number, status, update.OrderId);
             if (status is TradeOrderStatus.Rejected or TradeOrderStatus.Cancelled && update.Filled == 0)
             {
-                string reason = $"Bybit: {update.Reason ?? "заявка отклонена"}";
+                string reason = $"{TradeTexts.Venue(book.Trade.Exchange)}: {update.Reason ?? "заявка отклонена"}";
                 if (order.Purpose == TradeOrderPurpose.Entry && book.Trade.State == TradeState.Pending && book.Trade.Numbers.Entered == 0)
                 {
                     book.Trade.Cancel(reason, now);

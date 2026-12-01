@@ -6,6 +6,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Lists;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
@@ -134,12 +135,12 @@ public sealed class PreviewLossLimitQueryHandlerTests
 
     private sealed class Settings : ITradeSettingsRepository
     {
-        public Task<TradeSettings> GetAsync(CancellationToken cancellationToken)
+        public Task<TradeSettings> GetAsync(Exchange exchange, CancellationToken cancellationToken)
         {
             return Task.FromResult(new TradeSettings { Leverage = 3, MaxLossPercent = 10m });
         }
 
-        public Task SaveAsync(TradeSettings settings, CancellationToken cancellationToken)
+        public Task SaveAsync(Exchange exchange, TradeSettings settings, CancellationToken cancellationToken)
         {
             throw new InvalidOperationException("The preview saves nothing.");
         }
@@ -177,6 +178,26 @@ public sealed class PreviewLossLimitQueryHandlerTests
     // The trades that hold their pairs; the preview reads nothing else and writes nothing.
     private sealed class Trades(IReadOnlyList<TradeBook> holding) : ITradeRepository
     {
+        public Task<IReadOnlyList<TradeBook>> HoldingAsync(Exchange exchange, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<TradeBook>>([.. holding.Where(book => book.Trade.Exchange == exchange)]);
+        }
+
+        public Task<IReadOnlyList<TradeBook>> EstimatedAsync(Exchange exchange, CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<IReadOnlySet<string>> StopOrderIdsAsync(Guid accountId, string instrumentUid, CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<bool> CarryOnceAsync(string operationId, Guid accountId, decimal amount, DateTimeOffset chargedAt, CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
+
         public Task<IReadOnlyList<TradeBook>> HoldingAsync(CancellationToken cancellationToken)
         {
             return Task.FromResult(holding);
@@ -187,7 +208,7 @@ public sealed class PreviewLossLimitQueryHandlerTests
             throw Unused();
         }
 
-        public Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Guid? accountId, string symbol, CancellationToken cancellationToken)
+        public Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken)
         {
             throw Unused();
         }
@@ -197,7 +218,7 @@ public sealed class PreviewLossLimitQueryHandlerTests
             throw Unused();
         }
 
-        public Task<IReadOnlyList<TradeBook>> UnsettledAsync(CancellationToken cancellationToken)
+        public Task<IReadOnlyList<TradeBook>> UnsettledAsync(Exchange exchange, CancellationToken cancellationToken)
         {
             throw Unused();
         }
@@ -232,12 +253,12 @@ public sealed class PreviewLossLimitQueryHandlerTests
             throw Unused();
         }
 
-        public Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(CancellationToken cancellationToken)
+        public Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(Exchange exchange, CancellationToken cancellationToken)
         {
             throw Unused();
         }
 
-        public Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(DateTimeOffset from, CancellationToken cancellationToken)
+        public Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(Exchange exchange, DateTimeOffset from, CancellationToken cancellationToken)
         {
             throw Unused();
         }

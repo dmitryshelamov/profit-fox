@@ -22,6 +22,13 @@ internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, TimePr
     {
         DateTimeOffset now = time.GetUtcNow();
         TradeState? state = null;
+        // The end of a trade on a share comes in trading time and does not move (change take-moex-idea-trades, design.md,
+        // decision 20).
+        if (await trades.FindAsync(request.Id, cancellationToken) is { OnShare: true } share)
+        {
+            SetTradeHandStop.TradeStops.RefuseShare(share, "У сделки по акции срок не меняется: он идёт в торговом времени.");
+        }
+
         bool taken = true;
         // One change under the lock of the trade, as «Закрыть по рынку»: the end that is already there writes nothing.
         TradeBook book = await trades.ChangeAsync(request.Id, null, changed =>

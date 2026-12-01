@@ -4,13 +4,21 @@ import userEvent from '@testing-library/user-event';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
-import { riskSettings, riskState, trade, tradePage } from '@/test/trades';
+import {
+  riskSettings,
+  riskState,
+  shareRiskState,
+  shareSettings,
+  shareTrade,
+  trade,
+  tradePage,
+} from '@/test/trades';
 
 function routes(extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
-    'GET /api/risk/state': () => json(riskState()),
-    'GET /api/risk/settings': () => json(riskSettings()),
+    'GET /api/risk/bybit/state': () => json(riskState()),
+    'GET /api/risk/bybit/settings': () => json(riskSettings()),
     'GET /api/trades': tradePage([trade()], { closed: 37 }),
     ...extra,
   });
@@ -317,7 +325,7 @@ describe('the section «Сделки»', () => {
 
     expect(
       await screen.findByText(
-        'Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок сделку закрывает стенд.',
+        'Реальные сделки по идеям на Bybit и по акциям через Т-Инвест. Стоп и цель стоят у биржи или брокера, в срок сделку закрывает стенд.',
       ),
     ).toBeInTheDocument();
   });
@@ -365,7 +373,7 @@ describe('the risk in «Сделки»', () => {
 
   // Scenario «Пределов нет».
   it('asks to set the limits instead of the strip when they are not set', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ limitsSet: false })) });
+    routes({ 'GET /api/risk/bybit/state': () => json(riskState({ limitsSet: false })) });
     renderApp('/trades');
 
     const note = await screen.findByRole('status');
@@ -377,7 +385,7 @@ describe('the risk in «Сделки»', () => {
   // Scenario «Баннер в „Сделках“».
   it('shows the halt with its moment, loss and limit, leading to «Риск» and with no button to lift it', async () => {
     routes({
-      'GET /api/risk/state': () =>
+      'GET /api/risk/bybit/state': () =>
         json(
           riskState({
             halt: {
@@ -407,7 +415,7 @@ describe('the risk in «Сделки»', () => {
   // Scenario «Аккаунт на опросе».
   it('names the account polled instead of streamed and since when', async () => {
     routes({
-      'GET /api/risk/state': () =>
+      'GET /api/risk/bybit/state': () =>
         json(
           riskState({
             polled: [{ id: 'a1', name: 'Основной', since: Date.UTC(2026, 10, 28, 12, 42) }],
@@ -865,5 +873,350 @@ describe('the protection of the profit in «Сделки»', () => {
 
     const row = await screen.findByRole('row', { name: /SOLUSDT/ });
     expect(within(row).getByText(words)).toBeInTheDocument();
+  });
+});
+
+/** The routes of both exchanges: the state and the set of Bybit and of T-Invest. */
+function bothRoutes(extra: Record<string, FakeRoute> = {}) {
+  return routes({
+    'GET /api/risk/tinvest/state': () => json(shareRiskState()),
+    'GET /api/risk/tinvest/settings': () => json(shareSettings()),
+    ...extra,
+  });
+}
+
+const eveningOpens = () => {
+  const opens = new Date();
+  opens.setDate(opens.getDate() + 1);
+  opens.setHours(10, 0, 0, 0);
+  return opens.getTime();
+};
+
+// Change take-moex-idea-trades, task 10.2: spec trade-risk «Полосы риска по биржам».
+describe('the strips of the risk by exchange in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Две полосы».
+  it('shows a strip of Bybit in USDT and a strip of T-Invest in roubles, each linking to its tab of «Риск»', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage([trade(), shareTrade()], {
+        closed: 3,
+        closedResult: -12.5,
+        closedFees: 8.4,
+        openUnrealised: 1.18,
+        shareClosedResult: 540,
+        shareClosedFees: 18.4,
+        shareOpenUnrealised: 120,
+      }),
+    });
+    renderApp('/trades');
+
+    const bybit = await screen.findByRole('region', { name: 'Состояние риска' });
+    const shares = await screen.findByRole('region', { name: 'Состояние риска Т-Инвест' });
+    expect(bybit).toHaveTextContent('−4.20 из −50.00 USDT');
+    expect(bybit).toHaveTextContent('-12.50 USDT');
+    expect(bybit).toHaveTextContent('+1.18 USDT');
+    expect(shares).toHaveTextContent('−1 200 из −5 000 ₽');
+    expect(shares).toHaveTextContent('9 201 из 100 000 ₽');
+    expect(within(shares).getByTestId('closed-result')).toHaveTextContent(
+      '+540.00 ₽ (комиссия 18.40)',
+    );
+    expect(within(shares).getByTestId('open-unrealised')).toHaveTextContent('+120.00 ₽');
+    expect(within(bybit).getByRole('link', { name: 'Риск Bybit →' })).toHaveAttribute(
+      'href',
+      '/risk',
+    );
+    expect(within(shares).getByRole('link', { name: 'Риск Т-Инвест →' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+  });
+
+  // Scenario «Только Bybit».
+  it('has the one strip as before when the set of T-Invest is not given and there are no trades of shares', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ limitsSet: false, exchangeAccounts: 0, openTrades: 0, accounts: 0 })),
+    });
+    renderApp('/trades');
+
+    await screen.findByRole('region', { name: 'Состояние риска' });
+    expect(screen.queryByRole('region', { name: 'Состояние риска Т-Инвест' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Риск Bybit →' })).toBeNull();
+    expect(screen.queryByText(/Задайте пределы Т-Инвест/)).toBeNull();
+  });
+
+  it('asks to set the limits of T-Invest when there is an account of it and no set', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ limitsSet: false, openTrades: 0 })),
+    });
+    renderApp('/trades');
+
+    const note = await screen.findByText(/Задайте пределы Т-Инвест в разделе/);
+    expect(within(note).getByRole('link', { name: 'Риск' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+  });
+
+  // Scenario «Баннер называет биржу».
+  it('names T-Invest in its halt banner with the moment, the loss and the limit in roubles, leading to its tab', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(
+          shareRiskState({
+            halt: {
+              haltedAt: Date.UTC(2026, 10, 28, 12, 42),
+              loss: 5200,
+              limit: 5000,
+              notClosed: [],
+              liftedAt: null,
+            },
+          }),
+        ),
+    });
+    renderApp('/trades');
+
+    const banner = await screen.findByRole('region', { name: 'Баннер стоп-крана' });
+    expect(banner).toHaveTextContent('Стоп-кран Т-Инвест · 28.11 15:42');
+    expect(banner).toHaveTextContent('Убыток за день 5200.00 ₽ при пределе 5000.00');
+    expect(within(banner).getByRole('link', { name: 'Открыть «Риск» →' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+    expect(within(banner).queryByRole('button', { name: 'Снять запрет' })).toBeNull();
+  });
+});
+
+// Change take-moex-idea-trades, task 10.2: spec idea-trades «Раздел „Сделки“», «Закрытие вне основной сессии»,
+// «Комиссия брокера после исполнения», «Плата за перенос позиции», «Парная стоп-заявка снимается».
+describe('the trades of shares in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Открытая сделка по акции».
+  it('shows the ticker with the company, the amount in roubles with the lots, the trading time left and «сессия закрыта»', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'trade-gazp',
+            symbol: 'GAZP',
+            company: 'Газпром',
+            side: 'short',
+            amount: 3690,
+            quantity: 30,
+            lot: 10,
+            entryPrice: 123,
+            stop: 126,
+            target: 118,
+            unrealised: -45,
+            tradingLeft: 150 * 60_000,
+          }),
+        ],
+        { sessionOpen: false },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'GAZP breakout-long 1h' });
+    expect(cells(row)).toEqual([
+      'GAZPГазпром',
+      'Акции',
+      'breakout-longv7 · 1h',
+      'шорт',
+      '3 690 ₽ · 3 лота',
+      '123.00',
+      '126.00',
+      '118.00',
+      '2 ч 30 мин торговсессия закрыта',
+      '−45.00 ₽-1.2 %',
+      'Открыта',
+      'Закрыть',
+    ]);
+    expect(within(row).queryByText(/×/)).toBeNull();
+    expect(within(row).queryByText('срок изменён')).toBeNull();
+  });
+
+  it('has no «сессия закрыта» while the main session is open', async () => {
+    bothRoutes({ 'GET /api/trades': tradePage([shareTrade()], { sessionOpen: true }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(cells(row)[8]).toBe('1 ч 30 мин торгов');
+    expect(within(row).queryByText('сессия закрыта')).toBeNull();
+  });
+
+  // Scenario «„Закрыть по рынку“ вечером».
+  it('marks a close that waits for the main session with the time the server gives', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            state: 'closing',
+            waiting: 'ждёт открытия основной сессии, завтра 10:00',
+            waitingUntil: eveningOpens(),
+          }),
+        ],
+        { sessionOpen: false },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(within(row).getByText('Закрывается')).toBeInTheDocument();
+    expect(
+      within(row).getByText('ждёт открытия основной сессии, завтра 10:00'),
+    ).toBeInTheDocument();
+  });
+
+  it('says in the question of a close at night that the order goes after the opening', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage([shareTrade()], { sessionOpen: false, opens: eveningOpens() }),
+      'POST /api/trades/trade-sber/close': () => json(shareTrade({ state: 'closing' })),
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть SBER' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Закрыть SBER по рынку?' });
+    expect(dialog).toHaveTextContent('Лонг на 9 201 ₽ · 3 лота, сейчас +120.00 ₽');
+    expect(dialog).toHaveTextContent(
+      'Основная сессия закрыта: заявка уйдёт после открытия, завтра в 10:00',
+    );
+  });
+
+  // Scenarios «Комиссия пришла позже», «Комиссии ещё нет», «Брокер комиссию не подтвердил», «Шорт через ночь».
+  it('marks the fee still estimated, or not confirmed, and names the carry charge of a closed trade of a share', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'est',
+            state: 'closed',
+            closeReason: 'target',
+            fees: 9.2,
+            feeEstimated: true,
+            result: 120,
+            resultShare: 0.013,
+            ideaResult: 0.03,
+            funding: 0,
+            openedAt: Date.UTC(2026, 10, 28, 8, 30),
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+          shareTrade({
+            id: 'unc',
+            symbol: 'GAZP',
+            state: 'closed',
+            closeReason: 'manual',
+            side: 'short',
+            fees: 4.6,
+            feeUnconfirmed: true,
+            result: -1500,
+            resultShare: -0.016,
+            ideaResult: 0.01,
+            funding: -28,
+            openedAt: Date.UTC(2026, 10, 27, 8, 30),
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+        ],
+        { open: 0, closed: 2 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const estimated = await screen.findByRole('row', { name: /SBER/ });
+    expect(within(estimated).getByText('комиссия уточняется')).toBeInTheDocument();
+    expect(within(estimated).getByText('+120.00 ₽')).toBeInTheDocument();
+    expect(within(estimated).queryByText(/плата за перенос/)).toBeNull();
+    const unconfirmed = screen.getByRole('row', { name: /GAZP/ });
+    expect(within(unconfirmed).getByText('комиссия не подтверждена брокером')).toBeInTheDocument();
+    expect(within(unconfirmed).getByText('плата за перенос 28.00 ₽')).toBeInTheDocument();
+    expect(within(unconfirmed).getByText('−1 500.00 ₽')).toBeInTheDocument();
+  });
+
+  // Scenario «Снять не удаётся».
+  it('tells above the table that a stop order of a closed trade still stands at the broker', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'left',
+            state: 'closed',
+            closeReason: 'target',
+            fees: 9.2,
+            result: 120,
+            resultShare: 0.013,
+            ideaResult: 0.03,
+            stopOrders: [
+              { kind: 'stop', price: 298, quantity: 30, status: 'sent', refusal: null },
+              { kind: 'target', price: 318, quantity: 30, status: 'filled', refusal: null },
+            ],
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(
+      'У закрытой сделки SBER у брокера ещё стоит стоп-заявка; стенд повторяет снятие',
+    );
+  });
+
+  // Scenario «Оставшаяся заявка сработала».
+  it('names above the table a position of the account that no trade opened', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'left',
+            state: 'closed',
+            closeReason: 'target',
+            stopOrders: [
+              {
+                kind: 'stop',
+                price: 298,
+                quantity: 30,
+                status: 'filled',
+                refusal: 'исполнилась после закрытия сделки: куплено 30 акций',
+              },
+            ],
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(
+      'Позиция SBER на счёте «Акции» открыта не сделкой: исполнилась после закрытия сделки: куплено 30 акций. Вход по SBER этим счётом невозможен.',
+    );
+  });
+
+  it('has no line about stop orders for an open trade that has its stop orders standing', async () => {
+    bothRoutes({ 'GET /api/trades': tradePage([shareTrade()]) });
+    renderApp('/trades');
+
+    await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(screen.queryByRole('list', { name: 'Брокер' })).toBeNull();
+  });
+
+  it('tells above the table a token the broker does not take, leading to the accounts', async () => {
+    const reason = 'Т-Инвест не принимает токен аккаунта «Акции»: замените токен';
+    bothRoutes({
+      'GET /api/trades': tradePage([shareTrade({ state: 'error', reason })]),
+    });
+    renderApp('/trades');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(reason);
+    expect(within(lines).getByRole('link', { name: 'Аккаунты →' })).toHaveAttribute(
+      'href',
+      '/accounts',
+    );
+    expect(screen.queryByText(/Ошибка · SBER/)).toBeNull();
   });
 });

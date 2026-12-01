@@ -26,6 +26,8 @@ internal sealed class ChangeTradePlanCommandHandler(ITradeRepository trades, IEx
     public async Task<Trade> Handle(ChangeTradePlanCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        // A trade on a share has no plan (change take-moex-idea-trades, design.md, decisions 10 and 20).
+        SetTradeHandStop.TradeStops.RefuseShare(trade, "У сделки по акции плана фиксации прибыли нет.");
         Refuse(trade.State);
         decimal entry = trade.Numbers.EntryPrice ?? throw new TradeConflictException("Цена входа сделки ещё не известна.");
         PairRules rules = await Read(() => market.RulesAsync(trade.Symbol, cancellationToken)) ?? throw new TradeConflictException("Правила пары неизвестны.");

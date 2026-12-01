@@ -2,6 +2,7 @@ using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -75,6 +76,66 @@ public static class TradeGenerator
     /// <summary>
     ///     A trade by <paramref name="idea" />: its pair, side, strategy and end.
     /// </summary>
+    /// <summary>
+    ///     A trade on a share at T-Invest (change take-moex-idea-trades): 3 lots of 10 shares of <c>SBER</c> at 306.70 ₽, the
+    ///     idea 4 hours of trading time, the fee of the broker 0.05 % per side.
+    /// </summary>
+    public static Trade Share(
+        Guid? account = null,
+        string accountName = "Акции",
+        string symbol = "SBER",
+        TradeSide side = TradeSide.Long,
+        decimal lots = 3m,
+        decimal lot = 10m,
+        decimal price = 306.70m,
+        decimal stop = 298.00m,
+        decimal? target = 318.00m,
+        DateTimeOffset? created = null,
+        DateTimeOffset? until = null,
+        TimeSpan? after = null,
+        Guid? idea = null,
+        int stopAttempts = 3,
+        TimeSpan? entryWait = null,
+        decimal feeRate = 0.0005m,
+        string uid = "e6123145-9665-43e0-8413-cd61b8aa9b13")
+    {
+        DateTimeOffset at = created ?? Click;
+        decimal quantity = lots * lot;
+        return new Trade
+        {
+            Id = Guid.NewGuid(),
+            IdeaId = idea ?? Guid.NewGuid(),
+            Symbol = symbol,
+            Exchange = Exchange.TInvest,
+            InstrumentUid = uid,
+            Lot = lot,
+            Currency = Trade.Rub,
+            FeeRate = feeRate,
+            IdeaAfter = after ?? TimeSpan.FromHours(4),
+            Side = side,
+            StrategyId = Guid.NewGuid(),
+            Strategy = "breakout-long",
+            Version = 7,
+            Timeframe = TimeSpan.FromHours(1),
+            IdeaMoment = at.AddMinutes(-10),
+            IdeaUntil = until ?? at.AddHours(4),
+            Until = until ?? at.AddHours(4),
+            IdeaEntry = price,
+            AccountId = account ?? Guid.NewGuid(),
+            AccountName = accountName,
+            Amount = quantity * price,
+            Leverage = 1,
+            ClickPrice = price,
+            Quantity = quantity,
+            Stop = stop,
+            StopSource = StopSource.Idea,
+            Target = target,
+            EntryWait = entryWait ?? TimeSpan.FromSeconds(30),
+            StopAttempts = stopAttempts,
+            CreatedAt = at
+        };
+    }
+
     public static Trade Of(Idea idea, Guid account, string accountName = "Основной", decimal quantity = 0.4m, decimal stop = 231.38m, decimal? target = 245.54m, DateTimeOffset? created = null)
     {
         DateTimeOffset at = created ?? DateTimeOffset.UtcNow;

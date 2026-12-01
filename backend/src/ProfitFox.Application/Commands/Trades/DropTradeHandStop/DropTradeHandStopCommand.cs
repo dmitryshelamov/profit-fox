@@ -8,6 +8,8 @@ using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
 
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+
 namespace ProfitFox.Application.Commands.Trades.DropTradeHandStop;
 
 /// <summary>
@@ -29,10 +31,11 @@ internal sealed class DropTradeHandStopCommandHandler(ITradeRepository trades, I
     public async Task<Trade> Handle(DropTradeHandStopCommand request, CancellationToken cancellationToken)
     {
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        TradeStops.RefuseShare(trade, "У сделки по акции стопа руками нет: её стоп у брокера не меняется.");
         Refuse(trade.State, trade.StopSource);
         decimal price = await TradeStops.PriceAsync(market, trade.Symbol, cancellationToken) ?? throw new TradeConflictException("Цена пары неизвестна.");
         decimal tick = await TradeStops.TickAsync(market, trade.Symbol, cancellationToken);
-        decimal? percent = (await settings.GetAsync(cancellationToken)).MaxLossPercent;
+        decimal? percent = (await settings.GetAsync(Exchange.Bybit, cancellationToken)).MaxLossPercent;
 
         (TradeState State, StopSource Source)? seen = null;
         string? refusal = null;

@@ -79,8 +79,8 @@ describe('the header', () => {
       'GET /api/accounts': () => json([]),
       'GET /api/trades': () =>
         json({ items: [], total: 0, page: 1, pageSize: 50, open: 0, closed: 0 }),
-      'GET /api/risk/state': () => json(riskState()),
-      'GET /api/risk/settings': () => json(riskSettings()),
+      'GET /api/risk/bybit/state': () => json(riskState()),
+      'GET /api/risk/bybit/settings': () => json(riskSettings()),
       'GET /api/strategies': () => json([]),
       'GET /api/backtests': () => json([]),
       'GET /api/scoring/labels': () => json([]),

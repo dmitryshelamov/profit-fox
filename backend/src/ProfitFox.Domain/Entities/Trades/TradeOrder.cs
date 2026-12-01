@@ -25,7 +25,8 @@ public sealed record TradeOrder(
     DateTimeOffset CreatedAt,
     decimal? Price = null,
     int? Level = null,
-    bool CancelRequested = false)
+    bool CancelRequested = false,
+    Guid? RequestId = null)
 {
     /// <summary>
     ///     The <c>orderLinkId</c> of the order at Bybit.

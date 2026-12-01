@@ -155,6 +155,11 @@ const onDay = [
   'в субботу',
 ];
 
+/** A moment as «во вторник в 10:00»: the day of the week and the time, in the zone of the browser. */
+export function onDayClockText(ms: number): string {
+  return `${onDay[new Date(ms).getDay()]} в ${localClock(ms)}`;
+}
+
 /**
  * The state of the trading of a share (change add-moex-shares, spec market-overview «Страница акции»): «идут торги» in the
  * main session, else «торги закрыты» with the day and the time of the next open in the zone of the browser when the

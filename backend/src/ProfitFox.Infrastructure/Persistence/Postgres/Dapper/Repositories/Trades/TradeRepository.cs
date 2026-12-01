@@ -7,6 +7,8 @@ using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Lists;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
@@ -27,12 +29,12 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition("SELECT pg_advisory_xact_lock(@Key)", new { Key = TraderFence.EntryLock }, transaction, cancellationToken: cancellationToken));
-        if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT 1 FROM trade_halt WHERE id = 1 AND halted_at IS NOT NULL)", transaction: transaction, cancellationToken: cancellationToken)))
+        if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT 1 FROM trade_halt WHERE id = @Id AND halted_at IS NOT NULL)", new { Id = TradeHaltRepository.Id(trade.Exchange) }, transaction, cancellationToken: cancellationToken)))
         {
             return new EntryRefusal(new EntryCheck("halt", false, "Вход запрещён стоп-краном"));
         }
 
-        (int open, decimal amount, bool taken) = await Counters(connection, transaction, trade.AccountId, trade.Symbol, cancellationToken);
+        (int open, decimal amount, bool taken) = await Counters(connection, transaction, trade.Exchange, trade.AccountId, trade.Symbol, cancellationToken);
         if (taken)
         {
             return new EntryRefusal(new EntryCheck("pairTrade", false, "По паре уже есть сделка"));
@@ -45,7 +47,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
 
         if (amount + trade.Amount > maxTotalAmount)
         {
-            return new EntryRefusal(new EntryCheck("total", false, $"В сделках было бы {TradeTexts.Money(amount + trade.Amount)} USDT при пределе {TradeTexts.Money(maxTotalAmount)}"));
+            return new EntryRefusal(new EntryCheck("total", false, $"В сделках было бы {TradeTexts.Money(amount + trade.Amount)} {TradeTexts.Currency(trade.Currency)} при пределе {TradeTexts.Money(maxTotalAmount)}"));
         }
 
         try
@@ -62,10 +64,10 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return null;
     }
 
-    public async Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Guid? accountId, string symbol, CancellationToken cancellationToken)
+    public async Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
-        return await Counters(connection, null, accountId, symbol, cancellationToken);
+        return await Counters(connection, null, exchange, accountId, symbol, cancellationToken);
     }
 
     public async Task<Trade?> FindAsync(Guid id, CancellationToken cancellationToken)
@@ -78,11 +80,22 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return row?.ToDomain();
     }
 
-    public async Task<IReadOnlyList<TradeBook>> HoldingAsync(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<TradeBook>> HoldingAsync(CancellationToken cancellationToken)
+    {
+        return Holding(null, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<TradeBook>> HoldingAsync(Exchange exchange, CancellationToken cancellationToken)
+    {
+        return Holding(exchange, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<TradeBook>> Holding(Exchange? exchange, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         List<Trade> trades = [.. (await connection.QueryAsync<TradeRows.TradeRow>(new CommandDefinition(
-            $"SELECT {TradeRows.TradeColumns} FROM trades t WHERE t.state IN {TradeRows.Holding} ORDER BY t.created_at, t.id",
+            $"SELECT {TradeRows.TradeColumns} FROM trades t WHERE t.state IN {TradeRows.Holding} AND (@Exchange::text IS NULL OR t.exchange = @Exchange) ORDER BY t.created_at, t.id",
+            new { Exchange = exchange is { } known ? Exchanges.Name(known) : null },
             cancellationToken: cancellationToken))).Select(row => row.ToDomain())];
         ILookup<Guid, TradeOrder> orders = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
                 $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) ORDER BY trade_id, number",
@@ -93,16 +106,19 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return [.. trades.Select(trade => new TradeBook(trade, [.. orders[trade.Id]], [], new HashSet<string>()))];
     }
 
-    public async Task<IReadOnlyList<TradeBook>> UnsettledAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<TradeBook>> UnsettledAsync(Exchange exchange, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        // The orders of the levels on Bybit, the stop orders of the broker for a share (change take-moex-idea-trades, design.md,
+        // decision 6).
         List<TradeRows.OrderRow> orders = [.. await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
             $"""
              SELECT {TradeRows.OrderColumns} FROM trade_orders o
-             WHERE o.purpose = 'milestone' AND o.status IN ('pending', 'sent')
-               AND EXISTS (SELECT 1 FROM trades t WHERE t.id = o.trade_id AND t.state NOT IN ('pending', 'open', 'closing'))
+             WHERE o.purpose IN ('milestone', 'stop', 'target') AND o.status IN ('pending', 'sent')
+               AND EXISTS (SELECT 1 FROM trades t WHERE t.id = o.trade_id AND t.exchange = @Exchange AND t.state NOT IN ('pending', 'open', 'closing'))
              ORDER BY o.trade_id, o.number
              """,
+            new { Exchange = Exchanges.Name(exchange) },
             cancellationToken: cancellationToken))];
         if (orders.Count == 0)
         {
@@ -159,6 +175,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
                 cancellationToken: cancellationToken))]
             : [];
         HashSet<string> before = [.. fills.Select(fill => fill.ExecId)];
+        Dictionary<string, (decimal Fee, FillFeeState State)> fees = fills.ToDictionary(fill => fill.ExecId, fill => (fill.Fee, fill.FeeState), StringComparer.Ordinal);
         var book = new TradeBook(row.ToDomain(), orders, fills, known);
         if (!change(book))
         {
@@ -175,6 +192,18 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         if (added.Length > 0)
         {
             await connection.ExecuteAsync(new CommandDefinition(TradeRows.InsertFill, added.Select(TradeRows.Of).ToArray(), transaction, cancellationToken: cancellationToken));
+        }
+
+        // A fee of the broker that came after its fill (change take-moex-idea-trades, design.md, decision 8); the fills of
+        // Bybit never change.
+        TradeFill[] repriced = [.. book.Fills.Where(fill => fees.TryGetValue(fill.ExecId, out (decimal Fee, FillFeeState State) was) && (was.Fee != fill.Fee || was.State != fill.FeeState))];
+        if (repriced.Length > 0)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                TradeRows.UpdateFillFee,
+                repriced.Select(fill => new { fill.ExecId, fill.Fee, FeeState = TradeRows.FeeName(fill.FeeState) }).ToArray(),
+                transaction,
+                cancellationToken: cancellationToken));
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -217,7 +246,10 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM trades t WHERE {where}", cancellationToken: cancellationToken));
         IEnumerable<TradeRows.TradeRow> rows = await connection.QueryAsync<TradeRows.TradeRow>(new CommandDefinition(
             $"""
-             SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult"
+             SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult",
+                    (SELECT mp.name FROM market_pairs mp WHERE mp.symbol = t.symbol AND mp.exchange = t.exchange LIMIT 1) AS "Company",
+                    EXISTS (SELECT 1 FROM trade_fills f WHERE f.trade_id = t.id AND f.fee_state = 'estimated') AS "FeeEstimated",
+                    EXISTS (SELECT 1 FROM trade_fills f WHERE f.trade_id = t.id AND f.fee_state = 'unconfirmed') AS "FeeUnconfirmed"
              FROM trades t LEFT JOIN ideas i ON i.id = t.idea_id AND i.state = 'closed'
              WHERE {where}
              ORDER BY {order}
@@ -234,7 +266,10 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         TradeRows.TradeRow? row = await connection.QuerySingleOrDefaultAsync<TradeRows.TradeRow>(new CommandDefinition(
             $"""
-             SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult"
+             SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult",
+                    (SELECT mp.name FROM market_pairs mp WHERE mp.symbol = t.symbol AND mp.exchange = t.exchange LIMIT 1) AS "Company",
+                    EXISTS (SELECT 1 FROM trade_fills f WHERE f.trade_id = t.id AND f.fee_state = 'estimated') AS "FeeEstimated",
+                    EXISTS (SELECT 1 FROM trade_fills f WHERE f.trade_id = t.id AND f.fee_state = 'unconfirmed') AS "FeeUnconfirmed"
              FROM trades t LEFT JOIN ideas i ON i.id = t.idea_id AND i.state = 'closed'
              WHERE t.id = @Id
              """,
@@ -243,7 +278,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return row is null ? null : (await Items(connection, [row], cancellationToken))[0];
     }
 
-    public async Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(CancellationToken cancellationToken)
+    public async Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(Exchange exchange, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         return await connection.QuerySingleAsync<(int, int, decimal, decimal, decimal)>(new CommandDefinition(
@@ -251,22 +286,84 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
              SELECT count(*) FILTER (WHERE state IN {TradeRows.Holding})::int, count(*) FILTER (WHERE state IN ('closed', 'cancelled'))::int,
                     coalesce(sum(result) FILTER (WHERE state = 'closed'), 0), coalesce(sum(fees) FILTER (WHERE state = 'closed'), 0),
                     coalesce(sum(unrealised) FILTER (WHERE state IN {TradeRows.Holding}), 0)
-             FROM trades
+             FROM trades WHERE exchange = @Exchange
              """,
+            new { Exchange = Exchanges.Name(exchange) },
             cancellationToken: cancellationToken));
     }
 
-    public async Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(DateTimeOffset from, CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(Exchange exchange, DateTimeOffset from, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         IEnumerable<(DateTimeOffset, decimal)> closed = await connection.QueryAsync<(DateTimeOffset, decimal)>(new CommandDefinition(
-            "SELECT closed_at, result FROM trades WHERE state = 'closed' AND result IS NOT NULL AND closed_at >= @From",
-            new { From = from },
+            "SELECT closed_at, result FROM trades WHERE state = 'closed' AND result IS NOT NULL AND closed_at >= @From AND exchange = @Exchange",
+            new { From = from, Exchange = Exchanges.Name(exchange) },
             cancellationToken: cancellationToken));
         IEnumerable<decimal> open = await connection.QueryAsync<decimal>(new CommandDefinition(
-            $"SELECT unrealised FROM trades WHERE state IN {TradeRows.Holding} AND unrealised IS NOT NULL",
+            $"SELECT unrealised FROM trades WHERE state IN {TradeRows.Holding} AND unrealised IS NOT NULL AND exchange = @Exchange",
+            new { Exchange = Exchanges.Name(exchange) },
             cancellationToken: cancellationToken));
         return ([.. closed], [.. open]);
+    }
+
+    public async Task<bool> CarryOnceAsync(string operationId, Guid accountId, decimal amount, DateTimeOffset chargedAt, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        // Once by the id of the operation, and once more by the account, the moment and the sum: the broker may change the id
+        // (change take-moex-idea-trades, design.md, decision 8).
+        int written = await connection.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO trade_carry (operation_id, account_id, amount, charged_at) VALUES (@Id, @Account, @Amount, @At)
+            ON CONFLICT DO NOTHING
+            """,
+            new { Id = operationId, Account = accountId, Amount = amount, At = chargedAt },
+            cancellationToken: cancellationToken));
+        return written == 1;
+    }
+
+    public async Task<IReadOnlyList<TradeBook>> EstimatedAsync(Exchange exchange, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        List<Trade> found = [.. (await connection.QueryAsync<TradeRows.TradeRow>(new CommandDefinition(
+            $"""
+             SELECT {TradeRows.TradeColumns} FROM trades t
+             WHERE t.exchange = @Exchange AND EXISTS (SELECT 1 FROM trade_fills f WHERE f.trade_id = t.id AND f.fee_state = 'estimated')
+             ORDER BY t.created_at, t.id
+             """,
+            new { Exchange = Exchanges.Name(exchange) },
+            cancellationToken: cancellationToken))).Select(row => row.ToDomain())];
+        if (found.Count == 0)
+        {
+            return [];
+        }
+
+        Guid[] ids = [.. found.Select(trade => trade.Id)];
+        ILookup<Guid, TradeOrder> orders = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) ORDER BY trade_id, number",
+                new { Ids = ids },
+                cancellationToken: cancellationToken)))
+            .Select(row => row.ToDomain())
+            .ToLookup(order => order.TradeId);
+        ILookup<Guid, TradeFill> fills = (await connection.QueryAsync<TradeRows.FillRow>(new CommandDefinition(
+                $"SELECT {TradeRows.FillColumns} FROM trade_fills WHERE trade_id = ANY(@Ids) ORDER BY time, exec_id",
+                new { Ids = ids },
+                cancellationToken: cancellationToken)))
+            .Select(row => row.ToDomain())
+            .ToLookup(fill => fill.TradeId);
+        return [.. found.Select(trade => new TradeBook(trade, [.. orders[trade.Id]], [.. fills[trade.Id]], new HashSet<string>()))];
+    }
+
+    public async Task<IReadOnlySet<string>> StopOrderIdsAsync(Guid accountId, string instrumentUid, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        IEnumerable<string> ids = await connection.QueryAsync<string>(new CommandDefinition(
+            """
+            SELECT o.exchange_order_id FROM trade_orders o JOIN trades t ON t.id = o.trade_id
+            WHERE t.account_id = @Account AND t.instrument_uid = @Uid AND o.purpose IN ('stop', 'target') AND o.exchange_order_id IS NOT NULL
+            """,
+            new { Account = accountId, Uid = instrumentUid },
+            cancellationToken: cancellationToken));
+        return new HashSet<string>(ids, StringComparer.Ordinal);
     }
 
     public async Task<bool> HoldsAnyAsync(Guid accountId, CancellationToken cancellationToken)
@@ -281,23 +378,34 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
     // The rows with the orders of the levels of their trades (change add-profit-protection): a trade without a plan has none.
     private static async Task<List<TradeListItem>> Items(NpgsqlConnection connection, IReadOnlyList<TradeRows.TradeRow> rows, CancellationToken cancellationToken)
     {
-        ILookup<Guid, TradeOrder> milestones = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
-                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND purpose = 'milestone' ORDER BY trade_id, number",
+        // The stop orders and the close not sent of a trade on a share too (change take-moex-idea-trades, design.md, decision 12).
+        ILookup<Guid, TradeOrder> orders = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
+                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND (purpose IN ('milestone', 'stop', 'target') OR purpose = 'close' AND status = 'pending') ORDER BY trade_id, number",
                 new { Ids = rows.Select(row => row.Id).ToArray() },
                 cancellationToken: cancellationToken)))
             .Select(row => row.ToDomain())
             .ToLookup(order => order.TradeId);
-        return [.. rows.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult) { Milestones = [.. milestones[row.Id]] })];
+        return [.. rows.Select(row => new TradeListItem(row.ToDomain(), row.IdeaResult)
+        {
+            Milestones = [.. orders[row.Id].Where(order => order.Purpose == TradeOrderPurpose.Milestone)],
+            StopOrders = [.. orders[row.Id].Where(order => order.Purpose is TradeOrderPurpose.Stop or TradeOrderPurpose.Target)],
+            Close = orders[row.Id].LastOrDefault(order => order.Purpose == TradeOrderPurpose.Close),
+            Company = row.Company,
+            FeeEstimated = row.FeeEstimated,
+            FeeUnconfirmed = row.FeeUnconfirmed
+        })];
     }
 
-    private static async Task<(int Open, decimal Amount, bool PairTaken)> Counters(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid? accountId, string symbol, CancellationToken cancellationToken)
+    // The counters of one exchange (change take-moex-idea-trades, design.md, decision 9): the limits of a set count the trades
+    // of its exchange only.
+    private static async Task<(int Open, decimal Amount, bool PairTaken)> Counters(NpgsqlConnection connection, NpgsqlTransaction? transaction, Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken)
     {
         return await connection.QuerySingleAsync<(int, decimal, bool)>(new CommandDefinition(
             $"""
              SELECT count(*)::int, coalesce(sum(amount), 0), coalesce(bool_or(account_id = @Account AND symbol = @Symbol), false)
-             FROM trades WHERE state IN {TradeRows.Holding}
+             FROM trades WHERE state IN {TradeRows.Holding} AND exchange = @Exchange
              """,
-            new { Account = accountId, Symbol = symbol },
+            new { Account = accountId, Symbol = symbol, Exchange = Exchanges.Name(exchange) },
             transaction,
             cancellationToken: cancellationToken));
     }
