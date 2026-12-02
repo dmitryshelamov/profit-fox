@@ -12,14 +12,15 @@ namespace ProfitFox.Worker.BackgroundServices;
 /// <summary>
 ///     The lane of the Worker for the pilot of candidates (change add-idea-candidate-shadow, design.md, decision 2): one Worker
 ///     of the bench holds the lease of the processor, asks the public book and moves the virtual attempts; the others try to
-///     take it every <see cref="WorkerSettings.LeaseRenewal" /> and take the work over once the holder stopped. The lease tells
-///     whether the pilot takes new decisions. With the pilot off the lane still finishes the attempts and positions left, and
+///     take it every <see cref="WorkerSettings.LeaseRenewal" /> and take the work over once the holder stopped; a Worker with
+///     the pilot on takes it over at once from one with it off. The lease tells whether the pilot takes new decisions. With the pilot off the lane still finishes the attempts and positions left, and
 ///     asks nothing of the exchange while there are none.
 /// </summary>
 internal sealed class CandidateBackgroundService(
     NpgsqlDataSource database,
     IServiceScopeFactory scopes,
     ICandidateLeaseRepository lease,
+    ICandidateRepository candidates,
     CandidatePilot pilot,
     WorkerSettings worker,
     TimeProvider time,
@@ -65,9 +66,16 @@ internal sealed class CandidateBackgroundService(
         }
     }
 
-    private Task<bool> Take(CancellationToken cancellationToken)
+    // The profile is kept before the lease is asked, so a Worker with the pilot on tells it at once and takes the lease over
+    // from one with it off.
+    private async Task<bool> Take(CancellationToken cancellationToken)
     {
-        return lease.TakeAsync(worker.Name, worker.LeaseDuration, pilot.Enabled, pilot.Profile?.Version, cancellationToken);
+        if (pilot.Profile is not null && !pilot.Registered)
+        {
+            await pilot.RegisterAsync(candidates, logger, cancellationToken);
+        }
+
+        return await lease.TakeAsync(worker.Name, worker.LeaseDuration, pilot.Enabled, pilot.Profile?.Version, cancellationToken);
     }
 
     // The processor while the lease holds; false when it failed.

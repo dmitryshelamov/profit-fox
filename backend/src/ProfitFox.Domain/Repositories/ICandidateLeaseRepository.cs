@@ -11,7 +11,8 @@ public interface ICandidateLeaseRepository
 {
     /// <summary>
     ///     Takes the lease for <paramref name="worker" /> or renews it with the state of the pilot; false when another Worker
-    ///     holds it and it has not run out.
+    ///     holds it and it has not run out. A Worker with <paramref name="enabled" /> takes it over from a holder with the pilot
+    ///     off.
     /// </summary>
     Task<bool> TakeAsync(string worker, TimeSpan duration, bool enabled, string? version, CancellationToken cancellationToken);
 

@@ -2,6 +2,7 @@ using ProfitFox.Domain.Entities.Candidates;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -48,8 +49,8 @@ public static class CandidateRules
     }
 
     /// <summary>
-    ///     Why the snapshot cannot be used at all: none, an empty or crossed book, or one older than the limit by the time of
-    ///     the exchange when it came; null when it can.
+    ///     Why the snapshot cannot be used at all: none, an empty or crossed book, a book older than the limit by the clock of
+    ///     the exchange when it answered, or an answer that took longer than the limit; null when it can.
     /// </summary>
     public static CandidateReason? BookProblem(OrderBookSnapshot? book, TimeSpan maxAge)
     {
@@ -68,7 +69,9 @@ public static class CandidateRules
             return CandidateReasons.BookCrossed;
         }
 
-        return book.ReceivedAt - book.ExchangeAt > maxAge ? CandidateReasons.BookStale : null;
+        // On the clock of the exchange, and the time the answer took on that of the process: the two clocks are never
+        // compared.
+        return book.Age > maxAge || book.RoundTrip > maxAge ? CandidateReasons.BookStale : null;
     }
 
     /// <summary>
@@ -207,22 +210,29 @@ public static class CandidateRules
     /// <summary>
     ///     Walks the closed minutes of an open position from <paramref name="from" /> (design.md, decision 4): the minutes that
     ///     began at the first whole minute of the entry or later, up to the end of the position. A minute that touched both
-    ///     levels exits by the stop and is ambiguous; the end with no earlier trigger exits by time. A minute missing before a
-    ///     later one is a hole: it could change the reason. The minutes after the last one told are not known yet.
+    ///     levels exits by the stop and is ambiguous; the end with no earlier trigger exits by time. A minute with no candle
+    ///     that <paramref name="coverage" /> — what the service says it covers — holds had no trades and can trigger nothing;
+    ///     one it does not hold, or any when the service does not say, is a hole before a later minute: it could change the
+    ///     reason. The minutes after the last one told and not covered are not known yet.
     /// </summary>
-    public static MinuteScan Scan(EntrySide side, decimal stop, decimal target, DateTimeOffset until, DateTimeOffset from, IEnumerable<ClosedCandle> minutes)
+    public static MinuteScan Scan(EntrySide side, decimal stop, decimal target, DateTimeOffset until, DateTimeOffset from, IEnumerable<ClosedCandle> minutes, IReadOnlyList<TimeRange>? coverage = null)
     {
         DateTimeOffset expected = from;
         foreach (ClosedCandle minute in minutes.Where(minute => minute.OpenTime >= from && minute.OpenTime < until).OrderBy(minute => minute.OpenTime))
         {
-            if (minute.OpenTime > expected)
-            {
-                return new MinuteScan(expected, ExitReason.None, false, null, Gap: true);
-            }
-
             if (minute.OpenTime < expected)
             {
                 continue;
+            }
+
+            if (minute.OpenTime > expected)
+            {
+                if (!Covered(coverage, expected, minute.OpenTime))
+                {
+                    return new MinuteScan(expected, ExitReason.None, false, null, Gap: true);
+                }
+
+                expected = minute.OpenTime;
             }
 
             bool stopped = side == EntrySide.Long ? minute.Low <= stop : minute.High >= stop;
@@ -236,19 +246,31 @@ public static class CandidateRules
             expected = close;
         }
 
+        // Quiet minutes at the end the service covers: on to where its cover ends, at most to the end.
+        while (expected < until && Covered(coverage, expected, expected + OneMinute))
+        {
+            expected += OneMinute;
+        }
+
         return expected >= until
             ? new MinuteScan(until, ExitReason.Time, false, until, Gap: false)
             : new MinuteScan(expected, ExitReason.None, false, null, Gap: false);
     }
 
+    private static bool Covered(IReadOnlyList<TimeRange>? coverage, DateTimeOffset from, DateTimeOffset until)
+    {
+        return coverage is not null && coverage.Any(range => range.Contains(from, until));
+    }
+
     /// <summary>
-    ///     Whether the payments cover the time of the position: every settlement at a multiple of eight hours UTC after the entry
-    ///     and not after the exit has a payment (the intervals of funding of Bybit divide eight hours).
+    ///     Whether the payments cover the time of the position: every settlement of the pair — at a multiple of its
+    ///     <paramref name="interval" /> from midnight UTC, eight hours when it is not known — after the entry and not after the
+    ///     exit has a payment.
     /// </summary>
-    public static bool FundingComplete(DateTimeOffset entry, DateTimeOffset exit, IEnumerable<FundingPayment> payments)
+    public static bool FundingComplete(DateTimeOffset entry, DateTimeOffset exit, IEnumerable<FundingPayment> payments, TimeSpan? interval = null)
     {
         HashSet<DateTimeOffset> told = [.. payments.Select(payment => payment.Time.ToUniversalTime())];
-        long step = FundingStep.Ticks;
+        long step = (interval is { } known && known > TimeSpan.Zero ? known : FundingStep).Ticks;
         for (long ticks = (entry.UtcTicks / step + 1) * step; ticks <= exit.UtcTicks; ticks += step)
         {
             if (!told.Contains(new DateTimeOffset(ticks, TimeSpan.Zero)))

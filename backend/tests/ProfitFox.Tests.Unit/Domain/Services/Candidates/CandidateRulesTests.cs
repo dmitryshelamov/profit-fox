@@ -3,6 +3,7 @@ using ProfitFox.Domain.Services.Candidates;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -39,7 +40,27 @@ public sealed class CandidateRulesTests
             [new BookLevel(ask, size), new BookLevel(ask + 1, size)],
             exchange,
             exchange,
+            exchange + TimeSpan.FromMilliseconds(100),
             exchange + (age ?? TimeSpan.FromMilliseconds(100)));
+    }
+
+    /// <summary>
+    ///     Review finding 3: the age of the book is that on the clock of the exchange; the clock of the host only measures how
+    ///     long the answer took.
+    /// </summary>
+    [Test]
+    public void The_age_of_the_book_does_not_depend_on_the_clock_of_the_host()
+    {
+        var ask = new BookLevel(100.05m, 10);
+        var bid = new BookLevel(100m, 10);
+        DateTimeOffset bybit = Noon;
+        var fastHost = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit.AddSeconds(10), bybit.AddSeconds(10.2), bybit.AddMilliseconds(150));
+        var slowHost = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit.AddSeconds(-10), bybit.AddSeconds(-9.8), bybit.AddSeconds(5));
+        var slowAnswer = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit, bybit.AddSeconds(4), bybit.AddMilliseconds(150));
+
+        Assert.That(CandidateRules.BookProblem(fastHost, TimeSpan.FromSeconds(3)), Is.Null, "a host 10 s ahead of Bybit");
+        Assert.That(CandidateRules.BookProblem(slowHost, TimeSpan.FromSeconds(3)), Is.EqualTo(CandidateReasons.BookStale), "a book 5 s old by Bybit, on a host 10 s behind");
+        Assert.That(CandidateRules.BookProblem(slowAnswer, TimeSpan.FromSeconds(3)), Is.EqualTo(CandidateReasons.BookStale), "an answer that took 4 s");
     }
 
     [Test]
@@ -142,6 +163,35 @@ public sealed class CandidateRulesTests
         ClosedCandle[] minutes = [Minute(Noon, 100, 101, 99), Minute(Noon.AddMinutes(2), 100, 101, 99)];
 
         Assert.That(CandidateRules.Scan(EntrySide.Short, 105, 95, Noon.AddHours(1), Noon, minutes).Gap, Is.True);
+    }
+
+    /// <summary>
+    ///     Review finding 4: a minute the service covers but gives no candle for had no trades — no hole; the quiet end of the
+    ///     position it covers exits by time.
+    /// </summary>
+    [Test]
+    public void A_covered_minute_without_a_candle_had_no_trades()
+    {
+        ClosedCandle[] minutes = [Minute(Noon, 100, 101, 99), Minute(Noon.AddMinutes(2), 100, 101, 99)];
+        TimeRange[] covered = [new TimeRange(Noon.AddHours(-1), Noon.AddMinutes(4))];
+
+        Assert.That(CandidateRules.Scan(EntrySide.Long, 95, 105, Noon.AddMinutes(4), Noon, minutes, covered), Is.EqualTo(new MinuteScan(Noon.AddMinutes(4), ExitReason.Time, false, Noon.AddMinutes(4), false)));
+        Assert.That(CandidateRules.Scan(EntrySide.Long, 95, 105, Noon.AddMinutes(4), Noon, minutes, [new TimeRange(Noon, Noon.AddMinutes(1))]).Gap, Is.True, "12:01 is not covered");
+        Assert.That(CandidateRules.Scan(EntrySide.Long, 95, 105, Noon.AddMinutes(10), Noon, minutes, covered).CheckedUntil, Is.EqualTo(Noon.AddMinutes(4)), "not past the cover");
+    }
+
+    /// <summary>
+    ///     Review finding 5: a pair that settles every four hours needs its payment at 20:00 too.
+    /// </summary>
+    [Test]
+    public void Funding_follows_the_interval_of_the_pair()
+    {
+        var entry = new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.Zero);
+        var exit = new DateTimeOffset(2026, 12, 2, 23, 0, 0, TimeSpan.Zero);
+
+        Assert.That(CandidateRules.FundingComplete(entry, exit, [], TimeSpan.FromHours(8)), Is.True, "no 8h settlement inside");
+        Assert.That(CandidateRules.FundingComplete(entry, exit, [], TimeSpan.FromHours(4)), Is.False, "20:00 of a 4h pair");
+        Assert.That(CandidateRules.FundingComplete(entry, exit, [new FundingPayment(entry.AddHours(3), 0.0001m)], TimeSpan.FromHours(4)), Is.True);
     }
 
     [Test]

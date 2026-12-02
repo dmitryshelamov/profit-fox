@@ -41,6 +41,22 @@ public sealed class RestRecentHistoryTests
         Assert.That(server.Data.RestRequests, Is.EqualTo(new[] { "candles btc 1h" }));
     }
 
+    /// <summary>
+    ///     Change add-idea-candidate-shadow, review finding 4: the read of candles carries what the service says it covers, so
+    ///     a minute with no candle in it is told apart from a minute not known.
+    /// </summary>
+    [Test]
+    public async Task The_candles_come_with_what_the_service_covers()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var history = new RestRecentHistory(server.Http);
+
+        RecentRead<HistoryCandle> read = await history.Candles("btc", TimeSpan.FromMinutes(1), Midnight.AddMinutes(30), 10, CancellationToken.None);
+
+        Assert.That(read.Coverage, Is.Not.Null.And.Not.Empty);
+        Assert.That(read.Coverage!.Any(range => range.Contains(Midnight.AddMinutes(20), Midnight.AddMinutes(30))), Is.True);
+    }
+
     [Test]
     public async Task The_client_asks_for_an_aligned_window_with_from_and_to_and_without_a_limit()
     {

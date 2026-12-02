@@ -42,7 +42,8 @@ public sealed class BybitOrderBookClientTests
 
         Assert.That(book!.Bids, Is.EqualTo(new[] { new BookLevel(96000.5m, 1.2m), new BookLevel(96000.1m, 3m) }));
         Assert.That(book.Asks, Is.EqualTo(new[] { new BookLevel(96001m, 0.5m), new BookLevel(96002.5m, 4.25m) }));
-        Assert.That((book.ExchangeAt, book.RequestedAt, book.ReceivedAt), Is.EqualTo((DateTimeOffset.FromUnixTimeMilliseconds(1795881600123), time.GetUtcNow(), time.GetUtcNow())));
+        Assert.That((book.ExchangeAt, book.RequestedAt, book.ReceivedAt, book.ServerAt), Is.EqualTo((DateTimeOffset.FromUnixTimeMilliseconds(1795881600123), time.GetUtcNow(), time.GetUtcNow(), (DateTimeOffset?)DateTimeOffset.FromUnixTimeMilliseconds(1795881600200))));
+        Assert.That(book.Age, Is.EqualTo(TimeSpan.FromMilliseconds(77)), "on the clock of Bybit");
         Uri uri = _bybit.Requests.Single().Uri;
         Assert.That(uri.AbsolutePath, Is.EqualTo("/v5/market/orderbook"));
         Assert.That(uri.Query, Does.Contain("category=linear").And.Contain("symbol=BTCUSDT").And.Contain("limit=25"));

@@ -26,7 +26,7 @@ internal static class CandidateRepositoryQueries
         """
         a.id AS "Id", a.group_id AS "GroupId", a.idea_id AS "IdeaId", a.profile_version AS "ProfileVersion", a.symbol AS "Symbol", a.side AS "Side",
         a.utc_day AS "UtcDay", a.state AS "State", a.revision AS "Revision", a.quantity AS "Quantity", a.reference_price AS "ReferencePrice",
-        a.stop_price AS "StopPrice", a.target_price AS "TargetPrice", a.until AS "Until", a.decided_at AS "DecidedAt", a.due_at AS "DueAt",
+        a.stop_price AS "StopPrice", a.target_price AS "TargetPrice", a.until AS "Until", a.funding_interval_minutes AS "FundingIntervalMinutes", a.decided_at AS "DecidedAt", a.due_at AS "DueAt",
         a.deadline AS "Deadline", a.decision_bid AS "DecisionBid", a.decision_ask AS "DecisionAsk", a.decision_price AS "DecisionPrice",
         a.decision_book_at AS "DecisionBookAt", a.entry_requested_at AS "EntryRequestedAt", a.entry_exchange_at AS "EntryExchangeAt",
         a.entry_received_at AS "EntryReceivedAt", a.entry_price AS "EntryPrice", a.entry_best AS "EntryBest", a.checked_until AS "CheckedUntil",
@@ -39,10 +39,10 @@ internal static class CandidateRepositoryQueries
     public const string InsertAttempt =
         """
         INSERT INTO candidate_attempts (id, group_id, idea_id, profile_version, symbol, side, utc_day, state, revision, quantity, reference_price,
-                                        stop_price, target_price, until, decided_at, due_at, deadline, decision_bid, decision_ask, decision_price,
+                                        stop_price, target_price, until, funding_interval_minutes, decided_at, due_at, deadline, decision_bid, decision_ask, decision_price,
                                         decision_book_at, requests)
         VALUES (@Id, @GroupId, @IdeaId, @ProfileVersion, @Symbol, @Side, @UtcDay, @State, 0, @Quantity, @ReferencePrice,
-                @StopPrice, @TargetPrice, @Until, @DecidedAt, @DueAt, @Deadline, @DecisionBid, @DecisionAsk, @DecisionPrice,
+                @StopPrice, @TargetPrice, @Until, @FundingIntervalMinutes, @DecidedAt, @DueAt, @Deadline, @DecisionBid, @DecisionAsk, @DecisionPrice,
                 @DecisionBookAt, @Requests)
         """;
 

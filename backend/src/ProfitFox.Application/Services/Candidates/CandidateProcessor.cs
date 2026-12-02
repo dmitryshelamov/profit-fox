@@ -147,6 +147,14 @@ public sealed class CandidateProcessor
             return;
         }
 
+        // A Worker with the pilot off — off in its settings, or with a version kept under another content — leaves a fresh
+        // group to a Worker with it on, who takes the lease over; only a group no Worker could admit any more, older than the
+        // limit of its profile, it writes as «Пилот выключен», so the queue does not grow while the pilot is off everywhere.
+        if (!_pilot.Enabled && waiting.Any(item => now - item.Moment <= profile.MaxIdeaAge))
+        {
+            return;
+        }
+
         List<CandidateEvent> members = [.. waiting.Where(item => item.AvailableAt <= windowEnd)];
         var groupId = Guid.NewGuid();
         CandidateGroupDecision? decision = members.Count == 0
@@ -320,6 +328,7 @@ public sealed class CandidateProcessor
             StopPrice = stopPrice,
             TargetPrice = targetPrice,
             Until = idea.Until,
+            FundingInterval = rules.FundingInterval,
             DecidedAt = decided,
             DueAt = due,
             Deadline = due + profile.AttemptTimeout,
@@ -481,7 +490,7 @@ public sealed class CandidateProcessor
             return true;
         }
 
-        MinuteScan scan = CandidateRules.Scan(attempt.Side, attempt.StopPrice, attempt.TargetPrice, attempt.Until, from, read.Items.Select(candle => candle.ToClosedCandle(OneMinute)));
+        MinuteScan scan = CandidateRules.Scan(attempt.Side, attempt.StopPrice, attempt.TargetPrice, attempt.Until, from, read.Items.Select(candle => candle.ToClosedCandle(OneMinute)), read.Coverage);
         if (scan.Gap)
         {
             await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
@@ -535,7 +544,7 @@ public sealed class CandidateProcessor
         DateTimeOffset entryAt = attempt.EntryReceivedAt!.Value;
         DateTimeOffset exitAt = attempt.ExitReceivedAt!.Value;
         IReadOnlyList<FundingPayment>? payments = await PaymentsAsync(attempt.Symbol, entryAt, exitAt, cancellationToken);
-        if (payments is null || !CandidateRules.FundingComplete(entryAt, exitAt, payments))
+        if (payments is null || !CandidateRules.FundingComplete(entryAt, exitAt, payments, attempt.FundingInterval))
         {
             if (now > exitAt + profile.FundingWait)
             {

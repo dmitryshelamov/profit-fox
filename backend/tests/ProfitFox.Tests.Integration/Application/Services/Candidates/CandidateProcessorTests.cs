@@ -381,6 +381,54 @@ public sealed class CandidateProcessorTests
         Assert.That((thin.State, thin.ReasonCode, thin.ExitPrice, thin.Net), Is.EqualTo((CandidateAttemptState.Insufficient, "exit-window", (decimal?)null, (decimal?)null)));
     }
 
+    /// <summary>
+    ///     Review finding 1: a Worker with the pilot off leaves a fresh group to a Worker with it on and writes «Пилот выключен»
+    ///     only once no Worker could admit it any more.
+    /// </summary>
+    [Test]
+    public async Task A_Worker_with_the_pilot_off_leaves_a_fresh_group_to_one_with_it_on()
+    {
+        var bench = new CandidateBench();
+        Idea idea = await bench.Born(Noon.AddSeconds(5));
+        bench.Books.Set("BTCUSDT", 100.00m, 100.02m);
+        CandidateProcessor off = bench.Worker(Pilot(settings => settings.Enabled = false));
+
+        await bench.At(Noon.AddSeconds(8), off);
+        Assert.That((await bench.Event(idea.Id)).Decision, Is.EqualTo(CandidateDecision.Pending));
+
+        await bench.At(Noon.AddSeconds(9), bench.Worker());
+        Assert.That((await bench.Event(idea.Id)).ReasonCode, Is.EqualTo("admitted"));
+
+        Idea stale = await bench.Born(Noon.AddMinutes(5).AddSeconds(5), symbol: "ETHUSDT", moment: Noon.AddMinutes(5));
+        await bench.At(Noon.AddMinutes(6), off);
+        Assert.That((await bench.Event(stale.Id)).Decision, Is.EqualTo(CandidateDecision.Pending), "still fresh");
+        await bench.At(Noon.AddMinutes(7).AddSeconds(1), off);
+        Assert.That((await bench.Event(stale.Id)).ReasonCode, Is.EqualTo("pilot-off"));
+    }
+
+    /// <summary>
+    ///     Review finding 5: a pair that settles every hour needs its payment of 13:00 for a position from 12:00 to 13:30;
+    ///     without it the result is short of data, as with eight hours.
+    /// </summary>
+    [Test]
+    public async Task A_pair_of_an_hourly_funding_needs_its_hourly_payment()
+    {
+        var bench = new CandidateBench();
+        bench.Bybit.Pair("BTCUSDT", 100, step: 0.01m, minQuantity: 0.01m, minNotional: 5m, funding: TimeSpan.FromHours(1));
+        Idea idea = await Open(bench);
+        Assert.That((await bench.Attempt(idea.Id)).FundingInterval, Is.EqualTo(TimeSpan.FromHours(1)));
+        bench.Minutes("BTCUSDT", Noon, 95, open => open == Noon.AddMinutes(89) ? (103.2m, 100.4m) : null);
+        bench.Books.Set("BTCUSDT", 103.10m, 103.12m);
+        CandidateProcessor worker = bench.Worker();
+
+        await bench.At(Noon.AddMinutes(90).AddSeconds(20), worker);
+        CandidateAttempt waiting = await bench.Attempt(idea.Id);
+        Assert.That((waiting.State, waiting.ExitReason, waiting.ExitPrice), Is.EqualTo((CandidateAttemptState.Open, ExitReason.Target, (decimal?)103.10m)), "the payment of 13:00 may still come");
+
+        await bench.At(Noon.AddMinutes(100).AddSeconds(30), worker);
+        Assert.That(((await bench.Attempt(idea.Id)).State, (await bench.Attempt(idea.Id)).ReasonCode), Is.EqualTo((CandidateAttemptState.Insufficient, "funding-gap")));
+    }
+
     // An open position of a long idea on the pair entered at 100.03 at 12:00:11.
     private static async Task<Idea> Open(CandidateBench bench)
     {

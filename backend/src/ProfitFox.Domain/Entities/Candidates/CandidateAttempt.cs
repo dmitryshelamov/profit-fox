@@ -51,6 +51,12 @@ public sealed class CandidateAttempt
     /// </summary>
     public required DateTimeOffset Until { get; init; }
 
+    /// <summary>
+    ///     How often the pair settles funding, from its rules at the admission; null when the exchange did not say — the
+    ///     settlements are then taken every eight hours UTC.
+    /// </summary>
+    public TimeSpan? FundingInterval { get; init; }
+
     public required DateTimeOffset DecidedAt { get; init; }
 
     /// <summary>

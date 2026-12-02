@@ -22,7 +22,9 @@ public static class CandidateResponses
     public static CandidateResponse Of(CandidateRow row)
     {
         CandidateEvent item = row.Event;
-        CandidateAttempt? attempt = row.Attempt;
+        // The attempt of the group is that of its representative: a duplicate or a late idea points to the representative and
+        // shows no result of its own.
+        CandidateAttempt? attempt = item.Decision == CandidateDecision.Admitted ? row.Attempt : null;
         return new CandidateResponse(
             item.IdeaId,
             item.Symbol,

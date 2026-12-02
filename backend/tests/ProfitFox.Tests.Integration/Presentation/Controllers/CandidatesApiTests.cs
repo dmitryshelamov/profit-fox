@@ -74,7 +74,7 @@ public sealed class CandidatesApiTests
             Is.EqualTo((idea.Id, "admitted", "closed", new[] { duplicate.Id }, "closed", "target", (decimal?)100.03m, (decimal?)103.10m)));
         Assert.That(row.Attempt.Net, Is.Not.Null);
         CandidateResponse dup = rejected.Items.Single();
-        Assert.That((dup.IdeaId, dup.Decision, dup.Reason, dup.RepresentativeId, dup.Strategy), Is.EqualTo((duplicate.Id, "duplicate", "Дубль", (Guid?)idea.Id, "funding-short")));
+        Assert.That((dup.IdeaId, dup.Decision, dup.Reason, dup.RepresentativeId, dup.Strategy, dup.Attempt), Is.EqualTo((duplicate.Id, "duplicate", "Дубль", (Guid?)idea.Id, "funding-short", (CandidateAttemptResponse?)null)), "a duplicate shows no result of its own");
         Assert.That((summary.Funnel.Ideas, summary.Funnel.Groups, summary.Funnel.Admitted, summary.Funnel.Duplicates, summary.Funnel.Filled, summary.Funnel.Closed, summary.Funnel.FillRate),
             Is.EqualTo((2, 1, 1, 1, 1, 1, (double?)1)));
         Assert.That(summary.Funnel.SumNet, Is.EqualTo(row.Attempt.Net));

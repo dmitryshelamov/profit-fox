@@ -41,6 +41,12 @@ public sealed class CandidatePilot
     /// </summary>
     public bool Registered { get; private set; }
 
+    /// <summary>
+    ///     Whether the version is kept with another content: the settings of the process do not change, so it is asked and told
+    ///     once.
+    /// </summary>
+    public bool Refused { get; private set; }
+
     public bool Enabled => Profile is not null && Registered;
 
     /// <summary>
@@ -49,13 +55,14 @@ public sealed class CandidatePilot
     /// </summary>
     public async Task<bool> RegisterAsync(ICandidateRepository candidates, ILogger? logger, CancellationToken cancellationToken)
     {
-        if (Profile is null || Registered)
+        if (Profile is null || Registered || Refused)
         {
             return Registered;
         }
 
         Registered = await candidates.RegisterProfileAsync(Profile.Version, Fingerprint!, Content!, cancellationToken);
-        if (!Registered)
+        Refused = !Registered;
+        if (Refused)
         {
             logger?.LogError("The version {Version} of the profile of candidates is kept with another content: the pilot stays off. Give the changed profile a new version.", Profile.Version);
         }

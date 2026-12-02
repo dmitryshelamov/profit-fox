@@ -10,7 +10,9 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Cand
 /// <summary>
 ///     The lease of the processor of the pilot in the one row of <c>candidate_lease</c> (change add-idea-candidate-shadow,
 ///     design.md, decision 2): taken, renewed and given up by one statement each on the time of the database, with the terms
-///     of the lease of the scanner; the holder writes whether the pilot takes new decisions and by which version.
+///     of the lease of the scanner; the holder writes whether the pilot takes new decisions and by which version. A Worker with
+///     the pilot on takes the lease over from one with it off at once: a Worker whose settings are off never holds the
+///     decisions of the pilot of another.
 /// </summary>
 internal sealed class CandidateLeaseRepository(NpgsqlDataSource database) : ICandidateLeaseRepository
 {
@@ -24,7 +26,7 @@ internal sealed class CandidateLeaseRepository(NpgsqlDataSource database) : ICan
             INSERT INTO candidate_lease (name, worker, until, enabled, version, reported_at) VALUES (@Name, @Worker, now() + @Duration, @Enabled, @Version, now())
             ON CONFLICT (name) DO UPDATE SET worker = EXCLUDED.worker, until = EXCLUDED.until, enabled = EXCLUDED.enabled, version = EXCLUDED.version,
                                              reported_at = EXCLUDED.reported_at
-            WHERE candidate_lease.worker = EXCLUDED.worker OR candidate_lease.until < now()
+            WHERE candidate_lease.worker = EXCLUDED.worker OR candidate_lease.until < now() OR (EXCLUDED.enabled AND NOT candidate_lease.enabled)
             RETURNING worker
             """,
             new { Name, Worker = worker, Duration = duration, Enabled = enabled, Version = version },

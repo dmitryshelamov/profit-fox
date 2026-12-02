@@ -33,6 +33,8 @@ internal sealed class CandidateAttemptDb
 
     public DateTimeOffset Until { get; init; }
 
+    public int? FundingIntervalMinutes { get; init; }
+
     public DateTimeOffset DecidedAt { get; init; }
 
     public DateTimeOffset DueAt { get; init; }

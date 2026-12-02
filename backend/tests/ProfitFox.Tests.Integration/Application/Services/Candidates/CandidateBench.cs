@@ -212,7 +212,7 @@ internal sealed class CandidateBench
                 }
 
                 return Task.FromResult(_books.TryGetValue(symbol, out (IReadOnlyList<BookLevel> Bids, IReadOnlyList<BookLevel> Asks) book)
-                    ? new OrderBookSnapshot(symbol, book.Bids, book.Asks, now - Age, now, now)
+                    ? new OrderBookSnapshot(symbol, book.Bids, book.Asks, now - Age, now, now, now)
                     : null);
             }
         }

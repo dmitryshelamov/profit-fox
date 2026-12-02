@@ -6,7 +6,8 @@ namespace ProfitFox.Presentation.Contracts.Candidates;
 ///     candle, when it became available and its score then, in milliseconds —, the version of the rule, the decision
 ///     (<c>pending</c>, <c>admitted</c>, <c>skipped</c>, <c>duplicate</c>, <c>conflict</c>, <c>late</c>) with its reason, the
 ///     representative of the group and the other ideas of the group, the state of the row (<c>pending</c>, <c>rejected</c>,
-///     <c>waiting</c>, <c>open</c>, <c>closed</c>, <c>unfilled</c>, <c>insufficient</c>) and the virtual attempt of the group.
+///     <c>waiting</c>, <c>open</c>, <c>closed</c>, <c>unfilled</c>, <c>insufficient</c>) and, on the row of the admitted
+///     representative only, the virtual attempt of the group.
 /// </summary>
 public sealed record CandidateResponse(
     Guid IdeaId,
