@@ -232,6 +232,41 @@ public sealed class CandidateRepositoryTests
         Assert.That((await _candidates.SummaryAsync(new CandidateListQuery { Version = "other" }, CancellationToken.None)).Funnel.MeanNet, Is.Null, "no closed position, no mean");
     }
 
+    /// <summary>
+    ///     The summary of results kept with the 28 digits of a .NET decimal, as the pilot computes them, failed in production
+    ///     (v41): the average PostgreSQL gave had more digits than a decimal holds. It is rounded to ten places now.
+    /// </summary>
+    [Test]
+    public async Task The_summary_reads_the_averages_of_results_with_every_digit_of_a_decimal()
+    {
+        await Pilot();
+        decimal[] bps = [-78.297070080902991459405925000m, -70.902925076975709887102292000m, -115.80963935116283000000000001m];
+        decimal[] r = [-1.4453974884636384823404100552m, -1.2208978405402022622559778856m, -1.4030628469041493000000000001m];
+        string[] symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+        for (int index = 0; index < bps.Length; index++)
+        {
+            CandidateGroupDecision decision = await Admission(symbols[index], Noon);
+            await _candidates.DecideAsync(decision, CancellationToken.None);
+            CandidateAttempt attempt = (await _candidates.FindAttemptAsync(decision.Attempt!.Id, CancellationToken.None))!;
+            attempt.State = CandidateAttemptState.Closed;
+            attempt.EntryPrice = 0.0282300847457627118644067797m;
+            attempt.EntryReceivedAt = Noon.AddSeconds(10);
+            attempt.Net = bps[index] / 100;
+            attempt.NetBps = bps[index];
+            attempt.NetR = r[index];
+            attempt.Reserve = 0.0499672522m;
+            attempt.ReasonCode = "closed";
+            Assert.That(await _candidates.SaveAttemptAsync(attempt, CancellationToken.None), Is.True);
+        }
+
+        CandidateSummary summary = await _candidates.SummaryAsync(new CandidateListQuery(), CancellationToken.None);
+
+        Assert.That(summary.Funnel.Closed, Is.EqualTo(3));
+        Assert.That(summary.Funnel.MeanNetBps, Is.EqualTo(Math.Round(bps.Average(), 10)));
+        Assert.That(summary.Funnel.MeanNetR, Is.EqualTo(Math.Round(r.Average(), 10)));
+        Assert.That(summary.Rows.Single().Funnel.MeanNetBps, Is.EqualTo(Math.Round(bps.Average(), 10)));
+    }
+
     private async Task End(Guid id, CandidateAttemptState state, decimal? net)
     {
         CandidateAttempt attempt = (await _candidates.FindAttemptAsync(id, CancellationToken.None))!;
