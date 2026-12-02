@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Entities.Strategies;
@@ -34,7 +35,7 @@ internal sealed class ScannerRig
 
     public static readonly Instrument[] Pairs = [new Instrument("btc", "BTCUSDT"), new Instrument("eth", "ETHUSDT"), new Instrument("sol", "SOLUSDT")];
 
-    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null, TradingCalendar? calendar = null)
+    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null, TradingCalendar? calendar = null, CandidatePilot? candidates = null)
     {
         Log = log ?? new ListLogger();
         Instruments = pairs ?? Pairs;
@@ -54,7 +55,8 @@ internal sealed class ScannerRig
             settings ?? new ScannerSettings(),
             Burst,
             Log,
-            calendar is null ? null : Calendars = new RigCalendars(calendar));
+            calendar is null ? null : Calendars = new RigCalendars(calendar),
+            candidates);
     }
 
     /// <summary>

@@ -22,7 +22,8 @@ internal static class IdeaRepositoryQueries
     public const string From = "FROM ideas i LEFT JOIN strategies s ON s.id = i.strategy_id";
 
     // The score from the weights now over the labels of the idea (change add-idea-score, design.md, decision 2); the labels
-    // of an idea never change after this, so nothing else writes it but a change of the weights.
+    // of an idea never change after this, so nothing else writes it but a change of the weights. The score written comes back,
+    // none when the idea was written already (change add-idea-candidate-shadow).
     public static readonly string Insert =
         $"""
          INSERT INTO ideas (id, strategy_id, strategy_name, strategy_version, timeframe, symbol, side, moment, size, after_minutes, until, stop, target,
@@ -30,6 +31,7 @@ internal static class IdeaRepositoryQueries
          VALUES (@Id, @StrategyId, @StrategyName, @StrategyVersion, @Timeframe, @Symbol, @Side, @Moment, @Size, @AfterMinutes, @Until, @Stop, @Target,
                  @CandleClose, @Labels, @State, @NowResult, @NowAt, {ListColumns.ScoreOf("@Side", "@Labels")}, @Exchange, @Currency)
          ON CONFLICT DO NOTHING
+         RETURNING score
          """;
 
     public const string Save =

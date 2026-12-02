@@ -8,6 +8,7 @@ using Npgsql;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Accounts;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Backtests;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Candidates;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Filters;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Market;
@@ -46,6 +47,8 @@ internal static class PostgresRegistrar
         services.AddSingleton<ITradeRepository, TradeRepository>();
         services.AddSingleton<ITradeHaltRepository, TradeHaltRepository>();
         services.AddSingleton<ITraderLeaseRepository, TraderLeaseRepository>();
+        services.AddSingleton<ICandidateRepository, CandidateRepository>();
+        services.AddSingleton<ICandidateLeaseRepository, CandidateLeaseRepository>();
         services
             .AddFluentMigratorCore()
             .ConfigureRunner(runner => runner

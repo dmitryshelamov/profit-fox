@@ -33,7 +33,7 @@ namespace ProfitFox.Tests.Integration.Worker.BackgroundServices;
 ///     lease of the scanner is timed by the database.
 /// </summary>
 [NonParallelizable]
-public sealed class IdeaScanWorkerTests
+public sealed partial class IdeaScanWorkerTests
 {
     private readonly List<WorkerHost> _workers = [];
     private MarketDataServer _server = null!;
@@ -336,13 +336,18 @@ public sealed class IdeaScanWorkerTests
 
     // close-up on BTCUSDT 5m: long the first time the close is above 100, for after, with a stop; the history of the warm-up
     // closes at 99.
-    private async Task Enable(string name, string after, double? stop)
+    private async Task<Guid> Enable(string name, string after, double? stop, double? target = null)
     {
         _server.Data.Closes["btc"] = "99";
         _server.Data.Closes["eth"] = "99";
         _server.Data.Closes["sol"] = "99";
         string stopNode = stop is { } distance ? $$""", { "id": "stop-loss", "kind": "stop-loss", "inputs": { "distance": {{distance.ToString(CultureInfo.InvariantCulture)}} } }""" : "";
         string stopWires = stop is null ? "" : """, { "from": "position.position", "to": "stop-loss.position" }, { "from": "stop-loss.order", "to": "position.orders" }""";
+        if (target is { } reach)
+        {
+            stopNode += $$""", { "id": "take-profit", "kind": "take-profit", "inputs": { "distance": {{reach.ToString(CultureInfo.InvariantCulture)}} } }""";
+            stopWires += """, { "from": "position.position", "to": "take-profit.position" }, { "from": "take-profit.order", "to": "position.orders" }""";
+        }
         string json = $$"""
                         {
                           "formatVersion": 1,
@@ -369,6 +374,7 @@ public sealed class IdeaScanWorkerTests
             StrategyDocument.Create(name, null, StrategyGraph.ReadForm(document.RootElement).Value!, new Dictionary<string, NodePosition>(), StrategyKind.Idea),
             CancellationToken.None);
         await BenchServices.Get<IStrategyIdeasRepository>().SetAsync(new StrategyIdeas(strategy.Id, true, [TimeSpan.FromMinutes(5)]), CancellationToken.None);
+        return strategy.Id;
     }
 
     // The scanner has warmed the three pairs up.

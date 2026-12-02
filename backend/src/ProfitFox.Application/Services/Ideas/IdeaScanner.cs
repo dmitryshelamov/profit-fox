@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
@@ -14,6 +15,7 @@ using ProfitFox.Domain.Services.Execution;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.Services.Ideas;
 using ProfitFox.Domain.Services.Signals;
+using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Market;
@@ -115,6 +117,9 @@ public sealed class IdeaScanner
     // The calendar of the shares; null — the closes of the shares are not read.
     private readonly ITradingCalendarProvider? _calendars;
 
+    // The pilot of the shadow selection (change add-idea-candidate-shadow); null or disabled — the ideas are written as before.
+    private readonly CandidatePilot? _candidates;
+
     // The shares of the set whose close of the session before is still to be settled, by ticker, and the reads that ended.
     private readonly Dictionary<string, ShareClose> _closes = new Dictionary<string, ShareClose>(StringComparer.Ordinal);
     private readonly ConcurrentQueue<CloseRead> _closesRead = new ConcurrentQueue<CloseRead>();
@@ -174,11 +179,13 @@ public sealed class IdeaScanner
         IdeasSettings burst,
         ILogger? logger = null,
         ITradingCalendarProvider? calendars = null,
-        ShareCosts? shareCosts = null)
+        ShareCosts? shareCosts = null,
+        CandidatePilot? candidates = null)
     {
         _logger = logger;
         _shareCosts = TradeCosts.For(MarketExchange.TInvest, shareCosts ?? ShareCosts.Default);
         _calendars = calendars;
+        _candidates = candidates;
         Book = book;
         _history = history;
         _ideas = ideas;
@@ -1759,13 +1766,17 @@ public sealed class IdeaScanner
         return Book.Closed(close) && (_live || Book.Past(close));
     }
 
-    // The new ideas in the order they were born; one written goes to the open ones, and a failed write leaves the rest.
+    // The new ideas in the order they were born; one written goes to the open ones, and a failed write leaves the rest. A
+    // fresh idea of the pilot born on the live feed brings its event to the first insert (change add-idea-candidate-shadow,
+    // design.md, decision 2): an idea of a catch-up, after a hole or a silence, or older than the limit of the profile brings
+    // none.
     private async Task WritePendingAsync(CancellationToken cancellationToken)
     {
         while (_pending.Count > 0)
         {
             Idea idea = _pending[0];
-            if (await _ideas.AddAsync(idea, cancellationToken))
+            CandidateIntake? intake = _candidates?.Intake(idea, _live, _time.GetUtcNow());
+            if (await _ideas.AddAsync(idea, cancellationToken, intake))
             {
                 _open.Add(idea);
             }

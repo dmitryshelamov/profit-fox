@@ -89,6 +89,7 @@ internal sealed class WorkerHost : IAsyncDisposable
     /// <param name="masterKey">The master key of the secrets; that of the tests by default, empty for none.</param>
     /// <param name="log">The journal of the Worker, when the test reads it.</param>
     /// <param name="overrides">Services of the test, registered after all others.</param>
+    /// <param name="settings">More settings of the Worker, such as the section <c>Candidates</c>.</param>
     public static async Task<WorkerHost> Start(
         MarketDataServer server,
         string name,
@@ -101,7 +102,8 @@ internal sealed class WorkerHost : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? trading = null,
         string masterKey = Presentation.BenchTestApplication.TestMasterKey,
         ListLogger? log = null,
-        Action<IServiceCollection>? overrides = null)
+        Action<IServiceCollection>? overrides = null,
+        IReadOnlyDictionary<string, string?>? settings = null)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -131,6 +133,11 @@ internal sealed class WorkerHost : IAsyncDisposable
             ["Scanner:WarmupRetry"] = "00:00:00.2"
         });
         builder.Configuration.AddInMemoryCollection(bybit is null ? new Dictionary<string, string?> { ["Trading:Enabled"] = "false" } : trading ?? FastTrading);
+        if (settings is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+        }
+
         ProfitFox.Worker.Program.Configure(builder);
         bybit?.Use(builder.Services);
         // No test Worker reaches the real T-Invest (change add-tinvest-accounts).

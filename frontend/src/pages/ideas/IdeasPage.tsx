@@ -21,6 +21,7 @@ import { Tabs } from '@/shared/ui/Tabs';
 import { useListSettings } from '@/shared/ui/useListSettings';
 import { useStoredState } from '@/shared/ui/useStoredState';
 
+import { CandidatesTab } from './CandidatesTab';
 import { IdeaChoiceRow, storedIdeaChoices } from './IdeaChoices';
 import { closedColumns, openColumns, summaryColumns } from './ideaColumns';
 import { ScannerBanner } from './ScannerBanner';
@@ -30,7 +31,7 @@ import { useMinScore } from './useMinScore';
 /** How often the open ideas and the state of the scanner are read again (spec «Раздел «Идеи»»: at least every 15 s). */
 export const ideasRefreshMs = 15_000;
 
-export type IdeasTab = 'open' | 'journal';
+export type IdeasTab = 'open' | 'journal' | 'candidates';
 
 /**
  * «Идеи» (spec strategy-ideas «Раздел «Идеи»», «Состояние сканера в разделе «Идеи»»): the open ideas and the journal —
@@ -116,7 +117,7 @@ export function IdeasPage({
         hint="Включённые стратегии на всех бессрочных парах. Итог идеи считается по её сроку, стопу или цели."
       />
       {state.data && <ScannerBanner state={state.data} />}
-      {nothing ? (
+      {nothing && tab !== 'candidates' ? (
         <div className="flex flex-col items-center gap-3 rounded-[10px] border border-dashed border-line bg-panel px-6 py-16">
           <h2 className="text-base font-bold">Идей пока нет</h2>
           <p className="text-muted">
@@ -125,6 +126,13 @@ export function IdeasPage({
           <Link to="/strategies" className={buttonLook('ghost')}>
             Стратегии
           </Link>
+          <button
+            type="button"
+            className={buttonLook('ghost')}
+            onClick={() => onPlace('candidates', 1)}
+          >
+            Кандидаты
+          </button>
         </div>
       ) : (
         <section aria-label="Идеи" className="flex flex-col gap-5">
@@ -135,18 +143,23 @@ export function IdeasPage({
             tabs={[
               { value: 'open', label: 'Открытые', count: open },
               { value: 'journal', label: 'Журнал', count: closed },
+              { value: 'candidates', label: 'Кандидаты' },
             ]}
             onChange={(next) => onPlace(next, 1)}
           />
-          <FilterRow
-            place="ideas"
-            chosen={filter.chosen}
-            onChoose={(id) => {
-              filter.choose(id);
-              onPlace(tab, 1);
-            }}
-          />
-          {tab === 'open' ? (
+          {tab !== 'candidates' && (
+            <FilterRow
+              place="ideas"
+              chosen={filter.chosen}
+              onChoose={(id) => {
+                filter.choose(id);
+                onPlace(tab, 1);
+              }}
+            />
+          )}
+          {tab === 'candidates' ? (
+            <CandidatesTab page={page} onPage={(next) => onPlace('candidates', next)} />
+          ) : tab === 'open' ? (
             <OpenIdeas
               filter={filter.chosen}
               onGone={takeOff}
