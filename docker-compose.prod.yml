@@ -130,6 +130,8 @@ services:
       Candidates__Combos__0__Timeframe: "*"
       Candidates__Combos__0__Side: "*"
       Candidates__MaxAttemptsPerUtcDay: "100"
+      # Every open position keeps its subscription: 50 were taken by the positions of the first 20 minutes (2026-12-02).
+      Candidates__MaxSubscriptions: "120"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
   worker-2:
@@ -177,6 +179,8 @@ services:
       Candidates__Combos__0__Timeframe: "*"
       Candidates__Combos__0__Side: "*"
       Candidates__MaxAttemptsPerUtcDay: "100"
+      # Every open position keeps its subscription: 50 were taken by the positions of the first 20 minutes (2026-12-02).
+      Candidates__MaxSubscriptions: "120"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
 volumes:
