@@ -56,7 +56,7 @@ internal sealed class ScannerRig
             Burst,
             Log,
             calendar is null ? null : Calendars = new RigCalendars(calendar),
-            candidates);
+            candidates: candidates);
     }
 
     /// <summary>

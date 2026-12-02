@@ -1,9 +1,11 @@
 using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Domain.Entities.Candidates;
 using ProfitFox.Domain.Entities.Candidates.Enums;
+using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Lists;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 using static ProfitFox.Tests.Unit.Application.Services.Ideas.ScannerRig;
 
@@ -67,6 +69,30 @@ public sealed class IdeaScannerCandidateTests
 
         Assert.That(rig.Ideas.Ideas, Is.Not.Empty);
         Assert.That(rig.Ideas.Intakes, Is.Empty);
+    }
+
+    /// <summary>
+    ///     An idea of a share of T-Invest is never of the pilot, even under a ticker of its pairs.
+    /// </summary>
+    [Test]
+    public async Task An_idea_of_another_exchange_brings_no_event()
+    {
+        var strategy = Guid.NewGuid();
+        var pilot = new CandidatePilot(Settings(strategy, TimeSpan.FromMinutes(2)));
+        await pilot.RegisterAsync(new ProfileStore(), null, CancellationToken.None);
+
+        Assert.That(pilot.Intake(Idea(strategy, Exchange.Bybit), live: true, Eleven.AddSeconds(5)), Is.Not.Null);
+        Assert.That(pilot.Intake(Idea(strategy, Exchange.TInvest), live: true, Eleven.AddSeconds(5)), Is.Null);
+    }
+
+    private static Idea Idea(Guid strategy, Exchange exchange)
+    {
+        return new Idea
+        {
+            Id = Guid.NewGuid(), StrategyId = strategy, StrategyName = "close-up", StrategyVersion = 4, Timeframe = TimeSpan.FromHours(1),
+            Symbol = "BTCUSDT", Side = ProfitFox.Domain.ValueObjects.Graph.Enums.EntrySide.Long, Moment = Eleven, Size = 100, After = TimeSpan.FromHours(8),
+            CandleClose = 101, Exchange = exchange
+        };
     }
 
     [Test]

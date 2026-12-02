@@ -4,6 +4,7 @@ using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Application.Services.Candidates;
 
@@ -76,7 +77,8 @@ public sealed class CandidatePilot
     /// </summary>
     public CandidateIntake? Intake(Idea idea, bool live, DateTimeOffset now)
     {
-        if (!Enabled || !live || !Profile!.Covers(idea.Symbol) || now - idea.Moment > Profile.MaxIdeaAge || now < idea.Moment)
+        // Only the ideas of Bybit: an idea of a share of T-Invest is never of the pilot, whatever its ticker.
+        if (!Enabled || !live || idea.Exchange != Exchange.Bybit || !Profile!.Covers(idea.Symbol) || now - idea.Moment > Profile.MaxIdeaAge || now < idea.Moment)
         {
             return null;
         }

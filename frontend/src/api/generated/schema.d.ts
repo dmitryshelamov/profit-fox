@@ -1273,10 +1273,6 @@ export interface components {
             version: string;
             funnel: components["schemas"]["CandidateFunnelResponse"];
         };
-        ChangeTradeIdeaStopRequest: {
-            /** Format: double */
-            ideaStop: number | string;
-        };
         ChangeTradePlanRequest: {
             levels: components["schemas"]["TradeLevelRequest"][];
             /** Format: double */

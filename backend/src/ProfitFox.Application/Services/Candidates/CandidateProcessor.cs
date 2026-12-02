@@ -15,6 +15,7 @@ using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -257,7 +258,12 @@ public sealed class CandidateProcessor
             return (CandidateReasons.IdeaStale, null);
         }
 
-        if (idea.Until - now < profile.MinTimeLeft)
+        if (idea.Exchange != Exchange.Bybit || idea.Until is not { } until)
+        {
+            return (CandidateReasons.IdeaGone, null);
+        }
+
+        if (until - now < profile.MinTimeLeft)
         {
             return (CandidateReasons.TimeShort, null);
         }
@@ -327,7 +333,7 @@ public sealed class CandidateProcessor
             ReferencePrice = idea.CandleClose,
             StopPrice = stopPrice,
             TargetPrice = targetPrice,
-            Until = idea.Until,
+            Until = until,
             FundingInterval = rules.FundingInterval,
             DecidedAt = decided,
             DueAt = due,
