@@ -132,7 +132,7 @@ public sealed class IdeaScannerCandidateTests
             Version = "pilot-1",
             Symbols = ["BTCUSDT", "SOLUSDT"],
             MaxIdeaAge = age,
-            Combos = [new CandidateComboSettings { StrategyId = strategy, StrategyVersion = 4, Timeframe = "1h", Side = "long" }]
+            Combos = [new CandidateComboSettings { StrategyId = strategy.ToString(), StrategyVersion = "4", Timeframe = "1h", Side = "long" }]
         };
     }
 

@@ -8,7 +8,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Cand
 
 /// <summary>
 ///     The events and attempts of the pilot and their rows: the side, the decision, the state and the reason of the exit as
-///     lowercase words, the UTC day as a date.
+///     lowercase words, the UTC day as a date, the books of the moments as jsonb.
 /// </summary>
 internal static class CandidateDbConverter
 {
@@ -62,19 +62,24 @@ internal static class CandidateDbConverter
             DecisionAsk = row.DecisionAsk,
             DecisionPrice = row.DecisionPrice,
             DecisionBookAt = row.DecisionBookAt,
+            DecisionBook = CandidateBookJson.Read(row.DecisionBook, row.Symbol),
             EntryRequestedAt = row.EntryRequestedAt,
             EntryExchangeAt = row.EntryExchangeAt,
             EntryReceivedAt = row.EntryReceivedAt,
             EntryPrice = row.EntryPrice,
             EntryBest = row.EntryBest,
+            EntryBook = CandidateBookJson.Read(row.EntryBook, row.Symbol),
             CheckedUntil = row.CheckedUntil,
+            WatchedUntil = row.WatchedUntil,
             ExitReason = row.ExitReason is null ? ExitReason.None : Enum.Parse<ExitReason>(row.ExitReason, ignoreCase: true),
             Ambiguous = row.Ambiguous,
             TriggerAt = row.TriggerAt,
+            TriggerPrice = row.TriggerPrice,
             ExitRequestedAt = row.ExitRequestedAt,
             ExitExchangeAt = row.ExitExchangeAt,
             ExitReceivedAt = row.ExitReceivedAt,
             ExitPrice = row.ExitPrice,
+            ExitBook = CandidateBookJson.Read(row.ExitBook, row.Symbol),
             Gross = row.Gross,
             Fees = row.Fees,
             Funding = row.Funding,
@@ -114,19 +119,24 @@ internal static class CandidateDbConverter
             attempt.DecisionAsk,
             attempt.DecisionPrice,
             attempt.DecisionBookAt,
+            DecisionBook = CandidateBookJson.Write(attempt.DecisionBook),
             attempt.EntryRequestedAt,
             attempt.EntryExchangeAt,
             attempt.EntryReceivedAt,
             attempt.EntryPrice,
             attempt.EntryBest,
+            EntryBook = CandidateBookJson.Write(attempt.EntryBook),
             attempt.CheckedUntil,
+            attempt.WatchedUntil,
             ExitReason = attempt.ExitReason == ExitReason.None ? null : attempt.ExitReason.ToString().ToLowerInvariant(),
             attempt.Ambiguous,
             attempt.TriggerAt,
+            attempt.TriggerPrice,
             attempt.ExitRequestedAt,
             attempt.ExitExchangeAt,
             attempt.ExitReceivedAt,
             attempt.ExitPrice,
+            ExitBook = CandidateBookJson.Write(attempt.ExitBook),
             attempt.Gross,
             attempt.Fees,
             attempt.Funding,

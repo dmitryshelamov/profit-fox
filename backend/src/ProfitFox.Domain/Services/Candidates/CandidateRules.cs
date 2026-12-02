@@ -40,19 +40,20 @@ public static class CandidateRules
     private static readonly TimeSpan FundingStep = TimeSpan.FromHours(8);
 
     /// <summary>
-    ///     The representative of a group of one side: the highest priority of the profile, then the earliest available, then
-    ///     the least id of the idea.
+    ///     The representative of a group of one side (change use-live-book-in-candidate-pilot, design.md, decision 6): the
+    ///     highest priority of the profile, then the higher score of the idea when it became available, then the earliest
+    ///     available, then the least id of the idea.
     /// </summary>
     public static CandidateEvent Representative(IReadOnlyCollection<CandidateEvent> group)
     {
-        return group.OrderBy(item => item.Priority).ThenBy(item => item.AvailableAt).ThenBy(item => item.IdeaId).First();
+        return group.OrderBy(item => item.Priority).ThenByDescending(item => item.Score).ThenBy(item => item.AvailableAt).ThenBy(item => item.IdeaId).First();
     }
 
     /// <summary>
-    ///     Why the snapshot cannot be used at all: none, an empty or crossed book, a book older than the limit by the clock of
-    ///     the exchange when it answered, or an answer that took longer than the limit; null when it can.
+    ///     Why the book cannot be used at all: none fit — no subscription, or one not synced since its last snapshot (change
+    ///     use-live-book-in-candidate-pilot, design.md, decision 1) —, or an empty or crossed book; null when it can.
     /// </summary>
-    public static CandidateReason? BookProblem(OrderBookSnapshot? book, TimeSpan maxAge)
+    public static CandidateReason? BookProblem(OrderBookSnapshot? book)
     {
         if (book is null)
         {
@@ -64,14 +65,7 @@ public static class CandidateRules
             return CandidateReasons.BookEmpty;
         }
 
-        if (bid >= ask)
-        {
-            return CandidateReasons.BookCrossed;
-        }
-
-        // On the clock of the exchange, and the time the answer took on that of the process: the two clocks are never
-        // compared.
-        return book.Age > maxAge || book.RoundTrip > maxAge ? CandidateReasons.BookStale : null;
+        return bid >= ask ? CandidateReasons.BookCrossed : null;
     }
 
     /// <summary>
@@ -139,15 +133,15 @@ public static class CandidateRules
 
     /// <summary>
     ///     The check of the admission and of the entry (design.md, decision 3) for <paramref name="quantity" /> of a plan of
-    ///     <paramref name="side" /> with its reference, stop and target: a fresh book with a spread under the limit, the depth
+    ///     <paramref name="side" /> with its reference, stop and target: a fit book with a spread under the limit, the depth
     ///     of the side of the execution for the whole quantity with the slippage from its best level under the limit, the price
     ///     between the stop and the target, the move against the side from the reference under the limit, and the result at the
-    ///     target after the fees on both sides and the reserve at least the least ratio to the risk at the stop. A missing,
-    ///     empty, crossed or stale book and a wide spread may pass later; the rest end the attempt.
+    ///     target after the fees on both sides and the reserve at least the least ratio to the risk at the stop. A book not fit,
+    ///     empty or crossed and a wide spread may pass later; the rest end the attempt.
     /// </summary>
     public static CandidateCheck Check(CandidateProfile profile, OrderBookSnapshot? book, EntrySide side, decimal quantity, decimal reference, decimal stop, decimal target)
     {
-        if (BookProblem(book, profile.MaxBookAge) is { } problem)
+        if (BookProblem(book) is { } problem)
         {
             return new CandidateCheck(problem, Transient: true, null);
         }
@@ -205,6 +199,18 @@ public static class CandidateRules
                          - profile.TakerFee * quantity * (entry + target)
                          - profile.ExtraCostBps / Bps * quantity * entry;
         return reward / risk;
+    }
+
+    /// <summary>
+    ///     The level a public trade at <paramref name="price" /> reached (change use-live-book-in-candidate-pilot, design.md,
+    ///     decision 3): for a long the stop at or below it and the target at or above it, for a short the other way, as the
+    ///     stop and the target of a real trade go off by the last price; none between them.
+    /// </summary>
+    public static ExitReason Trigger(EntrySide side, decimal stop, decimal target, decimal price)
+    {
+        bool stopped = side == EntrySide.Long ? price <= stop : price >= stop;
+        bool reached = side == EntrySide.Long ? price >= target : price <= target;
+        return stopped ? ExitReason.Stop : reached ? ExitReason.Target : ExitReason.None;
     }
 
     /// <summary>

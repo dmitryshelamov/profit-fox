@@ -1126,6 +1126,10 @@ export interface components {
             ambiguous: boolean;
             /** Format: int64 */
             triggerAt: null | number | string;
+            /** Format: double */
+            triggerPrice: null | number | string;
+            /** Format: int64 */
+            watchedUntil: null | number | string;
             /** Format: int64 */
             exitRequestedAt: null | number | string;
             /** Format: int64 */
@@ -1152,6 +1156,23 @@ export interface components {
             finishedAt: null | number | string;
             /** Format: int32 */
             requests: number | string;
+            decisionBook: null | components["schemas"]["CandidateBookResponse"];
+            entryBook: null | components["schemas"]["CandidateBookResponse"];
+            exitBook: null | components["schemas"]["CandidateBookResponse"];
+        };
+        CandidateBookLevelResponse: {
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            size: number | string;
+        };
+        CandidateBookResponse: {
+            /** Format: int64 */
+            exchangeAt: number | string;
+            /** Format: int64 */
+            receivedAt: number | string;
+            bids: components["schemas"]["CandidateBookLevelResponse"][];
+            asks: components["schemas"]["CandidateBookLevelResponse"][];
         };
         CandidateComboResponse: {
             /** Format: uuid */

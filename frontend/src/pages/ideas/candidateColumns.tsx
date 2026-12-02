@@ -1,8 +1,9 @@
 import type { Candidate, CandidateAttempt } from '@/api/candidates';
-import { momentText, priceWords, signedAmount, signTone } from '@/pages/market/format';
+import { clockText, momentText, priceWords, signedAmount, signTone } from '@/pages/market/format';
 import { zoneLabel } from '@/shared/time';
 import { Badge, type BadgeTone } from '@/shared/ui/Badge';
 import type { PagedColumn } from '@/shared/ui/PagedTable';
+import { Table, Td, Th } from '@/shared/ui/Table';
 
 import { exitWords, SideBadge } from './ideaColumns';
 
@@ -206,3 +207,135 @@ export const candidateColumns: readonly PagedColumn<Candidate>[] = [
   state,
   net,
 ];
+
+type CandidateBook = NonNullable<NonNullable<CandidateAttempt>['decisionBook']>;
+
+/** Whether the attempt keeps a book of a moment (change use-live-book-in-candidate-pilot): those before it keep none. */
+export function hasBooks(
+  attempt: CandidateAttempt | null | undefined,
+): attempt is NonNullable<CandidateAttempt> {
+  return !!attempt && (!!attempt.decisionBook || !!attempt.entryBook || !!attempt.exitBook);
+}
+
+/**
+ * The column that unfolds the books of the moments of a row (change use-live-book-in-candidate-pilot, design.md,
+ * decision 5): a button on a row whose attempt keeps a book; the click does not open the idea.
+ */
+export function booksColumn(
+  unfolded: string | null,
+  onToggle: (ideaId: string) => void,
+): PagedColumn<Candidate> {
+  return {
+    key: 'books',
+    title: 'Книги',
+    unsorted: true,
+    cell: (row) => {
+      if (!hasBooks(row.attempt)) {
+        return <Dash />;
+      }
+
+      const open = unfolded === row.ideaId;
+      return (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Книги моментов ${row.symbol}`}
+          className="cursor-pointer whitespace-nowrap text-accent hover:underline"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(row.ideaId);
+          }}
+        >
+          {open ? 'Скрыть' : 'Показать'}
+        </button>
+      );
+    },
+  };
+}
+
+/** The trade the position left by, in words: its level, price and time; the end for an exit by time. */
+export function triggerText(attempt: NonNullable<CandidateAttempt>): string {
+  if (none(attempt.triggerAt)) {
+    return 'Сделки на уровне стопа или цели не было.';
+  }
+
+  if (attempt.exitReason === 'time' || none(attempt.triggerPrice)) {
+    return `Выход по сроку: ${momentText(attempt.triggerAt)}.`;
+  }
+
+  const level = attempt.exitReason === 'stop' ? 'стопа' : 'цели';
+  return `Сделка на уровне ${level}: ${priceWords(attempt.triggerPrice)} в ${clockText(attempt.triggerAt)}.`;
+}
+
+function BookTable({
+  title,
+  book,
+}: {
+  readonly title: string;
+  readonly book: CandidateBook | null;
+}) {
+  if (!book) {
+    return (
+      <div className="flex min-w-[260px] flex-col gap-1">
+        <h4 className="text-[11px] font-semibold text-muted uppercase">{title}</h4>
+        <p className="text-muted">Книги нет</p>
+      </div>
+    );
+  }
+
+  const depth = Math.max(book.bids.length, book.asks.length);
+  return (
+    <div className="flex min-w-[260px] flex-col gap-1">
+      <h4 className="text-[11px] font-semibold text-muted uppercase">{title}</h4>
+      <p className="text-[11px] text-muted">
+        биржа {clockText(book.exchangeAt)}, прочитана {clockText(book.receivedAt)}
+      </p>
+      <Table label={`Книга: ${title}`} className="max-h-[320px] overflow-y-auto">
+        <thead>
+          <tr>
+            <Th className="pl-3 text-right">Объём</Th>
+            <Th className="pl-3 text-right">Bid</Th>
+            <Th className="pl-3 text-right">Ask</Th>
+            <Th className="pl-3 text-right">Объём</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: depth }, (_, index) => {
+            const bid = book.bids[index];
+            const ask = book.asks[index];
+            return (
+              <tr key={index} className="h-6 border-t border-line font-mono">
+                <Td className="pl-3 text-right text-muted">{bid ? String(bid.size) : ''}</Td>
+                <Td className="pl-3 text-right text-ok">{bid ? priceWords(bid.price) : ''}</Td>
+                <Td className="pl-3 text-right text-err">{ask ? priceWords(ask.price) : ''}</Td>
+                <Td className="pl-3 text-right text-muted">{ask ? String(ask.size) : ''}</Td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+
+/** The unfolded row of an attempt: the trade of the trigger and the books of the decision, the entry and the exit. */
+export function CandidateBooks({ attempt }: { readonly attempt: NonNullable<CandidateAttempt> }) {
+  return (
+    <section aria-label="Книги моментов" className="flex flex-col gap-3 py-3">
+      <p>
+        {triggerText(attempt)}
+        {!none(attempt.watchedUntil) && (
+          <span className="text-muted">
+            {' '}
+            Лента сделок без разрыва до {momentText(attempt.watchedUntil)}.
+          </span>
+        )}
+      </p>
+      <div className="flex flex-wrap gap-4">
+        <BookTable title="Решение" book={attempt.decisionBook} />
+        <BookTable title="Вход" book={attempt.entryBook} />
+        <BookTable title="Выход" book={attempt.exitBook} />
+      </div>
+    </section>
+  );
+}

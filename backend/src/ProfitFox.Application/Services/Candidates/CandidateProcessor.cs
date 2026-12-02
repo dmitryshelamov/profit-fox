@@ -14,6 +14,7 @@ using ProfitFox.Domain.Services.Candidates;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Execution;
+using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
@@ -22,14 +23,17 @@ using ProfitFox.Domain.ValueObjects.Trades.Enums;
 namespace ProfitFox.Application.Services.Candidates;
 
 /// <summary>
-///     The processor of the pilot (change add-idea-candidate-shadow, design.md, decisions 2–4): a pass first follows the open
-///     virtual positions — they come first for the requests —, then enters the attempts whose delay is over, then decides the
-///     groups whose window of collection ended. The requests go outside the transactions, at most
-///     <see cref="CandidateSettings.Parallelism" /> at once, each within <see cref="CandidateSettings.RequestTimeout" />, under
-///     one budget a minute; a refusal for the limit pauses them. Every write is a transition that holds once, so a pass
-///     repeated by another Worker after a failure writes nothing twice. Only public data: no key, no account, no order.
+///     The processor of the pilot (change add-idea-candidate-shadow, design.md, decisions 2–4; change
+///     use-live-book-in-candidate-pilot, design.md, decisions 1–4): a pass first follows the open virtual positions, then brings
+///     the live subscriptions of the book and the trades to the pairs it has work on, then enters the attempts whose delay is
+///     over, then decides the groups whose window of collection ended. The book comes from the memory of the subscription, the
+///     stop and the target from the trades, the closed minutes check where the trades were not seen; the rules of the pairs
+///     are the only requests, at most <see cref="CandidateSettings.Parallelism" /> at once, each within
+///     <see cref="CandidateSettings.RequestTimeout" />, under one budget a minute. Every write is a transition that holds once,
+///     so a pass repeated by another Worker after a failure writes nothing twice. Only public data: no key, no account, no
+///     order. Disposing of it closes the subscriptions.
 /// </summary>
-public sealed class CandidateProcessor
+public sealed class CandidateProcessor : IAsyncDisposable
 {
     private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan CatalogAge = TimeSpan.FromHours(1);
@@ -37,7 +41,7 @@ public sealed class CandidateProcessor
 
     private readonly ICandidateRepository _candidates;
     private readonly IIdeaRepository _ideas;
-    private readonly IOrderBookSource _books;
+    private readonly CandidateLivePairs _live;
     private readonly IExchangeMarket _market;
     private readonly IRecentHistory _history;
     private readonly IInstrumentCatalog _catalog;
@@ -52,7 +56,7 @@ public sealed class CandidateProcessor
     public CandidateProcessor(
         ICandidateRepository candidates,
         IIdeaRepository ideas,
-        IOrderBookSource books,
+        ILivePairFeed feed,
         IExchangeMarket market,
         IRecentHistory history,
         IInstrumentCatalog catalog,
@@ -63,7 +67,7 @@ public sealed class CandidateProcessor
     {
         _candidates = candidates;
         _ideas = ideas;
-        _books = books;
+        _live = new CandidateLivePairs(feed, time, logger);
         _market = market;
         _history = history;
         _catalog = catalog;
@@ -78,10 +82,15 @@ public sealed class CandidateProcessor
     /// </summary>
     public RequestBudget Budget { get; }
 
+    /// <summary>
+    ///     The pairs the processor holds a subscription of.
+    /// </summary>
+    public IReadOnlyCollection<string> Subscriptions => _live.Symbols;
+
     private CandidateSettings Settings => _pilot.Settings;
 
     /// <summary>
-    ///     One pass; true when work is left — an event with no decision or an active attempt.
+    ///     One pass; true when work is left — an event with no decision, an active attempt or a subscription to close.
     /// </summary>
     public async Task<bool> PassAsync(CancellationToken cancellationToken)
     {
@@ -90,15 +99,53 @@ public sealed class CandidateProcessor
             await _pilot.RegisterAsync(_candidates, _logger, cancellationToken);
         }
 
-        await ForEach(await _candidates.AttemptsAsync([CandidateAttemptState.Open], cancellationToken), FollowAsync, cancellationToken);
-        DateTimeOffset now = _time.GetUtcNow();
-        await ForEach(
-            [.. (await _candidates.AttemptsAsync([CandidateAttemptState.Waiting], cancellationToken)).Where(attempt => attempt.DueAt <= now)],
-            EnterAsync,
-            cancellationToken);
+        IReadOnlyList<CandidateAttempt> open = await _candidates.AttemptsAsync([CandidateAttemptState.Open], cancellationToken);
+        IReadOnlyList<CandidateAttempt> waiting = await _candidates.AttemptsAsync([CandidateAttemptState.Waiting], cancellationToken);
         IReadOnlyList<CandidateEvent> pending = await _candidates.PendingAsync(Settings.BatchSize, cancellationToken);
+
+        // The open positions first: a pair that takes its time to open does not hold their exits back (review finding 5). The
+        // pairs needed are counted before, so a position that exits in this pass keeps its pair for the minute after.
+        IReadOnlyList<string> needed = await NeededAsync(open, waiting, pending, cancellationToken);
+        await ForEach(open, FollowAsync, cancellationToken);
+        await _live.KeepAsync(
+            needed,
+            new CandidateLiveLimits(Settings.MaxSubscriptions, Settings.MaxOpeningsPerPass, Settings.MaxUnsynced, Settings.RequestTimeout),
+            cancellationToken);
+        DateTimeOffset now = _time.GetUtcNow();
+        await ForEach([.. waiting.Where(attempt => attempt.DueAt <= now)], EnterAsync, cancellationToken);
         await ForEach([.. pending.GroupBy(item => (item.Symbol, item.Moment)).Select(group => group.Key)], DecideAsync, cancellationToken);
-        return await _candidates.AnyWorkAsync(cancellationToken);
+        return await _candidates.AnyWorkAsync(cancellationToken) || _live.Symbols.Count > 0;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return _live.DisposeAsync();
+    }
+
+    // The pairs that may need the book or the trades (design.md, decision 2), the most needed first: those of the open
+    // positions not priced out yet, of the attempts waiting for their entry, and of the events waiting for a decision whose
+    // pair holds no attempt and whose day has a place — the others are decided without a book.
+    private async Task<IReadOnlyList<string>> NeededAsync(IReadOnlyList<CandidateAttempt> open, IReadOnlyList<CandidateAttempt> waiting, IReadOnlyList<CandidateEvent> pending, CancellationToken cancellationToken)
+    {
+        List<string> needed = [.. open.Where(attempt => attempt.ExitPrice is null).Select(attempt => attempt.Symbol), .. waiting.Select(attempt => attempt.Symbol)];
+        if (!_pilot.Enabled || pending.Count == 0)
+        {
+            return needed;
+        }
+
+        DateTimeOffset now = _time.GetUtcNow();
+        var busy = new HashSet<string>([.. open.Select(attempt => attempt.Symbol), .. waiting.Select(attempt => attempt.Symbol)], StringComparer.Ordinal);
+        int used = await _candidates.UsedAsync(DateOnly.FromDateTime(now.UtcDateTime), cancellationToken);
+        foreach (CandidateEvent item in pending.OrderBy(item => item.AvailableAt))
+        {
+            CandidateProfile profile = await ProfileAsync(item.ProfileVersion, cancellationToken);
+            if (!busy.Contains(item.Symbol) && used < profile.MaxAttemptsPerUtcDay && now - item.Moment <= profile.MaxIdeaAge)
+            {
+                needed.Add(item.Symbol);
+            }
+        }
+
+        return [.. needed.Distinct(StringComparer.Ordinal)];
     }
 
     private async Task ForEach<T>(IReadOnlyList<T> items, Func<T, CancellationToken, Task> work, CancellationToken cancellationToken)
@@ -237,8 +284,8 @@ public sealed class CandidateProcessor
     }
 
     // The checks of the admission (design.md, decision 3): the idea is open, fresh and has time left, both its levels, the
-    // pair holds no attempt, the day has a place, the pair trades, and a fresh book allows the quantity of the notional with
-    // the limits of the profile. A book that may pass later is asked again on the next pass while the idea is fresh.
+    // pair holds no attempt, the day has a place, the pair trades, and a fit live book allows the quantity of the notional
+    // with the limits of the profile. A book that may pass later is read again on the next pass while the idea is fresh.
     private async Task<(CandidateReason? Reason, CandidateAttempt? Attempt)> AdmissionAsync(CandidateEvent representative, Guid groupId, CandidateProfile profile, CancellationToken cancellationToken)
     {
         DateTimeOffset now = _time.GetUtcNow();
@@ -298,21 +345,14 @@ public sealed class CandidateProcessor
             return (CandidateReasons.Rules, null);
         }
 
-        (OrderBookSnapshot? book, bool asked) = await BookAsync(idea.Symbol, profile.BookDepth, cancellationToken);
-        if (!asked)
-        {
-            return (later ? null : CandidateReasons.Budget, null);
-        }
-
-        decimal basis = book is not null && CandidateRules.BookProblem(book, profile.MaxBookAge) is null
-            ? CandidateRules.Taken(book, idea.Side)[0].Price
-            : idea.CandleClose;
+        (OrderBookSnapshot? book, CandidateReason? problem) = _live.Book(idea.Symbol, profile.BookDepth);
+        decimal basis = problem is null ? CandidateRules.Taken(book!, idea.Side)[0].Price : idea.CandleClose;
         if (CandidateRules.Quantity(rules, profile.NotionalUsdt, basis) is not { } quantity)
         {
             return (CandidateReasons.Minimum, null);
         }
 
-        CandidateCheck check = CandidateRules.Check(profile, book, idea.Side, quantity, idea.CandleClose, stopPrice, targetPrice);
+        CandidateCheck check = Check(profile, book, problem, idea.Side, quantity, idea.CandleClose, stopPrice, targetPrice);
         if (!check.Passed)
         {
             return (check.Transient && later ? null : check.Reason!, null);
@@ -342,15 +382,23 @@ public sealed class CandidateProcessor
             DecisionAsk = book.BestAsk,
             DecisionPrice = check.Fill!.Average,
             DecisionBookAt = book.ExchangeAt,
+            DecisionBook = book,
             Requests = 1
         });
     }
 
+    // The check of a book read from the subscription: a missing one is the reason the subscription gave.
+    private static CandidateCheck Check(CandidateProfile profile, OrderBookSnapshot? book, CandidateReason? problem, EntrySide side, decimal quantity, decimal reference, decimal stop, decimal target)
+    {
+        return book is null ? new CandidateCheck(problem ?? CandidateReasons.BookUnavailable, Transient: true, null) : CandidateRules.Check(profile, book, side, quantity, reference, stop, target);
+    }
+
     // ---- Entries ---------------------------------------------------------------------------------------------------------
 
-    // The first fit snapshot asked after the delay prices the attempt (design.md, decision 3): the quantity of the admission,
-    // checked again for freshness, the levels, the move of the price and the depth. A move past the price, a level crossed or
-    // too little depth end the attempt unfilled; no fresh snapshot is asked again until the attempt expires.
+    // The first fit live book after the delay prices the attempt (design.md, decision 3): the quantity of the admission, the
+    // levels, the move of the price and the depth. A move past the price, a level crossed or too little depth end the attempt
+    // unfilled with the book of that moment; a book not fit is read again until the attempt expires. The watch of the trades
+    // of the position begins before the book of the entry is read, so no trade after it is lost whatever the clocks say.
     private async Task EnterAsync(CandidateAttempt attempt, CancellationToken cancellationToken)
     {
         CandidateProfile profile = await ProfileAsync(attempt.ProfileVersion, cancellationToken);
@@ -373,28 +421,32 @@ public sealed class CandidateProcessor
             return;
         }
 
-        (OrderBookSnapshot? book, bool asked) = await BookAsync(attempt.Symbol, profile.BookDepth, cancellationToken);
-        if (!asked)
-        {
-            return;
-        }
-
+        // The watch begins before the book is read (review finding 1): every trade after it counts, by the order of the
+        // stream, not by the clocks.
+        _live.Watch(attempt, profile.BookDepth);
+        (OrderBookSnapshot? book, CandidateReason? problem) = _live.Book(attempt.Symbol, profile.BookDepth);
         attempt.Requests++;
-        CandidateCheck check = CandidateRules.Check(profile, book, attempt.Side, attempt.Quantity, attempt.ReferencePrice, attempt.StopPrice, attempt.TargetPrice);
+        CandidateCheck check = Check(profile, book, problem, attempt.Side, attempt.Quantity, attempt.ReferencePrice, attempt.StopPrice, attempt.TargetPrice);
         if (check.Passed)
         {
             attempt.State = CandidateAttemptState.Open;
-            attempt.EntryRequestedAt = book!.RequestedAt;
+            attempt.EntryRequestedAt = book!.ReceivedAt;
             attempt.EntryExchangeAt = book.ExchangeAt;
             attempt.EntryReceivedAt = book.ReceivedAt;
             attempt.EntryPrice = check.Fill!.Average;
             attempt.EntryBest = check.Fill.Best;
+            attempt.EntryBook = book;
+            attempt.WatchedUntil = book.ReceivedAt;
             attempt.ReasonCode = CandidateReasons.Filled.Code;
-            attempt.CheckedUntil = attempt.FirstMinute;
-            await _candidates.SaveAttemptAsync(attempt, cancellationToken);
+            if (!await _candidates.SaveAttemptAsync(attempt, cancellationToken))
+            {
+                _live.Forget(attempt.Id);
+            }
+
             return;
         }
 
+        _live.Forget(attempt.Id);
         if (check.Transient)
         {
             attempt.ReasonCode = check.Reason!.Code;
@@ -402,153 +454,174 @@ public sealed class CandidateProcessor
             return;
         }
 
+        attempt.EntryBook = book;
         await EndAsync(attempt, CandidateAttemptState.Unfilled, check.Reason!, _time.GetUtcNow(), cancellationToken);
     }
 
     // ---- Positions -------------------------------------------------------------------------------------------------------
 
-    // An open virtual position (design.md, decision 4): its closed minutes walked from the first whole minute of the entry for
-    // the stop and the target, the end with no earlier trigger exits by time; the exit is priced by the first snapshot with
-    // the depth of the other side for the whole quantity asked after the close of the minute of the trigger or the end and
-    // within the window of the exit — a window that passed while nobody followed is not opened again —; the result waits
-    // for the payments of funding. A hole of minutes, a window with no fit snapshot or missing payments end it short of data.
+    // An open virtual position (design.md, decisions 3 and 4). Until its trigger: the first trade at the stop or the target
+    // the watch saw is the trigger, priced at once by the book read right after it; a break of the trades is checked by the
+    // closed minutes once the trades flow again — a touch in it, or minutes that do not come, end it short of data —; the
+    // end, with the trades seen up to it, exits by time. The exit is priced by the first fit book with the depth of the other
+    // side for the whole quantity within the window of the exit; then the closed minutes before the minute of the trigger
+    // have to touch no level — the trades may have been lost silently — and the result waits for the payments of funding.
     private async Task FollowAsync(CandidateAttempt attempt, CancellationToken cancellationToken)
     {
         CandidateProfile profile = await ProfileAsync(attempt.ProfileVersion, cancellationToken);
         DateTimeOffset now = _time.GetUtcNow();
         if (attempt.TriggerAt is null)
         {
-            // The end came: the exit is priced at once, its reason is settled when the minutes up to the end come.
-            if (attempt.ExitPrice is null && now >= attempt.Until && now <= attempt.Until + profile.ExitWindow)
+            _live.Watch(attempt, profile.BookDepth);
+            if (_live.Seen(attempt.Id) is { } trigger)
             {
-                await PriceExitAsync(attempt, profile, cancellationToken);
+                attempt.TriggerAt = trigger.At;
+                attempt.TriggerPrice = trigger.Price;
+                attempt.ExitReason = trigger.Reason;
+                attempt.Ambiguous = false;
+                if (trigger.Book is { } book)
+                {
+                    Price(attempt, book);
+                }
             }
-
-            if (!await WalkAsync(attempt, now, cancellationToken))
+            else if (!await CoverAsync(attempt, profile, now, cancellationToken))
             {
                 return;
             }
 
             if (attempt.TriggerAt is null)
             {
-                if (now > attempt.Until + profile.FundingWait)
-                {
-                    await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
-                }
-                else
-                {
-                    await _candidates.SaveAttemptAsync(attempt, cancellationToken);
-                }
-
+                await _candidates.SaveAttemptAsync(attempt, cancellationToken);
                 return;
             }
         }
 
-        DateTimeOffset trigger = attempt.TriggerAt!.Value;
-        if (attempt.ExitPrice is { } && attempt.ExitRequestedAt is { } requested && (requested < trigger || requested > trigger + profile.ExitWindow))
-        {
-            await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.ExitWindow, now, cancellationToken);
-            return;
-        }
-
+        DateTimeOffset triggered = attempt.TriggerAt.Value;
         if (attempt.ExitPrice is null)
         {
-            if (now > trigger + profile.ExitWindow)
+            if (now > triggered + profile.ExitWindow)
             {
                 await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.ExitWindow, now, cancellationToken);
                 return;
             }
 
-            if (!await PriceExitAsync(attempt, profile, cancellationToken))
+            // After a trade the book has to show it: one last changed before the trade, on the clock of the exchange, is not
+            // taken (review finding 2). The end needs no trade.
+            (OrderBookSnapshot? book, _) = _live.Book(attempt.Symbol, profile.BookDepth);
+            attempt.Requests++;
+            if (book is null || (attempt.TriggerPrice is not null && book.ExchangeAt < triggered) || !Price(attempt, book))
             {
                 await _candidates.SaveAttemptAsync(attempt, cancellationToken);
                 return;
             }
         }
 
+        _live.Forget(attempt.Id);
         await CloseAsync(attempt, profile, cancellationToken);
     }
 
-    // The minutes from the first not walked yet, once one may have closed; false when the attempt ended or was moved by
-    // another writer.
-    private async Task<bool> WalkAsync(CandidateAttempt attempt, DateTimeOffset now, CancellationToken cancellationToken)
+    // How far the trades of the pair cover the position (design.md, decision 4): while they flow without a break since the
+    // last moment seen, that moment moves on to now; a break — a lost connection, a restart, another Worker — is checked by
+    // the closed minutes once the trades flow again or the position ended without them. The end covered exits by time. False
+    // when the attempt ended.
+    private async Task<bool> CoverAsync(CandidateAttempt attempt, CandidateProfile profile, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        DateTimeOffset from = attempt.CheckedUntil ?? attempt.FirstMinute;
-        DateTimeOffset before = Floor(now < attempt.Until ? now : attempt.Until);
-        if (before <= from || await InstrumentAsync(attempt.Symbol, cancellationToken) is not { } instrument)
+        DateTimeOffset watched = attempt.WatchedUntil ?? attempt.EntryReceivedAt!.Value;
+        DateTimeOffset? since = _live.AliveSince(attempt.Symbol);
+        DateTimeOffset? resumed = since is { } alive ? alive > watched ? alive : null : now >= attempt.Until ? attempt.Until : null;
+        if (resumed is { } end && watched < attempt.Until)
         {
-            return true;
+            DateTimeOffset until = end < attempt.Until ? end : attempt.Until;
+            MinuteCheck check = await TouchedAsync(attempt, Floor(watched), Ceiling(until), now, cancellationToken);
+            switch (check)
+            {
+                case MinuteCheck.Touched:
+                    await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.TouchInGap, now, cancellationToken);
+                    return false;
+                case MinuteCheck.Missing:
+                    await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
+                    return false;
+                case MinuteCheck.Clean:
+                    watched = until;
+                    break;
+                default:
+                    attempt.WatchedUntil = watched;
+                    return true;
+            }
         }
 
-        RecentRead<HistoryCandle> read;
-        try
+        if (since is { } flowing && flowing <= watched)
         {
-            read = await _history.Candles(instrument, OneMinute, before, (int)((before - from) / OneMinute), cancellationToken);
-        }
-        catch (HistoryUnavailableException exception)
-        {
-            _logger?.LogWarning(exception, "The minutes of {Symbol} for the virtual position {Attempt} are not read now.", attempt.Symbol, attempt.Id);
-            return true;
+            watched = now < attempt.Until ? now : attempt.Until;
         }
 
-        if (read.Loading)
+        attempt.WatchedUntil = watched;
+        if (watched >= attempt.Until)
         {
-            return true;
-        }
-
-        MinuteScan scan = CandidateRules.Scan(attempt.Side, attempt.StopPrice, attempt.TargetPrice, attempt.Until, from, read.Items.Select(candle => candle.ToClosedCandle(OneMinute)), read.Coverage);
-        if (scan.Gap)
-        {
-            await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
-            return false;
-        }
-
-        attempt.CheckedUntil = scan.CheckedUntil;
-        if (scan.Reason != ExitReason.None)
-        {
-            attempt.ExitReason = scan.Reason;
-            attempt.Ambiguous = scan.Ambiguous;
-            attempt.TriggerAt = scan.TriggerAt;
+            attempt.TriggerAt = attempt.Until;
+            attempt.ExitReason = ExitReason.Time;
         }
 
         return true;
     }
 
-    // A snapshot of the other side for the whole quantity; false when none fit now.
-    private async Task<bool> PriceExitAsync(CandidateAttempt attempt, CandidateProfile profile, CancellationToken cancellationToken)
+    // The exit of the whole quantity over the depth of the other side of a fit book; false when it does not fit.
+    private static bool Price(CandidateAttempt attempt, OrderBookSnapshot book)
     {
-        (OrderBookSnapshot? book, bool asked) = await BookAsync(attempt.Symbol, profile.BookDepth, cancellationToken);
-        if (!asked)
+        if (CandidateRules.BookProblem(book) is not null)
         {
             return false;
         }
 
-        attempt.Requests++;
-        if (CandidateRules.BookProblem(book, profile.MaxBookAge) is not null)
-        {
-            return false;
-        }
-
-        BookFill fill = CandidateRules.Fill(CandidateRules.Taken(book!, attempt.Side, exit: true), attempt.Quantity);
+        BookFill fill = CandidateRules.Fill(CandidateRules.Taken(book, attempt.Side, exit: true), attempt.Quantity);
         if (!fill.Covered)
         {
             return false;
         }
 
-        attempt.ExitRequestedAt = book!.RequestedAt;
+        attempt.ExitRequestedAt = book.ReceivedAt;
         attempt.ExitExchangeAt = book.ExchangeAt;
         attempt.ExitReceivedAt = book.ReceivedAt;
         attempt.ExitPrice = fill.Average;
+        attempt.ExitBook = book;
         return true;
     }
 
-    // The result once the payments between the two executions are known (design.md, decision 4); short of them after the
-    // wait of the profile, the position has no result.
+    // The result once the minutes before the trigger are clean and the payments between the two executions are known
+    // (design.md, decision 4); short of either after the wait of the profile, the position has no result.
     private async Task CloseAsync(CandidateAttempt attempt, CandidateProfile profile, CancellationToken cancellationToken)
     {
         DateTimeOffset now = _time.GetUtcNow();
         DateTimeOffset entryAt = attempt.EntryReceivedAt!.Value;
         DateTimeOffset exitAt = attempt.ExitReceivedAt!.Value;
+        DateTimeOffset checkUntil = attempt.ExitReason == ExitReason.Time ? attempt.Until : Floor(attempt.TriggerAt!.Value);
+        if (attempt.CheckedUntil is null || attempt.CheckedUntil < checkUntil)
+        {
+            switch (checkUntil <= attempt.FirstMinute ? MinuteCheck.Clean : await TouchedAsync(attempt, attempt.FirstMinute, checkUntil, now, cancellationToken))
+            {
+                case MinuteCheck.Touched:
+                    await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.TouchInGap, now, cancellationToken);
+                    return;
+                case MinuteCheck.Missing:
+                    await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
+                    return;
+                case MinuteCheck.Clean:
+                    attempt.CheckedUntil = checkUntil;
+                    break;
+                default:
+                    if (now > exitAt + profile.FundingWait)
+                    {
+                        await EndAsync(attempt, CandidateAttemptState.Insufficient, CandidateReasons.MinutesGap, now, cancellationToken);
+                    }
+                    else
+                    {
+                        await _candidates.SaveAttemptAsync(attempt, cancellationToken);
+                    }
+
+                    return;
+            }
+        }
+
         IReadOnlyList<FundingPayment>? payments = await PaymentsAsync(attempt.Symbol, entryAt, exitAt, cancellationToken);
         if (payments is null || !CandidateRules.FundingComplete(entryAt, exitAt, payments, attempt.FundingInterval))
         {
@@ -575,6 +648,56 @@ public sealed class CandidateProcessor
         await EndAsync(attempt, CandidateAttemptState.Closed, CandidateReasons.Closed, now, cancellationToken);
     }
 
+    // What the closed minutes from «from» to «until» say of the levels of the position: none touched; one touched; a minute
+    // missing before a later one, or not come within the wait of the profile after «until»; or not all closed and come yet.
+    private async Task<MinuteCheck> TouchedAsync(CandidateAttempt attempt, DateTimeOffset from, DateTimeOffset until, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (until <= from)
+        {
+            return MinuteCheck.Clean;
+        }
+
+        CandidateProfile profile = await ProfileAsync(attempt.ProfileVersion, cancellationToken);
+        bool late = now > until + profile.FundingWait;
+        if (until > Floor(now) || await InstrumentAsync(attempt.Symbol, cancellationToken) is not { } instrument)
+        {
+            return late ? MinuteCheck.Missing : MinuteCheck.Unknown;
+        }
+
+        RecentRead<HistoryCandle> read;
+        try
+        {
+            read = await _history.Candles(instrument, OneMinute, until, (int)((until - from) / OneMinute), cancellationToken);
+        }
+        catch (HistoryUnavailableException exception)
+        {
+            _logger?.LogWarning(exception, "The minutes of {Symbol} for the virtual position {Attempt} are not read now.", attempt.Symbol, attempt.Id);
+            return late ? MinuteCheck.Missing : MinuteCheck.Unknown;
+        }
+
+        if (read.Loading)
+        {
+            return late ? MinuteCheck.Missing : MinuteCheck.Unknown;
+        }
+
+        MinuteScan scan = CandidateRules.Scan(attempt.Side, attempt.StopPrice, attempt.TargetPrice, until, from, read.Items.Select(candle => candle.ToClosedCandle(OneMinute)), read.Coverage);
+        return scan switch
+        {
+            { Gap: true } => MinuteCheck.Missing,
+            { Reason: ExitReason.Stop or ExitReason.Target } => MinuteCheck.Touched,
+            { Reason: ExitReason.Time } => MinuteCheck.Clean,
+            _ => late ? MinuteCheck.Missing : MinuteCheck.Unknown
+        };
+    }
+
+    private enum MinuteCheck
+    {
+        Unknown,
+        Clean,
+        Touched,
+        Missing
+    }
+
     private async Task<IReadOnlyList<FundingPayment>?> PaymentsAsync(string symbol, DateTimeOffset entryAt, DateTimeOffset exitAt, CancellationToken cancellationToken)
     {
         if (await InstrumentAsync(symbol, cancellationToken) is not { } instrument)
@@ -597,6 +720,7 @@ public sealed class CandidateProcessor
     // An end of the attempt; a short of data has no result, not a zero.
     private async Task EndAsync(CandidateAttempt attempt, CandidateAttemptState state, CandidateReason reason, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        _live.Forget(attempt.Id);
         attempt.State = state;
         attempt.ReasonCode = reason.Code;
         attempt.FinishedAt = now;
@@ -618,37 +742,6 @@ public sealed class CandidateProcessor
     }
 
     // ---- Reads -----------------------------------------------------------------------------------------------------------
-
-    private async Task<(OrderBookSnapshot? Book, bool Asked)> BookAsync(string symbol, int depth, CancellationToken cancellationToken)
-    {
-        if (!Budget.TryTake())
-        {
-            return (null, false);
-        }
-
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(Settings.RequestTimeout);
-        try
-        {
-            return (await _books.OrderBookAsync(symbol, depth, limit.Token), true);
-        }
-        catch (ExchangeUnavailableException exception)
-        {
-            Budget.Pause(Settings.LimitPause);
-            _logger?.LogWarning(exception, "The book of {Symbol} is not available; the requests pause for {Pause}.", symbol, Settings.LimitPause);
-            return (null, true);
-        }
-        catch (ExchangeException exception)
-        {
-            _logger?.LogWarning(exception, "The book of {Symbol} was refused.", symbol);
-            return (null, true);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            _logger?.LogWarning("The book of {Symbol} did not come within {Limit}.", symbol, Settings.RequestTimeout);
-            return (null, true);
-        }
-    }
 
     // The rules of the pair, kept for an hour; not known when they were never read and cannot be read now.
     private async Task<(PairRules? Rules, bool Known)> RulesAsync(string symbol, CancellationToken cancellationToken)
@@ -724,5 +817,11 @@ public sealed class CandidateProcessor
     private static DateTimeOffset Floor(DateTimeOffset moment)
     {
         return new DateTimeOffset(moment.UtcTicks - moment.UtcTicks % TimeSpan.TicksPerMinute, TimeSpan.Zero);
+    }
+
+    private static DateTimeOffset Ceiling(DateTimeOffset moment)
+    {
+        DateTimeOffset floor = Floor(moment);
+        return floor == moment ? floor : floor + OneMinute;
     }
 }

@@ -11,10 +11,11 @@ namespace ProfitFox.Worker.BackgroundServices;
 
 /// <summary>
 ///     The lane of the Worker for the pilot of candidates (change add-idea-candidate-shadow, design.md, decision 2): one Worker
-///     of the bench holds the lease of the processor, asks the public book and moves the virtual attempts; the others try to
+///     of the bench holds the lease of the processor, follows the public book and trades of its pairs by the socket (change
+///     use-live-book-in-candidate-pilot) and moves the virtual attempts; the others try to
 ///     take it every <see cref="WorkerSettings.LeaseRenewal" /> and take the work over once the holder stopped; a Worker with
 ///     the pilot on takes it over at once from one with it off. The lease tells whether the pilot takes new decisions. With the pilot off the lane still finishes the attempts and positions left, and
-///     asks nothing of the exchange while there are none.
+///     asks nothing of the exchange and subscribes to nothing while there are none.
 /// </summary>
 internal sealed class CandidateBackgroundService(
     NpgsqlDataSource database,

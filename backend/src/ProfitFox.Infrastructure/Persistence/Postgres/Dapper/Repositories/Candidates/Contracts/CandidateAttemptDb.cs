@@ -49,6 +49,8 @@ internal sealed class CandidateAttemptDb
 
     public DateTimeOffset? DecisionBookAt { get; init; }
 
+    public string? DecisionBook { get; init; }
+
     public DateTimeOffset? EntryRequestedAt { get; init; }
 
     public DateTimeOffset? EntryExchangeAt { get; init; }
@@ -59,13 +61,19 @@ internal sealed class CandidateAttemptDb
 
     public decimal? EntryBest { get; init; }
 
+    public string? EntryBook { get; init; }
+
     public DateTimeOffset? CheckedUntil { get; init; }
+
+    public DateTimeOffset? WatchedUntil { get; init; }
 
     public string? ExitReason { get; init; }
 
     public bool Ambiguous { get; init; }
 
     public DateTimeOffset? TriggerAt { get; init; }
+
+    public decimal? TriggerPrice { get; init; }
 
     public DateTimeOffset? ExitRequestedAt { get; init; }
 
@@ -74,6 +82,8 @@ internal sealed class CandidateAttemptDb
     public DateTimeOffset? ExitReceivedAt { get; init; }
 
     public decimal? ExitPrice { get; init; }
+
+    public string? ExitBook { get; init; }
 
     public decimal? Gross { get; init; }
 

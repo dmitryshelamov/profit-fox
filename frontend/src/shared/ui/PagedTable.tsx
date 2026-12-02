@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef } from 'react';
 
 import { Table, Td, Th } from './Table';
 
@@ -36,7 +36,8 @@ export function nextSort(current: ListSort, column: { key: string; text?: boolea
 
 /**
  * A table of one page of a list the server sorts (change add-ideas-and-market, design.md, decision 13): every head is a
- * button, the head of the sort is lit and carries the arrow of its direction. A row opens its page by `onOpen`.
+ * button, the head of the sort is lit and carries the arrow of its direction. A row opens its page by `onOpen`; a row
+ * `detail` gives something for is followed by a row of the whole width with it.
  */
 export function PagedTable<Row>({
   label,
@@ -49,6 +50,7 @@ export function PagedTable<Row>({
   onOpen,
   selected = null,
   dense = false,
+  detail,
 }: {
   readonly label: string;
   readonly columns: readonly PagedColumn<Row>[];
@@ -65,6 +67,8 @@ export function PagedTable<Row>({
    * (change add-idea-score, task 3.6).
    */
   readonly dense?: boolean;
+  /** What a row shows under it when it is unfolded; nothing for a folded row. */
+  readonly detail?: (row: Row) => ReactNode;
 }) {
   const body = useRef<HTMLTableSectionElement>(null);
   // Scrolled once for a choice, when its row is there: new answers of the server leave the page where it is (task 18.23).
@@ -118,25 +122,34 @@ export function PagedTable<Row>({
         </tr>
       </thead>
       <tbody ref={body}>
-        {rows.map((row) => (
-          <tr
-            key={rowKey(row)}
-            data-key={rowKey(row)}
-            aria-label={rowLabel?.(row)}
-            aria-selected={selected === null ? undefined : selected === rowKey(row)}
-            className={`h-11 border-t border-line hover:bg-panel-2 ${onOpen ? 'cursor-pointer' : ''} ${selected === rowKey(row) ? 'bg-accent/10' : ''}`}
-            onClick={onOpen ? () => onOpen(row) : undefined}
-          >
-            {columns.map((column) => (
-              <Td
-                key={column.key}
-                className={`${column.numeric ? 'pr-0 text-right font-mono whitespace-nowrap' : ''} ${column.className ?? ''} ${column.cellClassName ?? ''}`}
+        {rows.map((row) => {
+          const unfolded = detail?.(row);
+          return (
+            <Fragment key={rowKey(row)}>
+              <tr
+                data-key={rowKey(row)}
+                aria-label={rowLabel?.(row)}
+                aria-selected={selected === null ? undefined : selected === rowKey(row)}
+                className={`h-11 border-t border-line hover:bg-panel-2 ${onOpen ? 'cursor-pointer' : ''} ${selected === rowKey(row) ? 'bg-accent/10' : ''}`}
+                onClick={onOpen ? () => onOpen(row) : undefined}
               >
-                {column.cell(row)}
-              </Td>
-            ))}
-          </tr>
-        ))}
+                {columns.map((column) => (
+                  <Td
+                    key={column.key}
+                    className={`${column.numeric ? 'pr-0 text-right font-mono whitespace-nowrap' : ''} ${column.className ?? ''} ${column.cellClassName ?? ''}`}
+                  >
+                    {column.cell(row)}
+                  </Td>
+                ))}
+              </tr>
+              {unfolded !== undefined && unfolded !== null && unfolded !== false && (
+                <tr className="border-t border-line bg-panel-2/40">
+                  <Td colSpan={columns.length}>{unfolded}</Td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
     </Table>
   );

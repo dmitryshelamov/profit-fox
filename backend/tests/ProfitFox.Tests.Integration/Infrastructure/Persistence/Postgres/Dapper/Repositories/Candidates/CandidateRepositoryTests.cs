@@ -156,6 +156,56 @@ public sealed class CandidateRepositoryTests
     }
 
     /// <summary>
+    ///     Change use-live-book-in-candidate-pilot, task 4.1 (spec «Решение объяснимо оператору»): the books of the decision, the
+    ///     entry and the exit, the trade of the trigger and the moment the trades were seen up to are kept with the attempt
+    ///     level for level.
+    /// </summary>
+    [Test]
+    public async Task The_books_of_the_moments_and_the_trigger_trade_are_kept_with_the_attempt()
+    {
+        await Pilot();
+        CandidateGroupDecision admitted = await Admission("BTCUSDT", Noon);
+        OrderBookSnapshot decision = Book(100.00m, 100.02m, Noon.AddSeconds(4.5), Noon.AddSeconds(5));
+        await _candidates.DecideAsync(admitted with { Attempt = Copy(admitted.Attempt!, decision) }, CancellationToken.None);
+        CandidateAttempt attempt = (await _candidates.FindAttemptAsync(admitted.Attempt!.Id, CancellationToken.None))!;
+        OrderBookSnapshot entry = Book(100.01m, 100.03m, Noon.AddSeconds(6.9), Noon.AddSeconds(7.123));
+        OrderBookSnapshot exit = Book(103.10m, 103.12m, Noon.AddMinutes(11).AddSeconds(2), Noon.AddMinutes(11).AddSeconds(2.004));
+        attempt.State = CandidateAttemptState.Open;
+        attempt.EntryBook = entry;
+        attempt.WatchedUntil = Noon.AddMinutes(11);
+        attempt.TriggerAt = Noon.AddMinutes(11).AddSeconds(2);
+        attempt.TriggerPrice = 103.0001m;
+        attempt.ExitBook = exit;
+        Assert.That(await _candidates.SaveAttemptAsync(attempt, CancellationToken.None), Is.True);
+
+        CandidateAttempt read = (await _candidates.FindAttemptAsync(attempt.Id, CancellationToken.None))!;
+
+        Assert.That((read.DecisionBook, read.EntryBook, read.ExitBook), Is.EqualTo((decision, entry, exit)));
+        Assert.That((read.TriggerAt, read.TriggerPrice, read.WatchedUntil), Is.EqualTo(((DateTimeOffset?)Noon.AddMinutes(11).AddSeconds(2), (decimal?)103.0001m, (DateTimeOffset?)Noon.AddMinutes(11))));
+        Assert.That(read.EntryBook!.Bids, Has.Count.EqualTo(25));
+    }
+
+    private static OrderBookSnapshot Book(decimal bid, decimal ask, DateTimeOffset exchangeAt, DateTimeOffset receivedAt)
+    {
+        return new OrderBookSnapshot(
+            "BTCUSDT",
+            [.. Enumerable.Range(0, 25).Select(index => new BookLevel(bid - index * 0.01m, 1.5m + index))],
+            [.. Enumerable.Range(0, 25).Select(index => new BookLevel(ask + index * 0.01m, 0.25m * (index + 1)))],
+            exchangeAt,
+            receivedAt);
+    }
+
+    private static CandidateAttempt Copy(CandidateAttempt attempt, OrderBookSnapshot book)
+    {
+        return new CandidateAttempt
+        {
+            Id = attempt.Id, GroupId = attempt.GroupId, IdeaId = attempt.IdeaId, ProfileVersion = attempt.ProfileVersion, Symbol = attempt.Symbol, Side = attempt.Side,
+            UtcDay = attempt.UtcDay, Quantity = attempt.Quantity, ReferencePrice = attempt.ReferencePrice, StopPrice = attempt.StopPrice, TargetPrice = attempt.TargetPrice,
+            Until = attempt.Until, DecidedAt = attempt.DecidedAt, DueAt = attempt.DueAt, Deadline = attempt.Deadline, DecisionBook = book, DecisionBookAt = book.ExchangeAt
+        };
+    }
+
+    /// <summary>
     ///     Spec «Сводка с явными знаменателями»: a position short of data counts apart and gives no zero to the mean.
     /// </summary>
     [Test]
