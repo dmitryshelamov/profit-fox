@@ -294,7 +294,9 @@ internal sealed class CandidateRepository(NpgsqlDataSource database) : ICandidat
     }
 
     // The funnel of the events of the choices: the decisions by kind, and the attempts of the admitted ones — counted once, by
-    // the representative —, the result over the closed positions only: one short of data has none.
+    // the representative —, the result over the closed positions only: one short of data has none. The averages and sums
+    // are rounded to ten places: the results are kept with the 28 digits of a .NET decimal, and an average of them by
+    // PostgreSQL has more digits than a decimal holds, which failed the summary in production (v41).
     private const string Funnel =
         """
         count(*)::int AS "Ideas",
@@ -312,11 +314,11 @@ internal sealed class CandidateRepository(NpgsqlDataSource database) : ICandidat
         (count(a.id) FILTER (WHERE a.state = 'open'))::int AS "Open",
         (count(a.id) FILTER (WHERE a.state = 'closed'))::int AS "Closed",
         (count(a.id) FILTER (WHERE a.state = 'insufficient'))::int AS "Insufficient",
-        sum(a.net) FILTER (WHERE a.state = 'closed') AS "SumNet",
-        avg(a.net) FILTER (WHERE a.state = 'closed') AS "MeanNet",
-        avg(a.net_bps) FILTER (WHERE a.state = 'closed') AS "MeanNetBps",
-        avg(a.net_r) FILTER (WHERE a.state = 'closed') AS "MeanNetR",
-        sum(a.net - a.reserve) FILTER (WHERE a.state = 'closed') AS "SumNetAfterReserve",
+        round(sum(a.net) FILTER (WHERE a.state = 'closed'), 10) AS "SumNet",
+        round(avg(a.net) FILTER (WHERE a.state = 'closed'), 10) AS "MeanNet",
+        round(avg(a.net_bps) FILTER (WHERE a.state = 'closed'), 10) AS "MeanNetBps",
+        round(avg(a.net_r) FILTER (WHERE a.state = 'closed'), 10) AS "MeanNetR",
+        round(sum(a.net - a.reserve) FILTER (WHERE a.state = 'closed'), 10) AS "SumNetAfterReserve",
         (count(a.id) FILTER (WHERE a.state = 'closed' AND a.net > 0))::int AS "Wins"
         """;
 
