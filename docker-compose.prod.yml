@@ -119,6 +119,17 @@ services:
       # 2026-12-01 on the owner's word; the shorts stay off.
       Trading__TInvest__Enabled: "true"
       Trading__TInvest__Shorts: "false"
+      # The pilot of candidates (change use-live-book-in-candidate-pilot, README «Кандидаты»): the virtual shadow selection on
+      # every linear USDT pair of Bybit and every combination, at most 100 virtual attempts a UTC day; public data only, no
+      # orders. On since 2026-12-02 on the owner's word. The Workers of firebat-02 keep it off and give the lease way.
+      Candidates__Enabled: "true"
+      Candidates__Version: "pilot-2026-12-02"
+      Candidates__Symbols__0: "*"
+      Candidates__Combos__0__StrategyId: "*"
+      Candidates__Combos__0__StrategyVersion: "*"
+      Candidates__Combos__0__Timeframe: "*"
+      Candidates__Combos__0__Side: "*"
+      Candidates__MaxAttemptsPerUtcDay: "100"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
   worker-2:
@@ -155,6 +166,17 @@ services:
       # 2026-12-01 on the owner's word; the shorts stay off.
       Trading__TInvest__Enabled: "true"
       Trading__TInvest__Shorts: "false"
+      # The pilot of candidates (change use-live-book-in-candidate-pilot, README «Кандидаты»): the virtual shadow selection on
+      # every linear USDT pair of Bybit and every combination, at most 100 virtual attempts a UTC day; public data only, no
+      # orders. On since 2026-12-02 on the owner's word. The Workers of firebat-02 keep it off and give the lease way.
+      Candidates__Enabled: "true"
+      Candidates__Version: "pilot-2026-12-02"
+      Candidates__Symbols__0: "*"
+      Candidates__Combos__0__StrategyId: "*"
+      Candidates__Combos__0__StrategyVersion: "*"
+      Candidates__Combos__0__Timeframe: "*"
+      Candidates__Combos__0__Side: "*"
+      Candidates__MaxAttemptsPerUtcDay: "100"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
 volumes:
