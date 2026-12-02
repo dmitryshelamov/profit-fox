@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ProfitFox.Application.Commands.Backtests.ExecuteBacktest;
 using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Queries.Preview;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Application.Services.Trades;
@@ -38,6 +39,9 @@ public static class InfrastructureRegistrar
         // entry, the button and the state of the risk — and by the trading Worker; off unless the host turns them on.
         // Read when first resolved, from the configuration the host ends with.
         services.AddSingleton(_ => configuration.GetSection("Trading:TInvest").Get<TInvestTrading>() ?? new TInvestTrading());
+        // The pilot of candidates is off unless the Worker gives its own section (change add-idea-candidate-shadow).
+        services.AddSingleton(new CandidateSettings());
+        services.AddSingleton<CandidatePilot>();
         services.AddTransient<IdeaLibrary>();
         services.AddTransient<EntryContextReader>();
         services.AddSingleton<ShareReads>();

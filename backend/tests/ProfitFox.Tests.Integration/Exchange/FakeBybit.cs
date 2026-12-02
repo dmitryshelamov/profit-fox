@@ -109,11 +109,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
     // ------------------------------------------------------------------ the market
 
-    public FakeBybit Pair(string symbol, decimal price, decimal step = 0.1m, decimal minQuantity = 0.1m, decimal minNotional = 5m, decimal tick = 0.01m, decimal maxLeverage = 50m, bool trading = true)
+    public FakeBybit Pair(string symbol, decimal price, decimal step = 0.1m, decimal minQuantity = 0.1m, decimal minNotional = 5m, decimal tick = 0.01m, decimal maxLeverage = 50m, bool trading = true, TimeSpan? funding = null)
     {
         lock (_gate)
         {
-            _pairs[symbol] = new PairState(new PairRules(symbol, step, minQuantity, minNotional, tick, maxLeverage, trading), price);
+            _pairs[symbol] = new PairState(new PairRules(symbol, step, minQuantity, minNotional, tick, maxLeverage, trading, funding), price);
         }
 
         return this;

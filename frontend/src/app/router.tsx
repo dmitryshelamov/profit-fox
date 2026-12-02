@@ -156,8 +156,13 @@ const setRoute = createRoute({
 const ideasRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/ideas',
-  validateSearch: (search: Record<string, unknown>): { tab?: 'journal'; page?: number } => ({
-    ...(search.tab === 'journal' ? { tab: 'journal' as const } : {}),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    tab?: 'journal' | 'candidates';
+    page?: number;
+  } => ({
+    ...(search.tab === 'journal' || search.tab === 'candidates' ? { tab: search.tab } : {}),
     ...pageSearch(search),
   }),
   component: function IdeasRoute() {
@@ -170,7 +175,7 @@ const ideasRoute = createRoute({
         onPlace={(next, number) =>
           void navigate({
             search: {
-              ...(next === 'journal' ? { tab: 'journal' as const } : {}),
+              ...(next === 'journal' || next === 'candidates' ? { tab: next } : {}),
               ...(number > 1 ? { page: number } : {}),
             },
           })

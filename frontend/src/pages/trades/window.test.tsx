@@ -1153,7 +1153,10 @@ function shareRoutes(one: Trade, extra: Record<string, FakeRoute> = {}) {
 // edit-share-trade-stop-and-end, tasks 5.1 and 5.2: «Стоп сделки по акции руками», «Срок сделки по акции продлевается»,
 // «План сделки по акции не правится».
 describe('the window of a trade of a share', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   // Scenario «Окно открытой сделки по акции».
   it('shows the ticker with the company, the roubles with the lots without leverage, the carry charge and the time left', async () => {
@@ -1314,6 +1317,8 @@ describe('the window of a trade of a share', () => {
   });
 
   it('counts the events of a share in roubles, with the carry charge in place of the funding', async () => {
+    // The events are of 1 December: the feed shows the time alone on their day, whatever day the test runs.
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: today(18, 0) });
     shareRoutes(shareTrade(), {
       'GET /api/trades/trade-sber/events': () =>
         json({

@@ -3,6 +3,7 @@ using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Ideas;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Market;
@@ -26,7 +27,12 @@ public sealed class MemoryIdeaRepository : IIdeaRepository
     /// </summary>
     public int FailingAdds { get; set; }
 
-    public Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken)
+    /// <summary>
+    ///     The events of the pilot of candidates written with the first insert of their ideas (change add-idea-candidate-shadow).
+    /// </summary>
+    public List<(Idea Idea, CandidateIntake Intake)> Intakes { get; } = [];
+
+    public Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken, CandidateIntake? intake = null)
     {
         if (FailingAdds > 0)
         {
@@ -40,6 +46,11 @@ public sealed class MemoryIdeaRepository : IIdeaRepository
         }
 
         Ideas.Add(idea);
+        if (intake is not null)
+        {
+            Intakes.Add((idea, intake));
+        }
+
         return Task.FromResult(true);
     }
 

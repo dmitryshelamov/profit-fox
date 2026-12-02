@@ -164,6 +164,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ideas/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ideas/candidates/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["SummarizeCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filters": {
         parameters: {
             query?: never;
@@ -1048,6 +1080,198 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             kind: string;
+        };
+        CandidateAttemptResponse: {
+            /** Format: uuid */
+            id: string;
+            state: string;
+            reasonCode: null | string;
+            reason: null | string;
+            exiting: boolean;
+            /** Format: double */
+            quantity: number | string;
+            /** Format: double */
+            referencePrice: number | string;
+            /** Format: double */
+            stopPrice: number | string;
+            /** Format: double */
+            targetPrice: number | string;
+            /** Format: int64 */
+            until: number | string;
+            /** Format: int64 */
+            decidedAt: number | string;
+            /** Format: int64 */
+            dueAt: number | string;
+            /** Format: int64 */
+            deadline: number | string;
+            /** Format: double */
+            decisionBid: null | number | string;
+            /** Format: double */
+            decisionAsk: null | number | string;
+            /** Format: double */
+            decisionPrice: null | number | string;
+            /** Format: int64 */
+            decisionBookAt: null | number | string;
+            /** Format: int64 */
+            entryRequestedAt: null | number | string;
+            /** Format: int64 */
+            entryExchangeAt: null | number | string;
+            /** Format: int64 */
+            entryReceivedAt: null | number | string;
+            /** Format: double */
+            entryPrice: null | number | string;
+            /** Format: double */
+            entryBest: null | number | string;
+            exitReason: null | string;
+            ambiguous: boolean;
+            /** Format: int64 */
+            triggerAt: null | number | string;
+            /** Format: int64 */
+            exitRequestedAt: null | number | string;
+            /** Format: int64 */
+            exitExchangeAt: null | number | string;
+            /** Format: int64 */
+            exitReceivedAt: null | number | string;
+            /** Format: double */
+            exitPrice: null | number | string;
+            /** Format: double */
+            gross: null | number | string;
+            /** Format: double */
+            fees: null | number | string;
+            /** Format: double */
+            funding: null | number | string;
+            /** Format: double */
+            net: null | number | string;
+            /** Format: double */
+            netBps: null | number | string;
+            /** Format: double */
+            netR: null | number | string;
+            /** Format: double */
+            reserve: null | number | string;
+            /** Format: int64 */
+            finishedAt: null | number | string;
+            /** Format: int32 */
+            requests: number | string;
+        };
+        CandidateComboResponse: {
+            /** Format: uuid */
+            strategyId: string;
+            strategy: string;
+            /** Format: int32 */
+            strategyVersion: number | string;
+            timeframe: string;
+            side: string;
+            funnel: components["schemas"]["CandidateFunnelResponse"];
+        };
+        CandidateFunnelResponse: {
+            /** Format: int32 */
+            ideas: number | string;
+            /** Format: int32 */
+            groups: number | string;
+            /** Format: int32 */
+            pending: number | string;
+            /** Format: int32 */
+            admitted: number | string;
+            /** Format: int32 */
+            skipped: number | string;
+            /** Format: int32 */
+            duplicates: number | string;
+            /** Format: int32 */
+            conflicts: number | string;
+            /** Format: int32 */
+            late: number | string;
+            /** Format: int32 */
+            waiting: number | string;
+            /** Format: int32 */
+            filled: number | string;
+            /** Format: int32 */
+            unfilled: number | string;
+            /** Format: int32 */
+            expired: number | string;
+            /** Format: int32 */
+            open: number | string;
+            /** Format: int32 */
+            closed: number | string;
+            /** Format: int32 */
+            insufficient: number | string;
+            /** Format: int32 */
+            wins: number | string;
+            /** Format: double */
+            fillRate: null | number | string;
+            /** Format: double */
+            sumNet: null | number | string;
+            /** Format: double */
+            meanNet: null | number | string;
+            /** Format: double */
+            meanNetBps: null | number | string;
+            /** Format: double */
+            meanNetR: null | number | string;
+            /** Format: double */
+            sumNetAfterReserve: null | number | string;
+        };
+        CandidatePageResponse: {
+            items: components["schemas"]["CandidateResponse"][];
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+        };
+        CandidatePilotResponse: {
+            enabled: boolean;
+            live: boolean;
+            worker: null | string;
+            version: null | string;
+            /** Format: int64 */
+            reportedAt: null | number | string;
+        };
+        CandidateReasonResponse: {
+            code: string;
+            reason: string;
+            /** Format: int32 */
+            count: number | string;
+        };
+        CandidateResponse: {
+            /** Format: uuid */
+            ideaId: string;
+            symbol: string;
+            /** Format: uuid */
+            strategyId: string;
+            strategy: string;
+            /** Format: int32 */
+            strategyVersion: number | string;
+            timeframe: string;
+            side: string;
+            /** Format: int64 */
+            moment: number | string;
+            /** Format: int64 */
+            availableAt: number | string;
+            /** Format: double */
+            score: number | string;
+            profileVersion: string;
+            decision: string;
+            reasonCode: null | string;
+            reason: null | string;
+            /** Format: int64 */
+            decidedAt: null | number | string;
+            /** Format: uuid */
+            representativeId: null | string;
+            related: string[];
+            state: string;
+            attempt: null | components["schemas"]["CandidateAttemptResponse"];
+        };
+        CandidateSummaryResponse: {
+            pilot: components["schemas"]["CandidatePilotResponse"];
+            versions: string[];
+            funnel: components["schemas"]["CandidateFunnelResponse"];
+            byVersion: components["schemas"]["CandidateVersionResponse"][];
+            rows: components["schemas"]["CandidateComboResponse"][];
+            reasons: components["schemas"]["CandidateReasonResponse"][];
+        };
+        CandidateVersionResponse: {
+            version: string;
+            funnel: components["schemas"]["CandidateFunnelResponse"];
         };
         ChangeTradePlanRequest: {
             levels: components["schemas"]["TradeLevelRequest"][];
@@ -3000,6 +3224,91 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ListCandidates: {
+        parameters: {
+            query?: {
+                from?: number | string;
+                to?: number | string;
+                version?: string;
+                strategyId?: string;
+                strategyVersion?: number | string;
+                timeframe?: string;
+                side?: string;
+                state?: string;
+                page?: number | string;
+                pageSize?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["CandidatePageResponse"];
+                    "application/json": components["schemas"]["CandidatePageResponse"];
+                    "text/json": components["schemas"]["CandidatePageResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    SummarizeCandidates: {
+        parameters: {
+            query?: {
+                from?: number | string;
+                to?: number | string;
+                version?: string;
+                strategyId?: string;
+                strategyVersion?: number | string;
+                timeframe?: string;
+                side?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["CandidateSummaryResponse"];
+                    "application/json": components["schemas"]["CandidateSummaryResponse"];
+                    "text/json": components["schemas"]["CandidateSummaryResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

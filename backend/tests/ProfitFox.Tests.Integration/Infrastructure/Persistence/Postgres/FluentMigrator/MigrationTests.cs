@@ -40,7 +40,9 @@ public sealed class MigrationTests
 
     private static readonly string[] TradeTables = ["trade_carry", "trade_fills", "trade_halt", "trade_orders", "trade_settings", "trader_lease", "trades"];
 
-    private static readonly string[] Tables = [.. BacktestTables.Concat(IdeaTables).Concat(ScoreTables).Concat(AccountTables).Concat(TradeTables).Order(StringComparer.Ordinal)];
+    private static readonly string[] CandidateTables = ["candidate_attempts", "candidate_days", "candidate_events", "candidate_groups", "candidate_lease", "candidate_profiles"];
+
+    private static readonly string[] Tables = [.. BacktestTables.Concat(IdeaTables).Concat(ScoreTables).Concat(AccountTables).Concat(TradeTables).Concat(CandidateTables).Order(StringComparer.Ordinal)];
 
     [SetUp]
     public async Task Empty()
@@ -70,7 +72,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -434,7 +436,7 @@ public sealed class MigrationTests
 
         runner.MigrateDown(202611280002);
 
-        Assert.That(await TablesOf(connectionString), Is.EqualTo(Tables.Except(AccountTables).Except(TradeTables).ToArray()));
+        Assert.That(await TablesOf(connectionString), Is.EqualTo(Tables.Except(AccountTables).Except(TradeTables).Except(CandidateTables).ToArray()));
     }
 
     /// <summary>
@@ -539,8 +541,8 @@ public sealed class MigrationTests
         string[] accounts = await ColumnsOf(connection, ["exchange_accounts"]);
         runner.MigrateUp(202611280008);
         string[] all = await TablesOf(connectionString);
-        // The charges for the carry come later (change take-moex-idea-trades).
-        Assert.That(all, Is.EqualTo(Tables.Except(["trade_carry"]).ToArray()));
+        // The charges for the carry come later (change take-moex-idea-trades), the tables of the candidates too.
+        Assert.That(all, Is.EqualTo(Tables.Except(["trade_carry"]).Except(CandidateTables).ToArray()));
 
         await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now()), ('00000000-0000-0000-0000-00000000000b', 'Суб', 'k2', '\\x00', '\\x00', '\\x00', 2, now())");
         await AddTrade(connection, "00000000-0000-0000-0000-00000000000a", "BTCUSDT", "open");
@@ -914,6 +916,49 @@ public sealed class MigrationTests
     {
         await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
         await connection.ExecuteAsync(sql);
+    }
+
+    /// <summary>
+    ///     Change add-idea-candidate-shadow, task 1.2: the tables of the journal of candidates come beside an existing journal of
+    ///     ideas, empty, so the pilot is off; an event refers to its idea and a second active attempt of a pair is refused; Down
+    ///     takes only them away.
+    /// </summary>
+    [Test]
+    public async Task The_tables_of_candidates_come_empty_beside_the_ideas_and_go_back()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        const string tables = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'candidate%' ORDER BY table_name";
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202612010201);
+        var idea = Guid.NewGuid();
+        await connection.ExecuteAsync(
+            "INSERT INTO ideas (id, strategy_id, strategy_name, strategy_version, timeframe, symbol, side, moment, size, after_minutes, until, candle_close, labels, state) VALUES (@Id, gen_random_uuid(), 's', 1, '4h', 'BTCUSDT', 'long', now(), 100, 240, now() + interval '4 hours', 96000, ARRAY[]::text[], 'closed')",
+            new { Id = idea });
+
+        runner.MigrateUp(202612020001);
+
+        Assert.That(await connection.QueryAsync<string>(tables), Is.EqualTo(new[] { "candidate_attempts", "candidate_days", "candidate_events", "candidate_groups", "candidate_lease", "candidate_profiles" }));
+        Assert.That(await connection.ExecuteScalarAsync<int>("SELECT (SELECT count(*) FROM candidate_events) + (SELECT count(*) FROM candidate_attempts) + (SELECT count(*) FROM candidate_lease)"), Is.Zero);
+        Assert.That(await connection.ExecuteScalarAsync<Guid>("SELECT id FROM ideas"), Is.EqualTo(idea));
+        await connection.ExecuteAsync("INSERT INTO candidate_profiles (version, fingerprint, content) VALUES ('v1', 'f', '{}')");
+        PostgresException? orphan = Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync(
+            "INSERT INTO candidate_events (idea_id, profile_version, symbol, side, strategy_id, strategy_version, timeframe, moment, available_at, score, priority) VALUES (gen_random_uuid(), 'v1', 'BTCUSDT', 'long', gen_random_uuid(), 1, '4h', now(), now(), 0, 0)"));
+        Assert.That(orphan!.SqlState, Is.EqualTo(PostgresErrorCodes.ForeignKeyViolation));
+        await connection.ExecuteAsync("INSERT INTO candidate_groups (id, symbol, moment, profile_version, first_available_at, decided_at, reason) VALUES (gen_random_uuid(), 'BTCUSDT', now(), 'v1', now(), now(), 'admitted'), (gen_random_uuid(), 'BTCUSDT', now() - interval '4 hours', 'v1', now(), now(), 'admitted')");
+        const string attempt = "INSERT INTO candidate_attempts (id, group_id, idea_id, profile_version, symbol, side, utc_day, state, quantity, reference_price, stop_price, target_price, until, decided_at, due_at, deadline) SELECT gen_random_uuid(), id, gen_random_uuid(), 'v1', 'BTCUSDT', 'long', current_date, 'waiting', 1, 100, 98, 103, now(), now(), now(), now() FROM candidate_groups";
+        PostgresException? second = Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync(attempt));
+        Assert.That((second!.SqlState, second.ConstraintName), Is.EqualTo((PostgresErrorCodes.UniqueViolation, "candidate_attempts_active_ux")));
+
+        runner.MigrateDown(202612010201);
+
+        Assert.That(await connection.QueryAsync<string>(tables), Is.Empty);
+        Assert.That(await connection.ExecuteScalarAsync<Guid>("SELECT id FROM ideas"), Is.EqualTo(idea));
+        await BenchDatabase.DropDatabase(connectionString);
     }
 
     private static async Task<T?> Scalar<T>(string sql)

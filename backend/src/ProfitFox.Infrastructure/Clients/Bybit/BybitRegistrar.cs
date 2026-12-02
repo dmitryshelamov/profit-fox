@@ -24,6 +24,9 @@ internal static class BybitRegistrar
             new BybitMarketClient(http, settings, provider.GetService<ILogger<BybitMarketClient>>()));
         services.AddHttpClient<IExchangeTrading, BybitTradingClient>((http, provider) =>
             new BybitTradingClient(http, settings, provider.GetService<ILogger<BybitTradingClient>>()));
+        // The public book of the pilot of candidates (change add-idea-candidate-shadow): no key.
+        services.AddHttpClient<IOrderBookSource, BybitOrderBookClient>((http, provider) =>
+            new BybitOrderBookClient(http, settings, provider.GetService<TimeProvider>() ?? TimeProvider.System, provider.GetService<ILogger<BybitOrderBookClient>>()));
         services.AddSingleton<IExchangeStream>(provider => new BybitAccountStream(settings, provider.GetService<ILogger<BybitAccountStream>>()));
         services.AddSingleton<IExchangePriceStream>(provider => new BybitPriceStream(settings, provider.GetService<ILogger<BybitPriceStream>>()));
     }

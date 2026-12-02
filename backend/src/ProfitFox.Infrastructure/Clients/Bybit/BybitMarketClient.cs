@@ -37,7 +37,8 @@ internal sealed class BybitMarketClient(HttpClient http, BybitSettings settings,
                 found.LotSizeFilter!.MinNotionalValue ?? 0m,
                 found.PriceFilter!.TickSize,
                 found.LeverageFilter!.MaxLeverage,
-                found.Status == SymbolStatus.Trading)
+                found.Status == SymbolStatus.Trading,
+                found.FundingInterval > 0 ? TimeSpan.FromMinutes(found.FundingInterval) : null)
             : null;
     }
 

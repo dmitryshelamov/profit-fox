@@ -61,29 +61,8 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     {
         DateTimeOffset to = Floor(before, interval);
         DateTimeOffset from = to - (interval * Math.Max(limit, 1));
-        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/candles?interval={Interval(interval)}";
-        List<HistoryCandle> candles = [];
-        for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
-        {
-            DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
-            RecentRead<HistoryCandle> read = await Read(path, "candles", start, end, item => new HistoryCandle(
-                Time(item, "openTime"),
-                Number(item, "open")!,
-                Number(item, "high")!,
-                Number(item, "low")!,
-                Number(item, "close")!,
-                Number(item, "volume")!,
-                Number(item, "turnover"),
-                Number(item, "buyVolume")), cancellation);
-            if (read.Loading)
-            {
-                return RecentRead<HistoryCandle>.StillLoading;
-            }
-
-            candles.AddRange(read.Items);
-        }
-
-        return new RecentRead<HistoryCandle>(Loading: false, candles);
+        (RecentRead<HistoryCandle> read, IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? covered) = await Window(instrumentId, interval, from, to, cancellation);
+        return read.Loading ? RecentRead<HistoryCandle>.StillLoading : read with { Coverage = covered };
     }
 
     /// <summary>

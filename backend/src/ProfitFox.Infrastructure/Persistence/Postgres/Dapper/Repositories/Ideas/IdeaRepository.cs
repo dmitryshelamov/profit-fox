@@ -4,9 +4,12 @@ using Npgsql;
 
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Candidates;
+using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Lists.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Candidates.Queries;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Contracts;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Converters;
@@ -22,7 +25,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Idea
 /// </summary>
 internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepository
 {
-    public async Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken)
+    public async Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken, CandidateIntake? intake = null)
     {
         // The score is written from the weights under the shared lock of the weights (design.md, decision 2): a change of a
         // weight that began first ends before the insert reads them, and one that begins later counts this idea again. The lock
@@ -30,9 +33,34 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition(IdeaScoreQueries.ShareWeights, transaction: transaction, cancellationToken: cancellationToken));
-        bool added = await connection.ExecuteAsync(new CommandDefinition(IdeaRepositoryQueries.Insert, IdeaDbConverter.Parameters(idea), transaction, cancellationToken: cancellationToken)) == 1;
+        decimal? score = await connection.ExecuteScalarAsync<decimal?>(new CommandDefinition(IdeaRepositoryQueries.Insert, IdeaDbConverter.Parameters(idea), transaction, cancellationToken: cancellationToken));
+        if (score is { } written && intake is not null)
+        {
+            // The event of the pilot with the score the insert wrote under the same lock (change add-idea-candidate-shadow,
+            // design.md, decision 2), only while the stored profile of its version has its fingerprint.
+            await connection.ExecuteAsync(new CommandDefinition(
+                CandidateRepositoryQueries.InsertEvent,
+                new
+                {
+                    IdeaId = idea.Id,
+                    intake.ProfileVersion,
+                    intake.Fingerprint,
+                    idea.Symbol,
+                    Side = idea.Side == EntrySide.Long ? "long" : "short",
+                    idea.StrategyId,
+                    idea.StrategyVersion,
+                    Timeframe = Timeframes.Name(idea.Timeframe),
+                    idea.Moment,
+                    intake.AvailableAt,
+                    Score = written,
+                    intake.Priority
+                },
+                transaction,
+                cancellationToken: cancellationToken));
+        }
+
         await transaction.CommitAsync(cancellationToken);
-        return added;
+        return score is not null;
     }
 
     public async Task SaveAsync(Idea idea, CancellationToken cancellationToken)

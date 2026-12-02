@@ -13,5 +13,11 @@ public sealed record RecentRead<T>(bool Loading, IReadOnlyList<T> Items)
 {
     public int Missing { get; init; }
 
+    /// <summary>
+    ///     What the service says it covers in the window read (its «covered»): a time covered with no candle had no trades,
+    ///     one not covered is not known. Null when an answer does not say (change add-idea-candidate-shadow, review finding 4).
+    /// </summary>
+    public IReadOnlyList<Domain.ValueObjects.MarketData.TimeRange>? Coverage { get; init; }
+
     public static RecentRead<T> StillLoading { get; } = new RecentRead<T>(Loading: true, []);
 }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Repositories;
@@ -31,13 +32,22 @@ internal sealed class RunScannerCommandHandler(
     IdeasSettings ideasSettings,
     ILogger<RunScannerCommandHandler> logger,
     ITradingCalendarProvider? calendars = null,
-    ProfitFox.Domain.ValueObjects.Trades.ShareCosts? shareCosts = null) : IRequestHandler<RunScannerCommand, bool>
+    ProfitFox.Domain.ValueObjects.Trades.ShareCosts? shareCosts = null,
+    CandidatePilot? candidates = null,
+    ICandidateRepository? candidateStore = null) : IRequestHandler<RunScannerCommand, bool>
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(5);
 
     public async Task<bool> Handle(RunScannerCommand request, CancellationToken cancellationToken)
     {
-        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts);
+        // The pilot of candidates keeps its profile by its version before the scanner writes an event of it (change
+        // add-idea-candidate-shadow, design.md, decision 1); a version kept with another content leaves it off.
+        if (candidates is not null && candidateStore is not null)
+        {
+            await candidates.RegisterAsync(candidateStore, logger, cancellationToken);
+        }
+
+        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts, candidates);
         await scanner.StartAsync(cancellationToken);
         logger.LogInformation("The scanner of ideas starts on {Worker} from {Since}.", request.Worker, scanner.CatchUpFrom?.ToString("O", CultureInfo.InvariantCulture) ?? "the whole day the feed holds");
         // A bounded queue (task 18.12): while the scanner is slow the feed is not read on, so the catch-up of a day does not
