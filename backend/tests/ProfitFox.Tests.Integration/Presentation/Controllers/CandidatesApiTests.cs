@@ -16,7 +16,8 @@ namespace ProfitFox.Tests.Integration.Presentation.Controllers;
 /// <summary>
 ///     Change add-idea-candidate-shadow, task 4.1: <c>/api/ideas/candidates</c> — the journal a page at a time with its
 ///     filters, the summary with its denominators and no zero for a missing result, the state of the pilot, and 422 at the
-///     field of a wrong choice.
+///     field of a wrong choice; change use-live-book-in-candidate-pilot, task 5.1: the books of the moments and the trade of
+///     the trigger on the row of the attempt, none on a duplicate.
 /// </summary>
 [NonParallelizable]
 public sealed class CandidatesApiTests
@@ -57,12 +58,13 @@ public sealed class CandidatesApiTests
         Idea idea = await bench.Born(Noon.AddSeconds(5));
         Idea duplicate = await bench.Born(Noon.AddSeconds(5), strategy: Other, version: 1);
         CandidateProcessor worker = bench.Worker();
-        bench.Books.Set("BTCUSDT", 100.00m, 100.02m);
+        bench.Live.Set("BTCUSDT", 100.00m, 100.02m);
         await bench.At(Noon.AddSeconds(8), worker);
-        bench.Books.Set("BTCUSDT", 100.01m, 100.03m);
+        bench.Live.Set("BTCUSDT", 100.01m, 100.03m);
         await bench.At(Noon.AddSeconds(11), worker);
-        bench.Minutes("BTCUSDT", Noon, 12, open => open == Noon.AddMinutes(10) ? (103.2m, 100.4m) : null);
-        bench.Books.Set("BTCUSDT", 103.10m, 103.12m);
+        bench.Minutes("BTCUSDT", Noon, 12);
+        bench.Live.Set("BTCUSDT", 103.10m, 103.12m, at: Noon.AddMinutes(10).AddSeconds(15));
+        bench.Trade("BTCUSDT", 103.00m, Noon.AddMinutes(10).AddSeconds(15));
         await bench.At(Noon.AddMinutes(11).AddSeconds(30), worker);
 
         CandidatePageResponse closed = (await _api.Http.GetFromJsonAsync<CandidatePageResponse>("/api/ideas/candidates?state=closed&side=long&version=pilot-1", Json))!;
@@ -73,6 +75,10 @@ public sealed class CandidatesApiTests
         Assert.That((row.IdeaId, row.Decision, row.State, row.Related, row.Attempt!.State, row.Attempt.ExitReason, row.Attempt.EntryPrice, row.Attempt.ExitPrice),
             Is.EqualTo((idea.Id, "admitted", "closed", new[] { duplicate.Id }, "closed", "target", (decimal?)100.03m, (decimal?)103.10m)));
         Assert.That(row.Attempt.Net, Is.Not.Null);
+        Assert.That((row.Attempt.TriggerAt, row.Attempt.TriggerPrice, row.Attempt.ExitReason), Is.EqualTo(((long?)Noon.AddMinutes(10).AddSeconds(15).ToUnixTimeMilliseconds(), (decimal?)103.00m, "target")), "the trade at the level");
+        Assert.That(row.Attempt.DecisionBook!.Bids[0], Is.EqualTo(new CandidateBookLevelResponse(100.00m, 10)));
+        Assert.That((row.Attempt.EntryBook!.Asks[0], row.Attempt.EntryBook.ReceivedAt), Is.EqualTo((new CandidateBookLevelResponse(100.03m, 10), Noon.AddSeconds(11).ToUnixTimeMilliseconds())));
+        Assert.That((row.Attempt.ExitBook!.Bids[0], row.Attempt.ExitBook.Bids.Count, row.Attempt.ExitBook.ExchangeAt), Is.EqualTo((new CandidateBookLevelResponse(103.10m, 10), 2, Noon.AddMinutes(10).AddSeconds(15).ToUnixTimeMilliseconds())));
         CandidateResponse dup = rejected.Items.Single();
         Assert.That((dup.IdeaId, dup.Decision, dup.Reason, dup.RepresentativeId, dup.Strategy, dup.Attempt), Is.EqualTo((duplicate.Id, "duplicate", "Дубль", (Guid?)idea.Id, "funding-short", (CandidateAttemptResponse?)null)), "a duplicate shows no result of its own");
         Assert.That((summary.Funnel.Ideas, summary.Funnel.Groups, summary.Funnel.Admitted, summary.Funnel.Duplicates, summary.Funnel.Filled, summary.Funnel.Closed, summary.Funnel.FillRate),

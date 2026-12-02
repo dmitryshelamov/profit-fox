@@ -1,4 +1,5 @@
 using ProfitFox.Domain.Entities.Candidates.Enums;
+using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
@@ -7,9 +8,11 @@ namespace ProfitFox.Domain.Entities.Candidates;
 /// <summary>
 ///     A virtual attempt of the pilot and its virtual position (change add-idea-candidate-shadow, design.md, decisions 2–4):
 ///     reserved with a place of the daily limit at the admission of the representative of a group, with the frozen stop,
-///     target and end and the quantity; entered by the first fit snapshot of the book after the delay; followed by the closed
-///     minutes from the entry; exited by the first fit depth of the other side once its reason is known; and ended with a
-///     result or with «Недостаточно данных». Every change is written against <see cref="Revision" />, so two Workers write one
+///     target and end and the quantity; entered by the first fit live book after the delay; followed by the public trades of
+///     the pair from the entry, the closed minutes checking where the trades were not seen (change
+///     use-live-book-in-candidate-pilot, design.md, decisions 3 and 4); exited by the first fit depth of the other side once
+///     its reason is known; and ended with a result or with «Недостаточно данных». The books of the decision, the entry and
+///     the exit are kept with it. Every change is written against <see cref="Revision" />, so two Workers write one
 ///     transition once.
 /// </summary>
 public sealed class CandidateAttempt
@@ -81,6 +84,11 @@ public sealed class CandidateAttempt
 
     public DateTimeOffset? DecisionBookAt { get; init; }
 
+    /// <summary>
+    ///     The book of the decision, at most the depth of the profile a side.
+    /// </summary>
+    public OrderBookSnapshot? DecisionBook { get; init; }
+
     public DateTimeOffset? EntryRequestedAt { get; set; }
 
     public DateTimeOffset? EntryExchangeAt { get; set; }
@@ -92,18 +100,42 @@ public sealed class CandidateAttempt
     public decimal? EntryBest { get; set; }
 
     /// <summary>
-    ///     The open of the first minute not yet walked: the minutes before it gave no trigger.
+    ///     The book of the entry, or of the price that left the attempt unfilled.
+    /// </summary>
+    public OrderBookSnapshot? EntryBook { get; set; }
+
+    /// <summary>
+    ///     Up to when the closed minutes of the position were found to touch no level where the trades were not seen: up to
+    ///     the minute of the trigger once the exit is priced. Before change use-live-book-in-candidate-pilot, the open of the
+    ///     first minute not yet walked.
     /// </summary>
     public DateTimeOffset? CheckedUntil { get; set; }
 
+    /// <summary>
+    ///     Up to when the public trades of the pair were seen without a break from the entry (change
+    ///     use-live-book-in-candidate-pilot, design.md, decision 4): a break leaves it in place until the closed minutes of the
+    ///     break are checked.
+    /// </summary>
+    public DateTimeOffset? WatchedUntil { get; set; }
+
     public ExitReason ExitReason { get; set; }
 
+    /// <summary>
+    ///     Whether the minute of the trigger touched both levels: set only before change use-live-book-in-candidate-pilot; the
+    ///     trades tell which level was first.
+    /// </summary>
     public bool Ambiguous { get; set; }
 
     /// <summary>
-    ///     The close of the minute of the trigger, or the end of the position: the window of the exit is counted from it.
+    ///     When the exchange made the trade at the stop or the target, or the end of the position: the window of the exit is
+    ///     counted from it. Before change use-live-book-in-candidate-pilot, the close of the minute of the trigger.
     /// </summary>
     public DateTimeOffset? TriggerAt { get; set; }
+
+    /// <summary>
+    ///     The price of the trade at the stop or the target; null for the end.
+    /// </summary>
+    public decimal? TriggerPrice { get; set; }
 
     public DateTimeOffset? ExitRequestedAt { get; set; }
 
@@ -112,6 +144,11 @@ public sealed class CandidateAttempt
     public DateTimeOffset? ExitReceivedAt { get; set; }
 
     public decimal? ExitPrice { get; set; }
+
+    /// <summary>
+    ///     The book the exit was priced by.
+    /// </summary>
+    public OrderBookSnapshot? ExitBook { get; set; }
 
     public decimal? Gross { get; set; }
 
@@ -138,7 +175,7 @@ public sealed class CandidateAttempt
     public DateTimeOffset? FinishedAt { get; set; }
 
     /// <summary>
-    ///     How many snapshots of the book were asked for the entry and the exit.
+    ///     How many times the book was read for the entry and the exit.
     /// </summary>
     public int Requests { get; set; }
 

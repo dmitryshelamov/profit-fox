@@ -211,6 +211,70 @@ describe('the tab «Кандидаты»', () => {
     expect(row).not.toHaveTextContent('0.00');
   });
 
+  // Change use-live-book-in-candidate-pilot, task 5.2 (spec «Решение объяснимо оператору»).
+  it('unfolds the trade of the trigger and the books of the decision, the entry and the exit', async () => {
+    const book = (bid: number, ask: number, exchangeAt: number) => ({
+      exchangeAt,
+      receivedAt: exchangeAt + 40,
+      bids: [
+        { price: bid, size: 1.5 },
+        { price: bid - 0.01, size: 3 },
+      ],
+      asks: [
+        { price: ask, size: 2 },
+        { price: ask + 0.01, size: 4 },
+      ],
+    });
+    const attempt = {
+      ...closedAttempt,
+      exitReason: 'stop',
+      triggerAt: Date.UTC(2026, 10, 22, 14, 5, 7),
+      triggerPrice: 230.4,
+      watchedUntil: Date.UTC(2026, 10, 22, 14, 5, 7),
+      decisionBook: book(236.0, 236.02, at),
+      entryBook: book(236.08, 236.1, at + 2_000),
+      exitBook: null,
+    } as unknown as Candidate['attempt'];
+    routes(
+      [
+        candidate({ attempt }),
+        candidate({
+          ideaId: 'idea-dup',
+          strategy: 'dup',
+          decision: 'duplicate',
+          state: 'rejected',
+        }),
+      ],
+      summary(),
+    );
+    const { history } = renderApp('/ideas?tab=candidates');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(screen.queryByRole('region', { name: 'Книги моментов' })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('row', { name: 'SOLUSDT dup 1h' })).queryByRole('button'),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Книги моментов SOLUSDT' }));
+
+    const books = await screen.findByRole('region', { name: 'Книги моментов' });
+    expect(history.location.pathname).toBe('/ideas');
+    expect(within(row).getByRole('button', { name: 'Книги моментов SOLUSDT' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(books).toHaveTextContent(/Сделка на уровне стопа: 230\.40/);
+    const decision = within(books).getByRole('table', { name: 'Книга: Решение' });
+    expect(within(decision).getAllByRole('row')).toHaveLength(3);
+    expect(decision).toHaveTextContent('236.00');
+    expect(decision).toHaveTextContent('236.02');
+    expect(within(books).getByRole('table', { name: 'Книга: Вход' })).toHaveTextContent('236.10');
+    expect(within(books).getByText('Книги нет')).toBeInTheDocument();
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Книги моментов SOLUSDT' }));
+    expect(screen.queryByRole('region', { name: 'Книги моментов' })).not.toBeInTheDocument();
+  });
+
   it('opens the idea of a row on the page of its pair', async () => {
     routes([candidate({ attempt: closedAttempt })], summary());
     const { history } = renderApp('/ideas?tab=candidates');

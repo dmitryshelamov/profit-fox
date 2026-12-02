@@ -12,7 +12,8 @@ namespace ProfitFox.Tests.Integration.Application.Services.Candidates;
 
 /// <summary>
 ///     Change add-idea-candidate-shadow, task 4.4: one stream of ideas written by the path of the scanner with the pilot off
-///     and with a small pilot, on the fake market: the size of the run, its time, the events and the public requests. The
+///     and with a small pilot, on the fake market: the size of the run, its time, the events and the public requests and
+///     subscriptions. The
 ///     pilot off writes the ideas as before with no event and no request; the small pilot writes an event an idea of its pairs
 ///     and combinations only and keeps to its limits. The numbers go to the output of the test.
 /// </summary>
@@ -35,22 +36,22 @@ public sealed class CandidateStreamTests
         await BenchDatabase.Reset();
         (int ideas, TimeSpan time, int events, int requests) on = await Run(enabled: true);
 
-        TestContext.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"pilot off: {off.ideas} ideas, {off.time.TotalMilliseconds:0} ms, {off.events} events, {off.requests} public requests"));
+        TestContext.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"pilot off: {off.ideas} ideas, {off.time.TotalMilliseconds:0} ms, {off.events} events, {off.requests} public requests and subscriptions"));
         int groups = await Count("candidate_groups");
         int attempts = await Count("candidate_attempts");
-        TestContext.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"small pilot: {on.ideas} ideas, {on.time.TotalMilliseconds:0} ms, {on.events} events, {on.requests} public requests, {groups} groups, {attempts} attempts"));
+        TestContext.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"small pilot: {on.ideas} ideas, {on.time.TotalMilliseconds:0} ms, {on.events} events, {on.requests} public requests and subscriptions, {groups} groups, {attempts} attempts"));
         Assert.That((off.ideas, off.events, off.requests), Is.EqualTo((Moments * Symbols.Length * 2, 0, 0)));
         Assert.That((on.ideas, on.events), Is.EqualTo((Moments * Symbols.Length * 2, Moments * 2 * 2)), "the two pairs and two combinations of the pilot");
         Assert.That(groups, Is.EqualTo(Moments * 2));
         Assert.That(attempts, Is.LessThanOrEqualTo(5), "the limit of the day");
-        Assert.That(on.requests, Is.LessThanOrEqualTo(Moments * 2 * 2 + 10), "a book a decision and an entry, the rules once a pair");
+        Assert.That(on.requests, Is.LessThanOrEqualTo(Moments * 2 + 10), "a subscription a pair and a stretch of work, the rules once a pair");
     }
 
     private static async Task<(int Ideas, TimeSpan Time, int Events, int Requests)> Run(bool enabled)
     {
         var bench = new CandidateBench(settings => settings.Enabled = enabled);
-        bench.Books.Set("BTCUSDT", 100.00m, 100.02m);
-        bench.Books.Set("ETHUSDT", 100.00m, 100.02m);
+        bench.Live.Set("BTCUSDT", 100.00m, 100.02m);
+        bench.Live.Set("ETHUSDT", 100.00m, 100.02m);
         var pilot = new CandidatePilot(bench.Settings);
         await pilot.RegisterAsync(bench.Candidates, null, CancellationToken.None);
         CandidateProcessor worker = bench.Worker();
@@ -74,6 +75,7 @@ public sealed class CandidateStreamTests
         }
 
         watch.Stop();
-        return (await Count("ideas"), watch.Elapsed, await Count("candidate_events"), bench.Books.Requests.Count + bench.Bybit.Calls.Count);
+        Assert.That(bench.Live.Opened.Select(opened => opened.Symbol).Distinct(), Is.SubsetOf(new[] { "BTCUSDT", "ETHUSDT" }), "only the pairs of the pilot are followed");
+        return (await Count("ideas"), watch.Elapsed, await Count("candidate_events"), bench.Bybit.Calls.Count + bench.Live.Opened.Count);
     }
 }

@@ -72,7 +72,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L, 202612020003L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -958,6 +958,41 @@ public sealed class MigrationTests
 
         Assert.That(await connection.QueryAsync<string>(tables), Is.Empty);
         Assert.That(await connection.ExecuteScalarAsync<Guid>("SELECT id FROM ideas"), Is.EqualTo(idea));
+        await BenchDatabase.DropDatabase(connectionString);
+    }
+
+    /// <summary>
+    ///     Change use-live-book-in-candidate-pilot, task 4.1: the books of the moments, the trade of the trigger and the moment
+    ///     the trades were seen up to come as empty columns of the attempts before them, take a book as jsonb, and down removes
+    ///     only them.
+    /// </summary>
+    [Test]
+    public async Task The_books_and_the_trigger_trade_of_an_attempt_are_empty_columns_for_the_attempts_before_and_down_removes_them()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        const string columns = "SELECT column_name || ':' || data_type FROM information_schema.columns WHERE table_name = 'candidate_attempts' AND column_name IN ('decision_book', 'entry_book', 'exit_book', 'trigger_price', 'watched_until') ORDER BY column_name";
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202612020002);
+        await connection.ExecuteAsync("INSERT INTO candidate_profiles (version, fingerprint, content) VALUES ('v1', 'f', '{}')");
+        await connection.ExecuteAsync("INSERT INTO candidate_groups (id, symbol, moment, profile_version, first_available_at, decided_at, reason) VALUES (gen_random_uuid(), 'BTCUSDT', now(), 'v1', now(), now(), 'admitted')");
+        await connection.ExecuteAsync("INSERT INTO candidate_attempts (id, group_id, idea_id, profile_version, symbol, side, utc_day, state, quantity, reference_price, stop_price, target_price, until, decided_at, due_at, deadline, exit_price) SELECT gen_random_uuid(), id, gen_random_uuid(), 'v1', 'BTCUSDT', 'long', current_date, 'closed', 1, 100, 98, 103, now(), now(), now(), now(), 101.5 FROM candidate_groups");
+
+        runner.MigrateUp(202612020003);
+
+        Assert.That(await connection.QueryAsync<string>(columns), Is.EqualTo(new[] { "decision_book:jsonb", "entry_book:jsonb", "exit_book:jsonb", "trigger_price:numeric", "watched_until:timestamp with time zone" }));
+        Assert.That(await connection.ExecuteScalarAsync<int>("SELECT count(*) FROM candidate_attempts WHERE decision_book IS NULL AND entry_book IS NULL AND exit_book IS NULL AND trigger_price IS NULL AND watched_until IS NULL AND exit_price = 101.5"), Is.EqualTo(1));
+        await connection.ExecuteAsync("UPDATE candidate_attempts SET exit_book = '{\"bids\": [[101.5, 2]], \"asks\": [[101.6, 3]]}'::jsonb, trigger_price = 101.49");
+        Assert.That(await connection.ExecuteScalarAsync<decimal>("SELECT (exit_book -> 'asks' -> 0 ->> 0)::numeric FROM candidate_attempts"), Is.EqualTo(101.6m));
+
+        runner.MigrateDown(202612020002);
+
+        Assert.That(await connection.QueryAsync<string>(columns), Is.Empty);
+        Assert.That(await connection.ExecuteScalarAsync<decimal>("SELECT exit_price FROM candidate_attempts"), Is.EqualTo(101.5m));
         await BenchDatabase.DropDatabase(connectionString);
     }
 

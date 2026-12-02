@@ -13,7 +13,7 @@ public sealed record CandidateReason(string Code, string Text)
 
 /// <summary>
 ///     The reasons of the decisions, attempts and outcomes of the shadow selection (change add-idea-candidate-shadow, spec
-///     idea-candidate-shadow).
+///     idea-candidate-shadow; change use-live-book-in-candidate-pilot: a book not synced, a touch outside the trades seen).
 /// </summary>
 public static class CandidateReasons
 {
@@ -32,7 +32,7 @@ public static class CandidateReasons
     public static readonly CandidateReason BookUnavailable = new CandidateReason("book-unavailable", "Стакан недоступен");
     public static readonly CandidateReason BookEmpty = new CandidateReason("book-empty", "Стакан пуст");
     public static readonly CandidateReason BookCrossed = new CandidateReason("book-crossed", "Стакан пересечён");
-    public static readonly CandidateReason BookStale = new CandidateReason("book-stale", "Стакан устарел");
+    public static readonly CandidateReason BookUnsynced = new CandidateReason("book-unsynced", "Стакан не синхронизирован");
     public static readonly CandidateReason Spread = new CandidateReason("spread", "Спред выше порога");
     public static readonly CandidateReason Depth = new CandidateReason("depth", "Видимой глубины не хватает на объём");
     public static readonly CandidateReason Slippage = new CandidateReason("slippage", "Проскальзывание по глубине выше порога");
@@ -43,10 +43,11 @@ public static class CandidateReasons
     public static readonly CandidateReason Budget = new CandidateReason("budget", "Бюджет запросов к бирже исчерпан");
     public static readonly CandidateReason Rules = new CandidateReason("rules", "Правила пары недоступны или пара не торгуется");
     public static readonly CandidateReason Minimum = new CandidateReason("minimum", "Номинал меньше минимума пары");
-    public static readonly CandidateReason Expired = new CandidateReason("expired", "Срок попытки истёк без пригодного стакана");
+    public static readonly CandidateReason Expired = new CandidateReason("expired", "Срок попытки истёк без годного стакана");
     public static readonly CandidateReason Filled = new CandidateReason("filled", "Виртуальный вход исполнен");
     public static readonly CandidateReason Closed = new CandidateReason("closed", "Позиция завершена");
     public static readonly CandidateReason MinutesGap = new CandidateReason("minutes-gap", "Недостаточно данных: пропуск минут");
+    public static readonly CandidateReason TouchInGap = new CandidateReason("touch-in-gap", "Недостаточно данных: касание уровня вне потока сделок");
     public static readonly CandidateReason ExitWindow = new CandidateReason("exit-window", "Недостаточно данных: окно выхода прошло без стакана под объём");
     public static readonly CandidateReason FundingGap = new CandidateReason("funding-gap", "Недостаточно данных: неполный фандинг");
 

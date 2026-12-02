@@ -27,11 +27,10 @@ public sealed class CandidateRulesTests
         MaxSpreadBps = 10m,
         MaxAdverseBps = 30m,
         MaxSlippageBps = 10m,
-        MinRewardRisk = 1m,
-        MaxBookAge = TimeSpan.FromSeconds(3)
+        MinRewardRisk = 1m
     };
 
-    private static OrderBookSnapshot Book(decimal bid, decimal ask, decimal size = 10, DateTimeOffset? at = null, TimeSpan? age = null)
+    private static OrderBookSnapshot Book(decimal bid, decimal ask, decimal size = 10, DateTimeOffset? at = null)
     {
         DateTimeOffset exchange = at ?? Noon;
         return new OrderBookSnapshot(
@@ -39,34 +38,37 @@ public sealed class CandidateRulesTests
             [new BookLevel(bid, size), new BookLevel(bid - 1, size)],
             [new BookLevel(ask, size), new BookLevel(ask + 1, size)],
             exchange,
-            exchange,
-            exchange + TimeSpan.FromMilliseconds(100),
-            exchange + (age ?? TimeSpan.FromMilliseconds(100)));
+            exchange + TimeSpan.FromMilliseconds(100));
     }
 
     /// <summary>
-    ///     Review finding 3: the age of the book is that on the clock of the exchange; the clock of the host only measures how
-    ///     long the answer took.
+    ///     Change use-live-book-in-candidate-pilot, task 3.2 (spec «Книга тихой пары остаётся годной»): the live book has no
+    ///     limit of age — a book that last changed minutes ago passes as one that changed now.
     /// </summary>
     [Test]
-    public void The_age_of_the_book_does_not_depend_on_the_clock_of_the_host()
+    public void A_book_that_has_not_changed_for_minutes_passes_as_a_new_one()
     {
-        var ask = new BookLevel(100.05m, 10);
-        var bid = new BookLevel(100m, 10);
-        DateTimeOffset bybit = Noon;
-        var fastHost = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit.AddSeconds(10), bybit.AddSeconds(10.2), bybit.AddMilliseconds(150));
-        var slowHost = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit.AddSeconds(-10), bybit.AddSeconds(-9.8), bybit.AddSeconds(5));
-        var slowAnswer = new OrderBookSnapshot("BTCUSDT", [bid], [ask], bybit, bybit, bybit.AddSeconds(4), bybit.AddMilliseconds(150));
+        OrderBookSnapshot quiet = Book(100, 100.05m, at: Noon.AddMinutes(-7)) with { ReceivedAt = Noon };
 
-        Assert.That(CandidateRules.BookProblem(fastHost, TimeSpan.FromSeconds(3)), Is.Null, "a host 10 s ahead of Bybit");
-        Assert.That(CandidateRules.BookProblem(slowHost, TimeSpan.FromSeconds(3)), Is.EqualTo(CandidateReasons.BookStale), "a book 5 s old by Bybit, on a host 10 s behind");
-        Assert.That(CandidateRules.BookProblem(slowAnswer, TimeSpan.FromSeconds(3)), Is.EqualTo(CandidateReasons.BookStale), "an answer that took 4 s");
+        Assert.That(CandidateRules.BookProblem(quiet), Is.Null);
+        Assert.That(CandidateRules.Check(Profile, quiet, EntrySide.Long, 1, 100, 98, 103).Passed, Is.True);
+    }
+
+    [Test]
+    public void The_book_keeps_at_most_the_asked_levels_a_side()
+    {
+        var deep = new OrderBookSnapshot("BTCUSDT", [.. Enumerable.Range(0, 50).Select(index => new BookLevel(100 - index, 1))], [.. Enumerable.Range(0, 50).Select(index => new BookLevel(101 + index, 1))], Noon, Noon);
+
+        OrderBookSnapshot top = deep.Top(25);
+
+        Assert.That((top.Bids.Count, top.Asks.Count, top.Bids[24].Price, top.Asks[24].Price), Is.EqualTo((25, 25, 76m, 125m)));
+        Assert.That(Book(100, 101).Top(25), Is.EqualTo(Book(100, 101)));
     }
 
     [Test]
     public void A_long_buys_the_asks_and_a_short_sells_the_bids_over_several_levels()
     {
-        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(99, 1), new BookLevel(98, 3)], [new BookLevel(101, 1), new BookLevel(102, 3)], Noon, Noon, Noon);
+        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(99, 1), new BookLevel(98, 3)], [new BookLevel(101, 1), new BookLevel(102, 3)], Noon, Noon);
 
         BookFill buy = CandidateRules.Fill(CandidateRules.Taken(book, EntrySide.Long), 2);
         BookFill sell = CandidateRules.Fill(CandidateRules.Taken(book, EntrySide.Short), 2);
@@ -80,7 +82,7 @@ public sealed class CandidateRulesTests
     [Test]
     public void Too_little_visible_depth_does_not_cover_the_quantity()
     {
-        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(100.95m, 1)], [new BookLevel(101, 1), new BookLevel(101.01m, 1)], Noon, Noon, Noon);
+        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(100.95m, 1)], [new BookLevel(101, 1), new BookLevel(101.01m, 1)], Noon, Noon);
 
         Assert.That(CandidateRules.Fill(book.Asks, 2.5m).Covered, Is.False);
         Assert.That(CandidateRules.Check(Profile, book, EntrySide.Long, 2.5m, 101, 90, 120).Reason, Is.EqualTo(CandidateReasons.Depth));
@@ -97,12 +99,11 @@ public sealed class CandidateRulesTests
     }
 
     [Test]
-    public void A_stale_empty_or_crossed_book_may_pass_later_and_a_wide_spread_too()
+    public void A_missing_empty_or_crossed_book_may_pass_later_and_a_wide_spread_too()
     {
         Assert.That(CandidateRules.Check(Profile, null, EntrySide.Long, 1, 100, 90, 120), Is.EqualTo(new CandidateCheck(CandidateReasons.BookUnavailable, true, null)));
-        Assert.That(CandidateRules.Check(Profile, Book(100, 100.05m, age: TimeSpan.FromSeconds(4)), EntrySide.Long, 1, 100, 90, 120).Reason, Is.EqualTo(CandidateReasons.BookStale));
         Assert.That(CandidateRules.Check(Profile, Book(100.1m, 100.05m), EntrySide.Long, 1, 100, 90, 120).Reason, Is.EqualTo(CandidateReasons.BookCrossed));
-        var empty = new OrderBookSnapshot("BTCUSDT", [], [new BookLevel(100, 1)], Noon, Noon, Noon);
+        var empty = new OrderBookSnapshot("BTCUSDT", [], [new BookLevel(100, 1)], Noon, Noon);
         Assert.That(CandidateRules.Check(Profile, empty, EntrySide.Long, 1, 100, 90, 120).Reason, Is.EqualTo(CandidateReasons.BookEmpty));
         CandidateCheck wide = CandidateRules.Check(Profile, Book(100, 100.2m), EntrySide.Long, 1, 100, 90, 120);
         Assert.That((wide.Reason, wide.Transient), Is.EqualTo((CandidateReasons.Spread, true)), "20 bps above the limit of 10");
@@ -132,9 +133,21 @@ public sealed class CandidateRulesTests
     [Test]
     public void Slippage_over_the_depth_above_the_limit_ends_the_attempt()
     {
-        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(99.95m, 5)], [new BookLevel(100, 0.1m), new BookLevel(100.5m, 5)], Noon, Noon, Noon);
+        var book = new OrderBookSnapshot("BTCUSDT", [new BookLevel(99.95m, 5)], [new BookLevel(100, 0.1m), new BookLevel(100.5m, 5)], Noon, Noon);
 
         Assert.That(CandidateRules.Check(Profile, book, EntrySide.Long, 1, 100, 95, 110).Reason, Is.EqualTo(CandidateReasons.Slippage));
+    }
+
+    /// <summary>
+    ///     Change use-live-book-in-candidate-pilot, task 4.2: a trade at a level or past it triggers, for a long and a short.
+    /// </summary>
+    [Test]
+    public void A_trade_at_a_level_or_past_it_triggers_and_one_between_does_not()
+    {
+        Assert.That(new[] { 95m, 94.5m, 105m, 106m, 100m }.Select(price => CandidateRules.Trigger(EntrySide.Long, 95, 105, price)),
+            Is.EqualTo(new[] { ExitReason.Stop, ExitReason.Stop, ExitReason.Target, ExitReason.Target, ExitReason.None }));
+        Assert.That(new[] { 105m, 106m, 95m, 94m, 100m }.Select(price => CandidateRules.Trigger(EntrySide.Short, 105, 95, price)),
+            Is.EqualTo(new[] { ExitReason.Stop, ExitReason.Stop, ExitReason.Target, ExitReason.Target, ExitReason.None }));
     }
 
     [Test]
@@ -236,25 +249,30 @@ public sealed class CandidateRulesTests
         Assert.That((short_.Gross, short_.Funding, short_.Net), Is.EqualTo((-6m, 0.02m, -6.183m)), "a short receives a positive rate");
     }
 
+    /// <summary>
+    ///     Change use-live-book-in-candidate-pilot, task 1.2 (spec «Несколько идей одной стороны»): the highest priority, then
+    ///     the higher score, then the earliest, then the least id.
+    /// </summary>
     [Test]
-    public void The_representative_is_the_highest_priority_then_the_earliest_then_the_least_id()
+    public void The_representative_is_the_highest_priority_then_the_higher_score_then_the_earliest_then_the_least_id()
     {
-        CandidateEvent first = Event(priority: 1, Noon);
+        CandidateEvent first = Event(priority: 1, Noon, score: 9);
         CandidateEvent best = Event(priority: 0, Noon.AddSeconds(1));
         CandidateEvent tie = Event(priority: 0, Noon.AddSeconds(1));
+        CandidateEvent scored = Event(priority: 0, Noon.AddSeconds(2), score: 1.5m);
 
-        CandidateEvent chosen = CandidateRules.Representative([first, best, tie]);
-
-        Assert.That(chosen, Is.SameAs(best.IdeaId.CompareTo(tie.IdeaId) < 0 ? best : tie));
-        Assert.That(CandidateRules.Representative([first, Event(priority: 1, Noon.AddSeconds(1))]), Is.SameAs(first));
+        Assert.That(CandidateRules.Representative([first, best, tie]), Is.SameAs(best.IdeaId.CompareTo(tie.IdeaId) < 0 ? best : tie));
+        Assert.That(CandidateRules.Representative([first, Event(priority: 1, Noon.AddSeconds(1), score: 9)]), Is.SameAs(first));
+        Assert.That(CandidateRules.Representative([first, best, tie, scored]), Is.SameAs(scored), "a later idea of a higher score");
+        Assert.That(CandidateRules.Representative([first, Event(priority: 1, Noon.AddSeconds(5), score: 10)]).Score, Is.EqualTo(10m));
     }
 
-    private static CandidateEvent Event(int priority, DateTimeOffset available)
+    private static CandidateEvent Event(int priority, DateTimeOffset available, decimal score = 0)
     {
         return new CandidateEvent
         {
             IdeaId = Guid.NewGuid(), ProfileVersion = "v1", Symbol = "BTCUSDT", Side = EntrySide.Long, StrategyId = Guid.NewGuid(), StrategyVersion = 1,
-            Timeframe = "4h", Moment = Noon, AvailableAt = available, Score = 0, Priority = priority
+            Timeframe = "4h", Moment = Noon, AvailableAt = available, Score = score, Priority = priority
         };
     }
 

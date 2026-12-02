@@ -33,11 +33,13 @@ public sealed record CandidateResponse(
 /// <summary>
 ///     A virtual attempt and its position, all virtual: its state (<c>waiting</c>, <c>open</c>, <c>closed</c>,
 ///     <c>unfilled</c>, <c>expired</c>, <c>insufficient</c>) with its reason, whether its exit is known and not priced yet,
-///     the quantity and the frozen plan, the times of the decision, the delay and the deadline, the book of the decision, the
-///     entry and the exit with the time of the request, of the exchange and of the answer, the reason of the exit
-///     (<c>stop</c>, <c>target</c>, <c>time</c>) and whether its minute touched both levels, and the result in parts, in
-///     USDT, in basis points of the entry notional and in R — none while it is not closed or short of data. Times in
-///     milliseconds.
+///     the quantity and the frozen plan, the times of the decision, the delay and the deadline, the best prices of the
+///     decision, the entry and the exit with the time read and of the exchange, the reason of the exit (<c>stop</c>,
+///     <c>target</c>, <c>time</c>), whether its minute touched both levels (only before change
+///     use-live-book-in-candidate-pilot), the time and the price of the trade at the level — the end for an exit by time —,
+///     up to when the trades of the pair were seen, the books of the decision, the entry and the exit (change
+///     use-live-book-in-candidate-pilot, design.md, decision 5), and the result in parts, in USDT, in basis points of the
+///     entry notional and in R — none while it is not closed or short of data. Times in milliseconds.
 /// </summary>
 public sealed record CandidateAttemptResponse(
     Guid Id,
@@ -65,6 +67,8 @@ public sealed record CandidateAttemptResponse(
     string? ExitReason,
     bool Ambiguous,
     long? TriggerAt,
+    decimal? TriggerPrice,
+    long? WatchedUntil,
     long? ExitRequestedAt,
     long? ExitExchangeAt,
     long? ExitReceivedAt,
@@ -77,7 +81,21 @@ public sealed record CandidateAttemptResponse(
     decimal? NetR,
     decimal? Reserve,
     long? FinishedAt,
-    int Requests);
+    int Requests,
+    CandidateBookResponse? DecisionBook,
+    CandidateBookResponse? EntryBook,
+    CandidateBookResponse? ExitBook);
+
+/// <summary>
+///     A book of a moment of a virtual attempt: when the exchange last changed it and when the pilot read it, in milliseconds,
+///     and up to 25 levels a side from the best.
+/// </summary>
+public sealed record CandidateBookResponse(long ExchangeAt, long ReceivedAt, IReadOnlyList<CandidateBookLevelResponse> Bids, IReadOnlyList<CandidateBookLevelResponse> Asks);
+
+/// <summary>
+///     A level of a book: its price and the quantity there.
+/// </summary>
+public sealed record CandidateBookLevelResponse(decimal Price, decimal Size);
 
 /// <summary>
 ///     A page of the journal of candidates, the newest available first.

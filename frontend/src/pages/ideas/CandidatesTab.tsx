@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { useMemo, useState } from 'react';
 
 import {
   type Candidate,
@@ -17,7 +18,14 @@ import { Table, Td, Th } from '@/shared/ui/Table';
 import { useListSettings } from '@/shared/ui/useListSettings';
 import { useStoredState } from '@/shared/ui/useStoredState';
 
-import { candidateColumns, stateWords, virtualNote } from './candidateColumns';
+import {
+  booksColumn,
+  CandidateBooks,
+  candidateColumns,
+  hasBooks,
+  stateWords,
+  virtualNote,
+} from './candidateColumns';
 import { SideBadge } from './ideaColumns';
 
 /** How often the journal and the summary of the candidates are read again, as the other lists of «Идеи». */
@@ -71,8 +79,9 @@ const rate = (value: number | string | null | undefined) =>
 
 /**
  * «Кандидаты» (change add-idea-candidate-shadow): the journal of the pilot that decides, on the quotes of the exchange,
- * which ideas a virtual portfolio would take, with the funnel and the cuts of the summary. Every attempt and every
- * position is virtual; no order goes to an exchange.
+ * which ideas a virtual portfolio would take, with the funnel and the cuts of the summary. A row of an attempt unfolds to
+ * the trade of its trigger and its books of the decision, the entry and the exit (change use-live-book-in-candidate-pilot).
+ * Every attempt and every position is virtual; no order goes to an exchange.
  */
 export function CandidatesTab({
   page,
@@ -88,6 +97,14 @@ export function CandidatesTab({
     storedChoices,
   );
   const list = useListSettings('ideas-candidates', { field: 'availableAt', descending: true });
+  const [unfolded, setUnfolded] = useState<string | null>(null);
+  const columns = useMemo(
+    () => [
+      ...candidateColumns,
+      booksColumn(unfolded, (ideaId) => setUnfolded((now) => (now === ideaId ? null : ideaId))),
+    ],
+    [unfolded],
+  );
   // The start of the period moves by whole minutes, so the request does not change on every render.
   const minute = Math.floor(Date.now() / 60_000) * 60_000;
   const query: CandidateChoices = {
@@ -240,7 +257,7 @@ export function CandidatesTab({
         <>
           <PagedTable
             label="Журнал кандидатов (виртуальные)"
-            columns={candidateColumns}
+            columns={columns}
             dense
             rows={journal.data.items}
             sort={list.sort}
@@ -248,6 +265,11 @@ export function CandidatesTab({
             rowLabel={(row) => `${row.symbol} ${row.strategy} ${row.timeframe}`}
             onSort={() => undefined}
             onOpen={open}
+            detail={(row) =>
+              unfolded === row.ideaId && hasBooks(row.attempt) ? (
+                <CandidateBooks attempt={row.attempt} />
+              ) : null
+            }
           />
           <Pager
             total={Number(journal.data.total)}

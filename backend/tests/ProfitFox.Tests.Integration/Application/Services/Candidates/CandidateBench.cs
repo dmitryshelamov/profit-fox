@@ -4,24 +4,23 @@ using Dapper;
 
 using Microsoft.Extensions.Time.Testing;
 
-using ProfitFox.Application.Exceptions;
-using ProfitFox.Application.Ports.Exchange;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Domain.Entities.Candidates;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
-using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Tests.Integration.Exchange;
+using ProfitFox.Tests.Shared.Fakes.Exchange;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
 
 namespace ProfitFox.Tests.Integration.Application.Services.Candidates;
 
 /// <summary>
-///     The pilot of candidates over the test database with a fake public market (change add-idea-candidate-shadow, task 3.3):
-///     a book a pair the test sets, the minutes and payments of the market-data service the test tells, the rules of the
+///     The pilot of candidates over the test database with a fake public market (change add-idea-candidate-shadow, task 3.3;
+///     change use-live-book-in-candidate-pilot): the live book and trades of a pair the test sets and sends by
+///     <see cref="FakeLivePairs" />, the minutes and payments of the market-data service the test tells, the rules of the
 ///     pairs from <see cref="FakeBybit" />, which also records that no order and no private call was made, and a clock the
 ///     test moves. A processor is a Worker: two of them are two Workers on one journal.
 /// </summary>
@@ -37,7 +36,7 @@ internal sealed class CandidateBench
     {
         Settings = Pilot(change);
         Bybit.Pair("BTCUSDT", 100, step: 0.01m, minQuantity: 0.01m, minNotional: 5m).Pair("ETHUSDT", 100, step: 0.01m, minQuantity: 0.01m, minNotional: 5m);
-        Books = new FakeBooks(Time);
+        Live = new FakeLivePairs(Time);
     }
 
     public FakeTimeProvider Time { get; } = new FakeTimeProvider(Noon);
@@ -46,7 +45,10 @@ internal sealed class CandidateBench
 
     public FakeBybit Bybit { get; } = new FakeBybit();
 
-    public FakeBooks Books { get; }
+    /// <summary>
+    ///     The public socket: the book and the trades of the pairs.
+    /// </summary>
+    public FakeLivePairs Live { get; }
 
     public FakeMarket Market { get; } = new FakeMarket();
 
@@ -63,9 +65,9 @@ internal sealed class CandidateBench
             Symbols = ["BTCUSDT", "ETHUSDT"],
             Combos =
             [
-                new CandidateComboSettings { StrategyId = Strategy, StrategyVersion = 4, Timeframe = "4h", Side = "long" },
-                new CandidateComboSettings { StrategyId = Other, StrategyVersion = 1, Timeframe = "4h", Side = "long" },
-                new CandidateComboSettings { StrategyId = Other, StrategyVersion = 1, Timeframe = "4h", Side = "short" }
+                new CandidateComboSettings { StrategyId = Strategy.ToString(), StrategyVersion = "4", Timeframe = "4h", Side = "long" },
+                new CandidateComboSettings { StrategyId = Other.ToString(), StrategyVersion = "1", Timeframe = "4h", Side = "long" },
+                new CandidateComboSettings { StrategyId = Other.ToString(), StrategyVersion = "1", Timeframe = "4h", Side = "short" }
             ],
             NotionalUsdt = 100,
             TakerFee = 0.0005m,
@@ -89,7 +91,7 @@ internal sealed class CandidateBench
     /// </summary>
     public CandidateProcessor Worker(CandidateSettings? settings = null)
     {
-        return new CandidateProcessor(Candidates, Ideas, Books, Bybit, Market, Market, new CandidatePilot(settings ?? Settings), Time);
+        return new CandidateProcessor(Candidates, Ideas, Live, Bybit, Market, Market, new CandidatePilot(settings ?? Settings), Time);
     }
 
     /// <summary>
@@ -115,13 +117,23 @@ internal sealed class CandidateBench
         double stop = 0.02,
         double target = 0.03,
         TimeSpan? after = null,
-        DateTimeOffset? moment = null)
+        DateTimeOffset? moment = null,
+        IReadOnlyList<string>? labels = null)
     {
-        Idea idea = IdeaGenerator.Generate(strategy: strategy ?? Strategy, version: version, symbol: symbol, side: side, moment: moment ?? Noon, after: after ?? TimeSpan.FromHours(4), stop: stop, target: target, close: 100m);
+        Idea idea = IdeaGenerator.Generate(strategy: strategy ?? Strategy, version: version, symbol: symbol, side: side, moment: moment ?? Noon, after: after ?? TimeSpan.FromHours(4), stop: stop, target: target, close: 100m, labels: labels);
         CandidatePilot pilot = await Register();
         Time.SetUtcNow(available);
         Assert.That(await Ideas.AddAsync(idea, CancellationToken.None, pilot.Intake(idea, live: true, available)), Is.True);
         return idea;
+    }
+
+    /// <summary>
+    ///     A public trade of the pair at <paramref name="price" /> made and sent at <paramref name="at" />.
+    /// </summary>
+    public void Trade(string symbol, decimal price, DateTimeOffset at)
+    {
+        Time.SetUtcNow(at);
+        Live.Trade(symbol, price, at);
     }
 
     public async Task At(DateTimeOffset now, params CandidateProcessor[] workers)
@@ -164,57 +176,6 @@ internal sealed class CandidateBench
 
             (decimal high, decimal low) = change?.Invoke(open) ?? (100.7m, 100.3m);
             Market.Add(symbol, open, high, low);
-        }
-    }
-
-    /// <summary>
-    ///     The public book of every pair: a fake that answers the book the test set, as at the moment of the request.
-    /// </summary>
-    internal sealed class FakeBooks(TimeProvider time) : IOrderBookSource
-    {
-        private readonly Lock _gate = new Lock();
-        private readonly Dictionary<string, (IReadOnlyList<BookLevel> Bids, IReadOnlyList<BookLevel> Asks)> _books = new Dictionary<string, (IReadOnlyList<BookLevel> Bids, IReadOnlyList<BookLevel> Asks)>(StringComparer.Ordinal);
-
-        public List<(string Symbol, DateTimeOffset At)> Requests { get; } = [];
-
-        /// <summary>
-        ///     How old a snapshot is by the time of the exchange.
-        /// </summary>
-        public TimeSpan Age { get; set; } = TimeSpan.FromMilliseconds(200);
-
-        public bool Limited { get; set; }
-
-        public void Set(string symbol, decimal bid, decimal ask, decimal size = 10)
-        {
-            lock (_gate)
-            {
-                _books[symbol] = ([new BookLevel(bid, size), new BookLevel(bid - 0.05m, size)], [new BookLevel(ask, size), new BookLevel(ask + 0.05m, size)]);
-            }
-        }
-
-        public void Clear(string symbol)
-        {
-            lock (_gate)
-            {
-                _books.Remove(symbol);
-            }
-        }
-
-        public Task<OrderBookSnapshot?> OrderBookAsync(string symbol, int depth, CancellationToken cancellationToken)
-        {
-            lock (_gate)
-            {
-                DateTimeOffset now = time.GetUtcNow();
-                Requests.Add((symbol, now));
-                if (Limited)
-                {
-                    throw new ExchangeUnavailableException("Bybit is unavailable: too many requests");
-                }
-
-                return Task.FromResult(_books.TryGetValue(symbol, out (IReadOnlyList<BookLevel> Bids, IReadOnlyList<BookLevel> Asks) book)
-                    ? new OrderBookSnapshot(symbol, book.Bids, book.Asks, now - Age, now, now, now)
-                    : null);
-            }
         }
     }
 

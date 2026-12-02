@@ -21,7 +21,7 @@ public sealed record RunCandidatesCommand(string Worker) : IRequest<bool>;
 internal sealed class RunCandidatesCommandHandler(
     ICandidateRepository candidates,
     IIdeaRepository ideas,
-    IOrderBookSource books,
+    ILivePairFeed feed,
     IExchangeMarket market,
     IRecentHistory history,
     IInstrumentCatalog catalog,
@@ -31,11 +31,13 @@ internal sealed class RunCandidatesCommandHandler(
 {
     public async Task<bool> Handle(RunCandidatesCommand request, CancellationToken cancellationToken)
     {
-        var processor = new CandidateProcessor(candidates, ideas, books, market, history, catalog, pilot, time, logger);
+        // The subscriptions of the live pairs live as long as the lease (change use-live-book-in-candidate-pilot, design.md,
+        // decision 2): a lost lease closes them, and the next holder opens its own.
+        await using var processor = new CandidateProcessor(candidates, ideas, feed, market, history, catalog, pilot, time, logger);
         logger.LogInformation(
             "The pilot of candidates runs on {Worker}: {State}.",
             request.Worker,
-            pilot.Profile is null ? "new decisions are off" : $"version {pilot.Profile.Version}, {pilot.Profile.Symbols.Count} pairs, {pilot.Profile.Combos.Count} combinations");
+            pilot.Profile is null ? "new decisions are off" : $"version {pilot.Profile.Version}, {(pilot.Profile.AllPairs ? "every pair" : $"{pilot.Profile.Symbols.Count} pairs")}, {pilot.Profile.Combos.Count} combinations");
         while (!cancellationToken.IsCancellationRequested)
         {
             bool work = false;

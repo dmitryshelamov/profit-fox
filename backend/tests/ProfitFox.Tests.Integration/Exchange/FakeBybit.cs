@@ -69,6 +69,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
     public bool MarketUnavailable { get; set; }
 
     /// <summary>
+    ///     The rules of the pairs do not answer: the exchange refuses for its limit of requests.
+    /// </summary>
+    public bool RulesUnavailable { get; set; }
+
+    /// <summary>
     ///     The pairs whose rules the exchange does not give, though it trades and prices them.
     /// </summary>
     public HashSet<string> RulesHidden { get; } = new HashSet<string>(StringComparer.Ordinal);
@@ -404,6 +409,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         lock (_gate)
         {
             Record("instruments-info", "", symbol);
+            if (RulesUnavailable)
+            {
+                throw new ExchangeUnavailableException("Bybit is unavailable: too many requests");
+            }
+
             return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) && !RulesHidden.Contains(symbol) ? pair.Rules : null);
         }
     }

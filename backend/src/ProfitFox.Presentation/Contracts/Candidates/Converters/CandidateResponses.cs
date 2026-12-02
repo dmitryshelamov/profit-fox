@@ -10,7 +10,7 @@ namespace ProfitFox.Presentation.Contracts.Candidates.Converters;
 
 /// <summary>
 ///     The journal and the summary of candidates as the API tells them: words in lowercase, times in milliseconds, the reasons
-///     with their texts, a missing result as none.
+///     with their texts, a missing result as none, the books of the moments level by level.
 /// </summary>
 public static class CandidateResponses
 {
@@ -75,6 +75,8 @@ public static class CandidateResponses
             attempt.ExitReason == ExitReason.None ? null : attempt.ExitReason.ToString().ToLowerInvariant(),
             attempt.Ambiguous,
             attempt.TriggerAt?.ToUnixTimeMilliseconds(),
+            attempt.TriggerPrice,
+            attempt.WatchedUntil?.ToUnixTimeMilliseconds(),
             attempt.ExitRequestedAt?.ToUnixTimeMilliseconds(),
             attempt.ExitExchangeAt?.ToUnixTimeMilliseconds(),
             attempt.ExitReceivedAt?.ToUnixTimeMilliseconds(),
@@ -87,7 +89,21 @@ public static class CandidateResponses
             attempt.NetR,
             attempt.Reserve,
             attempt.FinishedAt?.ToUnixTimeMilliseconds(),
-            attempt.Requests);
+            attempt.Requests,
+            Of(attempt.DecisionBook),
+            Of(attempt.EntryBook),
+            Of(attempt.ExitBook));
+    }
+
+    public static CandidateBookResponse? Of(OrderBookSnapshot? book)
+    {
+        return book is null
+            ? null
+            : new CandidateBookResponse(
+                book.ExchangeAt.ToUnixTimeMilliseconds(),
+                book.ReceivedAt.ToUnixTimeMilliseconds(),
+                [.. book.Bids.Select(level => new CandidateBookLevelResponse(level.Price, level.Size))],
+                [.. book.Asks.Select(level => new CandidateBookLevelResponse(level.Price, level.Size))]);
     }
 
     public static CandidateSummaryResponse Of(CandidateSummaryInternal summary)
