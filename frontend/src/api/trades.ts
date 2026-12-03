@@ -1,7 +1,10 @@
 import { api, ApiError, type Schemas, unwrap } from './client';
 import { pageOf, pageQuery, type PageRequest } from './lists';
 
-/** A trade by an idea (change take-idea-trades, spec idea-trades «Раздел „Сделки“»). */
+/**
+ * A trade by an idea (change take-idea-trades, spec idea-trades «Раздел „Сделки“»), or by hand without one — `manual`, its
+ * fields of the idea empty (change add-manual-trades).
+ */
 export type Trade = Schemas['TradeResponse'];
 export type TradePage = Schemas['TradePageResponse'];
 /** The count of an entry for the dialog (spec idea-trades «Расчёт перед входом»). */
@@ -13,12 +16,16 @@ export type LossLimitPreview = Schemas['LossLimitPreviewResponse'];
 /** The key of everything about trades: the lists, the count of an entry. */
 export const tradesKey = ['trades'] as const;
 
-/** A page of the open trades — every state that holds its pair — or of the closed and cancelled ones. */
+/**
+ * A page of the open trades — every state that holds its pair — or of the closed and cancelled ones; with `symbol`, only
+ * those of that pair (change add-manual-trades, design.md, decision 5).
+ */
 export async function listTrades(
   state: 'open' | 'closed',
   request: PageRequest,
+  symbol?: string,
 ): Promise<TradePage> {
-  const query = { ...pageQuery(request), state };
+  const query = { ...pageQuery(request), state, ...(symbol === undefined ? {} : { symbol }) };
   return pageOf(await api.GET('/api/trades', { params: { query } }));
 }
 
@@ -73,6 +80,51 @@ export async function previewEntry(ask: EntryAsk): Promise<EntryPreview> {
   );
 }
 
+/**
+ * What the entry by hand without an idea asks for (change add-manual-trades, design.md, decision 3): the pair of Bybit, the
+ * side, the account and the amount — empty ones from the settings of «Риск» —, and the stop, the target and the end in
+ * milliseconds typed, each empty for none.
+ */
+export interface ManualEntryAsk {
+  readonly symbol: string;
+  readonly side: 'long' | 'short';
+  readonly accountId?: string | null;
+  readonly amount?: number | null;
+  readonly stop?: number | null;
+  readonly target?: number | null;
+  readonly until?: number | null;
+}
+
+function manualBody(ask: ManualEntryAsk) {
+  return {
+    symbol: ask.symbol,
+    side: ask.side,
+    accountId: ask.accountId ?? null,
+    amount: ask.amount ?? null,
+    stop: ask.stop ?? null,
+    target: ask.target ?? null,
+    until: ask.until ?? null,
+  };
+}
+
+/** The count of an entry by hand with every check, read at Bybit now; Bybit down is an {@link ApiError} of 503. */
+export async function previewManualEntry(ask: ManualEntryAsk): Promise<EntryPreview> {
+  return unwrap(await api.POST('/api/trades/manual/preview', { body: manualBody(ask) }));
+}
+
+/**
+ * Enters by hand without an idea. The server repeats every check; the checks that failed (422) and a refusal of Bybit come
+ * back as reasons, so the window stays open and shows them.
+ */
+export async function openManualTrade(ask: ManualEntryAsk): Promise<Entered> {
+  const result = await api.POST('/api/trades/manual', { body: manualBody(ask) });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data };
+  }
+
+  return { ok: false, reasons: reasonsOf(result.error, result.response) };
+}
+
 /** The answer to an entry: the trade written, or the reasons of the refusal. */
 export type Entered =
   | { readonly ok: true; readonly trade: Trade }
@@ -103,11 +155,15 @@ export type Acted =
 
 /**
  * «Сохранить срок» (change add-trade-window, design.md, decision 8): the end of an open trade moves to `until`, a moment in
- * milliseconds; the server refuses an end nearer than a minute and a trade not open with 409 and its text.
+ * milliseconds; the server refuses an end nearer than a minute and a trade not open with 409 and its text. `null` is «Без
+ * срока» of a trade by hand (change add-manual-trades, design.md, decision 4): its end is taken away.
  */
-export async function moveTradeEnd(id: string, until: number): Promise<Acted> {
+export async function moveTradeEnd(id: string, until: number | null): Promise<Acted> {
   return acted(
-    await api.PUT('/api/trades/{id}/until', { params: { path: { id } }, body: { until } }),
+    await api.PUT('/api/trades/{id}/until', {
+      params: { path: { id } },
+      body: until === null ? { clear: true } : { until },
+    }),
   );
 }
 

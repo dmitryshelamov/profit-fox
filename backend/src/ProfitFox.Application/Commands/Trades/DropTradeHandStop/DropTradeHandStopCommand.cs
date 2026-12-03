@@ -49,7 +49,10 @@ internal sealed class DropTradeHandStopCommandHandler(ITradeRepository trades, I
 
             if (percent is null && changed.Trade.IdeaStop is null)
             {
-                refusal = "Предел потери не задан, а у идеи нет стопа: стоп вернуть не к чему.";
+                // A trade by hand keeps its typed stop as the stop of an idea (change add-manual-trades, design.md, decision 2).
+                refusal = changed.Trade.Manual
+                    ? "Предел потери не задан, а стопа при входе нет: стоп вернуть не к чему."
+                    : "Предел потери не задан, а у идеи нет стопа: стоп вернуть не к чему.";
                 return false;
             }
 

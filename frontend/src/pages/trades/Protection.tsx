@@ -99,6 +99,12 @@ const byHand = (trade: Trade) => trade.stopSource === 'hand';
 /** The stop of the field «Стоп идеи»: the stop set by hand, or else the stop of the idea at the click (decision 9). */
 const fieldStop = (trade: Trade) => (byHand(trade) ? trade.stop : trade.ideaStop);
 
+/**
+ * The name of the field of the stop: «Стоп идеи», or «Стоп» for a trade by hand, whose typed stop has the place of the stop of
+ * an idea (change add-manual-trades, design.md, decision 2).
+ */
+const stopLabel = (trade: Trade) => (trade.manual ? 'Стоп' : 'Стоп идеи');
+
 /** A price of the trade: in roubles for a share (change edit-share-trade-stop-and-end). */
 const priceOf = (trade: Trade, value: number | string | null | undefined) =>
   isShare(trade) ? `${priceWords(value)} ₽` : priceWords(value);
@@ -114,7 +120,9 @@ function ActiveStop({ trade }: { readonly trade: Trade }) {
     : byHand(trade)
       ? 'руками'
       : limit === null
-        ? 'стоп идеи'
+        ? trade.manual
+          ? 'ваш стоп'
+          : 'стоп идеи'
         : `по пределу${isShare(trade) ? ' потери' : ''} ${limit} %`;
   return (
     <>
@@ -146,7 +154,10 @@ export function Protection({
       <h3 className="flex items-baseline gap-3 text-xs font-semibold text-muted uppercase">
         Защита сделки
         <span className="font-normal normal-case">
-          только эта сделка: идея и «Риск» не меняются
+          {/* A trade by hand has no idea to keep (review of change add-manual-trades). */}
+          {trade.manual
+            ? 'только эта сделка: «Риск» не меняется'
+            : 'только эта сделка: идея и «Риск» не меняются'}
         </span>
       </h3>
       {open ? (
@@ -237,7 +248,7 @@ export function StopEditor({
       </div>
       <div className="grid grid-cols-[110px_1fr] items-start gap-3">
         <label htmlFor="trade-idea-stop" className="pt-1.5 text-muted">
-          Стоп идеи
+          {stopLabel(trade)}
         </label>
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-2">
@@ -652,7 +663,7 @@ function PlanText({ trade }: { readonly trade: Trade }) {
     : 'не задан';
   return (
     <>
-      <Row label="Стоп идеи">{ideaStop}</Row>
+      <Row label={stopLabel(trade)}>{ideaStop}</Row>
       <Row label="Безубыток">{breakevenText(trade)}</Row>
       <Row label="Рубежи">{levels.length === 0 ? 'нет' : levels.join(' · ')}</Row>
       <Row label="Трейлинг">{trailing}</Row>

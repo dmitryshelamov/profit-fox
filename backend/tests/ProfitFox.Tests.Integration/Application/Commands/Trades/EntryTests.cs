@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 
+using ProfitFox.Application.Commands.Trades.OpenManualTrade;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Exceptions;
@@ -282,5 +283,91 @@ public sealed class EntryTests
 
         Assert.That(trade.Plan, Is.EqualTo(ProfitPlan.None));
         Assert.That((await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!.Plan, Is.EqualTo(ProfitPlan.None));
+    }
+
+    // Change add-manual-trades, task 4.1 (design.md, decision 3): the entry by hand without an idea.
+
+    // Spec manual-trades «Лонг вручную»: the trade is written without an idea with its entry order, and nothing goes to Bybit.
+    [Test]
+    public async Task A_long_by_hand_is_written_without_an_idea_with_its_account_amount_click_and_entry_order()
+    {
+        _bench.Bybit.Price("SOLUSDT", 238.42m);
+
+        Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("SOLUSDT", TradeSide.Long, null, 100m, null, null, null));
+
+        TradeBook book = (await _bench.Services.GetRequiredService<ITradeRepository>().HoldingAsync(CancellationToken.None)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That((book.Trade.Id, book.Trade.Manual, book.Trade.IdeaId, book.Trade.Strategy, book.Trade.Timeframe), Is.EqualTo((trade.Id, true, (Guid?)null, (string?)null, (TimeSpan?)null)));
+            Assert.That((book.Trade.Symbol, book.Trade.Side, book.Trade.AccountName, book.Trade.Amount, book.Trade.ClickPrice), Is.EqualTo(("SOLUSDT", TradeSide.Long, "Основной", 100m, 238.42m)));
+            Assert.That((book.Trade.Quantity, book.Trade.Stop, book.Trade.StopSource, book.Trade.IdeaStop, book.Trade.LossLimit), Is.EqualTo((0.4m, 231.27m, StopSource.Limit, (decimal?)null, (decimal?)3m)));
+            Assert.That((book.Trade.Target, book.Trade.Until, book.Trade.State), Is.EqualTo(((decimal?)null, (DateTimeOffset?)null, TradeState.Pending)));
+            Assert.That(book.Orders.Single(), Is.EqualTo(book.Orders.Single() with { Number = 1, Purpose = TradeOrderPurpose.Entry, Status = TradeOrderStatus.Pending, Quantity = 0.4m }));
+            Assert.That(_bench.Bybit.Calls.Select(call => call.Call), Does.Not.Contain("order-create"));
+        });
+    }
+
+    // Spec manual-trades «Шорт вручную», «Расчёт лонга»: the typed levels and end are kept.
+    [Test]
+    public async Task A_short_by_hand_keeps_its_typed_stop_target_and_end()
+    {
+        DateTimeOffset until = DateTimeOffset.UtcNow.AddDays(2);
+        // The end is kept cut to a whole second, as a moved end is (review of add-manual-trades).
+        until = until.AddTicks(-(until.Ticks % TimeSpan.TicksPerSecond));
+
+        Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("XRPUSDT", TradeSide.Short, null, 100m, 1.44m, 1.36m, until));
+
+        Trade read = (await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!;
+        Assert.That((read.Side, read.Stop, read.StopSource, read.IdeaStop, read.Target, read.Until), Is.EqualTo((TradeSide.Short, 1.44m, StopSource.Idea, (decimal?)1.44m, (decimal?)1.36m, (DateTimeOffset?)until)));
+    }
+
+    // Spec manual-trades «Пара Т-Инвест»: Bybit does not know the pair.
+    [Test]
+    public void An_entry_by_hand_into_a_pair_Bybit_does_not_know_is_not_found()
+    {
+        Assert.ThrowsAsync<KeyNotFoundException>(() => _bench.Sender.Send(new PreviewManualEntryQuery("SBER", TradeSide.Long, null, 100m, null, null, null)));
+        Assert.ThrowsAsync<KeyNotFoundException>(() => _bench.Sender.Send(new OpenManualTradeCommand("SBER", TradeSide.Long, null, 100m, null, null, null)));
+    }
+
+    // Spec manual-trades «Цена ушла после расчёта».
+    [Test]
+    public async Task A_price_below_the_typed_stop_at_the_entry_refuses_it_and_writes_nothing()
+    {
+        _bench.Bybit.Price("SOLUSDT", 238.42m);
+        EntryPreviewInternal preview = await _bench.Sender.Send(new PreviewManualEntryQuery("SOLUSDT", TradeSide.Long, null, 100m, 233.00m, null, null));
+        Assert.That(preview.Calculation.Passed, Is.True, string.Join("; ", preview.Calculation.Checks.Where(check => !check.Passed).Select(check => check.Text)));
+        _bench.Bybit.Price("SOLUSDT", 232.50m);
+
+        TradeEntryRefusedException? refused = Assert.ThrowsAsync<TradeEntryRefusedException>(() => _bench.Sender.Send(new OpenManualTradeCommand("SOLUSDT", TradeSide.Long, null, 100m, 233.00m, null, null)));
+
+        Assert.That(refused!.Failed, Is.EqualTo(new[] { new EntryCheck("levels", false, "Стоп лонга 233 выше цены 232.5") }));
+        Assert.That(await _bench.Services.GetRequiredService<ITradeRepository>().HoldingAsync(CancellationToken.None), Is.Empty);
+    }
+
+    // Spec manual-trades «План фиксации прибыли».
+    [Test]
+    public async Task A_trade_by_hand_gets_the_plan_of_the_settings_while_it_is_switched_on()
+    {
+        var plan = new ProfitPlan { Levels = [new ProfitLevel(2m, 50m)] };
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { ProfitProtection = true, Profit = plan }, CancellationToken.None);
+
+        Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("SOLUSDT", TradeSide.Long, null, 100m, null, null, null));
+
+        Assert.That((await _bench.Services.GetRequiredService<ITradeRepository>().FindAsync(trade.Id, CancellationToken.None))!.Plan, Is.EqualTo(plan));
+    }
+
+    // Spec manual-trades «Предел числа сделок», «Идея той же пары»: a trade by hand counts in the limits and holds its pair.
+    [Test]
+    public async Task A_trade_by_hand_counts_in_the_limit_of_trades_and_holds_its_pair_for_an_idea()
+    {
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { MaxOpenTrades = 1 }, CancellationToken.None);
+        await _bench.Sender.Send(new OpenManualTradeCommand("SOLUSDT", TradeSide.Long, null, 100m, null, null, null));
+
+        TradeEntryRefusedException? other = Assert.ThrowsAsync<TradeEntryRefusedException>(async () => await _bench.Sender.Send(new OpenTradeCommand((await _bench.Idea(symbol: "XRPUSDT", entry: 1.41, stop: 1.38, target: 1.46)).Id, null, null)));
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits, CancellationToken.None);
+        TradeEntryRefusedException? same = Assert.ThrowsAsync<TradeEntryRefusedException>(async () => await _bench.Sender.Send(new OpenTradeCommand((await _bench.Idea()).Id, null, null)));
+
+        Assert.That(other!.Failed.Select(check => check.Code), Is.EqualTo(new[] { "open" }));
+        Assert.That(same!.Failed, Is.EqualTo(new[] { new EntryCheck("pairTrade", false, "По паре уже есть сделка") }));
     }
 }

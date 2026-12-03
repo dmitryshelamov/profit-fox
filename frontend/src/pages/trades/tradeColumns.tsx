@@ -79,13 +79,17 @@ export function nowOf(trade: Trade) {
 
 /**
  * The page of the pair of a trade on the timeframe of its idea with the idea chosen: where the name of the pair in a row and
- * «График пары» in the window lead (change add-trade-window, design.md, decision 10).
+ * «График пары» in the window lead (change add-trade-window, design.md, decision 10). A trade by hand opens its pair on `1h`
+ * with no idea chosen (change add-manual-trades, design.md, decision 5).
  */
 export function pairPlace(trade: Trade) {
   return {
     to: '/market/$symbol',
     params: { symbol: trade.symbol },
-    search: { timeframe: trade.timeframe, idea: trade.ideaId },
+    search:
+      trade.manual || trade.ideaId === null || trade.ideaId === undefined
+        ? { timeframe: '1h' }
+        : { timeframe: trade.timeframe ?? '1h', idea: trade.ideaId },
   } as const;
 }
 
@@ -116,14 +120,21 @@ const idea: PagedColumn<Trade> = {
   key: 'strategy',
   title: 'Идея',
   text: true,
-  cell: (trade) => (
-    <span className="flex flex-col font-mono">
-      <span>{trade.strategy}</span>
-      <span className="text-xs text-muted">
-        v{String(trade.version)} · {trade.timeframe}
+  // A trade by hand has no idea: «вручную» and «без идеи» in its place (change add-manual-trades, design.md, decision 6).
+  cell: (trade) =>
+    trade.manual ? (
+      <span className="flex flex-col font-mono">
+        <span>вручную</span>
+        <span className="font-sans text-xs text-muted">без идеи</span>
       </span>
-    </span>
-  ),
+    ) : (
+      <span className="flex flex-col font-mono">
+        <span>{trade.strategy}</span>
+        <span className="text-xs text-muted">
+          v{String(trade.version)} · {trade.timeframe}
+        </span>
+      </span>
+    ),
 };
 const side: PagedColumn<Trade> = {
   key: 'side',
@@ -224,10 +235,22 @@ export function exitReasonCell(trade: Trade) {
   );
 }
 
-/** Whether the end of the trade is not the end of its idea: the owner moved it (change add-trade-window). */
+/**
+ * Whether the end of the trade is not the end of its idea: the owner moved it (change add-trade-window). A trade by hand has
+ * no idea to move its end off (change add-manual-trades).
+ */
 export function endMoved(trade: Trade): boolean {
-  return Number(trade.until) !== Number(trade.ideaUntil);
+  return !trade.manual && Number(trade.until) !== Number(trade.ideaUntil);
 }
+
+/** The name of a row of the lists: the pair, the strategy and the timeframe — a trade by hand has none, «вручную» in place. */
+export const tradeRowLabel = (trade: Trade): string =>
+  trade.manual
+    ? `${trade.symbol} вручную`
+    : `${trade.symbol} ${String(trade.strategy)} ${String(trade.timeframe)}`;
+
+/** A trade by hand without an end: no end closes it (change add-manual-trades, design.md, decision 4). */
+export const endless = (trade: Trade): boolean => trade.until === null || trade.until === undefined;
 
 const amount: PagedColumn<Trade> = {
   key: 'amount',
@@ -277,7 +300,7 @@ export function leftCell(trade: Trade, now: number, sessionOpen: boolean | null 
   // «срок изменён» once the owner moved the end of the trade off the end of its idea (change add-trade-window).
   return (
     <span className="flex flex-col items-end font-sans">
-      <span>{leftText(Number(trade.until) - now)}</span>
+      <span>{endless(trade) ? 'без срока' : leftText(Number(trade.until) - now)}</span>
       {endMoved(trade) && <span className="text-[11px] text-warn">срок изменён</span>}
     </span>
   );

@@ -65,8 +65,37 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
     trailing: null,
     trailingRefusal: null,
     heldShare: null,
+    manual: false,
     ...overrides,
   };
+}
+
+/**
+ * An open trade by hand without an idea (change add-manual-trades): a long `SOLUSDT` of 100 USDT at 3× clicked at 238.42,
+ * no end, the stop at the limit of 3 % and no target, unless the test gives others.
+ */
+export function manualTrade(overrides: Partial<Trade> = {}): Trade {
+  return trade({
+    id: 'trade-manual',
+    ideaId: null,
+    strategy: null,
+    version: null,
+    timeframe: null,
+    ideaMoment: null,
+    until: null,
+    ideaUntil: null,
+    ideaEntry: null,
+    clickPrice: 238.42,
+    entryPrice: 238.42,
+    stop: 231.27,
+    stopSource: 'limit',
+    ideaStop: null,
+    limitStop: 231.27,
+    activeStop: 231.27,
+    target: null,
+    manual: true,
+    ...overrides,
+  });
 }
 
 /** A page of trades; the counts of the tabs are those of the rows unless given. */

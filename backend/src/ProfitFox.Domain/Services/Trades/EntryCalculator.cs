@@ -1,5 +1,6 @@
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
+using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData;
@@ -30,16 +31,21 @@ public static class EntryCalculator
             return CountShare(input, share);
         }
 
-        Idea idea = input.Idea;
+        EntryIntent intent = input.Intent;
+        Idea? idea = intent.Idea;
+        string symbol = intent.Symbol;
         TradeSettings settings = input.Settings;
-        TradeSide side = idea.Side == EntrySide.Long ? TradeSide.Long : TradeSide.Short;
+        TradeSide side = intent.Side;
         int sign = (int)side;
         decimal price = input.Price;
         int leverage = settings.Leverage ?? 1;
         decimal fee = (decimal)TradeCosts.Default.TakerFee;
         PairRules? rules = input.Rules;
 
-        (decimal entry, decimal? ideaStop, decimal? ideaTarget) = Levels(idea);
+        // The levels of the idea, or those typed by hand (change add-manual-trades, design.md, decision 3): the typed stop is
+        // counted by the limit as the stop of an idea.
+        decimal? entry = idea is null ? null : Levels(idea).Entry;
+        (decimal? ideaStop, decimal? ideaTarget) = (intent.Stop, intent.Target);
         decimal step = rules?.QuantityStep ?? 0m;
         decimal quantity = price > 0 ? input.Amount / price : 0m;
         quantity = step > 0 ? decimal.Floor(quantity / step) * step : quantity;
@@ -71,13 +77,22 @@ public static class EntryCalculator
         {
             Limits(settings),
             Check("halt", !input.Counters.Halted, "Стоп-кран не сработал", "Вход запрещён стоп-краном"),
-            Check("trader", input.Counters.TraderAlive, "Торговый Worker работает", "Торговый Worker не работает"),
-            Check("idea", idea.State == IdeaState.Open, "Идея открыта", "Идея закрыта"),
-            TimeLeft(idea, settings, input.Now),
-            priced ? PriceLevels(side, price, ideaStop, ideaTarget) : new EntryCheck("levels", false, "Цена пары неизвестна"),
-            !priced ? new EntryCheck("pair", false, $"Цена {idea.Symbol} неизвестна: Bybit её не дал") : Check("pair", rules is { Trading: true }, $"{idea.Symbol} торгуется", $"{idea.Symbol} не торгуется на Bybit")
+            Check("trader", input.Counters.TraderAlive, "Торговый Worker работает", "Торговый Worker не работает")
         };
-        checks.AddRange(AccountChecks(input, idea.Symbol));
+        if (idea is not null)
+        {
+            checks.Add(Check("idea", idea.State == IdeaState.Open, "Идея открыта", "Идея закрыта"));
+            checks.Add(TimeLeft(idea, settings, input.Now));
+            checks.Add(priced ? PriceLevels(side, price, ideaStop, ideaTarget) : new EntryCheck("levels", false, "Цена пары неизвестна"));
+        }
+        else
+        {
+            checks.Add(priced ? TypedLevels(side, price, ideaStop, ideaTarget) : new EntryCheck("levels", false, "Цена пары неизвестна"));
+            checks.Add(EndLeft(intent.Until, settings, input.Now));
+        }
+
+        checks.Add(!priced ? new EntryCheck("pair", false, $"Цена {symbol} неизвестна: Bybit её не дал") : Check("pair", rules is { Trading: true }, $"{symbol} торгуется", $"{symbol} не торгуется на Bybit"));
+        checks.AddRange(AccountChecks(input, symbol));
         checks.Add(AmountLimit(settings, input.Amount));
         checks.Add(OpenCount(settings, input.Counters));
         checks.Add(TotalAmount(settings, input.Counters, input.Amount));
@@ -110,7 +125,7 @@ public static class EntryCalculator
             margin,
             entry,
             ideaStop,
-            ideaTarget,
+            idea is null ? null : ideaTarget,
             stop,
             source,
             limitStop,
@@ -121,8 +136,9 @@ public static class EntryCalculator
             profitAtTarget,
             liquidation,
             needed,
-            // An idea of a share has no entry here (change add-moex-ideas, design.md, decision 9); a pair always has an end.
-            idea.Until ?? idea.Moment + idea.After,
+            // An idea of a share has no entry here (change add-moex-ideas, design.md, decision 9); an idea of a pair always has
+            // an end, an entry by hand the one typed or none.
+            intent.Until,
             checks,
             Profit(settings, side, priced ? price : 0m, target, quantity, rules));
     }
@@ -139,7 +155,7 @@ public static class EntryCalculator
     /// </summary>
     private static EntryCalculation CountShare(EntryInput input, ShareEntry share)
     {
-        Idea idea = input.Idea;
+        Idea idea = input.Idea ?? throw new ArgumentException("An entry into a share is always by an idea.", nameof(input));
         TradeSettings settings = input.Settings;
         TradeSide side = idea.Side == EntrySide.Long ? TradeSide.Long : TradeSide.Short;
         int sign = (int)side;
@@ -394,6 +410,51 @@ public static class EntryCalculator
         }
 
         return new EntryCheck("levels", true, "Цена не прошла стоп и цель идеи");
+    }
+
+    /// <summary>
+    ///     The stop and the target typed by hand on their sides of the price now (change add-manual-trades, design.md, decision
+    ///     3; spec manual-trades «Проверки ручного входа»): the stop on the side of the loss, the target on the side of the profit.
+    /// </summary>
+    private static EntryCheck TypedLevels(TradeSide side, decimal price, decimal? stop, decimal? target)
+    {
+        string now = TradeTexts.Price(price);
+        bool isLong = side == TradeSide.Long;
+        string name = isLong ? "лонга" : "шорта";
+        if (stop is { } s && (price - s) * (int)side <= 0)
+        {
+            return new EntryCheck("levels", false, $"Стоп {name} {TradeTexts.Price(s)} {Beside(s, price)} цены {now}");
+        }
+
+        if (target is { } t && (t - price) * (int)side <= 0)
+        {
+            return new EntryCheck("levels", false, $"Цель {name} {TradeTexts.Price(t)} {Beside(t, price)} цены {now}");
+        }
+
+        return new EntryCheck("levels", true, "Стоп и цель по свою сторону от цены");
+    }
+
+    private static string Beside(decimal level, decimal price)
+    {
+        return level > price ? "выше" : level < price ? "ниже" : "на уровне";
+    }
+
+    /// <summary>
+    ///     The end typed by hand not nearer than <see cref="Trade.EndMargin" /> from now, nor than the margin of the settings the
+    ///     trading Worker refuses to send an entry by (review of change add-manual-trades); none passes (design.md, decision 3).
+    /// </summary>
+    private static EntryCheck EndLeft(DateTimeOffset? until, TradeSettings settings, DateTimeOffset now)
+    {
+        if (until is not { } end)
+        {
+            return new EntryCheck("until", true, "Без срока: по сроку не закроется");
+        }
+
+        TimeSpan margin = settings.ExpiryMargin > Trade.EndMargin ? settings.ExpiryMargin : Trade.EndMargin;
+        int minutes = (int)Math.Round(margin.TotalMinutes);
+        return minutes <= 1
+            ? Check("until", end - now >= margin, "Срок не ближе минуты", "Срок ближе минуты")
+            : Check("until", end - now >= margin, "До срока больше запаса", $"До срока {TradeTexts.LessThanMinutes(minutes)}");
     }
 
     private static IEnumerable<EntryCheck> AccountChecks(EntryInput input, string symbol)

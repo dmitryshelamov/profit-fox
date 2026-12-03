@@ -7,11 +7,20 @@ namespace ProfitFox.Presentation.Contracts.Trades;
 public sealed record EntryRequest(Guid IdeaId, Guid? AccountId, decimal? Amount);
 
 /// <summary>
+///     The entry by hand without an idea asked for (change add-manual-trades, design.md, decision 3): the perpetual pair of
+///     Bybit, the side (<c>long</c> or <c>short</c>), the account and the amount in USDT — empty ones are taken from the settings
+///     of the risk module —, and the stop, the target and the end in milliseconds the owner typed, each empty for none.
+/// </summary>
+public sealed record ManualEntryRequest(string Symbol, string Side, Guid? AccountId, decimal? Amount, decimal? Stop, decimal? Target, long? Until);
+
+/// <summary>
 ///     «Сохранить срок» (change add-trade-window, design.md, decision 5): the new end of a trade on Bybit in milliseconds, or
 ///     the new duration of a trade on a share in trading time from the moment of its idea, in minutes (change
-///     edit-share-trade-stop-and-end, design.md, decision 4) — one of them, the one of the exchange of the trade.
+///     edit-share-trade-stop-and-end, design.md, decision 4) — one of them, the one of the exchange of the trade. «Без срока»:
+///     <c>clear</c> takes the end of an open trade by hand away (change add-manual-trades, design.md, decision 4), with no
+///     end given.
 /// </summary>
-public sealed record MoveTradeEndRequest(long? Until = null, long? TradingAfter = null);
+public sealed record MoveTradeEndRequest(long? Until = null, long? TradingAfter = null, bool? Clear = null);
 
 /// <summary>
 ///     «Сохранить стоп» (change hand-stop-over-loss-limit, design.md, decision 6): the stop of this trade set by hand, a price.
@@ -74,7 +83,7 @@ public sealed record EntryPreviewResponse(
     decimal Quantity,
     decimal Value,
     decimal Margin,
-    decimal IdeaEntry,
+    decimal? IdeaEntry,
     decimal? IdeaStop,
     decimal? IdeaTarget,
     decimal? Stop,
@@ -87,7 +96,7 @@ public sealed record EntryPreviewResponse(
     decimal? ProfitAtTarget,
     decimal Liquidation,
     decimal Needed,
-    long Until,
+    long? Until,
     Guid? AccountId,
     string? AccountName,
     decimal? Free,
@@ -131,20 +140,22 @@ public sealed record TradeLevelResponse(int Level, decimal? Price, decimal Quant
 ///     entry still held. A reason of the close may also be <c>breakeven</c>, <c>trailing</c> or <c>milestone</c>. A trade on a
 ///     share (change edit-share-trade-stop-and-end, design.md, decision 4) gives the duration of its idea and its own one in
 ///     trading time, in minutes — the own one empty while it ends by its idea —, and the length of the main session of the
-///     trading day now or the next one in minutes.
+///     trading day now or the next one in minutes. A trade by hand without an idea (change add-manual-trades, design.md,
+///     decision 5) is <c>manual</c>: its idea, strategy, version, timeframe, moment, end and entry of the idea and its outcome
+///     are empty, its end too when it has none, and its source <c>idea</c> is the stop typed at the entry.
 /// </summary>
 public sealed record TradeResponse(
     Guid Id,
-    Guid IdeaId,
+    Guid? IdeaId,
     string Symbol,
     string Side,
-    string Strategy,
-    int Version,
-    string Timeframe,
-    long IdeaMoment,
-    long Until,
-    long IdeaUntil,
-    decimal IdeaEntry,
+    string? Strategy,
+    int? Version,
+    string? Timeframe,
+    long? IdeaMoment,
+    long? Until,
+    long? IdeaUntil,
+    decimal? IdeaEntry,
     Guid? AccountId,
     string AccountName,
     decimal Amount,
@@ -196,7 +207,8 @@ public sealed record TradeResponse(
     IReadOnlyList<TradeStopOrderResponse>? StopOrders = null,
     long? IdeaAfter = null,
     long? TradingAfter = null,
-    long? SessionMinutes = null);
+    long? SessionMinutes = null,
+    bool Manual = false);
 
 /// <summary>
 ///     A stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 12): its kind

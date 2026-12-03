@@ -139,7 +139,8 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
     /// </summary>
     public static bool AddTimeClose(TradeBook book, DateTimeOffset now)
     {
-        return book.Trade.Until <= now && AddClose(book, TradeCloseReason.Time, now);
+        // A trade by hand without an end is never closed by time (change add-manual-trades, design.md, decision 4).
+        return book.Trade.Until is { } until && until <= now && AddClose(book, TradeCloseReason.Time, now);
     }
 
     /// <summary>

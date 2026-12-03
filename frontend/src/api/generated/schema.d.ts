@@ -884,6 +884,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/manual/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PreviewManualEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trades/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["OpenManualTrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades/{id}": {
         parameters: {
             query?: never;
@@ -1411,7 +1443,7 @@ export interface components {
             /** Format: double */
             margin: number | string;
             /** Format: double */
-            ideaEntry: number | string;
+            ideaEntry: null | number | string;
             /** Format: double */
             ideaStop: null | number | string;
             /** Format: double */
@@ -1436,7 +1468,7 @@ export interface components {
             /** Format: double */
             needed: number | string;
             /** Format: int64 */
-            until: number | string;
+            until: null | number | string;
             /** Format: uuid */
             accountId: null | string;
             accountName: null | string;
@@ -1743,6 +1775,20 @@ export interface components {
             lossPercent: null | number | string;
             priceKnown: boolean;
         };
+        ManualEntryRequest: {
+            symbol: string;
+            side: string;
+            /** Format: uuid */
+            accountId: null | string;
+            /** Format: double */
+            amount: null | number | string;
+            /** Format: double */
+            stop: null | number | string;
+            /** Format: double */
+            target: null | number | string;
+            /** Format: int64 */
+            until: null | number | string;
+        };
         MarketPageResponse: {
             items: components["schemas"]["MarketPairResponse"][];
             /** Format: int32 */
@@ -1790,6 +1836,7 @@ export interface components {
             until?: null | number | string;
             /** Format: int64 */
             tradingAfter?: null | number | string;
+            clear?: null | boolean;
         };
         NodeKindResponse: {
             kind: string;
@@ -2465,21 +2512,21 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            ideaId: string;
+            ideaId: null | string;
             symbol: string;
             side: string;
-            strategy: string;
+            strategy: null | string;
             /** Format: int32 */
-            version: number | string;
-            timeframe: string;
+            version: null | number | string;
+            timeframe: null | string;
             /** Format: int64 */
-            ideaMoment: number | string;
+            ideaMoment: null | number | string;
             /** Format: int64 */
-            until: number | string;
+            until: null | number | string;
             /** Format: int64 */
-            ideaUntil: number | string;
+            ideaUntil: null | number | string;
             /** Format: double */
-            ideaEntry: number | string;
+            ideaEntry: null | number | string;
             /** Format: uuid */
             accountId: null | string;
             accountName: string;
@@ -2573,6 +2620,8 @@ export interface components {
             tradingAfter?: null | number | string;
             /** Format: int64 */
             sessionMinutes?: null | number | string;
+            /** @default false */
+            manual: boolean;
         };
         TradeSettingsRequest: {
             /** Format: uuid */
@@ -5588,6 +5637,7 @@ export interface operations {
                 direction?: string;
                 page?: number | string;
                 pageSize?: number | string;
+                symbol?: string;
             };
             header?: never;
             path?: never;
@@ -5631,6 +5681,150 @@ export interface operations {
                 "application/json": components["schemas"]["EntryRequest"];
                 "text/json": components["schemas"]["EntryRequest"];
                 "application/*+json": components["schemas"]["EntryRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["EntryRefusedResponse"];
+                    "application/json": components["schemas"]["EntryRefusedResponse"];
+                    "text/json": components["schemas"]["EntryRefusedResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    PreviewManualEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualEntryRequest"];
+                "text/json": components["schemas"]["ManualEntryRequest"];
+                "application/*+json": components["schemas"]["ManualEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["EntryPreviewResponse"];
+                    "application/json": components["schemas"]["EntryPreviewResponse"];
+                    "text/json": components["schemas"]["EntryPreviewResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["EntryRefusedResponse"];
+                    "application/json": components["schemas"]["EntryRefusedResponse"];
+                    "text/json": components["schemas"]["EntryRefusedResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    OpenManualTrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualEntryRequest"];
+                "text/json": components["schemas"]["ManualEntryRequest"];
+                "application/*+json": components["schemas"]["ManualEntryRequest"];
             };
         };
         responses: {
@@ -5981,6 +6175,17 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

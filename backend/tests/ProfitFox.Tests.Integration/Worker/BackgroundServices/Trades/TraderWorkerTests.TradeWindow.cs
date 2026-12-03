@@ -87,7 +87,7 @@ public sealed partial class TraderWorkerTests
         Assert.That(moved.Until, Is.GreaterThan(pass));
         Assert.That(after.Trade.State, Is.EqualTo(TradeState.Open));
         Assert.That(after.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close), Is.Empty);
-        TradeBook due = (await _bench.Trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddTimeClose(book, moved.Until), null, CancellationToken.None))!;
+        TradeBook due = (await _bench.Trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddTimeClose(book, moved.Until!.Value), null, CancellationToken.None))!;
         Assert.That(due.Trade.State, Is.EqualTo(TradeState.Closing), "at its moved end the same check writes the close");
         Assert.That(due.Orders.Single(order => order.Purpose == TradeOrderPurpose.Close).Reason, Is.EqualTo(TradeCloseReason.Time));
     }

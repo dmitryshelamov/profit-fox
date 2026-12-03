@@ -23,10 +23,10 @@ public static class TradeResponses
             TradeNames.Of(trade.Side),
             trade.Strategy,
             trade.Version,
-            Timeframes.Name(trade.Timeframe),
-            trade.IdeaMoment.ToUnixTimeMilliseconds(),
-            trade.Until.ToUnixTimeMilliseconds(),
-            trade.IdeaUntil.ToUnixTimeMilliseconds(),
+            trade.Timeframe is { } timeframe ? Timeframes.Name(timeframe) : null,
+            trade.IdeaMoment?.ToUnixTimeMilliseconds(),
+            trade.Until?.ToUnixTimeMilliseconds(),
+            trade.IdeaUntil?.ToUnixTimeMilliseconds(),
             trade.IdeaEntry,
             trade.AccountId,
             trade.AccountName,
@@ -68,7 +68,10 @@ public static class TradeResponses
             trade.Plan.BreakevenTrigger,
             trade.Plan.Trailing ? trade.Plan.TrailingTrigger : null,
             trade.Plan.Trailing ? trade.Plan.TrailingDistance : null,
-            breakevenPrice ?? trade.BreakevenStop);
+            breakevenPrice ?? trade.BreakevenStop)
+        {
+            Manual = trade.Manual
+        };
     }
 
     /// <summary>
@@ -231,7 +234,7 @@ public static class TradeResponses
             count.ProfitAtTarget,
             count.Liquidation,
             count.Needed,
-            count.Until.ToUnixTimeMilliseconds(),
+            count.Until?.ToUnixTimeMilliseconds(),
             preview.AccountId,
             preview.AccountName,
             preview.Free,

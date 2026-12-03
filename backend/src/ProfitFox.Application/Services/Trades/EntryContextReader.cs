@@ -60,18 +60,38 @@ public sealed class EntryContextReader(
             return await ReadShareAsync(idea, accountId, amount, fresh, cancellationToken);
         }
 
+        decimal price = await market.PriceAsync(idea.Symbol, cancellationToken) ?? 0m;
+        PairRules? rules = await market.RulesAsync(idea.Symbol, cancellationToken);
+        return await ReadBybitAsync(EntryIntent.Of(idea), price, rules, accountId, amount, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Reads what the entry by hand without an idea counts by (change add-manual-trades, design.md, decision 3; spec
+    ///     manual-trades «Расчёт ручного входа»): the same as the entry into an idea of Bybit, with the pair, the side and the
+    ///     levels typed. Only a perpetual pair Bybit knows is entered.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">Bybit does not know the pair, or there is no account of the id.</exception>
+    /// <exception cref="ExchangeUnavailableException">Bybit did not answer.</exception>
+    /// <exception cref="ExchangeException">Bybit refused a read for another reason.</exception>
+    public async Task<EntryContext> ReadManualAsync(EntryIntent intent, Guid? accountId, decimal? amount, CancellationToken cancellationToken)
+    {
+        PairRules rules = await market.RulesAsync(intent.Symbol, cancellationToken) ?? throw new KeyNotFoundException($"There is no perpetual pair {intent.Symbol} on Bybit.");
+        decimal price = await market.PriceAsync(intent.Symbol, cancellationToken) ?? 0m;
+        return await ReadBybitAsync(intent, price, rules, accountId, amount, cancellationToken);
+    }
+
+    // The settings, the account, its reads at Bybit and the counters of an entry on Bybit, by an idea or by hand.
+    private async Task<EntryContext> ReadBybitAsync(EntryIntent intent, decimal price, PairRules? rules, Guid? accountId, decimal? amount, CancellationToken cancellationToken)
+    {
         TradeSettings risk = await settings.GetAsync(Exchange.Bybit, cancellationToken);
         ExchangeAccount? account = await Account(accountId ?? risk.DefaultAccountId, accountId is not null, cancellationToken);
         decimal chosen = amount ?? risk.DefaultAmount ?? risk.MaxAmount ?? 0m;
+        (EntryAccount? state, ExchangeCredentials? credentials) = account is null ? (null, null) : await Read(account, intent.Symbol, cancellationToken);
 
-        decimal price = await market.PriceAsync(idea.Symbol, cancellationToken) ?? 0m;
-        PairRules? rules = await market.RulesAsync(idea.Symbol, cancellationToken);
-        (EntryAccount? state, ExchangeCredentials? credentials) = account is null ? (null, null) : await Read(account, idea.Symbol, cancellationToken);
-
-        (int open, decimal openAmount, bool taken) = await trades.CountersAsync(Exchange.Bybit, account?.Id, idea.Symbol, cancellationToken);
+        (int open, decimal openAmount, bool taken) = await trades.CountersAsync(Exchange.Bybit, account?.Id, intent.Symbol, cancellationToken);
         TradeHalt ban = await halt.GetAsync(Exchange.Bybit, cancellationToken);
         bool alive = (await trader.StateAsync(cancellationToken))?.Alive ?? false;
-        var input = new EntryInput(idea, risk, chosen, state, price, rules, new EntryCounters(ban.Halted, alive, open, openAmount, taken), time.GetUtcNow());
+        var input = new EntryInput(intent, risk, chosen, state, price, rules, new EntryCounters(ban.Halted, alive, open, openAmount, taken), time.GetUtcNow());
         return new EntryContext(input, account, credentials);
     }
 

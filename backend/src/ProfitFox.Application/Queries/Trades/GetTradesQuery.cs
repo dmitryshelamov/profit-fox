@@ -23,9 +23,10 @@ namespace ProfitFox.Application.Queries.Trades;
 ///     take-idea-trades, design.md, decision 13; spec idea-trades «Раздел „Сделки“»), sorted by a column of
 ///     <see cref="ListFields.Trades" />: the open by the click from the newest by default, the closed by the exit. With the
 ///     numbers of both tabs, the sums of the outcomes and of the fees of the closed trades and the sum of the results now of
-///     the open ones.
+///     the open ones. With <paramref name="Symbol" />, only the trades of that pair (change add-manual-trades, design.md, decision
+///     5); the numbers stay those of all trades.
 /// </summary>
-public sealed record GetTradesQuery(bool Open, ListRequest List) : IRequest<TradeListResult>;
+public sealed record GetTradesQuery(bool Open, ListRequest List, string? Symbol = null) : IRequest<TradeListResult>;
 
 /// <summary>
 ///     A page of trades, the numbers of the open and of the closed, and over the closed the sum of the outcomes — net of
@@ -60,7 +61,7 @@ internal sealed class GetTradesQueryHandler(ITradeRepository trades, ITradeSetti
     public async Task<TradeListResult> Handle(GetTradesQuery request, CancellationToken cancellationToken)
     {
         ListOrder order = FilterResolver.Order(ListFields.Trades, request.Open ? "created" : "exitTime", request.List);
-        ListPage<TradeListItem> page = await trades.ListAsync(new TradeListQuery(request.Open, order), cancellationToken);
+        ListPage<TradeListItem> page = await trades.ListAsync(new TradeListQuery(request.Open, order, request.Symbol), cancellationToken);
         (int open, int closed, decimal result, decimal fees, decimal unrealised) = await trades.CountsAsync(Exchange.Bybit, cancellationToken);
         (int shareOpen, int shareClosed, decimal shareResult, decimal shareFees, decimal shareUnrealised) = await trades.CountsAsync(Exchange.TInvest, cancellationToken);
         (page, bool? session, DateTimeOffset? opens) = await TradingLeftAsync(page, cancellationToken);
@@ -97,7 +98,7 @@ internal sealed class GetTradesQueryHandler(ITradeRepository trades, ITradeSetti
         // The duration of the trade — its own once the owner moved its end (change edit-share-trade-stop-and-end, design.md,
         // decision 4).
         TradeListItem[] items = [.. page.Items.Select(item => item.Trade is { OnShare: true, TradingDuration: { } after } trade
-            ? item with { TradingLeft = after - calendar.Elapsed(trade.IdeaMoment, now) is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, Session = session }
+            ? item with { TradingLeft = after - calendar.Elapsed(trade.IdeaMoment!.Value, now) is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, Session = session }
             : item)];
         return (page with { Items = items }, open, next);
     }

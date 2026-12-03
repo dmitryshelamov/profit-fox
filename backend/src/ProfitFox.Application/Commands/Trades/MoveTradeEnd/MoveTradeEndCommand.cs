@@ -16,21 +16,56 @@ namespace ProfitFox.Application.Commands.Trades.MoveTradeEnd;
 ///     <see cref="Trade.EndMargin" />. The end of an open trade on a share is its duration <paramref name="TradingAfter" /> in
 ///     trading time from the moment of its idea, not less than <see cref="Trade.EndMargin" /> of trading time from now (change
 ///     edit-share-trade-stop-and-end, design.md, decision 4). The trading Worker closes the trade by it from its next pass.
+///     <paramref name="Clear" /> takes the end of an open trade by hand away, and no end closes it then (change
+///     add-manual-trades, design.md, decision 4); the end of a trade by an idea stays.
 /// </summary>
-public sealed record MoveTradeEndCommand(Guid Id, DateTimeOffset? Until, TimeSpan? TradingAfter = null) : IRequest<Trade>;
+public sealed record MoveTradeEndCommand(Guid Id, DateTimeOffset? Until, TimeSpan? TradingAfter = null, bool Clear = false) : IRequest<Trade>;
 
 internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, ITradingCalendarProvider calendars, TimeProvider time) : IRequestHandler<MoveTradeEndCommand, Trade>
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
-    /// <exception cref="TradeRequestException">The end is not in the form of the exchange of the trade.</exception>
+    /// <exception cref="TradeRequestException">
+    ///     The end is not in the form of the exchange of the trade, or it is both given and taken away.
+    /// </exception>
     /// <exception cref="TradeConflictException">
     ///     The trade is not open, the end is nearer than a minute — of trading time for a share — or past, the calendar of the
-    ///     trading is not known, or a trade on a share has no duration of its idea in trading time.
+    ///     trading is not known, a trade on a share has no duration of its idea in trading time, or the end taken away is that of
+    ///     a trade by an idea.
     /// </exception>
     public async Task<Trade> Handle(MoveTradeEndCommand request, CancellationToken cancellationToken)
     {
+        if (request.Clear && (request.Until is not null || request.TradingAfter is not null))
+        {
+            throw new TradeRequestException("Срок задают или убирают: until и clear вместе не принимаются.");
+        }
+
         Trade trade = await trades.FindAsync(request.Id, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
+        if (request.Clear)
+        {
+            return await ClearAsync(request.Id, cancellationToken);
+        }
+
         return trade.OnShare ? await MoveShareAsync(trade, request, cancellationToken) : await MoveAsync(request, cancellationToken);
+    }
+
+    // «Без срока» (change add-manual-trades, design.md, decision 4): only a trade by hand loses its end, under the lock of the
+    // trade; a trade without an end writes nothing.
+    private async Task<Trade> ClearAsync(Guid id, CancellationToken cancellationToken)
+    {
+        TradeState? state = null;
+        bool manual = true;
+        TradeBook book = await trades.ChangeAsync(id, null, changed =>
+        {
+            state = changed.Trade.State;
+            manual = changed.Trade.Manual;
+            return manual && state == TradeState.Open && changed.Trade.ClearEnd();
+        }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {id}.");
+        if (!manual)
+        {
+            throw new TradeConflictException("Срок сделки по идее убрать нельзя.");
+        }
+
+        return Answer(state, true, book, "");
     }
 
     private async Task<Trade> MoveAsync(MoveTradeEndCommand request, CancellationToken cancellationToken)
@@ -96,8 +131,8 @@ internal sealed class MoveTradeEndCommandHandler(ITradeRepository trades, ITradi
                 return false;
             }
 
-            DateTimeOffset until = calendar.Add(changed.Trade.IdeaMoment, after) ?? changed.Trade.IdeaMoment + after;
-            taken = changed.Trade.MoveShareEnd(after, calendar.Elapsed(changed.Trade.IdeaMoment, now), until);
+            DateTimeOffset until = calendar.Add(changed.Trade.IdeaMoment!.Value, after) ?? changed.Trade.IdeaMoment.Value + after;
+            taken = changed.Trade.MoveShareEnd(after, calendar.Elapsed(changed.Trade.IdeaMoment.Value, now), until);
             return taken;
         }, null, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {request.Id}.");
         return Answer(state, taken, book, "До срока меньше минуты торгового времени: закройте сделку кнопкой „Закрыть по рынку“.");
