@@ -51,6 +51,23 @@ describe('the tab «Настройки» of «Рынок»', () => {
     );
   });
 
+  // Review of add-pump-events, task 9.3: a visit to «Настройки» keeps the page of the table.
+  it('comes back from «Настройки» to the page of the table it left', async () => {
+    fakeApi({ ...routes({ current: defaults }), 'GET /api/market/pairs': marketList(120) });
+    const { history } = renderApp('/market?page=2');
+    await screen.findByRole('row', { name: 'P070USDT' });
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Настройки' }));
+    await screen.findByRole('form', { name: 'Памп' });
+    expect(history.location.search).toContain('tab=settings');
+    expect(history.location.search).toContain('page=2');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Пары' }));
+
+    await waitFor(() => expect(history.location.search).not.toContain('tab='));
+    expect(history.location.search).toContain('page=2');
+  });
+
   // Scenario «Вкладка открыта».
   it('shows the saved values in the block «Памп» and puts the tab in the address', async () => {
     fakeApi(routes({ current: { ...defaults, risePercent: 25.5, shownHours: 12 } }));

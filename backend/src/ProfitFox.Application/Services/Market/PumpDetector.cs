@@ -51,7 +51,7 @@ public sealed class PumpDetector
 
     /// <summary>
     ///     The event the closed minute raises, already told to <paramref name="book" />; null when it raises none. The cheap
-    ///     checks go first (decision 2): the switch, the trades of the minute, the kind of the pair, the pause, the window
+    ///     checks go first (decision 2): the switch, the trades of the minute, the kind of the pair, the save of the settings, the pause, the window
     ///     without holes and the rise; the turnover of the window — up to 1 440 minutes — is read only once the rise passed.
     /// </summary>
     public PumpEvent? Look(MarketBook book, LiveMinute minute)
@@ -63,6 +63,13 @@ public sealed class PumpDetector
         }
 
         DateTimeOffset moment = minute.OpenTime + OneMinute;
+        // The settings act on the minutes closed after their save: a minute told again by the catch-up is not judged by a
+        // threshold lowered — or a detector switched on — after it closed.
+        if (settings.SavedAt is { } saved && moment <= saved)
+        {
+            return null;
+        }
+
         if (_last.TryGetValue(minute.Symbol, out DateTimeOffset last) && last > moment - TimeSpan.FromHours(settings.PauseHours))
         {
             return null;

@@ -228,6 +228,30 @@ public sealed class PumpDetectorTests
         Assert.That(rig.Look(Fight, Sixteen, 0.00372m, turnover: 10_000)?.Rise, Is.EqualTo(0.24m));
     }
 
+    // Review of add-pump-events, task 9.2 (spec «Новые настройки и события»): the settings act on the minutes closed after
+    // their save, so a minute of the catch-up closed before it — or at it — raises nothing by them.
+    [Test]
+    public void A_minute_closed_before_the_save_of_the_settings_raises_nothing_and_the_first_after_it_does()
+    {
+        var rig = new Rig();
+        rig.Detector.Use(PumpSettings.Default with { RisePercent = 20, SavedAt = Sixteen });
+        rig.Flat(Fight, Nine, Sixteen.AddMinutes(-2), 0.00300m, turnover: 10_000);
+
+        Assert.That(rig.Look(Fight, Sixteen.AddMinutes(-1), 0.00372m, turnover: 10_000), Is.Null);
+        Assert.That(rig.Look(Fight, Sixteen, 0.00372m, turnover: 10_000), Is.Null);
+        Assert.That(rig.Look(Fight, Sixteen.AddMinutes(1), 0.00372m, turnover: 10_000)?.Moment, Is.EqualTo(Sixteen.AddMinutes(1)));
+    }
+
+    [Test]
+    public void Settings_never_saved_act_on_every_minute()
+    {
+        var rig = new Rig();
+        rig.Flat(Fight, Nine, Sixteen.AddMinutes(-1), 0.00300m, turnover: 10_000);
+
+        Assert.That(PumpSettings.Default.SavedAt, Is.Null);
+        Assert.That(rig.Look(Fight, Sixteen, 0.00402m, turnover: 10_000), Is.Not.Null);
+    }
+
     // Spec «Детектор выключен».
     [Test]
     public void A_detector_switched_off_raises_nothing()

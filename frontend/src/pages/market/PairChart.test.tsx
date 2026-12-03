@@ -183,6 +183,42 @@ describe('the marks of the pump on the chart of a pair', () => {
     expect(pumpMarks()).toEqual([pumpMark(Date.UTC(2026, 10, 22, 15))]);
   });
 
+  // Review of add-pump-events, task 9.1: a fresh event falls in the candle that is still open — the live one — and is marked
+  // there at once, not when that candle closes.
+  it('stands over the live candle for an event of its hour', () => {
+    const live = {
+      openTime: sixteen,
+      open: 1,
+      high: 2,
+      low: 1,
+      close: 2,
+      volume: 5,
+      closed: false,
+      updatedAt: sixteen + 12 * 60_000,
+    };
+    render(
+      chart({
+        candles: hourly(sixteen - 50 * hour, 50),
+        live,
+        pumps: [{ ...pump, moment: sixteen + 12 * 60_000 }],
+      }),
+    );
+
+    expect(pumpMarks()).toEqual([pumpMark(sixteen)]);
+  });
+
+  it('keeps an event of an hour later than the live candle off the chart', () => {
+    render(
+      chart({
+        candles: hourly(sixteen - 50 * hour, 50),
+        live: null,
+        pumps: [{ ...pump, moment: sixteen + 12 * 60_000 }],
+      }),
+    );
+
+    expect(pumpMarks()).toEqual([]);
+  });
+
   // Scenarios «Выбрана идея» and «Выбор снят».
   it('is not drawn while an idea is chosen and comes back when the choice is taken off', () => {
     const mark = {

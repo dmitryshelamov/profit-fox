@@ -27,7 +27,8 @@ internal sealed class PumpSettingsRepository(NpgsqlDataSource database) : IPumpS
                 WindowHours = row.WindowHours,
                 TurnoverUsdt = row.TurnoverUsdt,
                 PauseHours = row.PauseHours,
-                ShownHours = row.ShownHours
+                ShownHours = row.ShownHours,
+                SavedAt = row.SavedAt
             };
     }
 
@@ -36,7 +37,7 @@ internal sealed class PumpSettingsRepository(NpgsqlDataSource database) : IPumpS
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition(
             PumpRepositoryQueries.SaveSettings,
-            new { settings.Enabled, settings.RisePercent, settings.WindowHours, settings.TurnoverUsdt, settings.PauseHours, settings.ShownHours },
+            new { settings.Enabled, settings.RisePercent, settings.WindowHours, settings.TurnoverUsdt, settings.PauseHours, settings.ShownHours, settings.SavedAt },
             cancellationToken: cancellationToken));
     }
 
@@ -53,5 +54,7 @@ internal sealed class PumpSettingsRepository(NpgsqlDataSource database) : IPumpS
         public int PauseHours { get; init; }
 
         public int ShownHours { get; init; }
+
+        public DateTimeOffset SavedAt { get; init; }
     }
 }

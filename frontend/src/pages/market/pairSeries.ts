@@ -33,14 +33,21 @@ export const pumpMarkPrefix = 'pump-';
 /**
  * The marks of the events of the pump of a pair (change add-pump-events, design.md, decision 12; spec pump-events «Отметка
  * пампа на графике»): «памп +34 %» on the candle of the timeframe that the minute of the event falls in — the minute
- * closed at the moment opens a minute before it —, only for the candles loaded.
+ * closed at the moment opens a minute before it —, only for the candles on the chart: the closed ones loaded and the live
+ * one, where a fresh event falls until its candle closes (review of add-pump-events, task 9.1).
  */
 export function pumpMarks(
   events: readonly PumpEvent[],
   timeframe: string,
   candles: readonly ChartCandle[],
+  liveOpenTime: number | null = null,
 ): PumpMark[] {
   const loaded = new Set(candles.map((candle) => Number(candle.openTime)));
+  // The live candle is drawn only after the closed ones (PairChart), so it counts only with them.
+  if (liveOpenTime !== null && candles.length > 0) {
+    loaded.add(liveOpenTime);
+  }
+
   return events
     .map((event) => ({
       id: `${pumpMarkPrefix}${Number(event.moment)}`,

@@ -203,7 +203,15 @@ const marketRoute = createRoute({
       <MarketPage
         tab={tab ?? 'pairs'}
         page={page ?? 1}
-        onTab={(next) => void navigate({ search: next === 'settings' ? { tab: next } : {} })}
+        // A visit to «Настройки» keeps the page of the table (review of add-pump-events, task 9.3).
+        onTab={(next) =>
+          void navigate({
+            search: {
+              ...(next === 'settings' ? { tab: next } : {}),
+              ...(page !== undefined && page > 1 ? { page } : {}),
+            },
+          })
+        }
         onPage={(next) => void navigate({ search: next > 1 ? { page: next } : {} })}
       />
     );

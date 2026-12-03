@@ -412,10 +412,16 @@ export function PairChart({
     );
   }, [funding]);
 
+  // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
+  // every tick of its price.
+  const liveOpenTime = live === null ? null : Number(live.openTime);
   useEffect(() => {
     // The marks of the pump stand with those of the ideas while no idea is chosen (change add-pump-events): over their
-    // candle, square, in the color of an event; with an idea chosen only its marks are drawn.
-    const pumped = (selected === null ? pumpMarks(pumps, timeframe, candles) : []).map((mark) => ({
+    // candle — the live one too, for a fresh event —, square, in the color of an event; with an idea chosen only its marks
+    // are drawn.
+    const pumped = (
+      selected === null ? pumpMarks(pumps, timeframe, candles, liveOpenTime) : []
+    ).map((mark) => ({
       id: mark.id,
       time: seconds(mark.time),
       position: 'aboveBar' as const,
@@ -441,7 +447,7 @@ export function PairChart({
       text: mark.text,
     }));
     drawn.current?.markers.setMarkers([...ideas, ...pumped].sort((a, b) => a.time - b.time));
-  }, [marks, selected, candles, pumps, timeframe]);
+  }, [marks, selected, candles, pumps, timeframe, liveOpenTime]);
 
   // The lines of the open ideas (task 18.26): the entry, the stop and the target, each a line from the candle of the entry
   // to the candle of the term, no further than a third of the bars in view, with their labels to the right of their ends

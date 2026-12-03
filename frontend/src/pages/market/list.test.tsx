@@ -464,4 +464,15 @@ describe('the pump in «Рынок»', () => {
 
     expect(await screen.findByText('Свежих пампов нет')).toBeInTheDocument();
   });
+
+  // Review of add-pump-events, task 9.5: a page past the last one has no rows but the pumps are there — the page is
+  // corrected as without the choice, and the words of an empty list are not shown.
+  it('goes back to the last page of the pumps from a page past it', async () => {
+    localStorage.setItem('profit-fox.choices.market', JSON.stringify({ pumpsOnly: true }));
+    fakeApi({ ...routes(), 'GET /api/market/pairs': marketList(3) });
+    renderApp('/market?page=2');
+
+    expect(await screen.findByRole('row', { name: 'P003USDT' })).toBeInTheDocument();
+    expect(screen.queryByText('Свежих пампов нет')).not.toBeInTheDocument();
+  });
 });

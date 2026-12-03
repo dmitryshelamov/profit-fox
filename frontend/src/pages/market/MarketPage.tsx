@@ -347,7 +347,8 @@ function PairsTab({
               Стенд не отдал список пар: {pairs.error.message}
             </p>
           ) : null}
-          {pairs.data && pumpsOnly && pairs.data.items.length === 0 ? (
+          {/* No fresh pump at all — not a page past the last one, which the pager corrects (review, task 9.5). */}
+          {pairs.data && pumpsOnly && Number(pairs.data.total) === 0 ? (
             <p className="rounded-[10px] border border-line bg-panel px-6 py-10 text-center text-muted">
               Свежих пампов нет
             </p>

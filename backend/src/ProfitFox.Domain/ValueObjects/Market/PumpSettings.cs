@@ -56,6 +56,13 @@ public sealed record PumpSettings
     public int ShownHours { get; init; } = 24;
 
     /// <summary>
+    ///     When these settings were saved; null for the defaults of a bench that saved none. The rule acts on the minutes
+    ///     closed after this moment (spec «Новые настройки и события»): a minute the feed tells again — the catch-up of a day
+    ///     after a restart — is not looked at by settings saved after it closed.
+    /// </summary>
+    public DateTimeOffset? SavedAt { get; init; }
+
+    /// <summary>
     ///     Every field out of its bounds, each at the field of the request in the order of the form (spec «Границы настроек
     ///     пампа»); empty when the settings can be saved.
     /// </summary>
