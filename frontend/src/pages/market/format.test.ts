@@ -60,7 +60,7 @@ describe('the words of an event of the pump', () => {
 // Change add-pair-window-stats, task 4.2: the words of the table of windows of a pair.
 describe('the words of the windows of a pair', () => {
   it('writes a count of coins in thousands, millions and billions with three digits', () => {
-    expect(countText(756_000)).toBe('0.76 млн');
+    expect(countText(756_000)).toBe('756 тыс');
     expect(countText(2_620_000)).toBe('2.62 млн');
     expect(countText(10_900_000)).toBe('10.9 млн');
     expect(countText(132_000_000)).toBe('132 млн');
@@ -77,6 +77,7 @@ describe('the words of the windows of a pair', () => {
     expect(buyShareTone(0.58)).toBe('text-ok');
     expect(buyShareTone(0.49)).toBe('text-err');
     expect(buyShareTone(0.5)).toBe('text-text');
+    expect(buyShareTone(0.4994)).toBe('text-text');
     expect(buyShareTone(null)).toBe('text-text');
   });
 

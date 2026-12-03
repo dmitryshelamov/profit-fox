@@ -260,7 +260,7 @@ describe('the windows of a pair', () => {
     ]);
     expect(screen.getByLabelText('Оборот 24 ч')).toHaveTextContent('3.10 млрд');
     expect(windowRow('Объём, SOL')).toEqual([
-      '0.76 млн',
+      '756 тыс',
       '2.62 млн',
       '4.88 млн',
       '6.90 млн',

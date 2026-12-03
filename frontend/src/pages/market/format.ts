@@ -210,8 +210,8 @@ export function pumpSinceText(eventPrice: Value, price: Value): string {
 }
 
 /**
- * A count, as the volume of a window in coins (change add-pair-window-stats): three digits in billions from a billion, in
- * millions from a tenth of a million as the mockup writes `0.76 млн`, in thousands from a thousand; a small count as it is.
+ * A count, as the volume of a window in coins (change add-pair-window-stats): three digits in thousands, millions or
+ * billions from one of each, `756 тыс`, `10.9 млн`; a small count as it is.
  */
 export function countText(value: Value): string {
   if (none(value)) {
@@ -222,11 +222,11 @@ export function countText(value: Value): string {
   const three = (amount: number) =>
     amount.toFixed(Math.abs(amount) >= 100 ? 0 : Math.abs(amount) >= 10 ? 1 : 2);
   const scales = [
-    { from: 1e9, size: 1e9, word: 'млрд' },
-    { from: 1e5, size: 1e6, word: 'млн' },
-    { from: 1e3, size: 1e3, word: 'тыс' },
+    { size: 1e9, word: 'млрд' },
+    { size: 1e6, word: 'млн' },
+    { size: 1e3, word: 'тыс' },
   ];
-  const scale = scales.find(({ from }) => Math.abs(count) >= from);
+  const scale = scales.find(({ size }) => Math.abs(count) >= size);
   if (scale !== undefined) {
     return `${three(count / scale.size)} ${scale.word}`;
   }
@@ -239,13 +239,14 @@ export function buyShareText(value: Value): string {
   return none(value) ? '—' : `${Math.round(Number(value) * 100)} %`;
 }
 
-/** The tone of the share of buys: green above half, red below, plain at half or none. */
+/** The tone of the share of buys by its whole percent: green above 50 %, red below, plain at 50 % or none. */
 export function buyShareTone(value: Value): string {
-  return none(value) || Number(value) === 0.5
-    ? 'text-text'
-    : Number(value) > 0.5
-      ? 'text-ok'
-      : 'text-err';
+  if (none(value)) {
+    return 'text-text';
+  }
+
+  const percent = Math.round(Number(value) * 100);
+  return percent === 50 ? 'text-text' : percent > 50 ? 'text-ok' : 'text-err';
 }
 
 /** The sum of the funding payments of a window as a percent with its sign and four digits; `0` for a window without one. */

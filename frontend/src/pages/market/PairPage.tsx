@@ -303,9 +303,7 @@ function PairWindows({
             caption: 'Фандинг, выплаты',
             text: (window: PairWindow) => fundingSumText(window.fundingSum),
             tone: (window: PairWindow) =>
-              window.fundingSum !== null && Number(window.fundingSum) === 0
-                ? 'text-faint'
-                : 'text-warn',
+              fundingSumText(window.fundingSum) === '0' ? 'text-faint' : 'text-warn',
           },
         ]),
   ];
@@ -318,7 +316,8 @@ function PairWindows({
             <Th>Окно</Th>
             {windows.map((window) => (
               <Th key={window.hours} className="text-right">
-                {`${Number(window.hours)} ч`}
+                {/* The hours in lower case, as the mockup writes «1 ч»; the captions of a table are upper case. */}
+                <span className="normal-case">{`${Number(window.hours)} ч`}</span>
               </Th>
             ))}
           </tr>
