@@ -53,10 +53,10 @@
 
 ## 4. Таблица на странице пары
 
-- [ ] 4.1 Тесты в `frontend/src/pages/market/pair.test.tsx` и `sharePage.test.tsx`. Проверка: тесты падают без таблицы.
+- [x] 4.1 Тесты в `frontend/src/pages/market/pair.test.tsx` и `sharePage.test.tsx`. Проверка: тесты падают без таблицы.
   Сценарии требований «Таблица окон на странице пары» (все три) и «Окна акции» — «Строки акции». Плюс: тон доли
   покупок выше и ниже 50 %; подпись «Объём, SOL» у `SOLUSDT`; при `windows: null` таблицы нет.
-- [ ] 4.2 Компонент `PairWindows` в `PairPage.tsx` под шапкой и нужные хелперы `format.ts` с тестами в `format.test.ts`
+- [x] 4.2 Компонент `PairWindows` в `PairPage.tsx` под шапкой и нужные хелперы `format.ts` с тестами в `format.test.ts`
   (решение 7). Цвета берутся из токенов темы, hex в странице нет. Проверка: тесты 4.1 и `format.test.ts` зелёные;
   `npm run lint`, `npm run typecheck`, `npm run build` проходят.
 

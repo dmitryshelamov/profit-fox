@@ -7,7 +7,7 @@ import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { idea } from '@/test/ideas';
-import { pair, share } from '@/test/market';
+import { pair, share, windowsOfSol } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -179,6 +179,171 @@ describe('the page of a pair', () => {
     expect(await screen.findByRole('heading', { name: 'Пары NOSUCHUSDT нет' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '← Рынок' })).toHaveAttribute('href', '/market');
     expect(screen.queryByTestId('chart')).toBeNull();
+  });
+});
+
+/** The cells of a row of the table of windows, its caption first. */
+function windowRow(caption: string): string[] {
+  const table = screen.getByRole('table', { name: 'Окна пары' });
+  const row = within(table)
+    .getAllByRole('row')
+    .find((item) => within(item).queryByRole('rowheader')?.textContent === caption);
+  if (row === undefined) {
+    throw new Error(`No row «${caption}» in the table of windows.`);
+  }
+
+  return within(row)
+    .getAllByRole('cell')
+    .map((cell) => cell.textContent ?? '');
+}
+
+/** The cell of a row of the table of windows in the column of the hours. */
+function windowCell(caption: string, hours: number): HTMLElement {
+  const table = screen.getByRole('table', { name: 'Окна пары' });
+  const row = within(table)
+    .getAllByRole('row')
+    .find((item) => within(item).queryByRole('rowheader')?.textContent === caption)!;
+  return within(row).getAllByRole('cell')[[1, 4, 8, 12, 16, 20, 24].indexOf(hours)]!;
+}
+
+function windowRoutes(windows: ReturnType<typeof windowsOfSol> | null) {
+  return routes([], {
+    'GET /api/market/pairs/SOLUSDT': () =>
+      json(
+        pair('SOLUSDT', {
+          price: 238.42,
+          change24h: 0.0437,
+          turnover24h: 3.1e9,
+          fundingRate: 0.000184,
+          windows,
+        }),
+      ),
+  });
+}
+
+// Change add-pair-window-stats, task 4.1: spec pair-windows «Таблица окон на странице пары».
+describe('the windows of a pair', () => {
+  // Scenario «Таблица пары».
+  it('shows a table of six rows and seven windows under the header, its 24 hours as the header', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT');
+
+    const table = await screen.findByRole('table', { name: 'Окна пары' });
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Окно', '1 ч', '4 ч', '8 ч', '12 ч', '16 ч', '20 ч', '24 ч']);
+    expect(
+      within(table)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Цена', 'Оборот, $', 'Объём, SOL', 'Доля покупок', 'OI', 'Фандинг, выплаты']);
+    expect(windowRow('Цена')).toEqual([
+      '+0.62 %',
+      '+1.85 %',
+      '+3.10 %',
+      '+2.04 %',
+      '+1.12 %',
+      '+2.96 %',
+      '+4.37 %',
+    ]);
+    expect(screen.getByLabelText('Цена')).toHaveTextContent('+4.37 % за 24 ч');
+    expect(windowRow('Оборот, $')).toEqual([
+      '180 млн',
+      '620 млн',
+      '1.15 млрд',
+      '1.62 млрд',
+      '2.08 млрд',
+      '2.57 млрд',
+      '3.10 млрд',
+    ]);
+    expect(screen.getByLabelText('Оборот 24 ч')).toHaveTextContent('3.10 млрд');
+    expect(windowRow('Объём, SOL')).toEqual([
+      '0.76 млн',
+      '2.62 млн',
+      '4.88 млн',
+      '6.90 млн',
+      '8.88 млн',
+      '10.9 млн',
+      '13.2 млн',
+    ]);
+    expect(windowRow('Доля покупок')).toEqual([
+      '58 %',
+      '55 %',
+      '53 %',
+      '49 %',
+      '51 %',
+      '51 %',
+      '52 %',
+    ]);
+    expect(windowRow('OI')).toEqual([
+      '+0.4 %',
+      '+1.3 %',
+      '+2.6 %',
+      '+3.5 %',
+      '+2.2 %',
+      '+1.0 %',
+      '-1.2 %',
+    ]);
+    expect(windowRow('Фандинг, выплаты')).toEqual([
+      '0',
+      '0',
+      '+0.0184 %',
+      '+0.0184 %',
+      '+0.0310 %',
+      '+0.0310 %',
+      '+0.0412 %',
+    ]);
+    // The header keeps its own figures: «OI» and «Фандинг» there are the ones of the pair, not rows of the table.
+    expect(screen.getByLabelText('Фандинг')).toHaveTextContent('0.0184 %');
+  });
+
+  it('colours the price and the open interest by their sign and the share of buys by its side of 50 %', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByRole('table', { name: 'Окна пары' });
+    expect(windowCell('Цена', 1)).toHaveClass('text-ok');
+    expect(windowCell('OI', 24)).toHaveClass('text-err');
+    expect(windowCell('Доля покупок', 1)).toHaveClass('text-ok');
+    expect(windowCell('Доля покупок', 12)).toHaveClass('text-err');
+    expect(windowCell('Фандинг, выплаты', 8)).toHaveClass('text-warn');
+    expect(windowCell('Фандинг, выплаты', 1)).toHaveClass('text-faint');
+  });
+
+  // Scenarios «Прочерк» and «Фандинг без выплат».
+  it('puts a dash for an empty value and 0 for a window without payments', async () => {
+    const windows = windowsOfSol().map((window) =>
+      window.hours === 1
+        ? { ...window, buyShare: null }
+        : Number(window.hours) >= 8
+          ? {
+              ...window,
+              change: null,
+              turnover: null,
+              volume: null,
+              buyShare: null,
+              openInterestChange: null,
+              fundingSum: null,
+            }
+          : window,
+    );
+    windowRoutes(windows);
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByRole('table', { name: 'Окна пары' });
+    expect(windowRow('Доля покупок')).toEqual(['—', '55 %', '—', '—', '—', '—', '—']);
+    expect(windowRow('Фандинг, выплаты')).toEqual(['0', '0', '—', '—', '—', '—', '—']);
+    expect(windowRow('Цена').slice(2)).toEqual(['—', '—', '—', '—', '—']);
+  });
+
+  it('shows no table while the snapshot has no windows', async () => {
+    windowRoutes(null);
+    renderApp('/market/SOLUSDT');
+
+    expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
+    expect(screen.queryByRole('table', { name: 'Окна пары' })).toBeNull();
   });
 });
 

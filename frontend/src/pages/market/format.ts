@@ -208,3 +208,57 @@ export function pumpSinceText(eventPrice: Value, price: Value): string {
   const percent = (Number(price) / Number(eventPrice) - 1) * 100;
   return `с тех пор ${percent >= 0 ? '+' : ''}${percent.toFixed(1).replace('.', ',')} %`;
 }
+
+/**
+ * A count, as the volume of a window in coins (change add-pair-window-stats): three digits in billions from a billion, in
+ * millions from a tenth of a million as the mockup writes `0.76 млн`, in thousands from a thousand; a small count as it is.
+ */
+export function countText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const count = Number(value);
+  const three = (amount: number) =>
+    amount.toFixed(Math.abs(amount) >= 100 ? 0 : Math.abs(amount) >= 10 ? 1 : 2);
+  const scales = [
+    { from: 1e9, size: 1e9, word: 'млрд' },
+    { from: 1e5, size: 1e6, word: 'млн' },
+    { from: 1e3, size: 1e3, word: 'тыс' },
+  ];
+  const scale = scales.find(({ from }) => Math.abs(count) >= from);
+  if (scale !== undefined) {
+    return `${three(count / scale.size)} ${scale.word}`;
+  }
+
+  return count === 0 ? '0' : three(count);
+}
+
+/** The share of the volume the buyers started in whole percent: `58 %`; a dash for none. */
+export function buyShareText(value: Value): string {
+  return none(value) ? '—' : `${Math.round(Number(value) * 100)} %`;
+}
+
+/** The tone of the share of buys: green above half, red below, plain at half or none. */
+export function buyShareTone(value: Value): string {
+  return none(value) || Number(value) === 0.5
+    ? 'text-text'
+    : Number(value) > 0.5
+      ? 'text-ok'
+      : 'text-err';
+}
+
+/** The sum of the funding payments of a window as a percent with its sign and four digits; `0` for a window without one. */
+export function fundingSumText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const percent = Number(value) * 100;
+  return percent === 0 ? '0' : `${percent > 0 ? '+' : ''}${percent.toFixed(4)} %`;
+}
+
+/** The coin of a USDT pair: its symbol without `USDT`. */
+export function coinOf(symbol: string): string {
+  return symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
+}
