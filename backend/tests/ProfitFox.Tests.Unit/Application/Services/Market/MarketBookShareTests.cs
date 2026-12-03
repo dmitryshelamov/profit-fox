@@ -318,7 +318,7 @@ public sealed class MarketBookShareTests
         PairWindow window = snapshot.Windows.Single(item => item.Hours == 4);
 
         Assert.That(window.Change, Is.EqualTo(310m / 300m - 1));
-        Assert.That((window.Turnover, window.Volume, window.BuyVolume), Is.EqualTo(((decimal?)today.Sum(minute => minute.Turnover), (decimal?)today.Sum(minute => minute.Volume), (decimal?)(4m * 60))));
+        Assert.That((window.Turnover, window.Volume, window.BuyShare), Is.EqualTo(((decimal?)today.Sum(minute => minute.Turnover), (decimal?)today.Sum(minute => minute.Volume), (decimal?)(4m * 60 / today.Sum(minute => minute.Volume)))));
         Assert.That(snapshot.Windows.Select(item => (item.OpenInterestChange, item.FundingSum)), Is.All.EqualTo(((decimal?)null, (decimal?)null)));
         Assert.That(
             (snapshot.Change1h, snapshot.Change4h, snapshot.Change24h, snapshot.Turnover24h),

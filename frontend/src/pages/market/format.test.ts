@@ -71,6 +71,16 @@ describe('the words of the windows of a pair', () => {
     expect(countText(null)).toBe('—');
   });
 
+  // Task 7.4: the scale is taken after the rounding, so a count just under a step reads in the next one.
+  it('moves a count rounded up to a thousand of its scale into the next scale', () => {
+    expect(countText(999_600)).toBe('1.00 млн');
+    expect(countText(999_400)).toBe('999 тыс');
+    expect(countText(99_996)).toBe('100 тыс');
+    expect(countText(9_999.6)).toBe('10.0 тыс');
+    expect(countText(999.996)).toBe('1.00 тыс');
+    expect(countText(999_999_999)).toBe('1.00 млрд');
+  });
+
   it('writes the share of buys in whole percent, green above half and red below', () => {
     expect(buyShareText(0.58)).toBe('58 %');
     expect(buyShareText(null)).toBe('—');
@@ -86,6 +96,13 @@ describe('the words of the windows of a pair', () => {
     expect(fundingSumText(-0.00004)).toBe('-0.0040 %');
     expect(fundingSumText(0)).toBe('0');
     expect(fundingSumText(null)).toBe('—');
+  });
+
+  // Task 7.4: a sum that rounds to 0.0000 % is written as no payment.
+  it('writes a funding sum rounding to zero as 0', () => {
+    expect(fundingSumText(0.0000001)).toBe('0');
+    expect(fundingSumText(-0.0000004)).toBe('0');
+    expect(fundingSumText(0.0000006)).toBe('+0.0001 %');
   });
 
   it('takes the coin of a pair from its symbol', () => {

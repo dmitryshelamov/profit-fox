@@ -12,8 +12,9 @@ namespace ProfitFox.Domain.ValueObjects.Market;
 /// </param>
 /// <param name="Turnover">The sum of the turnover of the minutes of the window in the currency of the pair.</param>
 /// <param name="Volume">The sum of the volume of the minutes of the window in coins (for a share as the feed tells it).</param>
-/// <param name="BuyVolume">
-///     The sum of the volume the buyers started; null when a minute of the window with trades did not tell it.
+/// <param name="BuyShare">
+///     The share of the volume the buyers started as a fraction, over the minutes of the window that told it; null when those
+///     minutes hold less than 90 % of the volume of the window, or the window has no volume.
 /// </param>
 /// <param name="OpenInterestChange">
 ///     The change of the open interest in coins as a fraction, from the point at the start of the window to the last one;
@@ -25,7 +26,7 @@ public sealed record PairWindow(
     decimal? Change,
     decimal? Turnover,
     decimal? Volume,
-    decimal? BuyVolume,
+    decimal? BuyShare,
     decimal? OpenInterestChange,
     decimal? FundingSum)
 {

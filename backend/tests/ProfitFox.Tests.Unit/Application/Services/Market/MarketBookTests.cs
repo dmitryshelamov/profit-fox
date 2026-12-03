@@ -537,7 +537,7 @@ public sealed class MarketBookTests
             foreach (int hours in new[] { 1, 4 })
             {
                 PairWindow window = WindowOf(pair, hours);
-                Assert.That((window.Change, window.Turnover, window.Volume, window.BuyVolume), Is.EqualTo(((decimal?)0m, (decimal?)(hours * 600m), (decimal?)(hours * 60m), (decimal?)(hours * 60m))), $"{hours} h");
+                Assert.That((window.Change, window.Turnover, window.Volume, window.BuyShare), Is.EqualTo(((decimal?)0m, (decimal?)(hours * 600m), (decimal?)(hours * 60m), (decimal?)1m)), $"{hours} h");
             }
 
             Assert.That(WindowOf(pair, 1).FundingSum, Is.EqualTo(0m), "1 h: the payment was two hours ago");
@@ -570,13 +570,13 @@ public sealed class MarketBookTests
     }
 
     /// <summary>
-    ///     Task 1.2: spec pair-windows «Доля покупок в окне» — «Покупок больше» (the buy volume of the window is the sum of its
-    ///     minutes) and «Покупки неизвестны» (one minute with trades without it leaves the window without one; a minute without
-    ///     trades does not).
+    ///     Task 1.2: spec pair-windows «Доля покупок в окне» — «Покупок больше»; task 7.2: «Покупки неизвестны у одной минуты» —
+    ///     a minute with trades without the buy volume leaves the share over the other minutes; a minute without trades does
+    ///     not count.
     /// </summary>
     [TestCase(false)]
     [TestCase(true)]
-    public void The_buy_volume_of_a_window_is_the_sum_of_its_minutes(bool unknown)
+    public void The_buy_share_of_a_window_is_over_its_minutes_with_a_known_buy_volume(bool unknown)
     {
         DateTimeOffset last = At(14, 36);
         MarketBook book = Book(last.AddMinutes(1));
@@ -592,8 +592,54 @@ public sealed class MarketBookTests
         PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 4);
 
         Assert.That(window.Volume, Is.EqualTo(2_620_000m / 240 * 239).Within(0.0001m), "the minute of 14:26 without trades has no volume");
-        Assert.That(window.BuyVolume, unknown ? Is.Null : Is.EqualTo(1_441_000m / 240 * 239).Within(0.0001m));
+        Assert.That(window.BuyShare, Is.EqualTo(0.55m).Within(0.0000001m), "55 %");
         Assert.That(window.Turnover, Is.Not.Null, "the turnover is counted either way");
+    }
+
+    /// <summary>
+    ///     Task 7.2: «Покупки известны у малой части окна» — after the start the minutes older than 6 hours came without the
+    ///     buy volume: the windows of 1 and 4 hours have a share, those of 8 hours and longer (75 % and less of the volume
+    ///     known) have none.
+    /// </summary>
+    [Test]
+    public void A_window_whose_known_buy_volume_is_under_90_percent_of_its_volume_has_no_buy_share()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        for (DateTimeOffset minute = last.AddHours(-24); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal? bought = minute > last.AddHours(-6) ? 5 : null;
+            book.Apply(Minute("SOLUSDT", minute, open: 100, close: 100, volume: 10) with { BuyVolume = bought });
+        }
+
+        MarketPair pair = book.Snapshot("SOLUSDT")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((WindowOf(pair, 1).BuyShare, WindowOf(pair, 4).BuyShare), Is.EqualTo(((decimal?)0.5m, (decimal?)0.5m)));
+            Assert.That(pair.Windows.Where(window => window.Hours >= 8).Select(window => window.BuyShare), Is.All.Null);
+        });
+    }
+
+    /// <summary>
+    ///     Task 7.2: the edge of 90 % — 9 of the 10 equal minutes known give the share, 8 of 10 do not.
+    /// </summary>
+    [TestCase(9, 0.5)]
+    [TestCase(8, null)]
+    public void The_buy_share_needs_90_percent_of_the_volume_known(int known, double? share)
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        book.Apply(Minute("SOLUSDT", last.AddHours(-1), open: 100, close: 100, volume: 0));
+        for (int index = 0; index < 60; index++)
+        {
+            DateTimeOffset minute = last.AddMinutes(-index);
+            decimal volume = index < 10 ? 60 : 0;
+            decimal? bought = index < known ? 30 : null;
+            book.Apply(Minute("SOLUSDT", minute, open: 100, close: 100, volume: volume) with { BuyVolume = bought });
+        }
+
+        Assert.That(WindowOf(book.Snapshot("SOLUSDT")!, 1).BuyShare, Is.EqualTo((decimal?)share));
     }
 
     /// <summary>
@@ -660,6 +706,31 @@ public sealed class MarketBookTests
         book.Apply(Interest(last, 4_200_000));
 
         Assert.That(WindowOf(book.Snapshot("SOLUSDT")!, 24).OpenInterestChange, Is.EqualTo(counted ? 0.05m : null));
+    }
+
+    /// <summary>
+    ///     Task 7.1: «Лента OI отстала» — the windows end at 14:37 and the last point came at 12:30: no window has a change of
+    ///     open interest; a point 15 minutes before the end is still fresh.
+    /// </summary>
+    [TestCase(127, false)]
+    [TestCase(15, true)]
+    public void A_stale_feed_of_open_interest_leaves_every_window_without_its_change(int minutesOld, bool counted)
+    {
+        DateTimeOffset last = At(14, 36);
+        DateTimeOffset end = last.AddMinutes(1);
+        MarketBook book = Book(end);
+        book.Apply(Minute("SOLUSDT", last.AddHours(-24), open: 100, close: 100));
+        book.Apply(Minute("SOLUSDT", last, open: 100, close: 100));
+        for (DateTimeOffset point = end.AddHours(-25); point <= end.AddMinutes(-minutesOld); point = point.AddMinutes(5))
+        {
+            book.Apply(Interest(point, 1_000));
+        }
+
+        book.Apply(Interest(end.AddMinutes(-minutesOld), 1_100));
+
+        MarketPair pair = book.Snapshot("SOLUSDT")!;
+
+        Assert.That(pair.Windows.Select(window => window.OpenInterestChange is not null), Is.All.EqualTo(counted));
     }
 
     /// <summary>

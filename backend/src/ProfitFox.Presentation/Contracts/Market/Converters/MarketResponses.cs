@@ -84,18 +84,17 @@ public static class MarketResponses
         };
     }
 
-    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6): the share of buys is the buy
-    // volume over the volume, empty without either or with a volume of 0; a share has no open interest and no funding.
+    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest
+    // and no funding.
     private static PairWindowResponse Of(PairWindow window, Exchange exchange)
     {
         bool share = exchange == Exchange.TInvest;
-        decimal? buys = window is { BuyVolume: { } bought, Volume: { } volume and > 0 } ? bought / volume : null;
         return new PairWindowResponse(
             window.Hours,
             (double?)window.Change,
             (double?)window.Turnover,
             (double?)window.Volume,
-            (double?)buys,
+            (double?)window.BuyShare,
             share ? null : (double?)window.OpenInterestChange,
             share ? null : (double?)window.FundingSum);
     }

@@ -31,6 +31,10 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // decision 3): the points come less often than the minutes.
     private static readonly TimeSpan InterestStartGrace = TimeSpan.FromMinutes(15);
 
+    // The least part of the volume of a window whose buy volume must be known for its share of buys (change
+    // add-pair-window-stats, design.md, decision 2): the minutes of the catch-up older than 4–8 hours come without it.
+    private const decimal BuyShareCover = 0.9m;
+
     private static readonly TimeSpan PaymentsKept = TimeSpan.FromHours(48);
     private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
     private readonly Dictionary<string, Pair> _pairs = new Dictionary<string, Pair>(StringComparer.Ordinal);
@@ -337,7 +341,8 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
 
         // The minutes of the longest window, oldest first: each window sums the newest of them.
         LiveMinute[] minutes = [.. pair.Between(end - TimeSpan.FromHours(PairWindow.Lengths[^1]), end)];
-        OpenInterestPoint? newest = pair.InterestNewest;
+        // A last point older than the grace before the end is a stale feed, not a still open interest (design.md, decision 3).
+        OpenInterestPoint? newest = pair.InterestNewest is { } point && point.Time >= end - InterestStartGrace ? point : null;
         var windows = new PairWindow[PairWindow.Lengths.Count];
         for (int index = 0; index < windows.Length; index++)
         {
@@ -370,13 +375,14 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
         return windows;
     }
 
-    // The sums of the minutes opened after the moment; the buy volume is empty when a minute with trades did not tell one, as
-    // that of a candle (spec market-live-feed «Объём покупок свечи из минут»).
+    // The sums of the minutes with trades opened after the moment. The share of buys is over the minutes that told their buy
+    // volume, and only when they hold at least 90 % of the volume of the window (design.md, decision 2).
     private static PairWindow Sums(LiveMinute[] minutes, DateTimeOffset moment, decimal? change)
     {
         decimal turnover = 0;
         decimal volume = 0;
-        decimal? bought = 0;
+        decimal known = 0;
+        decimal bought = 0;
         for (int index = minutes.Length - 1; index >= 0 && minutes[index].OpenTime > moment; index--)
         {
             LiveMinute minute = minutes[index];
@@ -387,10 +393,15 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
 
             turnover += minute.Turnover;
             volume += minute.Volume;
-            bought = bought is { } sum && minute.BuyVolume is { } buy ? sum + buy : null;
+            if (minute.BuyVolume is { } buy)
+            {
+                known += minute.Volume;
+                bought += buy;
+            }
         }
 
-        return new PairWindow(0, change, turnover, volume, bought, null, null);
+        decimal? share = volume > 0 && known > 0 && known >= volume * BuyShareCover ? bought / known : null;
+        return new PairWindow(0, change, turnover, volume, share, null, null);
     }
 
     private Pair PairOf(string symbol)

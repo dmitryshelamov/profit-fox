@@ -54,8 +54,8 @@ public sealed class MarketPairWindowsApiTests
     }
 
     /// <summary>
-    ///     «Окна пары»: seven windows of 1 to 24 hours in order, an empty value null; the share of buys is the buy volume over
-    ///     the volume, null without a buy volume or with a volume of 0.
+    ///     «Окна пары»: seven windows of 1 to 24 hours in order, an empty value null; the share of buys as the book counted it
+    ///     (task 7.2).
     /// </summary>
     [Test]
     public async Task The_page_of_a_pair_carries_its_seven_windows()
@@ -67,7 +67,7 @@ public sealed class MarketPairWindowsApiTests
         Assert.That(sol.Windows!.Select(window => window.Hours), Is.EqualTo(new[] { 1, 4, 8, 12, 16, 20, 24 }));
         Assert.That(sol.Windows![0], Is.EqualTo(new PairWindowResponse(1, 0.0062, 180_000_000, 756_000, 0.58, 0.004, 0)));
         Assert.That(sol.Windows![1].BuyShare, Is.EqualTo(0.55).Within(1e-12), "1 441 000 of 2 620 000");
-        Assert.That(sol.Windows![2].BuyShare, Is.Null, "the buy volume is not known");
+        Assert.That(sol.Windows![2].BuyShare, Is.Null, "too little of the buy volume is known");
         Assert.That(sol.Windows![3].BuyShare, Is.Null, "a volume of 0");
         Assert.That(sol.Windows![6], Is.EqualTo(new PairWindowResponse(24, null, null, null, null, null, null)));
     }
@@ -130,12 +130,12 @@ public sealed class MarketPairWindowsApiTests
     {
         return
         [
-            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 438_480m, 0.004m, 0m),
-            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 1_441_000m, 0.013m, 0m),
+            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
+            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m),
             new PairWindow(8, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
-            new PairWindow(12, 0.0204m, 0m, 0m, 0m, 0.035m, 0.000184m),
-            new PairWindow(16, 0.0112m, 2_080_000_000m, 8_880_000m, 4_528_800m, 0.022m, 0.00031m),
-            new PairWindow(20, 0.0296m, 2_570_000_000m, 10_900_000m, 5_559_000m, 0.01m, 0.00031m),
+            new PairWindow(12, 0.0204m, 0m, 0m, null, 0.035m, 0.000184m),
+            new PairWindow(16, 0.0112m, 2_080_000_000m, 8_880_000m, 0.51m, 0.022m, 0.00031m),
+            new PairWindow(20, 0.0296m, 2_570_000_000m, 10_900_000m, 0.51m, 0.01m, 0.00031m),
             new PairWindow(24, null, null, null, null, null, null)
         ];
     }

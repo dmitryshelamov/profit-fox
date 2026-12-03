@@ -180,6 +180,24 @@ public sealed class MarketPairRepositoryTests
     }
 
     /// <summary>
+    ///     Task 7.3 (design.md, decision 5): the fractions of a window — the change, the share of buys, the change of open
+    ///     interest — are written rounded to 10 places; the sums are written as they are.
+    /// </summary>
+    [Test]
+    public async Task The_fractions_of_a_window_are_written_to_10_places()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        PairWindow[] windows = [new PairWindow(1, 238.42m / 231.25m - 1, 1_620_000_000.123456789m, 6_900_000.5m, 1_441_000m / 2_620_001m, 4_784_000m / 4_622_000m - 1, 0.000184m)];
+        await pairs.ReplaceAsync([Pair("SOLUSDT", 238.42m, Now) with { Windows = windows }], CancellationToken.None);
+
+        PairWindow read = (await pairs.FindAsync("SOLUSDT", CancellationToken.None))!.Pair.Windows.Single();
+
+        Assert.That(
+            read,
+            Is.EqualTo(new PairWindow(1, 0.0310054054m, 1_620_000_000.123456789m, 6_900_000.5m, 0.5499997901m, 0.0350497620m, 0.000184m)));
+    }
+
+    /// <summary>
     ///     Task 2.2: a row written before the windows — by the code of before, or before the first snapshot after the
     ///     deploy — is read with no windows.
     /// </summary>
@@ -237,10 +255,10 @@ public sealed class MarketPairRepositoryTests
     {
         return
         [
-            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 438_480m, 0.004m, 0m),
-            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 1_441_000m, 0.013m, 0m),
+            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
+            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m),
             new PairWindow(8, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
-            new PairWindow(12, 0.0204m, 1_620_000_000.123456789m, 6_900_000.5m, 3_381_000m, null, 0.000184m),
+            new PairWindow(12, 0.0204m, 1_620_000_000.123456789m, 6_900_000.5m, 0.49m, null, 0.000184m),
             new PairWindow(16, null, null, null, null, null, null),
             new PairWindow(20, null, null, null, null, null, null),
             new PairWindow(24, null, null, null, null, null, null)
