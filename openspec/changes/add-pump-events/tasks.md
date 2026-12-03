@@ -89,9 +89,9 @@
 
 ## 7. Фронтенд: отметка на графике пары
 
-- [ ] 7.1 Тесты первыми в `PairChart.test.tsx` и `pair.test.tsx`: сценарии «Отметка пампа на графике» (пять); нажатие
+- [x] 7.1 Тесты первыми в `PairChart.test.tsx` и `pair.test.tsx`: сценарии «Отметка пампа на графике» (пять); нажатие
   на отметку пампа не выбирает идею; у акции MOEX запрос событий отдаёт пусто и отметок нет. Проверка: падают до 7.2.
-- [ ] 7.2 `PairPage.tsx` читает `pairPumps` и передаёт `PairChart`; в `PairChart.tsx` отметки пампа входят в общий
+- [x] 7.2 `PairPage.tsx` читает `pairPumps` и передаёт `PairChart`; в `PairChart.tsx` отметки пампа входят в общий
   `setMarkers`, когда идея не выбрана; цвет `chartColors.pump` в `frontend/src/preview/CandleChart.tsx` (решение 12).
   Проверка: тесты 7.1 зелёные; `npm test`, `npm run lint`, `npm run format:check` и `npm run build` проходят.
 

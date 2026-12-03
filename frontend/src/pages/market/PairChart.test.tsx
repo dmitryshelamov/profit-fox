@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { StrictMode } from 'react';
 
 import { drawn, nextFrame, resetDrawn } from '@/test/chart';
@@ -109,5 +109,113 @@ describe('the volume and the buys less the sells of the chart of a pair', () => 
       { time: time(0), value: 2, color: 'rgba(63, 179, 127, 0.5)' },
       { time: time(1), value: -2, color: 'rgba(229, 72, 77, 0.5)' },
     ]);
+  });
+});
+
+// Change add-pump-events, task 7.1: spec pump-events «Отметка пампа на графике».
+describe('the marks of the pump on the chart of a pair', () => {
+  const sixteen = Date.UTC(2026, 10, 22, 16);
+  const pump = { moment: sixteen, price: 0.00402, rise: 0.34, turnover: 2_100_000 };
+  const pumpMark = (time: number) =>
+    expect.objectContaining({
+      time: time / 1000,
+      position: 'aboveBar',
+      shape: 'square',
+      color: '#F5B84A',
+      text: 'памп +34 %',
+    });
+  const pumpMarks = () =>
+    drawn.markers.filter((mark) => (mark as { text?: string }).text?.startsWith('памп'));
+  const hourly = (from: number, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...candles[0]!,
+      openTime: from + index * hour,
+    }));
+  const chart = (props: Partial<Parameters<typeof PairChart>[0]> = {}) => (
+    <PairChart
+      candles={hourly(sixteen - 50 * hour, 60)}
+      live={null}
+      interest={[]}
+      funding={[]}
+      marks={[]}
+      selected={null}
+      lines={[]}
+      pumps={[pump]}
+      onEdge={() => undefined}
+      onPick={() => undefined}
+      timeframe="1h"
+      {...props}
+    />
+  );
+
+  // Scenario «Отметка на 1h».
+  it('stands over the candle of 15:00 on 1h for the minute closed at 16:00', () => {
+    render(chart());
+
+    expect(pumpMarks()).toEqual([pumpMark(Date.UTC(2026, 10, 22, 15))]);
+  });
+
+  // Scenario «Отметка на 5m».
+  it('stands over the candle of 12:35 on 5m for the minute closed at 12:37', () => {
+    const twelve = Date.UTC(2026, 10, 22, 12);
+    const fiveMinutes = Array.from({ length: 60 }, (_, index) => ({
+      ...candles[0]!,
+      openTime: twelve - 2 * hour + index * 300_000,
+    }));
+    render(
+      chart({
+        candles: fiveMinutes,
+        timeframe: '5m',
+        pumps: [{ ...pump, moment: twelve + 37 * 60_000 }],
+      }),
+    );
+
+    expect(pumpMarks()).toEqual([pumpMark(twelve + 35 * 60_000)]);
+  });
+
+  // Scenario «Раннее событие».
+  it('appears once the candle of an early event is loaded', () => {
+    const { rerender } = render(chart({ candles: hourly(sixteen + 10 * hour, 20) }));
+    expect(pumpMarks()).toEqual([]);
+
+    rerender(chart({ candles: hourly(sixteen - 10 * hour, 40) }));
+
+    expect(pumpMarks()).toEqual([pumpMark(Date.UTC(2026, 10, 22, 15))]);
+  });
+
+  // Scenarios «Выбрана идея» and «Выбор снят».
+  it('is not drawn while an idea is chosen and comes back when the choice is taken off', () => {
+    const mark = {
+      id: 'long-1',
+      time: sixteen - 5 * hour,
+      kind: 'entry' as const,
+      side: 'long',
+      text: '▲ лонг · breakout-long',
+    };
+    const { rerender } = render(chart({ marks: [mark], selected: 'long-1' }));
+    expect(pumpMarks()).toEqual([]);
+    expect(drawn.markers).toHaveLength(1);
+
+    rerender(chart({ marks: [{ ...mark, text: '' }], selected: null }));
+
+    expect(pumpMarks()).toEqual([pumpMark(Date.UTC(2026, 10, 22, 15))]);
+    expect(drawn.markers).toHaveLength(2);
+  });
+
+  it('chooses no idea when its mark is clicked, even on the candle of an idea', () => {
+    const picked: string[] = [];
+    const mark = {
+      id: 'long-1',
+      time: Date.UTC(2026, 10, 22, 15),
+      kind: 'entry' as const,
+      side: 'long',
+      text: '',
+    };
+    render(chart({ marks: [mark], onPick: (id) => picked.push(id) }));
+    const id = (pumpMarks()[0] as { id: string }).id;
+
+    act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 15) / 1000, hoveredObjectId: id }));
+
+    expect(picked).toEqual([]);
   });
 });

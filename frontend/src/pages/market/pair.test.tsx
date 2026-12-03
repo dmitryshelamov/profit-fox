@@ -7,7 +7,7 @@ import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { idea } from '@/test/ideas';
-import { pair } from '@/test/market';
+import { pair, share } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -1596,4 +1596,81 @@ describe('the ideas of a pair', () => {
   function longOpen() {
     return idea({ id: 'long-1' });
   }
+});
+
+// Change add-pump-events, task 7.1: spec pump-events «Отметка пампа на графике» on the page of a pair.
+describe('the marks of the pump on the page of a pair', () => {
+  const ten = Date.UTC(2026, 10, 22, 10);
+  const longOpen = idea({ id: 'long-1', until: Date.UTC(2026, 10, 22, 17) });
+  const pumps = () => json([{ moment: ten, price: 230.5, rise: 0.34, turnover: 2_100_000 }]);
+  const pumpMarks = () =>
+    drawn.markers.filter((mark) => (mark as { text?: string }).text?.startsWith('памп'));
+
+  it('reads the events of the pair and marks the candle of the event', async () => {
+    const requests = routes([], { 'GET /api/market/pairs/SOLUSDT/pumps': pumps });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() =>
+      expect(pumpMarks()).toEqual([
+        expect.objectContaining({ time: Date.UTC(2026, 10, 22, 9) / 1000, text: 'памп +34 %' }),
+      ]),
+    );
+    expect(
+      requests.some(
+        (request) => new URL(request.url).pathname === '/api/market/pairs/SOLUSDT/pumps',
+      ),
+    ).toBe(true);
+  });
+
+  // Scenarios «Выбрана идея» and «Выбор снят».
+  it('takes the mark off while an idea is chosen and puts it back when the choice is taken off', async () => {
+    routes([longOpen], { 'GET /api/market/pairs/SOLUSDT/pumps': pumps });
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
+    await waitFor(() =>
+      expect(drawn.markers).toEqual([expect.objectContaining({ text: '▲ лонг · breakout-long' })]),
+    );
+    expect(pumpMarks()).toEqual([]);
+
+    act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 13) / 1000 }));
+
+    await waitFor(() => expect(history.location.search).not.toContain('idea='));
+    await waitFor(() => expect(pumpMarks()).toHaveLength(1));
+  });
+
+  it('chooses no idea when the mark of the pump is clicked', async () => {
+    routes([longOpen], { 'GET /api/market/pairs/SOLUSDT/pumps': pumps });
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(pumpMarks()).toHaveLength(1));
+    const id = (pumpMarks()[0] as { id: string }).id;
+
+    act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 9) / 1000, hoveredObjectId: id }));
+    await nextFrame();
+
+    expect(history.location.search).not.toContain('idea=');
+  });
+
+  it('has no mark on the page of a share of MOEX, whose events come empty', async () => {
+    const requests = fakeApi({
+      ...baseRoutes(),
+      'GET /api/strategies': () => json([]),
+      'GET /api/market/pairs/SBER': () =>
+        json(share('SBER', 'Сбер Банк', { trading: { open: true, nextOpen: null } })),
+      'GET /api/market/pairs/SBER/chart': (request) =>
+        json({ ...chartPage(request), symbol: 'SBER' }),
+      'GET /api/market/pairs/SBER/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+      'GET /api/market/pairs/SBER/pumps': () => json([]),
+    });
+    renderApp('/market/SBER?timeframe=1h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (request) => new URL(request.url).pathname === '/api/market/pairs/SBER/pumps',
+        ),
+      ).toBe(true),
+    );
+    expect(pumpMarks()).toEqual([]);
+  });
 });

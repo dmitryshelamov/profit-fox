@@ -35,6 +35,8 @@ export const chartColors = {
   exit: '#E7E9EE',
   /** The marks of the selected event or trade. */
   selected: '#F28C28',
+  /** The mark of an event of the pump on the chart of a pair (change add-pump-events). */
+  pump: '#F5B84A',
 } as const;
 
 interface Drawn {
