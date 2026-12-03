@@ -172,7 +172,7 @@ function PumpForm({ saved }: { readonly saved: PumpSettings }) {
                 value={draft[field]}
                 aria-invalid={reasons.length > 0}
                 aria-describedby={reasons.length > 0 ? `${id}-error` : undefined}
-                className={`w-[176px] ${reasons.length > 0 ? 'border-err' : ''}`}
+                className={`w-[176px] ${reasons.length > 0 ? 'border-err!' : ''}`}
                 onChange={(event) => edit(field, event.target.value)}
               />
               {reasons.length > 0 && (
