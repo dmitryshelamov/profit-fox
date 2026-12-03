@@ -1,6 +1,11 @@
 import {
   amountIn,
+  buyShareText,
+  buyShareTone,
   clockText,
+  coinOf,
+  countText,
+  fundingSumText,
   momentText,
   priceIn,
   pumpAgeText,
@@ -49,5 +54,59 @@ describe('the words of an event of the pump', () => {
     expect(pumpSinceText(0.00402, 0.0045)).toBe('с тех пор +11,9 %');
     expect(pumpSinceText(3.0412, 2.9)).toBe('с тех пор -4,6 %');
     expect(pumpSinceText(0.00402, null)).toBe('');
+  });
+});
+
+// Change add-pair-window-stats, task 4.2: the words of the table of windows of a pair.
+describe('the words of the windows of a pair', () => {
+  it('writes a count of coins in thousands, millions and billions with three digits', () => {
+    expect(countText(756_000)).toBe('756 тыс');
+    expect(countText(2_620_000)).toBe('2.62 млн');
+    expect(countText(10_900_000)).toBe('10.9 млн');
+    expect(countText(132_000_000)).toBe('132 млн');
+    expect(countText(1_520)).toBe('1.52 тыс');
+    expect(countText(42.5)).toBe('42.5');
+    expect(countText(3.25e9)).toBe('3.25 млрд');
+    expect(countText(0)).toBe('0');
+    expect(countText(null)).toBe('—');
+  });
+
+  // Task 7.4: the scale is taken after the rounding, so a count just under a step reads in the next one.
+  it('moves a count rounded up to a thousand of its scale into the next scale', () => {
+    expect(countText(999_600)).toBe('1.00 млн');
+    expect(countText(999_400)).toBe('999 тыс');
+    expect(countText(99_996)).toBe('100 тыс');
+    expect(countText(9_999.6)).toBe('10.0 тыс');
+    expect(countText(999.996)).toBe('1.00 тыс');
+    expect(countText(999_999_999)).toBe('1.00 млрд');
+  });
+
+  it('writes the share of buys in whole percent, green above half and red below', () => {
+    expect(buyShareText(0.58)).toBe('58 %');
+    expect(buyShareText(null)).toBe('—');
+    expect(buyShareTone(0.58)).toBe('text-ok');
+    expect(buyShareTone(0.49)).toBe('text-err');
+    expect(buyShareTone(0.5)).toBe('text-text');
+    expect(buyShareTone(0.4994)).toBe('text-text');
+    expect(buyShareTone(null)).toBe('text-text');
+  });
+
+  it('writes the funding paid with its sign and four digits, and a window without payments as 0', () => {
+    expect(fundingSumText(0.000412)).toBe('+0.0412 %');
+    expect(fundingSumText(-0.00004)).toBe('-0.0040 %');
+    expect(fundingSumText(0)).toBe('0');
+    expect(fundingSumText(null)).toBe('—');
+  });
+
+  // Task 7.4: a sum that rounds to 0.0000 % is written as no payment.
+  it('writes a funding sum rounding to zero as 0', () => {
+    expect(fundingSumText(0.0000001)).toBe('0');
+    expect(fundingSumText(-0.0000004)).toBe('0');
+    expect(fundingSumText(0.0000006)).toBe('+0.0001 %');
+  });
+
+  it('takes the coin of a pair from its symbol', () => {
+    expect(coinOf('SOLUSDT')).toBe('SOL');
+    expect(coinOf('1000PEPEUSDT')).toBe('1000PEPE');
   });
 });

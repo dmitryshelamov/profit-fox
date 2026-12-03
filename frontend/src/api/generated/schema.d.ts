@@ -1830,6 +1830,7 @@ export interface components {
             share?: null | components["schemas"]["ShareTermsResponse"];
             trading?: null | components["schemas"]["TradingStateResponse"];
             pump?: null | components["schemas"]["PumpBadgeResponse"];
+            windows?: null | components["schemas"]["PairWindowResponse"][];
         };
         MoveTradeEndRequest: {
             /** Format: int64 */
@@ -1866,6 +1867,22 @@ export interface components {
             timeframe: string;
             loading: boolean;
             openInterest: components["schemas"]["ChartPoint"][];
+        };
+        PairWindowResponse: {
+            /** Format: int32 */
+            hours: number | string;
+            /** Format: double */
+            change: null | number | string;
+            /** Format: double */
+            turnover: null | number | string;
+            /** Format: double */
+            volume: null | number | string;
+            /** Format: double */
+            buyShare: null | number | string;
+            /** Format: double */
+            openInterestChange: null | number | string;
+            /** Format: double */
+            fundingSum: null | number | string;
         };
         ParameterValueResponse: {
             name: string;

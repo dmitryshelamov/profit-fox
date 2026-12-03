@@ -159,6 +159,112 @@ public sealed class MarketPairRepositoryTests
         Assert.That(up.Items.Select(row => row.Pair.Symbol), Is.EqualTo(new[] { "BUSDT", "DUSDT", "AUSDT", "CUSDT", "EUSDT" }));
     }
 
+    /// <summary>
+    ///     Change add-pair-window-stats, task 2.2 (design.md, decision 5): the seven windows of a snapshot are written and read
+    ///     back by the pair alone with the same values, the empty ones empty; the list reads no windows.
+    /// </summary>
+    [Test]
+    public async Task The_windows_of_a_pair_are_written_and_read_by_the_pair_alone()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        MarketPair sol = Pair("SOLUSDT", 238.42m, Now) with { Windows = Windows() };
+        await pairs.ReplaceAsync([Pair("BTCUSDT", 97_000m, Now), sol], CancellationToken.None);
+
+        MarketPair read = (await pairs.FindAsync("SOLUSDT", CancellationToken.None))!.Pair;
+        ListPage<MarketPairRow> page = await pairs.ListAsync(new MarketListQuery(new ListOrder("symbol", false, 1, 50)), CancellationToken.None);
+
+        Assert.That(read.Windows, Is.EqualTo(sol.Windows));
+        Assert.That(read with { Windows = sol.Windows }, Is.EqualTo(sol), "the other fields as before");
+        Assert.That(page.Items.Select(row => (row.Pair.Symbol, row.Pair.Windows.Count)), Is.EqualTo(new[] { ("BTCUSDT", 0), ("SOLUSDT", 0) }), "the list as before, without windows");
+        Assert.That((await pairs.FindAsync("BTCUSDT", CancellationToken.None))!.Pair.Windows, Is.Empty, "a pair written without windows");
+    }
+
+    /// <summary>
+    ///     Task 7.3 (design.md, decision 5): the fractions of a window — the change, the share of buys, the change of open
+    ///     interest — are written rounded to 10 places; the sums are written as they are.
+    /// </summary>
+    [Test]
+    public async Task The_fractions_of_a_window_are_written_to_10_places()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        PairWindow[] windows = [new PairWindow(1, 238.42m / 231.25m - 1, 1_620_000_000.123456789m, 6_900_000.5m, 1_441_000m / 2_620_001m, 4_784_000m / 4_622_000m - 1, 0.000184m)];
+        await pairs.ReplaceAsync([Pair("SOLUSDT", 238.42m, Now) with { Windows = windows }], CancellationToken.None);
+
+        PairWindow read = (await pairs.FindAsync("SOLUSDT", CancellationToken.None))!.Pair.Windows.Single();
+
+        Assert.That(
+            read,
+            Is.EqualTo(new PairWindow(1, 0.0310054054m, 1_620_000_000.123456789m, 6_900_000.5m, 0.5499997901m, 0.0350497620m, 0.000184m)));
+    }
+
+    /// <summary>
+    ///     Task 2.2: a row written before the windows — by the code of before, or before the first snapshot after the
+    ///     deploy — is read with no windows.
+    /// </summary>
+    [Test]
+    public async Task A_row_written_without_windows_is_read_with_none()
+    {
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO market_pairs (symbol, price, change_1h, change_4h, change_24h, turnover_24h, open_interest, open_interest_usdt, funding_rate, next_funding, updated_at, kind) VALUES ('ETHUSDT', 3000, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @Now, 'crypto')",
+            new { Now });
+
+        MarketPair read = (await BenchServices.Get<IMarketPairRepository>().FindAsync("ETHUSDT", CancellationToken.None))!.Pair;
+
+        Assert.That(read.Windows, Is.Empty);
+        Assert.That(await connection.ExecuteScalarAsync<string?>("SELECT windows::text FROM market_pairs WHERE symbol = 'ETHUSDT'"), Is.Null);
+    }
+
+    /// <summary>
+    ///     Task 2.3 (design.md, risks): the snapshot of 1000 pairs with their windows is written in one statement about as fast
+    ///     as without them; the times go to the output of the test.
+    /// </summary>
+    [Test]
+    public async Task The_snapshot_of_1000_pairs_with_windows_is_written_in_one_statement()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        MarketPair[] bare = [.. Enumerable.Range(0, 1000).Select(index => Pair($"P{index:D4}USDT", price: 1 + index, Now))];
+        MarketPair[] full = [.. bare.Select(pair => pair with { Windows = Windows(), UpdatedAt = Now.AddMinutes(1) })];
+        await pairs.ReplaceAsync(bare, CancellationToken.None);
+        await pairs.ReplaceAsync(full, CancellationToken.None);
+
+        TimeSpan without = await Timed(() => pairs.ReplaceAsync(bare, CancellationToken.None));
+        TimeSpan with = await Timed(() => pairs.ReplaceAsync(full, CancellationToken.None));
+        await TestContext.Out.WriteLineAsync($"ReplaceAsync of 1000 pairs: {without.TotalMilliseconds:F0} ms without windows, {with.TotalMilliseconds:F0} ms with them");
+
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        Assert.That(await connection.ExecuteScalarAsync<int>("SELECT count(*) FROM market_pairs WHERE jsonb_array_length(windows) = 7"), Is.EqualTo(1000));
+        Assert.That(with, Is.LessThan(TimeSpan.FromSeconds(5)), "well inside the minute of the scanner");
+    }
+
+    private static async Task<TimeSpan> Timed(Func<Task> write)
+    {
+        TimeSpan best = TimeSpan.MaxValue;
+        for (int run = 0; run < 3; run++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await write();
+            best = watch.Elapsed < best ? watch.Elapsed : best;
+        }
+
+        return best;
+    }
+
+    // The windows of SOLUSDT of the mockup, the longer ones of a pair too young for them empty.
+    private static IReadOnlyList<PairWindow> Windows()
+    {
+        return
+        [
+            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
+            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m),
+            new PairWindow(8, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
+            new PairWindow(12, 0.0204m, 1_620_000_000.123456789m, 6_900_000.5m, 0.49m, null, 0.000184m),
+            new PairWindow(16, null, null, null, null, null, null),
+            new PairWindow(20, null, null, null, null, null, null),
+            new PairWindow(24, null, null, null, null, null, null)
+        ];
+    }
+
     private static bool Same((int, IEnumerable<string>) a, (int, IEnumerable<string>) b)
     {
         return a.Item1 == b.Item1 && a.Item2.SequenceEqual(b.Item2);

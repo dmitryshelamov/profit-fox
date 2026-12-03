@@ -3,6 +3,7 @@ using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Presentation.Contracts.Market.Converters;
 
@@ -73,7 +74,29 @@ public static class MarketResponses
         MarketPairResponse response = pair.Row is { } row
             ? Of(row) with { Kind = kind }
             : new MarketPairResponse(pair.Pair.Symbol, kind, null, null, null, null, null, null, null, null, null, null, [], Exchanges.Name(pair.Pair.Exchange), pair.Pair.Currency);
-        return response with { Exchange = Exchanges.Name(pair.Pair.Exchange), Currency = pair.Pair.Currency, Share = Terms(pair.Pair.Share), Trading = trading };
+        return response with
+        {
+            Exchange = Exchanges.Name(pair.Pair.Exchange),
+            Currency = pair.Pair.Currency,
+            Share = Terms(pair.Pair.Share),
+            Trading = trading,
+            Windows = pair.Row is { Pair.Windows.Count: > 0 } snapshot ? [.. snapshot.Pair.Windows.Select(window => Of(window, snapshot.Pair.Exchange))] : null
+        };
+    }
+
+    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest
+    // and no funding.
+    private static PairWindowResponse Of(PairWindow window, Exchange exchange)
+    {
+        bool share = exchange == Exchange.TInvest;
+        return new PairWindowResponse(
+            window.Hours,
+            (double?)window.Change,
+            (double?)window.Turnover,
+            (double?)window.Volume,
+            (double?)window.BuyShare,
+            share ? null : (double?)window.OpenInterestChange,
+            share ? null : (double?)window.FundingSum);
     }
 
     public static MarketPageResponse Of(MarketPairsResult result)

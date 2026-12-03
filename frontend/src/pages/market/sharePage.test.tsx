@@ -5,7 +5,7 @@ import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { shareIdea } from '@/test/ideas';
-import { share } from '@/test/market';
+import { share, windowsOfSol } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -227,5 +227,27 @@ describe('the words of the state of the trading', () => {
       'торги закрыты · откроются в пятницу в 10:00',
     );
     expect(tradingText({ open: false, nextOpen: null })).toBe('торги закрыты');
+  });
+});
+
+// Change add-pair-window-stats, task 4.1: spec pair-windows «Окна акции» — «Строки акции».
+describe('the windows of a share of MOEX', () => {
+  it('shows the rows of the price, the turnover, the volume and the share of buys, without OI and funding', async () => {
+    const windows = windowsOfSol().map((window) => ({
+      ...window,
+      openInterestChange: null,
+      fundingSum: null,
+    }));
+    routes(share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, windows }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    const table = await screen.findByRole('table', { name: 'Окна пары' });
+    expect(
+      within(table)
+        .getAllByRole('rowheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Цена', 'Оборот, ₽', 'Объём', 'Доля покупок']);
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(8);
+    expect(screen.queryByLabelText('OI')).toBeNull();
   });
 });

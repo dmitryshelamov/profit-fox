@@ -295,6 +295,36 @@ public sealed class MarketBookShareTests
         Assert.That(book.Symbols, Is.Empty);
     }
 
+    /// <summary>
+    ///     Change add-pair-window-stats, task 1.2: spec pair-windows «Окна акции» — «Окно через ночь»: at 11:00 the window of 4
+    ///     hours counts its change from the close of the session before, 300.00, and its turnover from the minutes of 10:00 on;
+    ///     a share has no open interest and no funding in any window.
+    /// </summary>
+    [Test]
+    public void The_window_of_4_hours_at_11_00_is_against_the_close_of_the_session_before_with_the_turnover_of_today()
+    {
+        DateOnly tuesday = Monday.AddDays(1);
+        MarketBook book = Book(Msk(tuesday, 11));
+        book.Apply(Minute(Msk(Monday, 18, 59), 299.95m, volume: 1_000));
+        List<LiveMinute> today = [];
+        for (int minute = 0; minute < 60; minute++)
+        {
+            LiveMinute live = Minute(Msk(tuesday, 10, minute), 309.95m, volume: 10 + minute);
+            today.Add(live);
+            book.Apply(live);
+        }
+
+        MarketPair snapshot = book.Snapshot("SBER")!;
+        PairWindow window = snapshot.Windows.Single(item => item.Hours == 4);
+
+        Assert.That(window.Change, Is.EqualTo(310m / 300m - 1));
+        Assert.That((window.Turnover, window.Volume, window.BuyShare), Is.EqualTo(((decimal?)today.Sum(minute => minute.Turnover), (decimal?)today.Sum(minute => minute.Volume), (decimal?)(4m * 60 / today.Sum(minute => minute.Volume)))));
+        Assert.That(snapshot.Windows.Select(item => (item.OpenInterestChange, item.FundingSum)), Is.All.EqualTo(((decimal?)null, (decimal?)null)));
+        Assert.That(
+            (snapshot.Change1h, snapshot.Change4h, snapshot.Change24h, snapshot.Turnover24h),
+            Is.EqualTo((snapshot.Windows[0].Change, snapshot.Windows[1].Change, snapshot.Windows[6].Change, snapshot.Windows[6].Turnover)));
+    }
+
     private static MarketBook Book(DateTimeOffset now)
     {
         var book = new MarketBook(new FakeTimeProvider(now), TimeSpan.FromSeconds(15));

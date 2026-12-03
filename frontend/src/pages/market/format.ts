@@ -208,3 +208,71 @@ export function pumpSinceText(eventPrice: Value, price: Value): string {
   const percent = (Number(price) / Number(eventPrice) - 1) * 100;
   return `с тех пор ${percent >= 0 ? '+' : ''}${percent.toFixed(1).replace('.', ',')} %`;
 }
+
+/**
+ * A count, as the volume of a window in coins (change add-pair-window-stats): three digits in thousands, millions or
+ * billions from one of each, `756 тыс`, `10.9 млн`; a small count as it is. The scale is taken after the rounding, so
+ * `999 600` reads `1.00 млн`, not `1000 тыс`.
+ */
+export function countText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const count = Number(value);
+  // Three significant digits, the places chosen by the rounded amount: 99.96 reads 100, 9.996 reads 10.0.
+  const three = (amount: number) =>
+    amount.toFixed(Math.abs(amount) >= 99.95 ? 0 : Math.abs(amount) >= 9.995 ? 1 : 2);
+  const scales = [
+    { size: 1e3, word: 'тыс' },
+    { size: 1e6, word: 'млн' },
+    { size: 1e9, word: 'млрд' },
+  ] as const;
+  if (count === 0) {
+    return '0';
+  }
+
+  // The largest scale the count reaches, then up while the rounded amount reads a thousand of it.
+  let scale: { readonly size: number; readonly word: string } = { size: 1, word: '' };
+  for (const next of scales) {
+    if (Math.abs(count) >= next.size || Math.abs(Number(three(count / scale.size))) >= 1000) {
+      scale = next;
+    }
+  }
+
+  return scale.word === '' ? three(count) : `${three(count / scale.size)} ${scale.word}`;
+}
+
+/** The share of the volume the buyers started in whole percent: `58 %`; a dash for none. */
+export function buyShareText(value: Value): string {
+  return none(value) ? '—' : `${Math.round(Number(value) * 100)} %`;
+}
+
+/** The tone of the share of buys by its whole percent: green above 50 %, red below, plain at 50 % or none. */
+export function buyShareTone(value: Value): string {
+  if (none(value)) {
+    return 'text-text';
+  }
+
+  const percent = Math.round(Number(value) * 100);
+  return percent === 50 ? 'text-text' : percent > 50 ? 'text-ok' : 'text-err';
+}
+
+/**
+ * The sum of the funding payments of a window as a percent with its sign and four digits; `0` for a window without one and
+ * for a sum that rounds to `0.0000 %`.
+ */
+export function fundingSumText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const percent = Number(value) * 100;
+  const digits = percent.toFixed(4);
+  return Number(digits) === 0 ? '0' : `${percent > 0 ? '+' : ''}${digits} %`;
+}
+
+/** The coin of a USDT pair: its symbol without `USDT`. */
+export function coinOf(symbol: string): string {
+  return symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
+}
