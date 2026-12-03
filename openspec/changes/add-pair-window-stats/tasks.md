@@ -29,15 +29,15 @@
 
 ## 2. Хранение окон в снимке
 
-- [ ] 2.1 Миграция `market_pairs.windows jsonb NULL` следующим свободным номером в
+- [x] 2.1 Миграция `market_pairs.windows jsonb NULL` следующим свободным номером в
   `ProfitFox.Infrastructure/Persistence/Postgres/FluentMigrator/Migrations` (решение 5); `Down` удаляет колонку.
   Проверка: интеграционные тесты поднимают базу с миграцией без ошибок.
-- [ ] 2.2 Тесты в `backend/tests/ProfitFox.Tests.Integration/.../Market/MarketPairRepositoryTests.cs`. Проверка: тесты
+- [x] 2.2 Тесты в `backend/tests/ProfitFox.Tests.Integration/.../Market/MarketPairRepositoryTests.cs`. Проверка: тесты
   падают без записи окон. Что проверяют:
   - `ReplaceAsync` → `FindAsync` возвращает семь окон с теми же значениями, пустые — пустыми;
   - пара без окон (снимок со старым кодом) читается с пустым списком;
   - `ListAsync` работает как раньше.
-- [ ] 2.3 `MarketPairRepositoryQueries` и `MarketPairRepository` (решение 5): массив `text[]` окон в `unnest` с
+- [x] 2.3 `MarketPairRepositoryQueries` и `MarketPairRepository` (решение 5): массив `text[]` окон в `unnest` с
   приведением к `jsonb`, чтение колонки только в `FindAsync`. Проверка: тесты 2.2 зелёные. Тест `ReplaceAsync` на 1000
   пар с окнами проходит; время записи — в заметках сессии рядом со временем без окон.
 

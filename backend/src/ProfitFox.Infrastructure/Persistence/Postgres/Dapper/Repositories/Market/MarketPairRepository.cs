@@ -11,6 +11,7 @@ using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Market.Converters;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Market.Queries;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Market;
@@ -44,6 +45,7 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
         command.Parameters.Add(Array("Lot", NpgsqlDbType.Numeric, pairs.Select(pair => (object?)pair.Share?.Lot)));
         command.Parameters.Add(Array("PriceStep", NpgsqlDbType.Numeric, pairs.Select(pair => (object?)pair.Share?.PriceStep)));
         command.Parameters.Add(Array("ShortEnabled", NpgsqlDbType.Boolean, pairs.Select(pair => (object?)pair.Share?.ShortEnabled)));
+        command.Parameters.Add(Array("Windows", NpgsqlDbType.Text, pairs.Select(pair => (object?)PairWindowsJson.Write(pair.Windows))));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -64,7 +66,7 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
     public async Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
-        Row[] rows = [.. await connection.QueryAsync<Row>(new CommandDefinition($"SELECT {MarketListQueries.Columns} FROM market_pairs m WHERE m.symbol = @Symbol", new { Symbol = symbol }, cancellationToken: cancellationToken))];
+        Row[] rows = [.. await connection.QueryAsync<Row>(new CommandDefinition(MarketPairRepositoryQueries.Find, new { Symbol = symbol }, cancellationToken: cancellationToken))];
         return rows.Length == 0 ? null : (await WithIdeas(connection, rows, pumpSince, cancellationToken))[0];
     }
 
@@ -173,6 +175,9 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
 
         public bool? ShortEnabled { get; init; }
 
+        // The windows as jsonb text; read by the pair alone, null in the list.
+        public string? Windows { get; init; }
+
         public MarketPair ToDomain()
         {
             InstrumentKind kind = InstrumentKinds.TryParse(Kind, out InstrumentKind known) ? known : InstrumentKind.Crypto;
@@ -183,7 +188,8 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
             return new MarketPair(Symbol, Price, Change1h, Change4h, Change24h, Turnover24h, OpenInterest, OpenInterestUsdt, FundingRate, NextFunding, UpdatedAt, kind)
             {
                 Exchange = exchange,
-                Share = share
+                Share = share,
+                Windows = PairWindowsJson.Read(Windows)
             };
         }
     }
