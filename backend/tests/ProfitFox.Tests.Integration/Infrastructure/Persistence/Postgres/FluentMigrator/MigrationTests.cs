@@ -42,7 +42,9 @@ public sealed class MigrationTests
 
     private static readonly string[] CandidateTables = ["candidate_attempts", "candidate_days", "candidate_events", "candidate_groups", "candidate_lease", "candidate_profiles"];
 
-    private static readonly string[] Tables = [.. BacktestTables.Concat(IdeaTables).Concat(ScoreTables).Concat(AccountTables).Concat(TradeTables).Concat(CandidateTables).Order(StringComparer.Ordinal)];
+    private static readonly string[] PumpTables = ["pump_events", "pump_settings"];
+
+    private static readonly string[] Tables = [.. BacktestTables.Concat(IdeaTables).Concat(ScoreTables).Concat(AccountTables).Concat(TradeTables).Concat(CandidateTables).Concat(PumpTables).Order(StringComparer.Ordinal)];
 
     [SetUp]
     public async Task Empty()
@@ -72,7 +74,7 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L, 202612020003L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L, 202612020003L, 202612030001L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
     }
 
@@ -436,7 +438,7 @@ public sealed class MigrationTests
 
         runner.MigrateDown(202611280002);
 
-        Assert.That(await TablesOf(connectionString), Is.EqualTo(Tables.Except(AccountTables).Except(TradeTables).Except(CandidateTables).ToArray()));
+        Assert.That(await TablesOf(connectionString), Is.EqualTo(Tables.Except(AccountTables).Except(TradeTables).Except(CandidateTables).Except(PumpTables).ToArray()));
     }
 
     /// <summary>
@@ -542,7 +544,7 @@ public sealed class MigrationTests
         runner.MigrateUp(202611280008);
         string[] all = await TablesOf(connectionString);
         // The charges for the carry come later (change take-moex-idea-trades), the tables of the candidates too.
-        Assert.That(all, Is.EqualTo(Tables.Except(["trade_carry"]).Except(CandidateTables).ToArray()));
+        Assert.That(all, Is.EqualTo(Tables.Except(["trade_carry"]).Except(CandidateTables).Except(PumpTables).ToArray()));
 
         await connection.ExecuteAsync("INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at) VALUES ('00000000-0000-0000-0000-00000000000a', 'Основной', 'k1', '\\x00', '\\x00', '\\x00', 1, now()), ('00000000-0000-0000-0000-00000000000b', 'Суб', 'k2', '\\x00', '\\x00', '\\x00', 2, now())");
         await AddTrade(connection, "00000000-0000-0000-0000-00000000000a", "BTCUSDT", "open");
@@ -993,6 +995,40 @@ public sealed class MigrationTests
 
         Assert.That(await connection.QueryAsync<string>(columns), Is.Empty);
         Assert.That(await connection.ExecuteScalarAsync<decimal>("SELECT exit_price FROM candidate_attempts"), Is.EqualTo(101.5m));
+        await BenchDatabase.DropDatabase(connectionString);
+    }
+
+    /// <summary>
+    ///     Change add-pump-events, task 2.1 (design.md, decision 6): the events of the pump keep one row per pair and moment,
+    ///     the settings one row with the id 1 and none until the first save, and down removes both tables only.
+    /// </summary>
+    [Test]
+    public async Task The_pump_tables_come_keep_one_event_per_moment_and_one_row_of_settings_and_go_back()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+        await using var connection = new NpgsqlConnection(connectionString);
+        const string tables = "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'pump%' ORDER BY table_name";
+        var registrations = new ServiceCollection();
+        PostgresRegistrar.Configure(BenchDatabase.Settings(connectionString), registrations);
+        await using ServiceProvider services = registrations.BuildServiceProvider();
+        using IServiceScope scope = services.CreateScope();
+        IMigrationRunner runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        runner.MigrateUp(202612030001);
+
+        Assert.That(await connection.QueryAsync<string>(tables), Is.EqualTo(PumpTables));
+        Assert.That(await connection.ExecuteScalarAsync<long>("SELECT count(*) FROM pump_settings"), Is.Zero, "no row before the first save");
+        const string pump = "INSERT INTO pump_events (symbol, moment, price, rise, turnover) VALUES ('FIGHTUSDT', '2026-12-02T16:00:00Z', 0.00402, 0.34, 2100000)";
+        await connection.ExecuteAsync(pump);
+        PostgresException? twice = Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync(pump));
+        Assert.That(twice!.SqlState, Is.EqualTo(PostgresErrorCodes.UniqueViolation));
+        PostgresException? second = Assert.ThrowsAsync<PostgresException>(() => connection.ExecuteAsync(
+            "INSERT INTO pump_settings (id, enabled, rise_percent, window_hours, turnover_usdt, pause_hours, shown_hours, updated_at) VALUES (2, true, 30, 6, 600000, 72, 24, now())"));
+        Assert.That(second!.SqlState, Is.EqualTo(PostgresErrorCodes.CheckViolation));
+
+        runner.MigrateDown(202612020003);
+
+        Assert.That(await connection.QueryAsync<string>(tables), Is.Empty);
+        Assert.That(await TablesOf(connectionString), Does.Contain("candidate_attempts"));
         await BenchDatabase.DropDatabase(connectionString);
     }
 

@@ -40,6 +40,8 @@ internal static class PostgresRegistrar
         services.AddSingleton<IScannerLeaseRepository, ScannerLeaseRepository>();
         services.AddSingleton<IIdeaRepository, IdeaRepository>();
         services.AddSingleton<IMarketPairRepository, MarketPairRepository>();
+        services.AddSingleton<IPumpEventRepository, PumpEventRepository>();
+        services.AddSingleton<IPumpSettingsRepository, PumpSettingsRepository>();
         services.AddSingleton<ISavedFilterRepository, SavedFilterRepository>();
         services.AddSingleton<ILabelWeightRepository, LabelWeightRepository>();
         services.AddSingleton<IExchangeAccountRepository, ExchangeAccountRepository>();

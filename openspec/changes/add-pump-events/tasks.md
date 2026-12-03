@@ -24,15 +24,15 @@
 
 ## 2. Хранение: таблицы и репозитории
 
-- [ ] 2.1 Миграция `pump_events` и `pump_settings` следующим свободным номером в
+- [x] 2.1 Миграция `pump_events` и `pump_settings` следующим свободным номером в
   `ProfitFox.Infrastructure/Persistence/Postgres/FluentMigrator/Migrations` (решение 6). Проверка: интеграционные тесты
   поднимают базу с миграцией без ошибок; `Down` убирает обе таблицы.
-- [ ] 2.2 Тесты `PumpEventRepositoryTests.cs` и `PumpSettingsRepositoryTests.cs` рядом с
+- [x] 2.2 Тесты `PumpEventRepositoryTests.cs` и `PumpSettingsRepositoryTests.cs` рядом с
   `MarketPairRepositoryTests.cs`: запись двух событий; повтор события с тем же `(symbol, moment)` не добавляет строку;
   `LatestAsync` отдаёт по одному последнему событию на пару; `ListAsync` — поздние первыми с пределом; сценарии
   «Хранение событий»; настройки — «До первого сохранения», «Настройки сохранены», второе сохранение заменяет первое.
   Проверка: падают до 2.3.
-- [ ] 2.3 `IPumpEventRepository` и `IPumpSettingsRepository` в `Domain/Repositories`, репозитории на Dapper с запросами
+- [x] 2.3 `IPumpEventRepository` и `IPumpSettingsRepository` в `Domain/Repositories`, репозитории на Dapper с запросами
   в `Queries` (решение 7), регистрация в `PostgresRegistrar`. Проверка: тесты 2.2 зелёные.
 
 ## 3. Сканер: события на живых минутах, при догоне и смена настроек
