@@ -43,11 +43,11 @@
 
 ## 3. API пары
 
-- [ ] 3.1 Тесты API одной пары в `backend/tests/ProfitFox.Tests.Integration/Presentation/Controllers` (рядом с
+- [x] 3.1 Тесты API одной пары в `backend/tests/ProfitFox.Tests.Integration/Presentation/Controllers` (рядом с
   `MarketShareApiTests.cs`). Проверка: тесты падают без поля. Сценарии требования «Окна в ответе пары»: «Окна пары» и
   «Список без окон». Плюс: `buyShare` — частное сумм, `null` при нулевом объёме; у акции `openInterestChange` и
   `fundingSum` — `null`.
-- [ ] 3.2 `PairWindowResponse` и поле `Windows` в `MarketPairResponse`, конвертер в `MarketResponses` (заполняется только
+- [x] 3.2 `PairWindowResponse` и поле `Windows` в `MarketPairResponse`, конвертер в `MarketResponses` (заполняется только
   для одной пары), `GetMarketPairQueryHandler` (решение 6). Проверка: тесты 3.1 зелёные; `schema.d.ts` пересобран
   против API этой ветки и получил только добавления.
 

@@ -9,6 +9,8 @@ namespace ProfitFox.Presentation.Contracts.Market;
 ///     <c>bybit</c> or <c>tinvest</c>, <see cref="Currency" /> of the price and the turnover — <c>USDT</c> or <c>RUB</c>,
 ///     <see cref="Share" /> — the terms of a share, and <see cref="Trading" /> — the state of its trading on its page.
 ///     <see cref="Pump" /> — its last event of the pump not older than the showing of the settings (change add-pump-events).
+///     <see cref="Windows" /> — the windows of 1 to 24 hours of the page of one pair (change add-pair-window-stats); null in
+///     the rows of the list and for a pair whose snapshot has none yet.
 /// </summary>
 public sealed record MarketPairResponse(
     string Symbol,
@@ -28,7 +30,23 @@ public sealed record MarketPairResponse(
     string Currency,
     ShareTermsResponse? Share = null,
     TradingStateResponse? Trading = null,
-    PumpBadgeResponse? Pump = null);
+    PumpBadgeResponse? Pump = null,
+    IReadOnlyList<PairWindowResponse>? Windows = null);
+
+/// <summary>
+///     A window of the snapshot of a pair (change add-pair-window-stats, spec pair-windows): its length in hours, the change
+///     of the price as a fraction, the turnover in the currency of the pair, the volume, the share of the volume the buyers
+///     started as a fraction, the change of the open interest in coins as a fraction and the sum of the funding payments as a
+///     fraction. An empty value is null; a share has no open interest and no funding.
+/// </summary>
+public sealed record PairWindowResponse(
+    int Hours,
+    double? Change,
+    double? Turnover,
+    double? Volume,
+    double? BuyShare,
+    double? OpenInterestChange,
+    double? FundingSum);
 
 /// <summary>
 ///     The terms of a share (change add-moex-shares, spec market-history «Условия акции»): its <c>uid</c> at T-Invest, the name
