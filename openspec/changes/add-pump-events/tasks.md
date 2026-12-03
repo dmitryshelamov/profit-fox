@@ -51,17 +51,17 @@
 
 ## 4. API: памп в списке пар, события пары, настройки
 
-- [ ] 4.1 Тесты в `MarketPairRepositoryTests.cs` и новый `MarketPumpApiTests.cs` в
+- [x] 4.1 Тесты в `MarketPairRepositoryTests.cs` и новый `MarketPumpApiTests.cs` в
   `backend/tests/ProfitFox.Tests.Integration/Presentation/Controllers` (по образцу `InstrumentKindApiTests.cs` и
   `RiskControllerTests.cs`): сценарии «Памп в списке пар» (пять), «События пары» (три), «Настройки пампа» (два),
   «Границы настроек пампа» — отказ 422 с именем поля и нетронутые прежние настройки, «Новые настройки и события» —
   «Срок показа сократили» и «Старое событие цело»; памп есть и в ответе `GET /api/market/pairs/{symbol}`. Проверка:
   падают до 4.2.
-- [ ] 4.2 `MarketPairRow.Pump`, `MarketListQuery.PumpsOnly` и `PumpSince`, поле `pump` в `ListFields.Market` и
+- [x] 4.2 `MarketPairRow.Pump`, `MarketListQuery.PumpsOnly` и `PumpSince`, поле `pump` в `ListFields.Market` и
   `ListColumns.Market`, условие и второй запрос значков в `MarketPairRepository` (`ListAsync`, `FindAsync`) (решение
   9); обработчики `GetMarketPairsQuery` и `GetMarketPairQuery` считают `PumpSince` от `TimeProvider` и срока показа
   из `IPumpSettingsRepository`. Проверка: тесты списка из 4.1 зелёные.
-- [ ] 4.3 `MarketController` (решение 10): параметр `pumpsOnly` с XML-описанием, `MarketPairResponse.Pump`, запрос
+- [x] 4.3 `MarketController` (решение 10): параметр `pumpsOnly` с XML-описанием, `MarketPairResponse.Pump`, запрос
   `GET pairs/{symbol}/pumps` (`ListPairPumps`) с `GetPairPumpsQuery`; `GET` и `PUT pump-settings` с
   `GetPumpSettingsQuery` и `SavePumpSettingsCommand`, отказ — 422 `ErrorResponse`. Проверка: все тесты 4.1 зелёные,
   `dotnet build` без предупреждений, `dotnet format --verify-no-changes` не добавляет новых замечаний.

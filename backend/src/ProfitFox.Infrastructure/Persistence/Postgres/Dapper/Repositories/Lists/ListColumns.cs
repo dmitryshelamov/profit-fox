@@ -16,6 +16,12 @@ internal static class ListColumns
 {
     public const string OpenIdeasOfPair = "(SELECT count(*) FROM ideas o WHERE o.symbol = m.symbol AND o.state = 'open')";
 
+    /// <summary>
+    ///     The moment of the last event of the pump of the pair after <c>@PumpSince</c>, null without one (change
+    ///     add-pump-events, design.md, decision 9): the column «Памп», sorted and chosen by.
+    /// </summary>
+    public const string PumpOfPair = "(SELECT max(p.moment) FROM pump_events p WHERE p.symbol = m.symbol AND p.moment > @PumpSince)";
+
     public const string StrategyName = "COALESCE(s.name, i.strategy_name)";
 
     // An open idea counts by its result now, a closed one by its outcome.
@@ -50,6 +56,7 @@ internal static class ListColumns
         ["turnover24h"] = "m.turnover_24h",
         ["openInterest"] = "m.open_interest_usdt",
         ["fundingRate"] = "m.funding_rate",
+        ["pump"] = PumpOfPair,
         ["ideas"] = OpenIdeasOfPair
     };
 

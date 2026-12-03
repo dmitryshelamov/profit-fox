@@ -4,6 +4,7 @@ using MediatR;
 
 using Microsoft.AspNetCore.Mvc;
 
+using ProfitFox.Application.Commands.Market.SavePumpSettings;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Queries.Filters;
 using ProfitFox.Application.Queries.Ideas;
@@ -40,6 +41,7 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     /// <param name="timeframe">The timeframe of an open idea.</param>
     /// <param name="filter">A saved filter of «Рынок».</param>
     /// <param name="kind">The kind of the pair: <c>crypto</c>, <c>stock</c> or <c>moex</c> for the shares of MOEX; every kind when not given.</param>
+    /// <param name="pumpsOnly">Only pairs with an event of the pump not older than the showing of the settings of the pump.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("pairs", Name = "ListMarketPairs")]
     [ProducesResponseType<MarketPageResponse>(StatusCodes.Status200OK)]
@@ -55,9 +57,10 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
         [FromQuery] string? timeframe,
         [FromQuery] Guid? filter,
         [FromQuery] string? kind,
+        [FromQuery] bool? pumpsOnly,
         CancellationToken cancellation)
     {
-        var query = new GetMarketPairsQuery(new ListRequest(sort, direction, page, pageSize, filter), search, ideasOnly == true, strategy, timeframe, kind);
+        var query = new GetMarketPairsQuery(new ListRequest(sort, direction, page, pageSize, filter), search, ideasOnly == true, strategy, timeframe, kind, pumpsOnly == true);
         return await Answer<MarketPageResponse>(async () => MarketResponses.Of(await sender.Send(query, cancellation)));
     }
 
@@ -110,6 +113,51 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
             To: to is { } end ? DateTimeOffset.FromUnixTimeMilliseconds(end) : null,
             Around: idea);
         return await Answer<IdeaPageResponse>(async () => IdeaResponses.Of(await sender.Send(query, cancellation)));
+    }
+
+    /// <summary>
+    ///     The events of the pump of the pair, the latest first, at most 200 (change add-pump-events, spec pump-events «События
+    ///     пары»); the pair is looked up as the chart looks it up, and one outside the set is not found.
+    /// </summary>
+    [HttpGet("pairs/{symbol}/pumps", Name = "ListPairPumps")]
+    [ProducesResponseType<IReadOnlyList<PumpEventResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<IReadOnlyList<PumpEventResponse>>> Pumps(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<IReadOnlyList<PumpEventResponse>>(async () => await sender.Send(new GetPairPumpsQuery(symbol), cancellation) is { } events
+            ? events.Select(MarketResponses.Of).ToList()
+            : NotFound(symbol));
+    }
+
+    /// <summary>
+    ///     The settings of the pump (change add-pump-events, spec pump-events «Настройки пампа»); before the first save, the
+    ///     defaults.
+    /// </summary>
+    [HttpGet("pump-settings", Name = "GetPumpSettings")]
+    [ProducesResponseType<PumpSettingsResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<PumpSettingsResponse>> PumpSettings(CancellationToken cancellation)
+    {
+        return MarketResponses.Of(await sender.Send(new GetPumpSettingsQuery(), cancellation));
+    }
+
+    /// <summary>
+    ///     Saves the settings of the pump in place of those before: the scanner takes them for the next minutes, the events
+    ///     already raised stay. A value out of its bounds is 422 at its field, and nothing is saved.
+    /// </summary>
+    [HttpPut("pump-settings", Name = "SavePumpSettings")]
+    [ProducesResponseType<PumpSettingsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<PumpSettingsResponse>> SavePumpSettings(PumpSettingsRequest request, CancellationToken cancellation)
+    {
+        try
+        {
+            return MarketResponses.Of(await sender.Send(new SavePumpSettingsCommand(MarketResponses.Of(request)), cancellation));
+        }
+        catch (PumpSettingsRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Problems.Select(problem => new RequestError(problem.Code, problem.Reason) { Field = problem.Field })]));
+        }
     }
 
     /// <summary>

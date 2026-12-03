@@ -8,6 +8,7 @@ namespace ProfitFox.Presentation.Contracts.Market;
 ///     add-instrument-kind-filter, decision 4), or <c>moex</c> for a share (change add-moex-shares). <see cref="Exchange" /> —
 ///     <c>bybit</c> or <c>tinvest</c>, <see cref="Currency" /> of the price and the turnover — <c>USDT</c> or <c>RUB</c>,
 ///     <see cref="Share" /> — the terms of a share, and <see cref="Trading" /> — the state of its trading on its page.
+///     <see cref="Pump" /> — its last event of the pump not older than the showing of the settings (change add-pump-events).
 /// </summary>
 public sealed record MarketPairResponse(
     string Symbol,
@@ -26,7 +27,8 @@ public sealed record MarketPairResponse(
     string Exchange,
     string Currency,
     ShareTermsResponse? Share = null,
-    TradingStateResponse? Trading = null);
+    TradingStateResponse? Trading = null,
+    PumpBadgeResponse? Pump = null);
 
 /// <summary>
 ///     The terms of a share (change add-moex-shares, spec market-history «Условия акции»): its <c>uid</c> at T-Invest, the name

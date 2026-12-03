@@ -144,7 +144,7 @@ public sealed class MemoryMarketPairRepository : IMarketPairRepository
         throw new NotSupportedException("The list of the market is that of the database.");
     }
 
-    public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken)
+    public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null)
     {
         return Task.FromResult(Pairs.FirstOrDefault(pair => pair.Symbol == symbol) is { } pair ? new MarketPairRow(pair, []) : null);
     }

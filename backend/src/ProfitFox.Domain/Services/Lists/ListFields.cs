@@ -38,6 +38,7 @@ public static class ListFields
         new ListField("turnover24h", "Оборот 24 ч", FieldType.Number, FieldPlace.Market, ListField.Millions),
         new ListField("openInterest", "OI", FieldType.Number, FieldPlace.Market, ListField.Millions),
         new ListField("fundingRate", "Фандинг", FieldType.Number, FieldPlace.Market, ListField.Percent),
+        new ListField("pump", "Памп", FieldType.Time, FieldPlace.Market),
         new ListField("ideas", "Идеи", FieldType.Number, FieldPlace.Market)
     ];
 

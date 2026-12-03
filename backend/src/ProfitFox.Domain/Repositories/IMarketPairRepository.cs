@@ -20,7 +20,11 @@ public interface IMarketPairRepository
     /// </summary>
     Task<ListPage<MarketPairRow>> ListAsync(MarketListQuery query, CancellationToken cancellationToken);
 
-    Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken);
+    /// <summary>
+    ///     The row of a pair; with <paramref name="pumpSince" />, with its last event of the pump after that moment (change
+    ///     add-pump-events, design.md, decision 9).
+    /// </summary>
+    Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null);
 
     /// <summary>
     ///     How many pairs and open ideas match the conditions, and how many there are.
