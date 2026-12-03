@@ -253,6 +253,27 @@ public sealed class MarketBookTests
         Assert.That(book.Snapshot("BTCUSDT")!.Kind, Is.EqualTo(InstrumentKind.Crypto));
     }
 
+    /// <summary>
+    ///     Change add-pump-events, task 1.2 (design.md, decision 3): the kind of a pair comes from the last set of pairs; a
+    ///     share of MOEX and a symbol the book does not know have none.
+    /// </summary>
+    [Test]
+    public void The_kind_of_a_pair_is_that_of_the_set_of_pairs_and_none_for_a_share_or_an_unknown_symbol()
+    {
+        MarketBook book = Book(Ten.AddMinutes(1));
+        var sber = Instrument.ShareOf("sber", "SBER", new ShareTerms("uid-sber", "Сбер Банк", 10, 0.01m, ShortEnabled: true));
+        book.Apply(new MarketPairs([new Instrument("btc", "BTCUSDT"), new Instrument("tsla", "TSLAUSDT", InstrumentKind.Stock)]) { Shares = [sber] });
+        book.Apply(Minute("SBER", Ten.AddMinutes(-1), open: 1, close: 1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(book.KindOf("BTCUSDT"), Is.EqualTo(InstrumentKind.Crypto));
+            Assert.That(book.KindOf("TSLAUSDT"), Is.EqualTo(InstrumentKind.Stock));
+            Assert.That(book.KindOf("SBER"), Is.Null, "a share of MOEX");
+            Assert.That(book.KindOf("NOSUCHUSDT"), Is.Null, "an unknown symbol");
+        });
+    }
+
     [Test]
     public void A_minute_older_than_a_day_and_an_hour_before_the_newest_is_dropped()
     {

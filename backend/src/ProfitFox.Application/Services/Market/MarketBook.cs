@@ -181,6 +181,15 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     }
 
     /// <summary>
+    ///     The kind of a pair of the last set of pairs (change add-pump-events, design.md, decision 3); null for a share of
+    ///     MOEX and for a symbol the set does not hold.
+    /// </summary>
+    public InstrumentKind? KindOf(string symbol)
+    {
+        return _kinds.TryGetValue(symbol, out InstrumentKind kind) ? kind : null;
+    }
+
+    /// <summary>
     ///     Whether the symbol is a share of the last set of shares (change add-moex-shares).
     /// </summary>
     public bool IsShare(string symbol)
