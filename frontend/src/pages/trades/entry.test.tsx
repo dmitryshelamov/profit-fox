@@ -15,6 +15,7 @@ import {
   shareRiskState,
   shareSettings,
   trade,
+  tradePage,
 } from '@/test/trades';
 
 const main: Account = {
@@ -927,5 +928,150 @@ describe('the entry dialog of a share', () => {
         { ideaId: 'idea-sber', accountId: 'a9', amount: 10000 },
       ]),
     );
+  });
+});
+
+// Change add-manual-trades, task 6.2: spec manual-trades «Окно ручного входа».
+describe('the window of the entry by hand', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const manualPreview = (overrides: Partial<EntryPreview> = {}) =>
+    preview({
+      price: 238.42,
+      ideaEntry: null,
+      ideaStop: null,
+      ideaTarget: null,
+      stop: 231.27,
+      stopSource: 'limit',
+      limitStop: 231.27,
+      target: null,
+      targetDistance: null,
+      profitAtTarget: null,
+      until: null,
+      checks: preview().checks.filter((check) => check.code !== 'idea' && check.code !== 'time'),
+      ...overrides,
+    });
+
+  function pageRoutes(extra: Record<string, FakeRoute> = {}) {
+    return fakeApi({
+      ...baseRoutes(),
+      'GET /api/strategies': () => json([]),
+      'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT', { price: 238.42 })),
+      'GET /api/market/pairs/SOLUSDT/chart': () =>
+        json({
+          symbol: 'SOLUSDT',
+          timeframe: '1h',
+          loading: false,
+          candles: [],
+          funding: [],
+          historyEnd: true,
+        }),
+      'GET /api/market/pairs/SOLUSDT/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+      'GET /api/market/pairs/SOLUSDT/pumps': () => json([]),
+      'GET /api/accounts': () => json([main]),
+      'GET /api/risk/bybit/state': () => json(riskState()),
+      'GET /api/trades': tradePage([]),
+      'POST /api/trades/manual/preview': () => json(manualPreview()),
+      ...extra,
+    });
+  }
+
+  async function openWindow(side: 'Лонг' | 'Шорт' = 'Лонг') {
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    const button = await screen.findByRole('button', { name: side });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    return within(await screen.findByRole('dialog', { name: 'Вход в сделку' }));
+  }
+
+  // Scenario «Кнопка лонга».
+  it('names the buy and its amount on the button once every check passed', async () => {
+    pageRoutes();
+    const dialog = await openWindow();
+
+    const buy = await dialog.findByRole('button', { name: 'Купить на 100 USDT' });
+    await waitFor(() => expect(buy).toBeEnabled());
+  });
+
+  // Scenario «Кнопка шорта».
+  it('names the sell on the button of a short', async () => {
+    const requests = pageRoutes({
+      'POST /api/trades/manual/preview': () => json(manualPreview({ side: 'short' })),
+    });
+    const dialog = await openWindow('Шорт');
+
+    expect(await dialog.findByRole('button', { name: 'Продать на 100 USDT' })).toBeInTheDocument();
+    expect(dialog.getByText('шорт')).toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await bodiesOf(requests, 'POST', '/api/trades/manual/preview'))[0]).toMatchObject({
+        symbol: 'SOLUSDT',
+        side: 'short',
+      }),
+    );
+  });
+
+  // Scenario «Расстояние до стопа»: and the count is asked again with the typed stop.
+  it('tells how far the typed stop is from the price and counts the entry with it', async () => {
+    const requests = pageRoutes();
+    const dialog = await openWindow();
+    await dialog.findByText(/цена сейчас 238\.42/);
+
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Стоп' }), '233.00');
+
+    expect(await dialog.findByText('−2.27 % от цены')).toBeInTheDocument();
+    await waitFor(async () =>
+      expect(
+        (await bodiesOf(requests, 'POST', '/api/trades/manual/preview')).some(
+          (body) => (body as { stop: number | null }).stop === 233,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  // Scenario «Пустые поля».
+  it('says what the empty stop, target and end mean', async () => {
+    pageRoutes();
+    const dialog = await openWindow();
+
+    expect(await dialog.findByText('пусто — стоп по пределу 3 %')).toBeInTheDocument();
+    expect(dialog.getByText('пусто — без цели')).toBeInTheDocument();
+    expect(dialog.getByText('пусто — без срока')).toBeInTheDocument();
+    expect(dialog.getByText('нет · до стопа, цели или «Закрыть»')).toBeInTheDocument();
+    expect(dialog.getByText('стоп не задан · по пределу 3 % — 231.27')).toBeInTheDocument();
+  });
+
+  // Scenario «Вход отклонён сервером».
+  it('stays open with the reason when the server refuses the entry', async () => {
+    pageRoutes({
+      'POST /api/trades/manual': () =>
+        json(
+          { checks: [{ code: 'levels', passed: false, text: 'Стоп лонга 233 выше цены 232.5' }] },
+          422,
+        ),
+    });
+    const dialog = await openWindow();
+    const buy = await dialog.findByRole('button', { name: 'Купить на 100 USDT' });
+    await waitFor(() => expect(buy).toBeEnabled());
+
+    await userEvent.click(buy);
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Стоп лонга 233 выше цены 232.5');
+    expect(screen.getByRole('dialog', { name: 'Вход в сделку' })).toBeInTheDocument();
+  });
+
+  // Spec manual-trades «Стоп дальше предела»: the typed stop of a short beyond the limit gives way to it.
+  it('warns that a typed stop beyond the limit gives way to it', async () => {
+    pageRoutes({
+      'POST /api/trades/manual/preview': () =>
+        json(manualPreview({ side: 'short', stop: 245.57, limitStop: 245.57, ideaStop: 250 })),
+    });
+    const dialog = await openWindow('Шорт');
+    await dialog.findByText(/цена сейчас 238\.42/);
+
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Стоп' }), '250');
+
+    expect(await dialog.findByText('дальше предела 3 % — уйдёт 245.57')).toBeInTheDocument();
+    expect(dialog.getByText('по пределу 3 % — 245.57 (ваш 250.00 дальше)')).toBeInTheDocument();
   });
 });

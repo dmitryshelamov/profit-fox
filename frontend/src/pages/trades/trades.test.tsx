@@ -5,6 +5,7 @@ import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 import {
+  manualTrade,
   riskSettings,
   riskState,
   shareRiskState,
@@ -1218,5 +1219,70 @@ describe('the trades of shares in «Сделки»', () => {
       '/accounts',
     );
     expect(screen.queryByText(/Ошибка · SBER/)).toBeNull();
+  });
+});
+
+// Change add-manual-trades, task 6.4: spec manual-trades «Ручная сделка в „Сделках“».
+describe('a trade by hand in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Открытая ручная сделка».
+  it('shows «вручную · без идеи» in place of the idea and «без срока» in place of the time left', async () => {
+    routes({ 'GET /api/trades': tradePage([manualTrade({ target: 248 })]) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT вручную' });
+    expect(cells(row)).toEqual([
+      'SOLUSDT',
+      'Основной',
+      'вручнуюбез идеи',
+      'лонг',
+      '100 · 3×',
+      '238.42',
+      '231.27по пределу 3 %',
+      '248.00',
+      'без срока',
+      '+1.18 USDT+1.2 %',
+      'Открыта',
+      'Закрыть',
+    ]);
+  });
+
+  // Scenario «Закрытая ручная сделка».
+  it('shows the exit, «по стопу», the outcome and «—» for the result of the idea', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [
+          manualTrade({
+            state: 'closed',
+            closeReason: 'stop',
+            exitPrice: 227.92,
+            result: -4.2,
+            resultShare: -0.042,
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT вручную' });
+    expect(within(row).getByText('по стопу')).toBeInTheDocument();
+    expect(cells(row).slice(-3)).toEqual(['-4.20', '-4.2 %', '—']);
+    expect(within(row).getByText('вручную')).toBeInTheDocument();
+  });
+
+  // Scenario «Стоп по пределу», and the sort by the time left keeps working with a trade without an end.
+  it('says «по пределу 3 %» under the stop by the limit, as for a trade by an idea', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        manualTrade({ symbol: 'XRPUSDT', side: 'short', stop: 1.455, clickPrice: 1.4126 }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'XRPUSDT вручную' });
+    expect(within(row).getByText('по пределу 3 %')).toBeInTheDocument();
   });
 });

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 
 import type { Idea } from '@/api/ideas';
 import type { ChartCandle } from '@/api/market';
+import type { RiskState } from '@/api/risk';
+import type { Trade } from '@/api/trades';
 import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
@@ -10,6 +12,7 @@ import { idea } from '@/test/ideas';
 import { pair, share } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
+import { preview, riskState, trade, tradePage } from '@/test/trades';
 
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);
@@ -1672,5 +1675,114 @@ describe('the marks of the pump on the page of a pair', () => {
       ).toBe(true),
     );
     expect(pumpMarks()).toEqual([]);
+  });
+});
+
+// Change add-manual-trades, task 6.3: spec manual-trades «Кнопки „Лонг“ и „Шорт“».
+describe('the entry by hand on the page of a pair', () => {
+  const main = {
+    id: 'a1',
+    name: 'Основной',
+    exchange: 'bybit',
+    uid: 1,
+    apiKey: 'k',
+    brokerAccount: null,
+    brokerAccountName: null,
+    marginMode: 'ISOLATED_MARGIN',
+    tariff: null,
+    createdAt: '2026-11-27T11:20:00Z',
+  };
+
+  function manualRoutes(state: Partial<RiskState> = {}, held: readonly Trade[] = []) {
+    return routes([], {
+      'GET /api/market/pairs/SOLUSDT/pumps': () => json([]),
+      'GET /api/risk/bybit/state': () => json(riskState(state)),
+      'GET /api/accounts': () => json([main]),
+      'GET /api/trades': tradePage(held),
+      'POST /api/trades/manual/preview': () =>
+        json(preview({ price: 238.42, ideaEntry: null, ideaTarget: null, until: null })),
+    });
+  }
+
+  const button = (name: 'Лонг' | 'Шорт') => screen.findByRole('button', { name });
+
+  // Scenario «Можно войти».
+  it('has «Лонг» and «Шорт», and «Лонг» opens the window of a long of the pair', async () => {
+    manualRoutes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const long = await button('Лонг');
+    await waitFor(() => expect(long).toBeEnabled());
+    expect(await button('Шорт')).toBeEnabled();
+    await userEvent.click(long);
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Вход в сделку' }));
+    expect(dialog.getByText('SOLUSDT')).toBeInTheDocument();
+    expect(dialog.getByText('лонг')).toBeInTheDocument();
+    expect(
+      await dialog.findByText(/без идеи · по рынку · цена сейчас 238\.42/),
+    ).toBeInTheDocument();
+  });
+
+  // Scenario «По паре уже есть сделка».
+  it('marks the pair «в сделке» with a link to the window of the trade and keeps the buttons', async () => {
+    manualRoutes({}, [trade({ id: 'trade-sol' })]);
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const mark = await screen.findByRole('link', { name: 'Сделка SOLUSDT' });
+    expect(mark).toHaveTextContent('в сделке');
+    await waitFor(async () => expect(await button('Лонг')).toBeEnabled());
+    await userEvent.click(mark);
+
+    await waitFor(() => expect(history.location.pathname).toBe('/trades'));
+    expect(history.location.search).toContain('trade=trade-sol');
+  });
+
+  // Scenarios «Стоп-кран», «Аккаунтов нет», «Пределы не заданы».
+  it.each<[Partial<RiskState>, string]>([
+    [
+      {
+        halt: {
+          haltedAt: Date.UTC(2026, 11, 3),
+          loss: 52,
+          limit: 50,
+          notClosed: [],
+          liftedAt: null,
+        },
+      },
+      'вход запрещён стоп-краном',
+    ],
+    [{ accounts: 0, bybitAccounts: 0 }, 'добавьте аккаунт в «Аккаунтах»'],
+    [{ limitsSet: false }, 'задайте пределы в разделе «Риск»'],
+  ])('disables both buttons with the reason in the hint', async (state, reason) => {
+    manualRoutes(state);
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const long = await button('Лонг');
+    await waitFor(() => expect(long).toHaveAttribute('title', reason));
+    expect(long).toBeDisabled();
+    expect(await button('Шорт')).toBeDisabled();
+    expect(await button('Шорт')).toHaveAttribute('title', reason);
+  });
+
+  // Scenario manual-trades «Пара Т-Инвест».
+  it('has no «Лонг» and «Шорт» on the page of a share of MOEX', async () => {
+    fakeApi({
+      ...baseRoutes(),
+      'GET /api/strategies': () => json([]),
+      'GET /api/market/pairs/SBER': () =>
+        json(share('SBER', 'Сбер Банк', { trading: { open: true, nextOpen: null } })),
+      'GET /api/market/pairs/SBER/chart': (request) =>
+        json({ ...chartPage(request), symbol: 'SBER' }),
+      'GET /api/market/pairs/SBER/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+      'GET /api/market/pairs/SBER/pumps': () => json([]),
+      'GET /api/risk/bybit/state': () => json(riskState()),
+    });
+    renderApp('/market/SBER?timeframe=1h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    expect(screen.queryByRole('button', { name: 'Лонг' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Шорт' })).toBeNull();
   });
 });

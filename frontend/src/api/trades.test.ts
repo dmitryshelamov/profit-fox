@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bodiesOf, fakeApi, json } from '@/test/fakeApi';
-import { trade } from '@/test/trades';
+import { manualTrade, preview as entryPreview, trade, tradePage } from '@/test/trades';
 
 import {
   changeTradePlan,
   closeReasons,
   dropTradeHandStop,
   getTrade,
+  listTrades,
   moveTradeEnd,
+  openManualTrade,
   previewLossLimit,
+  previewManualEntry,
   setTradeHandStop,
 } from './trades';
 
@@ -187,5 +190,96 @@ describe('the stop and the plan of a trade on the API', () => {
         { field: 'trailingDistance', reason: 'расстояние больше порога' },
       ],
     });
+  });
+});
+
+// Change add-manual-trades, task 6.1 (design.md, decisions 3–5): the entry by hand, «Без срока» and the trades of a pair.
+describe('the entry by hand on the API', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ask = {
+    symbol: 'SOLUSDT',
+    side: 'long',
+    accountId: 'a1',
+    amount: 100,
+    stop: 233,
+    target: null,
+    until: Date.UTC(2026, 11, 5, 15),
+  } as const;
+
+  it('counts the entry by hand with the typed levels in the body', async () => {
+    const preview = entryPreview({ ideaEntry: null, ideaTarget: null });
+    const requests = fakeApi({ 'POST /api/trades/manual/preview': () => json(preview) });
+
+    expect(await previewManualEntry(ask)).toEqual(preview);
+    expect(await bodiesOf(requests, 'POST', '/api/trades/manual/preview')).toEqual([
+      {
+        symbol: 'SOLUSDT',
+        side: 'long',
+        accountId: 'a1',
+        amount: 100,
+        stop: 233,
+        target: null,
+        until: Date.UTC(2026, 11, 5, 15),
+      },
+    ]);
+  });
+
+  it('enters by hand and gives the trade, empty fields sent as null', async () => {
+    const entered = manualTrade();
+    const requests = fakeApi({ 'POST /api/trades/manual': () => json(entered, 201) });
+
+    expect(await openManualTrade({ symbol: 'XRPUSDT', side: 'short' })).toEqual({
+      ok: true,
+      trade: entered,
+    });
+    expect(await bodiesOf(requests, 'POST', '/api/trades/manual')).toEqual([
+      {
+        symbol: 'XRPUSDT',
+        side: 'short',
+        accountId: null,
+        amount: null,
+        stop: null,
+        target: null,
+        until: null,
+      },
+    ]);
+  });
+
+  it('gives the checks that did not pass on 422', async () => {
+    fakeApi({
+      'POST /api/trades/manual': () =>
+        json(
+          { checks: [{ code: 'levels', passed: false, text: 'Стоп лонга 240 выше цены 238.42' }] },
+          422,
+        ),
+    });
+
+    expect(await openManualTrade(ask)).toEqual({
+      ok: false,
+      reasons: ['Стоп лонга 240 выше цены 238.42'],
+    });
+  });
+
+  it('takes the end of a trade by hand away with clear', async () => {
+    const cleared = manualTrade();
+    const requests = fakeApi({ 'PUT /api/trades/trade-manual/until': () => json(cleared) });
+
+    expect(await moveTradeEnd('trade-manual', null)).toEqual({ ok: true, trade: cleared });
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-manual/until')).toEqual([
+      { clear: true },
+    ]);
+  });
+
+  it('asks for the trades of one pair', async () => {
+    const requests = fakeApi({ 'GET /api/trades': tradePage([manualTrade()]) });
+
+    await listTrades(
+      'open',
+      { sort: { field: 'created', descending: true }, page: 1, pageSize: 50 },
+      'SOLUSDT',
+    );
+
+    expect(new URL(requests[0]!.url).searchParams.get('symbol')).toBe('SOLUSDT');
   });
 });

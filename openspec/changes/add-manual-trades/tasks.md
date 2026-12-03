@@ -66,19 +66,19 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `symbol` в `GET /api/trades`, `manual` и пустые поля идеи в `TradeResponse` (design, решения 3–5). Проверить тестами
   `TradesControllerTests`: 200/201, 404 пары нет, 422 стороны и `until` вместе с `clear`, 422 `EntryRefusedResponse`;
   ручная сделка в списке с `manual = true` и `ideaId = null`.
-- [ ] 5.2 OpenAPI и `npm run generate:api`. Проверить: новый SHA-256 `/openapi/v1.json` записан в «База»,
+- [x] 5.2 OpenAPI и `npm run generate:api`. Проверить: новый SHA-256 `/openapi/v1.json` записан в «База»,
   `typecheck` фронтенда зелёный.
 
 ## 6. Фронтенд
 
-- [ ] 6.1 `previewManualEntry`, `openManualTrade`, `clear` в `moveTradeEnd`, `symbol` в списке сделок
+- [x] 6.1 `previewManualEntry`, `openManualTrade`, `clear` в `moveTradeEnd`, `symbol` в списке сделок
   (`api/trades.ts`). Проверить тестами `api/trades.test.ts`: тела запросов; 422 отдаёт непройденные проверки.
-- [ ] 6.2 Общие части `EntryDialog` вынесены, `ManualEntryDialog` (design, решение 6), макет 31. Проверить тестами
+- [x] 6.2 Общие части `EntryDialog` вынесены, `ManualEntryDialog` (design, решение 6), макет 31. Проверить тестами
   `entry.test.tsx`: сценарии требования «Окно ручного входа» (все пять); прежние тесты диалога по идее зелёные без
   правок ожиданий.
-- [ ] 6.3 «Лонг» / «Шорт» и «в сделке» в шапке страницы пары, макет 30. Проверить тестами `pair.test.tsx`: сценарии
+- [x] 6.3 «Лонг» / «Шорт» и «в сделке» в шапке страницы пары, макет 30. Проверить тестами `pair.test.tsx`: сценарии
   требования «Кнопки „Лонг“ и „Шорт“» (все пять); у страницы акции кнопок нет.
-- [ ] 6.4 Ручная сделка в строках «Сделок» и в окне сделки (design, решение 6). Проверить тестами `trades.test.tsx` и
+- [x] 6.4 Ручная сделка в строках «Сделок» и в окне сделки (design, решение 6). Проверить тестами `trades.test.tsx` и
   `window.test.tsx`: сценарии требований «Ручная сделка в „Сделках“» (все три), «Ручная сделка в окне сделки» (оба) и
   «Срок в окне ручной сделки» (все четыре); «ваш стоп» и поле «Стоп» в `Protection`.
 
@@ -110,6 +110,12 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 - SHA-256 `/openapi/v1.json` (API этой копии, Release, Development, порт 5240, временная база в контейнере):
   `448eba08e4ee5ecc8a971471fc7a0cae05d79c8a687065ac5ed5fb3868ff51bd`; `openapi-typescript` из этого ответа даёт
   `schema.d.ts`, равный лежащему в репозитории.
+
+После правок API (задача 5.2): SHA-256 `/openapi/v1.json` (так же: Release, Development, порт 5240) —
+`b8dd841f3598348750bb9729444661419565228db56fa03119184f61bcbc8629` (было `448eba08…`); `schema.d.ts` пересобран из
+него `npm run generate:api`: `ManualEntryRequest`, `PreviewManualEntry`, `OpenManualTrade`, `clear` в
+`MoveTradeEndRequest`, `manual` и пустые поля идеи в `TradeResponse`, пустые `ideaEntry` и `until` в
+`EntryPreviewResponse`, `symbol` в `ListTrades`. `npm run typecheck` — чисто.
 
 ## Открыто после применения
 

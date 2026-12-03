@@ -15,6 +15,7 @@ import {
 import { isInstrumentKind, kindWords } from '@/modules/instrument-kind/useInstrumentKind';
 import { IdeaChoiceRow, storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { pairColumns } from '@/pages/ideas/ideaColumns';
+import { ManualEntryButtons, PairTradeMark } from '@/pages/trades/ManualEntry';
 import { lengthOf, timeframes } from '@/preview/preview';
 import { Badge } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
@@ -180,6 +181,7 @@ function PairHeader({
             </span>
           )}
           <Badge tone="muted">{pair?.share ? 'акция · MOEX' : 'бессрочный · Bybit'}</Badge>
+          {pair && !pair.share && <PairTradeMark symbol={symbol} />}
         </span>
         {pair?.share?.name && (
           <span aria-label="Название" className="text-[13px] text-muted">
@@ -575,7 +577,7 @@ function ChartSection({
   return (
     <>
       <section aria-label="График" className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-6">
           <span
             role="status"
             aria-label="Живая свеча"
@@ -592,6 +594,10 @@ function ChartSection({
                 : live.state === 'stopped'
                   ? 'Обновление остановилось · подключаемся снова'
                   : 'Подключаемся к живой свече…'}
+          </span>
+          <span className="flex flex-1 items-center justify-end gap-6">
+            {/* The entry by hand without an idea: a pair of Bybit only (change add-manual-trades, design.md, decision 6). */}
+            {known && !share && <ManualEntryButtons symbol={symbol} />}
           </span>
           <Segmented
             label="Таймфрейм"

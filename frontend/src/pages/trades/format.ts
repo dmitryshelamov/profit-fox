@@ -155,3 +155,13 @@ export function opensWords(ms: Value, now: number): string {
 
   return days === 1 ? `завтра в ${clock}` : onDayClockText(at.getTime());
 }
+
+/**
+ * A moment as the value of `<input type="datetime-local">` in the zone of the browser: «2026-11-29T18:00». The year has at
+ * least four digits: while the owner types it the field reports «0002-11-29T18:00», and «2-11-29T18:00» would clear it.
+ */
+export function fieldValue(ms: number): string {
+  const at = new Date(ms);
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}

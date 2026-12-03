@@ -3,7 +3,14 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 
 import { riskRefreshMs } from '@/api/risk';
-import { getTrade, moveShareTradeEnd, moveTradeEnd, type Trade, tradesKey } from '@/api/trades';
+import {
+  type Acted,
+  getTrade,
+  moveShareTradeEnd,
+  moveTradeEnd,
+  type Trade,
+  tradesKey,
+} from '@/api/trades';
 import { SideBadge } from '@/pages/ideas/ideaColumns';
 import {
   changeText,
@@ -17,11 +24,12 @@ import { Button, buttonLook } from '@/shared/ui/Button';
 import { Dialog } from '@/shared/ui/Dialog';
 import { useNow } from '@/shared/ui/useNow';
 
-import { opensWords, signedIn, signedPercent, spanText } from './format';
+import { fieldValue, opensWords, signedIn, signedPercent, spanText } from './format';
 import { Protection, StopEditor } from './Protection';
 import {
   amountText,
   carryText,
+  endless,
   exitReasonCell,
   FeeMarks,
   isShare,
@@ -42,16 +50,6 @@ const holding = ['pending', 'open', 'closing', 'error'];
 
 /** A moment cut to its minute: the field of the end has no seconds. */
 const minuteOf = (ms: number) => Math.floor(ms / minute) * minute;
-
-/**
- * A moment as the value of `<input type="datetime-local">` in the zone of the browser: «2026-11-29T18:00». The year has at
- * least four digits: while the owner types it the field reports «0002-11-29T18:00», and «2-11-29T18:00» would clear it.
- */
-function fieldValue(ms: number): string {
-  const at = new Date(ms);
-  const two = (value: number) => String(value).padStart(2, '0');
-  return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
-}
 
 /**
  * The window of a trade (change add-trade-window, design.md, decisions 7, 8, 9 and 11; spec idea-trades «Окно сделки»,
@@ -129,7 +127,9 @@ export function TradeWindow({
             <StateBadge state={trade.state} />
           </span>
           <span className="text-muted">
-            {trade.strategy} v{String(trade.version)} · {trade.timeframe} · {trade.accountName}
+            {trade.manual
+              ? `вручную · без идеи · ${trade.accountName}`
+              : `${String(trade.strategy)} v${String(trade.version)} · ${String(trade.timeframe)} · ${trade.accountName}`}
           </span>
         </span>
         <Button variant="plain" size="sm" aria-label="Закрыть окно" onClick={onClose}>
@@ -153,11 +153,14 @@ export function TradeWindow({
           <>
             <section aria-label="Срок" data-testid="trade-ends" className="flex flex-col gap-2">
               <h3 className="text-xs font-semibold text-muted uppercase">Срок</h3>
-              <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>
+              {/* A trade by hand has no idea and no end of it (change add-manual-trades, design.md, decision 6). */}
+              {!trade.manual && <Line label="Срок идеи">{momentText(trade.ideaUntil)}</Line>}
               {trade.state === 'open' ? (
                 <EndEditor trade={trade} onRefresh={onRefresh} />
               ) : (
-                <Line label="Срок сделки">{momentText(trade.until)}</Line>
+                <Line label="Срок сделки">
+                  {endless(trade) ? 'без срока' : momentText(trade.until)}
+                </Line>
               )}
             </section>
             <Protection trade={trade} onRefresh={onRefresh} />
@@ -271,9 +274,11 @@ function Summary({ trade }: { readonly trade: Trade }) {
         </Line>
         {feesLine}
         {fundingLine}
-        <Line narrow label="Итог идеи">
-          <span className={signTone(trade.ideaResult)}>{changeText(trade.ideaResult)}</span>
-        </Line>
+        {!trade.manual && (
+          <Line narrow label="Итог идеи">
+            <span className={signTone(trade.ideaResult)}>{changeText(trade.ideaResult)}</span>
+          </Line>
+        )}
       </>
     );
   } else {
@@ -546,7 +551,9 @@ function ShareProtection({
  * The end of an open trade (design.md, decision 8): a field in the local time with a step of a minute, «+1 ч», «+4 ч»,
  * «+1 д» from the end in the field, «Срок идеи» while it is more than a minute away, and «Сохранить срок». The end not saved
  * stays in the field when the trade is read again. The line under the field tells when the trade would close, warns about
- * an end later than the end of the idea and refuses one nearer than a minute; the server decides.
+ * an end later than the end of the idea and refuses one nearer than a minute; the server decides. A trade by hand (change
+ * add-manual-trades, design.md, decision 6) has no «Срок идеи» but «Без срока», which takes its end away; without an end its
+ * field is empty and the line says so.
  */
 function EndEditor({
   trade,
@@ -558,14 +565,13 @@ function EndEditor({
   const now = useNow(1000);
   const [draft, setDraft] = useState<number | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const until = Number(trade.until);
+  const until = endless(trade) ? null : Number(trade.until);
   const ideaUntil = Number(trade.ideaUntil);
-  const value = draft ?? minuteOf(until);
-  const near = value - now < minute;
-  const later = value - ideaUntil;
-  const save = useMutation({
-    mutationFn: () => moveTradeEnd(trade.id, value),
-    onSuccess: async (result) => {
+  const value = draft ?? (until === null ? null : minuteOf(until));
+  const near = value !== null && value - now < minute;
+  const later = value === null ? 0 : value - ideaUntil;
+  const answered = {
+    onSuccess: async (result: Acted) => {
       if (result.ok) {
         setRefusal(null);
         await onRefresh();
@@ -574,11 +580,16 @@ function EndEditor({
         setRefusal(result.reason);
       }
     },
-    onError: (failure) => setRefusal(failure.message),
+    onError: (failure: Error) => setRefusal(failure.message),
+  };
+  const save = useMutation({
+    mutationFn: (end: number) => moveTradeEnd(trade.id, end),
+    ...answered,
   });
+  const clear = useMutation({ mutationFn: () => moveTradeEnd(trade.id, null), ...answered });
   const move = (by: number) => {
     setRefusal(null);
-    setDraft(value + by);
+    setDraft((value ?? minuteOf(now)) + by);
   };
 
   return (
@@ -592,7 +603,7 @@ function EndEditor({
             id="trade-end"
             type="datetime-local"
             step={60}
-            value={fieldValue(value)}
+            value={value === null ? '' : fieldValue(value)}
             onChange={(event) => {
               const picked = new Date(event.target.value).getTime();
               if (!Number.isNaN(picked)) {
@@ -605,8 +616,18 @@ function EndEditor({
           <span className="flex-1" />
           <Button
             variant="primary"
-            disabled={near || minuteOf(value) === minuteOf(until) || save.isPending}
-            onClick={() => save.mutate()}
+            disabled={
+              value === null ||
+              near ||
+              (until !== null && minuteOf(value) === minuteOf(until)) ||
+              save.isPending ||
+              clear.isPending
+            }
+            onClick={() => {
+              if (value !== null) {
+                save.mutate(value);
+              }
+            }}
           >
             Сохранить срок
           </Button>
@@ -621,7 +642,7 @@ function EndEditor({
           <Button size="sm" onClick={() => move(24 * hour)}>
             +1 д
           </Button>
-          {ideaUntil - now > minute && (
+          {!trade.manual && ideaUntil - now > minute && (
             <Button
               size="sm"
               onClick={() => {
@@ -632,16 +653,32 @@ function EndEditor({
               Срок идеи
             </Button>
           )}
+          {trade.manual && until !== null && (
+            <Button
+              size="sm"
+              disabled={clear.isPending || save.isPending}
+              onClick={() => {
+                setRefusal(null);
+                clear.mutate();
+              }}
+            >
+              Без срока
+            </Button>
+          )}
         </span>
         <span data-testid="end-state" className="flex flex-col gap-0.5 text-xs">
-          {near ? (
+          {value === null ? (
+            <span className="text-muted">
+              без срока — сделку закроют стоп, цель, «Закрыть по рынку» или стоп-кран
+            </span>
+          ) : near ? (
             <span className="text-err">
               срок ближе минуты — сделку закрывает «Закрыть по рынку»
             </span>
           ) : (
             <>
               <span className="text-muted">закроется через {spanText(value - now)}</span>
-              {later >= minute && (
+              {!trade.manual && later >= minute && (
                 <span className="text-warn">
                   на {spanText(later)} позже срока идеи — это время сделка идёт вне статистики идеи
                 </span>
