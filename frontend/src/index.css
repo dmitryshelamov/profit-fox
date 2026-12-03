@@ -30,6 +30,9 @@
   --color-ok-bg: #16332a;
   --color-warn: #e0a43a;
   --color-warn-bg: #3a2e16;
+  /* The event of the pump in «Рынок» and on the chart of a pair (change add-pump-events, design.md, decision 13). */
+  --color-event: #f5b84a;
+  --color-event-bg: #3a2e14;
   --color-err: #e5484d;
   --color-err-bg: #3a1d20;
   --color-chip: #2d323d;

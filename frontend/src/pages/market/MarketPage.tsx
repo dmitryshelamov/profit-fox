@@ -22,6 +22,7 @@ import { useStoredState } from '@/shared/ui/useStoredState';
 
 import { amountIn, amountText, changeText, clockText, priceIn, rateText, signTone } from './format';
 import { IdeaBadges } from './IdeaBadges';
+import { PumpBadge } from './PumpBadge';
 import { PumpSettingsForm } from './PumpSettingsForm';
 
 /** The tabs of «Рынок» (change add-pump-events, design.md, decision 11): the table of the pairs and the settings. */
@@ -93,6 +94,12 @@ const columns: readonly PagedColumn<MarketPair>[] = [
     ),
   },
   {
+    // The last fresh event of the pump (change add-pump-events, design.md, decision 12): sorted by its moment.
+    key: 'pump',
+    title: 'Памп',
+    cell: (pair) => <PumpBadge pump={pair.pump} price={pair.price} at={pair.updatedAt} />,
+  },
+  {
     key: 'ideas',
     title: 'Идеи',
     className: 'pl-10',
@@ -106,6 +113,8 @@ interface MarketChoices {
   readonly strategy: string;
   readonly timeframe: string;
   readonly ideasOnly: boolean;
+  /** Only the pairs with a fresh event of the pump (change add-pump-events). */
+  readonly pumpsOnly: boolean;
 }
 
 const noMarketChoices: MarketChoices = {
@@ -113,6 +122,7 @@ const noMarketChoices: MarketChoices = {
   strategy: '',
   timeframe: '',
   ideasOnly: false,
+  pumpsOnly: false,
 };
 
 function storedMarketChoices(stored: unknown): MarketChoices | undefined {
@@ -127,6 +137,7 @@ function storedMarketChoices(stored: unknown): MarketChoices | undefined {
     strategy: text(kept.strategy),
     timeframe: text(kept.timeframe),
     ideasOnly: kept.ideasOnly === true,
+    pumpsOnly: kept.pumpsOnly === true,
   };
 }
 
@@ -202,15 +213,16 @@ function PairsTab({
     noMarketChoices,
     storedMarketChoices,
   );
-  const { search, strategy, timeframe, ideasOnly } = stored;
+  const { search, strategy, timeframe, ideasOnly, pumpsOnly } = stored;
   const setSearch = (value: string) => store({ ...stored, search: value });
   const setStrategy = (value: string) => store({ ...stored, strategy: value });
   const setTimeframe = (value: string) => store({ ...stored, timeframe: value });
   const setIdeasOnly = (value: boolean) => store({ ...stored, ideasOnly: value });
+  const setPumpsOnly = (value: boolean) => store({ ...stored, pumpsOnly: value });
   // One kind for «Рынок» and «Идеи», kept in the browser (change add-instrument-kind-filter).
   const instrumentKind = useInstrumentKind();
   const kind = instrumentKind.kind;
-  const choices = { search, strategy, timeframe, ideasOnly, kind };
+  const choices = { search, strategy, timeframe, ideasOnly, pumpsOnly, kind };
   const filter = useChosenFilter('market');
   const chosen = filter.chosen ?? undefined;
   // The age of the snapshot is looked at by the clock too: a scanner that stopped sends no new answer (task 18.19).
@@ -296,6 +308,15 @@ function PairsTab({
               />
               Только с идеями
             </label>
+            <label className="flex items-center gap-2 text-[13px] text-muted">
+              <input
+                type="checkbox"
+                className="accent-accent"
+                checked={pumpsOnly}
+                onChange={(event) => choose(setPumpsOnly)(event.target.checked)}
+              />
+              Только пампы
+            </label>
             <span className="ml-auto font-mono text-[12px] text-muted">
               {pairs.data ? `${Number(pairs.data.total)} пар` : ''}
             </span>
@@ -326,7 +347,11 @@ function PairsTab({
               Стенд не отдал список пар: {pairs.error.message}
             </p>
           ) : null}
-          {pairs.data ? (
+          {pairs.data && pumpsOnly && pairs.data.items.length === 0 ? (
+            <p className="rounded-[10px] border border-line bg-panel px-6 py-10 text-center text-muted">
+              Свежих пампов нет
+            </p>
+          ) : pairs.data ? (
             <>
               <PagedTable
                 label="Пары"

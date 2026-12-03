@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /** The tones of a badge: what it says goes by the word, the tone only colors it. */
-export type BadgeTone = 'neutral' | 'muted' | 'ok' | 'warn' | 'err' | 'run' | 'accent';
+export type BadgeTone = 'neutral' | 'muted' | 'ok' | 'warn' | 'err' | 'run' | 'accent' | 'event';
 
 const tones: Record<BadgeTone, string> = {
   neutral: 'bg-chip text-text',
@@ -11,6 +11,7 @@ const tones: Record<BadgeTone, string> = {
   err: 'bg-err-bg text-err',
   run: 'bg-run-bg text-run',
   accent: 'bg-accent/15 text-accent',
+  event: 'bg-event-bg text-event',
 };
 
 /** A word on a colored ground, 20 px high, with a dot on the left when asked. The tone is told by `data-tone`. */

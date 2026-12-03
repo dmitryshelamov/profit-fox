@@ -180,3 +180,31 @@ export function tradingText(
   const next = Number(trading.nextOpen);
   return `торги закрыты · откроются ${onDay[new Date(next).getDay()]} в ${localClock(next)}`;
 }
+
+/**
+ * The age of an event of the pump (change add-pump-events, spec pump-events «Колонка „Памп“ в „Рынке“»): «сейчас» under
+ * a minute, then whole minutes under an hour, then whole hours.
+ */
+export function pumpAgeText(ms: number): string {
+  if (ms < 60_000) {
+    return 'сейчас';
+  }
+
+  return ms < 3_600_000 ? `${Math.floor(ms / 60_000)} мин` : `${Math.floor(ms / 3_600_000)} ч`;
+}
+
+/** The badge of an event of the pump: its rise in whole percent and its age, «🚀 +34 % · 12 мин». */
+export function pumpBadgeText(rise: number, ageMs: number): string {
+  const percent = Math.round(rise * 100);
+  return `🚀 ${percent >= 0 ? '+' : ''}${percent} % · ${pumpAgeText(ageMs)}`;
+}
+
+/** The change of the price since an event of the pump, a tenth of a percent with a comma: «с тех пор +11,9 %». */
+export function pumpSinceText(eventPrice: Value, price: Value): string {
+  if (none(eventPrice) || none(price) || Number(eventPrice) === 0) {
+    return '';
+  }
+
+  const percent = (Number(price) / Number(eventPrice) - 1) * 100;
+  return `с тех пор ${percent >= 0 ? '+' : ''}${percent.toFixed(1).replace('.', ',')} %`;
+}

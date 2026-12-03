@@ -346,3 +346,122 @@ describe('the shares of MOEX in «Рынок»', () => {
     await waitFor(() => expect(last(requests).get('search')).toBe('сбер'));
   });
 });
+
+// Change add-pump-events, task 6.1: spec pump-events «Колонка „Памп“ в „Рынке“» and «Галочка „Только пампы“».
+describe('the pump in «Рынок»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const snapshot = Date.UTC(2026, 11, 3, 14, 32, 5);
+  const page = (items: unknown[]) => () =>
+    json({
+      items,
+      total: items.length,
+      page: 1,
+      pageSize: 50,
+      filterGone: false,
+      updatedAt: snapshot,
+    });
+  const pumped = (symbol: string, ago: number, overrides: Record<string, unknown> = {}) =>
+    pair(symbol, {
+      updatedAt: snapshot,
+      pump: { moment: snapshot - ago, price: 0.00402, rise: 0.34 },
+      ...overrides,
+    });
+
+  // Scenarios «Значок», «Часы», «Только что» and «Пампа нет».
+  it('shows the badge with the rise and the age of the event, and nothing without one', async () => {
+    fakeApi({
+      ...routes(),
+      'GET /api/market/pairs': page([
+        pumped('FIGHTUSDT', 12 * 60_000),
+        pumped('WIFUSDT', (3 * 60 + 20) * 60_000),
+        pumped('PEPEUSDT', 40_000),
+        pair('BTCUSDT', { updatedAt: snapshot }),
+      ]),
+    });
+    renderApp('/market');
+
+    const cell = async (symbol: string) => {
+      const row = await screen.findByRole('row', { name: symbol });
+      const index = screen
+        .getAllByRole('columnheader')
+        .findIndex((head) => head.textContent?.startsWith('Памп'));
+      return within(row).getAllByRole('cell')[index]!;
+    };
+    expect(await cell('FIGHTUSDT')).toHaveTextContent('🚀 +34 % · 12 мин');
+    expect(await cell('WIFUSDT')).toHaveTextContent(/· 3 ч$/);
+    expect(await cell('PEPEUSDT')).toHaveTextContent(/· сейчас$/);
+    expect(await cell('BTCUSDT')).toHaveTextContent(/^$/);
+  });
+
+  // Scenario «Подсказка».
+  it('tells the time of the event, its price and the change since in the hint of the badge', async () => {
+    fakeApi({
+      ...routes(),
+      'GET /api/market/pairs': page([pumped('FIGHTUSDT', 12 * 60_000, { price: 0.0045 })]),
+    });
+    renderApp('/market');
+
+    const badge = await screen.findByText('🚀 +34 % · 12 мин');
+    // 14:20:05 UTC is 17:20 in the zone of the tests (Europe/Moscow).
+    expect(badge).toHaveAttribute('title', '03.12 17:20 · цена 0.00402 · с тех пор +11,9 %');
+  });
+
+  it('sorts by the head «Памп» on the server', async () => {
+    const requests = fakeApi(routes());
+    renderApp('/market');
+    await screen.findByRole('row', { name: 'P831USDT' });
+
+    await userEvent.click(within(head('Памп')).getByRole('button'));
+
+    await waitFor(() => expect(last(requests).get('sort')).toBe('pump'));
+    expect(last(requests).get('direction')).toBe('desc');
+  });
+
+  // Scenario «Галочку ставят».
+  it('asks for the pairs with a fresh pump from the first page and counts them', async () => {
+    const requests = fakeApi({
+      ...routes(),
+      'GET /api/market/pairs': (request) =>
+        new URL(request.url).searchParams.get('pumpsOnly') === 'true'
+          ? page([pumped('AUSDT', 60_000), pumped('BUSDT', 120_000), pumped('CUSDT', 180_000)])()
+          : marketList(831)(request),
+    });
+    const { history } = renderApp('/market?page=3');
+    await screen.findByRole('row', { name: 'P731USDT' });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Только пампы' }));
+
+    await screen.findByRole('row', { name: 'AUSDT' });
+    expect(last(requests).get('pumpsOnly')).toBe('true');
+    expect(last(requests).get('page')).toBe('1');
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+    expect(screen.getByText('3 пар')).toBeInTheDocument();
+    expect(history.location.search).not.toContain('page=');
+  });
+
+  // Scenario «Галочка помнится».
+  it('keeps «Только пампы» over a reload', async () => {
+    const requests = fakeApi(routes());
+    const first = renderApp('/market');
+    await screen.findByRole('row', { name: 'P831USDT' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Только пампы' }));
+    await waitFor(() => expect(last(requests).get('pumpsOnly')).toBe('true'));
+    first.unmount();
+
+    const again = fakeApi(routes());
+    renderApp('/market');
+    await waitFor(() => expect(marketQueries(again)).not.toHaveLength(0));
+    expect(screen.getByRole('checkbox', { name: 'Только пампы' })).toBeChecked();
+    expect(marketQueries(again)[0]!.get('pumpsOnly')).toBe('true');
+  });
+
+  // Scenario «Пампов нет».
+  it('says that there are no fresh pumps instead of rows', async () => {
+    localStorage.setItem('profit-fox.choices.market', JSON.stringify({ pumpsOnly: true }));
+    fakeApi({ ...routes(), 'GET /api/market/pairs': page([]) });
+    renderApp('/market');
+
+    expect(await screen.findByText('Свежих пампов нет')).toBeInTheDocument();
+  });
+});
