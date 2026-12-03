@@ -1,11 +1,14 @@
 using Dapper;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using Npgsql;
 
 using ProfitFox.Application.Commands.Trades.OpenManualTrade;
 using ProfitFox.Application.Services.Trades;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
+using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Tests.Integration.Application.Commands.Trades;
 
@@ -107,6 +110,22 @@ public sealed partial class TraderWorkerTests
         }
 
         Assert.That((await _bench.Until(trade.Id, TradeState.Closed, TimeSpan.FromSeconds(30))).CloseReason, Is.EqualTo(TradeCloseReason.Halt));
+    }
+
+    // Review of add-manual-trades: an entry by hand given up before its send for an end nearer than the margin names the end
+    // of the trade, not of an idea it never had.
+    [Test]
+    public async Task An_entry_by_hand_nearer_its_end_than_the_margin_is_given_up_for_the_end_of_the_trade()
+    {
+        await _bench.Pretend();
+        Trade trade = await ByHand("SOLUSDT", TradeSide.Long, until: DateTimeOffset.UtcNow.AddMinutes(3));
+        await _bench.Api.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { ExpiryMargin = TimeSpan.FromMinutes(5) }, CancellationToken.None);
+        await _bench.Forget();
+
+        await _bench.Worker();
+
+        Assert.That((await _bench.Until(trade.Id, TradeState.Cancelled)).Reason, Is.EqualTo("вход отменён: до срока сделки меньше запаса"));
+        Assert.That(_bench.CallsOf("order-create"), Is.Zero);
     }
 
     private Task<Trade> ByHand(string symbol, TradeSide side, decimal? stop = null, decimal? target = null, DateTimeOffset? until = null)

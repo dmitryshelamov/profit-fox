@@ -392,9 +392,10 @@ public sealed class EntryCalculatorTests
         DateTimeOffset? until = null,
         decimal price = 238.42m,
         EntryCounters? counters = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        TradeSettings? settings = null)
     {
-        return new EntryInput(EntryIntent.Manual("SOLUSDT", side, stop, target, until), Settings, 100m, Account(), price, Sol, counters ?? Counters(), now ?? Friday);
+        return new EntryInput(EntryIntent.Manual("SOLUSDT", side, stop, target, until), settings ?? Settings, 100m, Account(), price, Sol, counters ?? Counters(), now ?? Friday);
     }
 
     [Test]
@@ -486,6 +487,19 @@ public sealed class EntryCalculatorTests
         EntryCheck none = Checked(Manual(now: now), "until");
         Assert.That((near.Passed, near.Text), Is.EqualTo((false, "Срок ближе минуты")));
         Assert.That((far.Passed, none.Passed, none.Text), Is.EqualTo((true, true, "Без срока: по сроку не закроется")));
+    }
+
+    // Review of add-manual-trades: the trading Worker refuses to send an entry whose end is nearer than the margin of «Риск»,
+    // so the window refuses it by the same margin, not by a minute alone.
+    [Test]
+    public void An_end_nearer_than_the_margin_of_the_settings_does_not_pass()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 15, 30, 0, TimeSpan.Zero);
+        TradeSettings tenMinutes = Settings with { ExpiryMargin = TimeSpan.FromMinutes(10) };
+        EntryCheck near = Checked(Manual(until: now.AddMinutes(5), now: now, settings: tenMinutes), "until");
+        EntryCheck far = Checked(Manual(until: now.AddMinutes(10), now: now, settings: tenMinutes), "until");
+        Assert.That((near.Passed, near.Text), Is.EqualTo((false, "До срока меньше 10 минут")));
+        Assert.That(far.Passed, Is.True);
     }
 
     // Spec manual-trades «Предел числа сделок».

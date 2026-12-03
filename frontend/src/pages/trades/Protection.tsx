@@ -154,7 +154,10 @@ export function Protection({
       <h3 className="flex items-baseline gap-3 text-xs font-semibold text-muted uppercase">
         Защита сделки
         <span className="font-normal normal-case">
-          только эта сделка: идея и «Риск» не меняются
+          {/* A trade by hand has no idea to keep (review of change add-manual-trades). */}
+          {trade.manual
+            ? 'только эта сделка: «Риск» не меняется'
+            : 'только эта сделка: идея и «Риск» не меняются'}
         </span>
       </h3>
       {open ? (

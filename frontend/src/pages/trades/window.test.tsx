@@ -1973,6 +1973,10 @@ describe('the window of a trade by hand', () => {
     expect(within(dialog).queryByLabelText('Стоп идеи')).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Срок идеи' })).toBeNull();
     expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent('Комиссии');
+    // Review of add-manual-trades: the protection of a trade by hand speaks of no idea.
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'только эта сделка: «Риск» не меняется',
+    );
   });
 
   // Scenario «Ссылка на график».

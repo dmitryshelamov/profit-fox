@@ -1060,6 +1060,27 @@ describe('the window of the entry by hand', () => {
     expect(screen.getByRole('dialog', { name: 'Вход в сделку' })).toBeInTheDocument();
   });
 
+  // Review of add-manual-trades: a refusal for one account goes once another account is chosen.
+  it('drops the refusal of the server when another account is chosen', async () => {
+    pageRoutes({
+      'GET /api/accounts': () => json([main, { ...main, id: 'a2', name: 'Суб-счёт идей' }]),
+      'POST /api/trades/manual': () =>
+        json(
+          { checks: [{ code: 'pairTrade', passed: false, text: 'По SOLUSDT уже есть сделка' }] },
+          422,
+        ),
+    });
+    const dialog = await openWindow();
+    const buy = await dialog.findByRole('button', { name: 'Купить на 100 USDT' });
+    await waitFor(() => expect(buy).toBeEnabled());
+    await userEvent.click(buy);
+    expect(await dialog.findByRole('alert')).toHaveTextContent('По SOLUSDT уже есть сделка');
+
+    await userEvent.selectOptions(dialog.getByLabelText('Аккаунт'), 'a2');
+
+    await waitFor(() => expect(dialog.queryByRole('alert')).toBeNull());
+  });
+
   // Spec manual-trades «Стоп дальше предела»: the typed stop of a short beyond the limit gives way to it.
   it('warns that a typed stop beyond the limit gives way to it', async () => {
     pageRoutes({

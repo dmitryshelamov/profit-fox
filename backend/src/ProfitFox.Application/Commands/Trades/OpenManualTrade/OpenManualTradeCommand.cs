@@ -45,7 +45,8 @@ internal sealed class OpenManualTradeCommandHandler(EntryContextReader reader, I
             Id = Guid.NewGuid(),
             Symbol = intent.Symbol,
             Side = count.Side,
-            Until = count.Until,
+            // Cut to a whole second, as a moved end is (review of change add-manual-trades).
+            Until = count.Until is { } end ? Trade.WholeSecond(end) : null,
             AccountId = context.Account.Id,
             AccountName = context.Account.Name,
             Amount = count.Amount,

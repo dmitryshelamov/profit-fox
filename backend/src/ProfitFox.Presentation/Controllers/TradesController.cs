@@ -108,6 +108,11 @@ public class TradesController(ISender sender) : ControllerBase
             return SideRefused();
         }
 
+        if (!Representable(request.Until))
+        {
+            return UntilRefused();
+        }
+
         return await Answer<EntryPreviewResponse>(async () =>
             TradeResponses.Of(await sender.Send(new PreviewManualEntryQuery(request.Symbol, side, request.AccountId, request.Amount, request.Stop, request.Target, Moment(request.Until)), cancellation)));
     }
@@ -130,6 +135,11 @@ public class TradesController(ISender sender) : ControllerBase
             return SideRefused();
         }
 
+        if (!Representable(request.Until))
+        {
+            return UntilRefused();
+        }
+
         return await Answer<TradeResponse>(async () =>
         {
             Trade trade = await sender.Send(new OpenManualTradeCommand(request.Symbol, side, request.AccountId, request.Amount, request.Stop, request.Target, Moment(request.Until)), cancellation);
@@ -150,6 +160,20 @@ public class TradesController(ISender sender) : ControllerBase
     private UnprocessableEntityObjectResult SideRefused()
     {
         return UnprocessableEntity(new EntryRefusedResponse([new EntryCheckResponse("side", false, "Сторона сделки — long или short")]));
+    }
+
+    private const string UntilOutOfRange = "Срок — момент в миллисекундах между 0001 и 9999 годом.";
+
+    // The milliseconds a moment can be made of: outside them DateTimeOffset.FromUnixTimeMilliseconds throws (review of change
+    // add-manual-trades).
+    private static bool Representable(long? milliseconds)
+    {
+        return milliseconds is null || (milliseconds >= DateTimeOffset.MinValue.ToUnixTimeMilliseconds() && milliseconds <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds());
+    }
+
+    private UnprocessableEntityObjectResult UntilRefused()
+    {
+        return UnprocessableEntity(new EntryRefusedResponse([new EntryCheckResponse("until", false, UntilOutOfRange)]));
     }
 
     private static DateTimeOffset? Moment(long? milliseconds)
@@ -319,6 +343,11 @@ public class TradesController(ISender sender) : ControllerBase
         if (clear && (request.Until is not null || request.TradingAfter is not null))
         {
             return UnprocessableEntity(new ErrorResponse([new RequestError("EndAndClear", "Срок задают или убирают: until и clear вместе не принимаются.") { Field = "clear" }]));
+        }
+
+        if (!Representable(request.Until))
+        {
+            return UnprocessableEntity(new ErrorResponse([new RequestError("UntilOutOfRange", UntilOutOfRange) { Field = "until" }]));
         }
 
         DateTimeOffset? until = Moment(request.Until);

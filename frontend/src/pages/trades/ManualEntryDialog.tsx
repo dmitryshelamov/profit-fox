@@ -283,7 +283,10 @@ export function ManualEntryDialog({
       <AccountFields
         accounts={accounts.data ?? []}
         account={shownAccount}
-        onAccount={setAccountId}
+        onAccount={(id) => {
+          setRefusal([]);
+          setAccountId(id);
+        }}
         amount={shownAmount}
         invalid={amountText !== null && parseAmount(amountText) === null}
         onAmount={changed(setAmountText)}

@@ -88,7 +88,7 @@ public static class EntryCalculator
         else
         {
             checks.Add(priced ? TypedLevels(side, price, ideaStop, ideaTarget) : new EntryCheck("levels", false, "Цена пары неизвестна"));
-            checks.Add(EndLeft(intent.Until, input.Now));
+            checks.Add(EndLeft(intent.Until, settings, input.Now));
         }
 
         checks.Add(!priced ? new EntryCheck("pair", false, $"Цена {symbol} неизвестна: Bybit её не дал") : Check("pair", rules is { Trading: true }, $"{symbol} торгуется", $"{symbol} не торгуется на Bybit"));
@@ -440,14 +440,21 @@ public static class EntryCalculator
     }
 
     /// <summary>
-    ///     The end typed by hand not nearer than <see cref="Trade.EndMargin" /> from now; none passes (change add-manual-trades,
-    ///     design.md, decision 3).
+    ///     The end typed by hand not nearer than <see cref="Trade.EndMargin" /> from now, nor than the margin of the settings the
+    ///     trading Worker refuses to send an entry by (review of change add-manual-trades); none passes (design.md, decision 3).
     /// </summary>
-    private static EntryCheck EndLeft(DateTimeOffset? until, DateTimeOffset now)
+    private static EntryCheck EndLeft(DateTimeOffset? until, TradeSettings settings, DateTimeOffset now)
     {
-        return until is { } end
-            ? Check("until", end - now >= Trade.EndMargin, "Срок не ближе минуты", "Срок ближе минуты")
-            : new EntryCheck("until", true, "Без срока: по сроку не закроется");
+        if (until is not { } end)
+        {
+            return new EntryCheck("until", true, "Без срока: по сроку не закроется");
+        }
+
+        TimeSpan margin = settings.ExpiryMargin > Trade.EndMargin ? settings.ExpiryMargin : Trade.EndMargin;
+        int minutes = (int)Math.Round(margin.TotalMinutes);
+        return minutes <= 1
+            ? Check("until", end - now >= margin, "Срок не ближе минуты", "Срок ближе минуты")
+            : Check("until", end - now >= margin, "До срока больше запаса", $"До срока {TradeTexts.LessThanMinutes(minutes)}");
     }
 
     private static IEnumerable<EntryCheck> AccountChecks(EntryInput input, string symbol)

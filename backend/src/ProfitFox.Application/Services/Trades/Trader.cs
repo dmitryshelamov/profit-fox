@@ -812,7 +812,8 @@ public sealed class Trader(
         // A trade by hand without an end has no end to be near (change add-manual-trades, design.md, decision 4).
         if (trade.Until is { } until && until - now < risk.ExpiryMargin)
         {
-            return "до срока идеи меньше запаса";
+            // A trade by hand has no idea: its own end is near (review of change add-manual-trades).
+            return trade.Manual ? "до срока сделки меньше запаса" : "до срока идеи меньше запаса";
         }
 
         if (await market.PriceAsync(trade.Symbol, cancellationToken) is not { } price || price <= 0)

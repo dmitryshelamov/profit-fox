@@ -312,7 +312,8 @@ public sealed class EntryTests
     public async Task A_short_by_hand_keeps_its_typed_stop_target_and_end()
     {
         DateTimeOffset until = DateTimeOffset.UtcNow.AddDays(2);
-        until = until.AddTicks(-(until.Ticks % TimeSpan.TicksPerMillisecond));
+        // The end is kept cut to a whole second, as a moved end is (review of add-manual-trades).
+        until = until.AddTicks(-(until.Ticks % TimeSpan.TicksPerSecond));
 
         Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("XRPUSDT", TradeSide.Short, null, 100m, 1.44m, 1.36m, until));
 

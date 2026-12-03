@@ -631,9 +631,26 @@ public sealed class TradesControllerTests
 
         Assert.Multiple(async () =>
         {
-            Assert.That(created.Until, Is.EqualTo(end));
+            // The end of the entry is cut to a whole second, as a moved end is (review of add-manual-trades).
+            Assert.That(created.Until, Is.EqualTo(end - end % 1000));
             Assert.That((both.StatusCode, cleared.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.OK)));
             Assert.That((await cleared.Content.ReadFromJsonAsync<TradeResponse>(Json))!.Until, Is.Null);
+        });
+    }
+
+    // Review of add-manual-trades: an end no moment can be made of is a refusal of the request, not an error of the server.
+    [Test]
+    public async Task An_end_out_of_the_range_of_moments_is_422_on_the_entry_by_hand_and_on_the_move_of_the_end()
+    {
+        const long far = 9_999_999_999_999_999;
+        HttpResponseMessage counted = await _api.Http.PostAsJsonAsync("/api/trades/manual/preview", new ManualEntryRequest("SOLUSDT", "long", null, 100m, null, null, far));
+        HttpResponseMessage entered = await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SOLUSDT", "long", null, 100m, null, null, far));
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/until", new MoveTradeEndRequest(far));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((counted.StatusCode, entered.StatusCode, moved.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity)));
+            Assert.That((await entered.Content.ReadFromJsonAsync<EntryRefusedResponse>(Json))!.Checks.Single().Code, Is.EqualTo("until"));
         });
     }
 
