@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 
 using ProfitFox.Application.Commands.Trades.DropTradeHandStop;
+using ProfitFox.Application.Commands.Trades.OpenManualTrade;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.SetTradeHandStop;
 using ProfitFox.Application.Exceptions;
@@ -126,6 +127,27 @@ public sealed class DropTradeHandStopTests
         TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new DropTradeHandStopCommand(trade.Id)));
 
         Assert.That(refused!.Message, Is.EqualTo("Предел потери не задан, а у идеи нет стопа: стоп вернуть не к чему."));
+        Assert.That((await _trades.FindAsync(trade.Id, CancellationToken.None))!.StopSource, Is.EqualTo(StopSource.Hand));
+    }
+
+    // Change add-manual-trades, task 4.3 (design.md, decision 2): a trade by hand without a typed stop and without a limit.
+    [Test]
+    public async Task Without_a_limit_and_a_typed_stop_a_trade_by_hand_has_nothing_to_go_back_to()
+    {
+        _bench.Bybit.Pair("XPINUSDT", 100m, step: 0.1m, minQuantity: 0.1m, tick: 0.01m);
+        Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("XPINUSDT", TradeSide.Long, null, 100m, null, null, null));
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 100m, book.Trade.Quantity, 0.05m, FillKind.Entry, null, DateTimeOffset.UtcNow));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["e1"], CancellationToken.None);
+        await _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 93m));
+        await _bench.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(TradeBench.Limits with { MaxLossPercent = null }, CancellationToken.None);
+
+        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new DropTradeHandStopCommand(trade.Id)));
+
+        Assert.That(refused!.Message, Is.EqualTo("Предел потери не задан, а стопа при входе нет: стоп вернуть не к чему."));
         Assert.That((await _trades.FindAsync(trade.Id, CancellationToken.None))!.StopSource, Is.EqualTo(StopSource.Hand));
     }
 

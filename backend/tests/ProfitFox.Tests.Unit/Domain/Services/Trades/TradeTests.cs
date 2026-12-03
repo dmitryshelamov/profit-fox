@@ -1,6 +1,7 @@
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Services.Trades;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
@@ -170,7 +171,7 @@ public sealed class TradeTests
     public void An_open_trade_takes_an_end_later_and_earlier_than_the_end_of_its_idea()
     {
         Trade trade = Opened();
-        DateTimeOffset idea = trade.Until;
+        DateTimeOffset idea = trade.Until!.Value;
         DateTimeOffset now = At.AddMinutes(30);
         Assert.Multiple(() =>
         {
@@ -188,7 +189,7 @@ public sealed class TradeTests
     public void An_end_nearer_than_a_minute_or_past_is_not_taken_and_the_end_stays()
     {
         Trade trade = Opened();
-        DateTimeOffset before = trade.Until;
+        DateTimeOffset before = trade.Until!.Value;
         DateTimeOffset now = At.AddMinutes(30);
         Assert.Multiple(() =>
         {
@@ -220,7 +221,7 @@ public sealed class TradeTests
         {
             foreach (Trade trade in new[] { pending, closing, error, closed, cancelled })
             {
-                DateTimeOffset before = trade.Until;
+                DateTimeOffset before = trade.Until!.Value;
                 Assert.Throws<InvalidOperationException>(() => trade.MoveEnd(later, now), trade.State.ToString());
                 Assert.That(trade.Until, Is.EqualTo(before), trade.State.ToString());
             }
@@ -234,6 +235,143 @@ public sealed class TradeTests
         DateTimeOffset later = At.AddHours(5);
         Assert.That(trade.MoveEnd(later.AddMilliseconds(999).AddTicks(7), At), Is.True);
         Assert.That(trade.Until, Is.EqualTo(later));
+    }
+
+    // Change add-manual-trades, task 2.1 (design.md, decision 1): a trade by hand has no idea and may have no end.
+    [Test]
+    public void A_trade_by_hand_without_an_end_is_made_and_knows_no_idea()
+    {
+        Trade trade = TradeGenerator.Manual().Checked();
+        Assert.Multiple(() =>
+        {
+            Assert.That(trade.Manual, Is.True);
+            Assert.That((trade.IdeaId, trade.StrategyId, trade.Strategy, trade.Version), Is.EqualTo(((Guid?)null, (Guid?)null, (string?)null, (int?)null)));
+            Assert.That((trade.Timeframe, trade.IdeaMoment, trade.IdeaUntil, trade.IdeaEntry), Is.EqualTo(((TimeSpan?)null, (DateTimeOffset?)null, (DateTimeOffset?)null, (decimal?)null)));
+            Assert.That(trade.Until, Is.Null);
+            Assert.That(TradeGenerator.Long().Checked().Manual, Is.False);
+        });
+    }
+
+    [Test]
+    public void A_trade_with_some_fields_of_an_idea_a_trade_by_hand_on_a_share_and_an_idea_without_an_end_throw()
+    {
+        Trade idea = TradeGenerator.Long();
+        var some = new Trade
+        {
+            Id = Guid.NewGuid(),
+            IdeaId = Guid.NewGuid(),
+            Symbol = "SOLUSDT",
+            Side = TradeSide.Long,
+            AccountName = "Основной",
+            Amount = 100m,
+            Leverage = 3,
+            ClickPrice = 238.42m,
+            Quantity = 0.4m,
+            Stop = 231.27m,
+            StopSource = StopSource.Limit,
+            EntryWait = TimeSpan.FromSeconds(30),
+            StopAttempts = 3,
+            CreatedAt = At
+        };
+        var share = new Trade
+        {
+            Id = Guid.NewGuid(),
+            Symbol = "SBER",
+            Exchange = Exchange.TInvest,
+            Side = TradeSide.Long,
+            AccountName = "Акции",
+            Amount = 920m,
+            Leverage = 1,
+            ClickPrice = 306.70m,
+            Quantity = 3m,
+            Stop = 298m,
+            StopSource = StopSource.Limit,
+            EntryWait = TimeSpan.FromSeconds(30),
+            StopAttempts = 3,
+            CreatedAt = At
+        };
+        var endless = new Trade
+        {
+            Id = Guid.NewGuid(),
+            IdeaId = idea.IdeaId,
+            StrategyId = idea.StrategyId,
+            Strategy = idea.Strategy,
+            Version = idea.Version,
+            Timeframe = idea.Timeframe,
+            IdeaMoment = idea.IdeaMoment,
+            IdeaUntil = idea.IdeaUntil,
+            IdeaEntry = idea.IdeaEntry,
+            Symbol = "SOLUSDT",
+            Side = TradeSide.Long,
+            AccountName = "Основной",
+            Amount = 100m,
+            Leverage = 3,
+            ClickPrice = 238.42m,
+            Quantity = 0.4m,
+            Stop = 231.27m,
+            StopSource = StopSource.Limit,
+            EntryWait = TimeSpan.FromSeconds(30),
+            StopAttempts = 3,
+            CreatedAt = At
+        };
+        Assert.Multiple(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => some.Checked());
+            Assert.Throws<InvalidOperationException>(() => share.Checked());
+            Assert.Throws<InvalidOperationException>(() => endless.Checked());
+            Assert.Throws<InvalidOperationException>(() => some.Restore(TradeState.Open, null, null, TradeResult.None, null, At, null));
+        });
+    }
+
+    // Task 2.2; spec manual-trades «Задать срок».
+    [Test]
+    public void A_trade_by_hand_without_an_end_gets_one()
+    {
+        Trade trade = OpenedByHand();
+        Assert.That(trade.MoveEnd(At.AddHours(22), At), Is.True);
+        Assert.That(trade.Until, Is.EqualTo(At.AddHours(22)));
+    }
+
+    // Spec manual-trades «Убрать срок».
+    [Test]
+    public void The_end_of_a_trade_by_hand_is_taken_away()
+    {
+        Trade trade = OpenedByHand(until: At.AddHours(4));
+        Assert.Multiple(() =>
+        {
+            Assert.That(trade.ClearEnd(), Is.True);
+            Assert.That(trade.Until, Is.Null);
+            Assert.That(trade.ClearEnd(), Is.False);
+        });
+    }
+
+    // Spec manual-trades «Срок ближе минуты».
+    [Test]
+    public void An_end_nearer_than_a_minute_is_not_taken_by_a_trade_by_hand()
+    {
+        Trade trade = OpenedByHand();
+        Assert.That(trade.MoveEnd(At.AddSeconds(30), At), Is.False);
+        Assert.That(trade.Until, Is.Null);
+    }
+
+    [Test]
+    public void The_end_of_a_trade_by_an_idea_or_of_one_not_open_is_not_taken_away()
+    {
+        Trade idea = Opened();
+        Trade pending = TradeGenerator.Manual(until: At.AddHours(4));
+        Assert.Multiple(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => idea.ClearEnd());
+            Assert.Throws<InvalidOperationException>(() => pending.ClearEnd());
+            Assert.That((idea.Until, pending.Until), Is.EqualTo(((DateTimeOffset?)At.AddHours(3), (DateTimeOffset?)At.AddHours(4))));
+        });
+    }
+
+    private static Trade OpenedByHand(DateTimeOffset? until = null)
+    {
+        Trade trade = TradeGenerator.Manual(until: until);
+        trade.Apply([Fill("e1", TradeSide.Long, 238.42m, FillKind.Entry, null, 1)]);
+        return trade;
     }
 
     private static Trade Opened()

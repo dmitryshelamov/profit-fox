@@ -10,6 +10,8 @@ namespace ProfitFox.Domain.ValueObjects.Trades;
 ///     the target; their distances from the price now as signed fractions; the loss at the stop and the profit at the target
 ///     with the fees, in USDT; the estimated price of the liquidation; the free money needed; the end; and every check in
 ///     its order; and the plan of the protection of the profit, which adds no check (change add-profit-protection). The stop is null only when neither the idea nor the limit gives one.
+///     An entry by hand (change add-manual-trades, design.md, decision 3) has no entry and target of an idea, its typed stop
+///     in <see cref="IdeaStop" />, and its end typed or none.
 /// </summary>
 public sealed record EntryCalculation(
     TradeSide Side,
@@ -19,7 +21,7 @@ public sealed record EntryCalculation(
     decimal Quantity,
     decimal Value,
     decimal Margin,
-    decimal IdeaEntry,
+    decimal? IdeaEntry,
     decimal? IdeaStop,
     decimal? IdeaTarget,
     decimal? Stop,
@@ -32,7 +34,7 @@ public sealed record EntryCalculation(
     decimal? ProfitAtTarget,
     decimal Liquidation,
     decimal Needed,
-    DateTimeOffset Until,
+    DateTimeOffset? Until,
     IReadOnlyList<EntryCheck> Checks,
     EntryProfitPlan Profit)
 {

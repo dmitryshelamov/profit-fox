@@ -59,7 +59,7 @@ public sealed class ExchangesApartTests
         await Poll.Until("the loop of the shares waits for the broker", () => Task.FromResult(broker.Waiting > 0));
 
         Trade closed = await _bench.Until(trade.Id, TradeState.Closed, TimeSpan.FromSeconds(15));
-        DateTimeOffset end = trade.Until;
+        DateTimeOffset end = trade.Until!.Value;
         await worker.Services.GetRequiredService<ITraderLeaseRepository>().ReleaseAsync("trader-1", CancellationToken.None);
         await using (NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync())
         {

@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
+using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Market;
@@ -20,6 +22,7 @@ using ProfitFox.Presentation.Contracts.Strategies;
 using ProfitFox.Tests.Integration.Application.Commands.Trades;
 using ProfitFox.Tests.Integration.MarketData;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Presentation.Controllers;
 
@@ -461,6 +464,24 @@ public sealed class IdeasApiTests
 
         Assert.That(page.Items.Select(idea => idea.Id), Is.EqualTo(hidden ? new[] { eth.Id } : new[] { btc.Id, eth.Id }));
         Assert.That(page.Total, Is.EqualTo(hidden ? 1 : 2));
+    }
+
+    // Change add-manual-trades, task 3.3: spec manual-trades «Идея той же пары» and «Скрыть пары в сделке» — a trade by hand
+    // hides the ideas of its pair with the choice and marks no idea «в сделке».
+    [Test]
+    public async Task A_trade_by_hand_hides_its_pair_and_marks_no_idea_in_a_trade()
+    {
+        Idea sol = await Add(IdeaGenerator.Generate(symbol: "SOLUSDT", moment: IdeaGenerator.Noon));
+        Idea eth = await Add(IdeaGenerator.Generate(symbol: "ETHUSDT", moment: IdeaGenerator.Noon.AddHours(-1)));
+        ExchangeAccount account = await Account("Основной");
+        Trade trade = TradeGenerator.Manual(account.Id, account.Name, symbol: "SOLUSDT", created: DateTimeOffset.UtcNow);
+        Assert.That(await BenchServices.Get<ITradeRepository>().OpenAsync(trade, TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), 100, 100_000m, CancellationToken.None), Is.Null);
+
+        IdeaPageResponse hidden = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=true", Json))!;
+        IdeaPageResponse all = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas", Json))!;
+
+        Assert.That(hidden.Items.Select(idea => idea.Id), Is.EqualTo(new[] { eth.Id }));
+        Assert.That(all.Items.Select(idea => (idea.Id, idea.Trade)), Is.EqualTo(new[] { (sol.Id, (IdeaTradeResponse?)null), (eth.Id, (IdeaTradeResponse?)null) }));
     }
 
     private static MarketPair Pair(string symbol, decimal turnover, decimal? change24h, decimal funding = 0.0001m)

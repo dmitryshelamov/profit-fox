@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
+using ProfitFox.Application.Commands.Trades.OpenManualTrade;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Services.Trades;
@@ -232,6 +233,59 @@ public sealed class MoveTradeEndTests
     {
         await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
         return await connection.ExecuteScalarAsync<string>("SELECT xmin::text FROM trades WHERE id = @Id", new { Id = id }) ?? "";
+    }
+
+    // Change add-manual-trades, task 4.3 (design.md, decision 4; spec manual-trades «Срок в окне ручной сделки»).
+
+    // Spec «Задать срок».
+    [Test]
+    public async Task A_trade_by_hand_without_an_end_gets_one()
+    {
+        Trade trade = await OpenedByHand(null);
+        DateTimeOffset end = Second(DateTimeOffset.UtcNow.AddDays(1));
+
+        Trade moved = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, end));
+
+        Assert.That((moved.Until, (await _trades.FindAsync(trade.Id, CancellationToken.None))!.Until), Is.EqualTo(((DateTimeOffset?)end, (DateTimeOffset?)end)));
+    }
+
+    // Spec «Убрать срок».
+    [Test]
+    public async Task The_end_of_a_trade_by_hand_is_taken_away_and_a_trade_without_one_stays_so()
+    {
+        Trade trade = await OpenedByHand(DateTimeOffset.UtcNow.AddHours(4));
+
+        Trade cleared = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, null, Clear: true));
+        Trade again = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, null, Clear: true));
+
+        Assert.That((cleared.Until, again.Until, (await _trades.FindAsync(trade.Id, CancellationToken.None))!.Until), Is.EqualTo(((DateTimeOffset?)null, (DateTimeOffset?)null, (DateTimeOffset?)null)));
+        Assert.That(TradeEventHandler.AddTimeClose((await _trades.ChangeAsync(trade.Id, null, _ => false, null, CancellationToken.None))!, DateTimeOffset.UtcNow.AddHours(5)), Is.False);
+    }
+
+    // Spec «Сделка по идее»: its end is not taken away; an end both given and taken away is not a request.
+    [Test]
+    public async Task The_end_of_a_trade_by_an_idea_is_not_taken_away_and_both_at_once_are_refused()
+    {
+        (Idea idea, Trade trade) = await Opened();
+
+        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, null, Clear: true)));
+        Assert.ThrowsAsync<TradeRequestException>(() => _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, DateTimeOffset.UtcNow.AddDays(1), Clear: true)));
+
+        Assert.That(refused!.Message, Is.EqualTo("Срок сделки по идее убрать нельзя."));
+        Assert.That((await _trades.FindAsync(trade.Id, CancellationToken.None))!.Until, Is.EqualTo(idea.Until));
+    }
+
+    // A long of SOLUSDT by hand, open, with the end given or none.
+    private async Task<Trade> OpenedByHand(DateTimeOffset? until)
+    {
+        Trade trade = await _bench.Sender.Send(new OpenManualTradeCommand("SOLUSDT", TradeSide.Long, null, 100m, null, null, until));
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, book.Trade.Quantity, 0.05m, FillKind.Entry, null, DateTimeOffset.UtcNow));
+            book.Trade.Apply(book.Fills);
+            return true;
+        }, ["e1"], CancellationToken.None);
+        return (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
     }
 
     private static DateTimeOffset Second(DateTimeOffset moment)

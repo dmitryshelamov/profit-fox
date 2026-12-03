@@ -230,10 +230,12 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
 
     public async Task<ListPage<TradeListItem>> ListAsync(TradeListQuery query, CancellationToken cancellationToken)
     {
-        string where = query.Open ? $"t.state IN {TradeRows.Holding}" : "t.state IN ('closed', 'cancelled')";
+        // The trades of one pair when it is given (change add-manual-trades, design.md, decision 5); the empty fields of a trade
+        // by hand — its strategy, its end — go last whichever way the list is sorted.
+        string where = (query.Open ? $"t.state IN {TradeRows.Holding}" : "t.state IN ('closed', 'cancelled')") + " AND (@Symbol::text IS NULL OR t.symbol = @Symbol)";
         string order = $"{Column(query.Order.Sort)} {(query.Order.Descending ? "DESC" : "ASC")} NULLS LAST, t.created_at DESC, t.id";
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
-        int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM trades t WHERE {where}", cancellationToken: cancellationToken));
+        int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM trades t WHERE {where}", new { query.Symbol }, cancellationToken: cancellationToken));
         IEnumerable<TradeRows.TradeRow> rows = await connection.QueryAsync<TradeRows.TradeRow>(new CommandDefinition(
             $"""
              SELECT {TradeRows.TradeColumns}, i.result AS "IdeaResult",
@@ -245,7 +247,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
              ORDER BY {order}
              LIMIT @Limit OFFSET @Offset
              """,
-            new { Limit = query.Order.PageSize, query.Order.Offset },
+            new { Limit = query.Order.PageSize, query.Order.Offset, query.Symbol },
             cancellationToken: cancellationToken));
         List<TradeRows.TradeRow> page = [.. rows];
         return new ListPage<TradeListItem>(await Items(connection, page, cancellationToken), total, query.Order.Page, query.Order.PageSize);

@@ -6,6 +6,7 @@ import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 import {
+  manualTrade,
   riskSettings,
   riskState,
   shareRiskState,
@@ -1942,5 +1943,119 @@ describe('the events of a trade in its window', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
 
     await waitFor(() => expect(eventsOf(requests)).toHaveLength(2));
+  });
+});
+
+// Change add-manual-trades, task 6.4: spec manual-trades «Ручная сделка в окне сделки», «Срок в окне ручной сделки».
+describe('the window of a trade by hand', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const typedStop = (overrides: Partial<Trade> = {}) =>
+    manualTrade({ stop: 233, stopSource: 'idea', ideaStop: 233, activeStop: 233, ...overrides });
+
+  // Scenario «Окно открытой ручной сделки».
+  it('shows «вручную · без идеи», the typed stop as «ваш стоп», the end of the trade and no end of an idea', async () => {
+    const until = atMinutes(180);
+    routes(typedStop({ until, target: 248 }));
+    renderApp('/trades?trade=trade-manual');
+
+    const dialog = await window_();
+
+    expect(within(dialog).getByText('вручную · без идеи · Основной')).toBeInTheDocument();
+    const ends = within(dialog).getByTestId('trade-ends');
+    expect(ends).not.toHaveTextContent('Срок идеи');
+    expect(endField(dialog).value).toBe(local(until));
+    expect(within(dialog).getByText(/ваш стоп/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Стоп')).toHaveValue('233');
+    expect(within(dialog).queryByLabelText('Стоп идеи')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Срок идеи' })).toBeNull();
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent('Комиссии');
+    // Review of add-manual-trades: the protection of a trade by hand speaks of no idea.
+    expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent(
+      'только эта сделка: «Риск» не меняется',
+    );
+  });
+
+  // Scenario «Ссылка на график».
+  it('opens the pair on 1h with no idea chosen', async () => {
+    routes(manualTrade());
+    const app = renderApp('/trades?trade=trade-manual');
+
+    await userEvent.click(within(await window_()).getByRole('link', { name: 'График пары →' }));
+
+    await waitFor(() => expect(app.history.location.pathname).toBe('/market/SOLUSDT'));
+    expect(app.history.location.search).toContain('timeframe=1h');
+    expect(app.history.location.search).not.toContain('idea=');
+  });
+
+  // Scenario «Задать срок».
+  it('gives an end to a trade by hand without one', async () => {
+    const requests = routes(manualTrade(), {
+      'PUT /api/trades/trade-manual/until': () => json(manualTrade({ until: atMinutes(61) })),
+    });
+    renderApp('/trades?trade=trade-manual');
+    const dialog = await window_();
+    expect(endField(dialog).value).toBe('');
+    expect(within(dialog).getByTestId('end-state')).toHaveTextContent(/^без срока/);
+    expect(within(dialog).queryByRole('button', { name: 'Без срока' })).toBeNull();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '+1 ч' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить срок' }));
+
+    const [body] = (await bodiesOf(requests, 'PUT', '/api/trades/trade-manual/until')) as {
+      until: number;
+    }[];
+    expect(body!.until).toBeGreaterThanOrEqual(atMinutes(59));
+    expect(body!.until).toBeLessThanOrEqual(atMinutes(61));
+  });
+
+  // Scenario «Убрать срок».
+  it('takes the end away by «Без срока»', async () => {
+    const requests = routes(manualTrade({ until: atMinutes(240) }), {
+      'PUT /api/trades/trade-manual/until': () => json(manualTrade()),
+    });
+    renderApp('/trades?trade=trade-manual');
+    const dialog = await window_();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Без срока' }));
+
+    expect(await bodiesOf(requests, 'PUT', '/api/trades/trade-manual/until')).toEqual([
+      { clear: true },
+    ]);
+  });
+
+  // Scenario «Срок ближе минуты».
+  it('says an end nearer than a minute is near and does not save it', async () => {
+    routes(manualTrade({ until: atMinutes(240) }));
+    renderApp('/trades?trade=trade-manual');
+    const dialog = await window_();
+
+    fireEvent.change(endField(dialog), { target: { value: local(atMinutes(0)) } });
+
+    expect(within(dialog).getByTestId('end-state')).toHaveTextContent('срок ближе минуты');
+    expect(within(dialog).getByRole('button', { name: 'Сохранить срок' })).toBeDisabled();
+  });
+
+  // Scenario «Сделка по идее».
+  it('has no «Без срока» for a trade by an idea', async () => {
+    routes(trade());
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    expect(within(dialog).getByRole('button', { name: 'Срок идеи' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Без срока' })).toBeNull();
+  });
+
+  // Spec manual-trades «Стоп по пределу» in the window: the stop of a trade by hand without a typed one.
+  it('tells the stop by the limit of a trade by hand without a typed stop', async () => {
+    routes(manualTrade());
+    renderApp('/trades?trade=trade-manual');
+    const dialog = await window_();
+
+    expect(within(dialog).getAllByText(/по пределу 3 %/).length).toBeGreaterThan(0);
+    expect(within(dialog).getByLabelText('Стоп')).toHaveValue('');
   });
 });

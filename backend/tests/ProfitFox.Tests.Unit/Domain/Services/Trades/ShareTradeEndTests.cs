@@ -27,7 +27,7 @@ public sealed class ShareTradeEndTests
     {
         DateTimeOffset now = MoexDays.Msk(Tuesday, 12);
         Trade trade = Opened(MoexDays.Msk(Tuesday, 10, 43));
-        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment, now);
+        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment!.Value, now);
         Assert.That(trade.TradingAfter.GetValueOrDefault(trade.IdeaAfter!.Value) - elapsed, Is.EqualTo(new TimeSpan(2, 43, 0)));
 
         bool taken = trade.MoveShareEnd(trade.IdeaAfter!.Value + TimeSpan.FromHours(1), elapsed, now.AddHours(4));
@@ -50,7 +50,7 @@ public sealed class ShareTradeEndTests
         DateTimeOffset now = MoexDays.Msk(Tuesday, 18);
         // Three and a half hours of trading time since the idea at 14:30 leave 30 minutes of its four at 18:00.
         Trade trade = Opened(MoexDays.Msk(Tuesday, 14, 30));
-        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment, now);
+        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment!.Value, now);
 
         Assert.That(trade.MoveShareEnd(TimeSpan.FromHours(5), elapsed, now), Is.True);
 
@@ -68,13 +68,13 @@ public sealed class ShareTradeEndTests
     {
         DateTimeOffset now = MoexDays.Msk(Tuesday, 12);
         Trade trade = Opened(MoexDays.Msk(Tuesday, 11));
-        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment, now);
+        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment!.Value, now);
         TimeSpan session = ShareTrader.SessionLength(Calendar, now)!.Value;
 
         trade.MoveShareEnd(trade.IdeaAfter!.Value + session, elapsed, now);
 
         Assert.That(session, Is.EqualTo(new TimeSpan(8, 40, 0)));
-        Assert.That(Calendar.Add(trade.IdeaMoment, trade.TradingDuration!.Value), Is.EqualTo(MoexDays.Msk(Tuesday.AddDays(1), 15)));
+        Assert.That(Calendar.Add(trade.IdeaMoment!.Value, trade.TradingDuration!.Value), Is.EqualTo(MoexDays.Msk(Tuesday.AddDays(1), 15)));
     }
 
     // Spec «Плюс день»: the length of the session of today, or of the next trading day on a day off.
@@ -97,7 +97,7 @@ public sealed class ShareTradeEndTests
     {
         DateTimeOffset now = MoexDays.Msk(Tuesday, 12);
         Trade trade = Opened(MoexDays.Msk(Tuesday, 11));
-        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment, now);
+        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment!.Value, now);
         trade.MoveShareEnd(TimeSpan.FromHours(8), elapsed, now.AddHours(7));
 
         bool taken = trade.MoveShareEnd(trade.IdeaAfter!.Value, elapsed, now.AddHours(3));
@@ -112,9 +112,9 @@ public sealed class ShareTradeEndTests
     {
         DateTimeOffset now = MoexDays.Msk(Tuesday, 16);
         Trade trade = Opened(MoexDays.Msk(Tuesday, 11));
-        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment, now);
+        TimeSpan elapsed = Calendar.Elapsed(trade.IdeaMoment!.Value, now);
         trade.MoveShareEnd(TimeSpan.FromHours(8), elapsed, now.AddHours(3));
-        DateTimeOffset until = trade.Until;
+        DateTimeOffset until = trade.Until!.Value;
 
         Assert.Multiple(() =>
         {

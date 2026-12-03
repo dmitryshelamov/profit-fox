@@ -74,8 +74,53 @@ public static class TradeGenerator
     }
 
     /// <summary>
-    ///     A trade by <paramref name="idea" />: its pair, side, strategy and end.
+    ///     A trade by hand without an idea (change add-manual-trades): a long on <c>SOLUSDT</c> of 100 USDT at 3× clicked at
+    ///     238.42, 0.4 of it, with no stop typed — the stop at the limit of 3 %, 231.27 —, no target and no end, waiting for its
+    ///     entry, unless the test gives what it checks.
     /// </summary>
+    public static Trade Manual(
+        Guid? account = null,
+        string accountName = "Основной",
+        string symbol = "SOLUSDT",
+        TradeSide side = TradeSide.Long,
+        decimal amount = 100m,
+        decimal quantity = 0.4m,
+        decimal clickPrice = 238.42m,
+        decimal stop = 231.27m,
+        StopSource stopSource = StopSource.Limit,
+        decimal? typedStop = null,
+        decimal? lossLimit = 3m,
+        decimal? target = null,
+        DateTimeOffset? until = null,
+        DateTimeOffset? created = null,
+        int leverage = 3,
+        ProfitPlan? plan = null)
+    {
+        DateTimeOffset at = Microseconds(created ?? Click);
+        return new Trade
+        {
+            Id = Guid.NewGuid(),
+            Symbol = symbol,
+            Side = side,
+            Until = until is { } end ? Microseconds(end) : null,
+            AccountId = account ?? Guid.NewGuid(),
+            AccountName = accountName,
+            Amount = amount,
+            Leverage = leverage,
+            ClickPrice = clickPrice,
+            Quantity = quantity,
+            Stop = stop,
+            StopSource = stopSource,
+            IdeaStop = typedStop,
+            LossLimit = lossLimit,
+            Target = target,
+            EntryWait = TimeSpan.FromSeconds(30),
+            StopAttempts = 3,
+            Plan = plan ?? ProfitPlan.None,
+            CreatedAt = at
+        };
+    }
+
     /// <summary>
     ///     A trade on a share at T-Invest (change take-moex-idea-trades): 3 lots of 10 shares of <c>SBER</c> at 306.70 ₽, the
     ///     idea 4 hours of trading time, the fee of the broker 0.05 % per side.

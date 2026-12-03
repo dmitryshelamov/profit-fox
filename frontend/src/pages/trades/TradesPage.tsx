@@ -26,7 +26,13 @@ import { useListSettings } from '@/shared/ui/useListSettings';
 import { useNow } from '@/shared/ui/useNow';
 
 import { moneyWords, opensWords, signedIn } from './format';
-import { amountText, closedTradeColumns, isShare, openTradeColumns } from './tradeColumns';
+import {
+  amountText,
+  closedTradeColumns,
+  isShare,
+  openTradeColumns,
+  tradeRowLabel,
+} from './tradeColumns';
 import { TradeWindow } from './TradeWindow';
 
 export type TradesTab = 'open' | 'closed';
@@ -287,7 +293,7 @@ export function TradesPage({
                 rows={open.data.items}
                 sort={openList.sort}
                 rowKey={(trade) => trade.id}
-                rowLabel={(trade) => `${trade.symbol} ${trade.strategy} ${trade.timeframe}`}
+                rowLabel={tradeRowLabel}
                 onSort={(sort) => {
                   openList.setSort(sort);
                   onPlace('open', 1);
@@ -316,7 +322,7 @@ export function TradesPage({
                 rows={closed.data.items}
                 sort={closedList.sort}
                 rowKey={(trade) => trade.id}
-                rowLabel={(trade) => `${trade.symbol} ${trade.strategy} ${trade.timeframe}`}
+                rowLabel={tradeRowLabel}
                 onSort={(sort) => {
                   closedList.setSort(sort);
                   onPlace('closed', 1);

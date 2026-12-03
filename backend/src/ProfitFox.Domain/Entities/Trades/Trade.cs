@@ -39,7 +39,7 @@ public sealed class Trade
 
     public const string Rub = "RUB";
 
-    private DateTimeOffset _until;
+    private DateTimeOffset? _until;
     private TimeSpan? _tradingAfter;
     private decimal _amount;
     private decimal _quantity;
@@ -51,7 +51,17 @@ public sealed class Trade
 
     public required Guid Id { get; init; }
 
-    public required Guid IdeaId { get; init; }
+    /// <summary>
+    ///     The idea the trade was entered by; null for a trade entered by hand without an idea (change add-manual-trades,
+    ///     design.md, decision 1), whose strategy, version, timeframe, moment, end and entry of the idea are null too.
+    /// </summary>
+    public Guid? IdeaId { get; init; }
+
+    /// <summary>
+    ///     A trade entered by hand without an idea from the page of a pair (change add-manual-trades; spec manual-trades): only
+    ///     on Bybit, its stop typed at the entry kept in <see cref="IdeaStop" />, maybe without an end.
+    /// </summary>
+    public bool Manual => IdeaId is null;
 
     public required string Symbol { get; init; }
 
@@ -111,25 +121,26 @@ public sealed class Trade
 
     public required TradeSide Side { get; init; }
 
-    public required Guid StrategyId { get; init; }
+    public Guid? StrategyId { get; init; }
 
-    public required string Strategy { get; init; }
+    public string? Strategy { get; init; }
 
-    public required int Version { get; init; }
+    public int? Version { get; init; }
 
-    public required TimeSpan Timeframe { get; init; }
+    public TimeSpan? Timeframe { get; init; }
 
     /// <summary>
     ///     The moment of the idea and its end at the click, kept once the end of the trade was moved.
     /// </summary>
-    public required DateTimeOffset IdeaMoment { get; init; }
+    public DateTimeOffset? IdeaMoment { get; init; }
 
-    public required DateTimeOffset IdeaUntil { get; init; }
+    public DateTimeOffset? IdeaUntil { get; init; }
 
     /// <summary>
-    ///     The end of the trade: the end of its idea at the click, until <see cref="MoveEnd" /> moves it.
+    ///     The end of the trade: the end of its idea at the click, until <see cref="MoveEnd" /> moves it. Null for a trade by
+    ///     hand without an end (change add-manual-trades, design.md, decision 4): no end closes it.
     /// </summary>
-    public required DateTimeOffset Until
+    public DateTimeOffset? Until
     {
         get => _until;
         init => _until = value;
@@ -138,7 +149,7 @@ public sealed class Trade
     /// <summary>
     ///     The entry the idea showed at the click.
     /// </summary>
-    public required decimal IdeaEntry { get; init; }
+    public decimal? IdeaEntry { get; init; }
 
     /// <summary>
     ///     Null once the account was removed; its name stays.
@@ -184,7 +195,9 @@ public sealed class Trade
 
     /// <summary>
     ///     The stop of the idea at the click as <see cref="EntryCalculator.Levels" /> gave it, before the step of the price;
-    ///     null when the idea had none or it is not known (change apply-loss-limit-to-open-trades, design.md, decision 1).
+    ///     null when the idea had none or it is not known (change apply-loss-limit-to-open-trades, design.md, decision 1). For
+    ///     a trade by hand, the stop typed at the entry — «ваш стоп» — or null when none was typed (change add-manual-trades,
+    ///     design.md, decision 2): it is counted by the limit exactly as the stop of an idea.
     /// </summary>
     public decimal? IdeaStop
     {
@@ -301,6 +314,32 @@ public sealed class Trade
     public static bool IsHolding(TradeState state)
     {
         return state is TradeState.Pending or TradeState.Open or TradeState.Closing or TradeState.Error;
+    }
+
+    /// <summary>
+    ///     Checks the trade is whole (change add-manual-trades, design.md, decision 1): the fields of the idea all given or all
+    ///     null, a trade without an idea only on Bybit, and a trade by an idea with an end. The trade itself.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not whole.</exception>
+    public Trade Checked()
+    {
+        bool[] given = [IdeaId is not null, StrategyId is not null, Strategy is not null, Version is not null, Timeframe is not null, IdeaMoment is not null, IdeaUntil is not null, IdeaEntry is not null];
+        if (given.Distinct().Count() > 1)
+        {
+            throw new InvalidOperationException($"A trade has all the fields of its idea or none of them, not some: trade {Id}.");
+        }
+
+        if (Manual && Exchange != Exchange.Bybit)
+        {
+            throw new InvalidOperationException($"A trade without an idea is only on Bybit, not on {Exchange}: trade {Id}.");
+        }
+
+        if (!Manual && _until is null)
+        {
+            throw new InvalidOperationException($"A trade by an idea always has an end: trade {Id}.");
+        }
+
+        return this;
     }
 
     /// <summary>
@@ -472,6 +511,7 @@ public sealed class Trade
     /// </summary>
     public Trade Restore(TradeState state, string? reason, TradeCloseReason? closeReason, TradeResult numbers, decimal? result, DateTimeOffset? openedAt, DateTimeOffset? closedAt)
     {
+        Checked();
         State = state;
         Reason = reason;
         CloseReason = closeReason;
@@ -547,7 +587,8 @@ public sealed class Trade
 
     /// <summary>
     ///     Moves the end of an open trade to <paramref name="until" />, cut to a whole second, earlier or later than the end of
-    ///     its idea (change add-trade-window, design.md, decision 1). False, the end unchanged, when it is nearer than
+    ///     its idea (change add-trade-window, design.md, decision 1); a trade by hand without an end gets one (change
+    ///     add-manual-trades, design.md, decision 4). False, the end unchanged, when it is nearer than
     ///     <see cref="EndMargin" /> to <paramref name="now" /> or past.
     /// </summary>
     /// <exception cref="InvalidOperationException">The trade is not open.</exception>
@@ -566,6 +607,28 @@ public sealed class Trade
 
         _until = end;
         return true;
+    }
+
+    /// <summary>
+    ///     Takes the end of an open trade by hand away (change add-manual-trades, design.md, decision 4; spec manual-trades
+    ///     «Срок в окне ручной сделки»): no end closes it then. Whether anything changed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is by an idea, or not open.</exception>
+    public bool ClearEnd()
+    {
+        if (!Manual)
+        {
+            throw new InvalidOperationException("The end of a trade by an idea is not taken away.");
+        }
+
+        if (State != TradeState.Open)
+        {
+            throw new InvalidOperationException($"The end of a trade is taken away only while it is open, not {State}.");
+        }
+
+        bool changed = _until is not null;
+        _until = null;
+        return changed;
     }
 
     /// <summary>

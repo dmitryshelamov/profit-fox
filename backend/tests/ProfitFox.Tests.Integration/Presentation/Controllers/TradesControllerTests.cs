@@ -575,6 +575,113 @@ public sealed class TradesControllerTests
         });
     }
 
+    // Change add-manual-trades, task 5.1 (design.md, decisions 3–5): the count and the entry by hand, «Без срока», the list of a
+    // pair and the trade by hand in the answers.
+    [Test]
+    public async Task The_count_and_the_entry_by_hand_answer_200_and_201_and_the_trade_is_manual_in_the_list()
+    {
+        HttpResponseMessage counted = await _api.Http.PostAsJsonAsync("/api/trades/manual/preview", new ManualEntryRequest("SOLUSDT", "long", null, 100m, 233.00m, 248.00m, null));
+        HttpResponseMessage entered = await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SOLUSDT", "long", null, 100m, 233.00m, 248.00m, null));
+
+        EntryPreviewResponse preview = (await counted.Content.ReadFromJsonAsync<EntryPreviewResponse>(Json))!;
+        TradeResponse created = (await entered.Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        TradeResponse listed = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open&symbol=SOLUSDT", Json))!.Items.Single();
+        TradePageResponse other = (await _api.Http.GetFromJsonAsync<TradePageResponse>("/api/trades?state=open&symbol=XRPUSDT", Json))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((counted.StatusCode, entered.StatusCode), Is.EqualTo((HttpStatusCode.OK, HttpStatusCode.Created)));
+            Assert.That((preview.Side, preview.Quantity, preview.Stop, preview.StopSource, preview.Target, preview.Passed), Is.EqualTo(("long", 0.4m, (decimal?)233.00m, "idea", (decimal?)248.00m, true)));
+            Assert.That((preview.IdeaEntry, preview.IdeaTarget, preview.Until), Is.EqualTo(((decimal?)null, (decimal?)null, (long?)null)));
+            Assert.That(preview.Checks.Select(check => check.Code), Does.Contain("until").And.Not.Contain("idea").And.Not.Contain("time"));
+            foreach (TradeResponse trade in new[] { created, listed })
+            {
+                Assert.That((trade.Manual, trade.IdeaId, trade.Strategy, trade.Version, trade.Timeframe), Is.EqualTo((true, (Guid?)null, (string?)null, (int?)null, (string?)null)));
+                Assert.That((trade.IdeaMoment, trade.IdeaUntil, trade.Until, trade.IdeaEntry, trade.IdeaResult), Is.EqualTo(((long?)null, (long?)null, (long?)null, (decimal?)null, (double?)null)));
+                Assert.That((trade.Symbol, trade.Side, trade.Stop, trade.StopSource, trade.IdeaStop), Is.EqualTo(("SOLUSDT", "long", 233.00m, "idea", (decimal?)233.00m)));
+            }
+
+            Assert.That(other.Items, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task An_entry_by_hand_into_an_unknown_pair_is_404_a_wrong_side_422_and_a_refusal_422_with_its_checks()
+    {
+        HttpResponseMessage unknown = await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SBER", "long", null, 100m, null, null, null));
+        HttpResponseMessage side = await _api.Http.PostAsJsonAsync("/api/trades/manual/preview", new ManualEntryRequest("SOLUSDT", "up", null, 100m, null, null, null));
+        HttpResponseMessage refused = await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SOLUSDT", "long", null, 100m, 240.00m, null, null));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((unknown.StatusCode, side.StatusCode, refused.StatusCode), Is.EqualTo((HttpStatusCode.NotFound, HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity)));
+            Assert.That((await side.Content.ReadFromJsonAsync<EntryRefusedResponse>(Json))!.Checks.Single().Code, Is.EqualTo("side"));
+            Assert.That((await refused.Content.ReadFromJsonAsync<EntryRefusedResponse>(Json))!.Checks, Is.EqualTo(new[] { new EntryCheckResponse("levels", false, "Стоп лонга 240 выше цены 237.4") }));
+        });
+    }
+
+    [Test]
+    public async Task The_end_of_a_trade_by_hand_is_taken_away_and_an_end_with_clear_is_422()
+    {
+        long end = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeMilliseconds();
+        TradeResponse created = (await (await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SOLUSDT", "long", null, 100m, null, null, end))).Content.ReadFromJsonAsync<TradeResponse>(Json))!;
+        await Opened(created.Id);
+
+        HttpResponseMessage both = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/until", new MoveTradeEndRequest(end, Clear: true));
+        HttpResponseMessage cleared = await _api.Http.PutAsJsonAsync($"/api/trades/{created.Id}/until", new MoveTradeEndRequest(Clear: true));
+
+        Assert.Multiple(async () =>
+        {
+            // The end of the entry is cut to a whole second, as a moved end is (review of add-manual-trades).
+            Assert.That(created.Until, Is.EqualTo(end - end % 1000));
+            Assert.That((both.StatusCode, cleared.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.OK)));
+            Assert.That((await cleared.Content.ReadFromJsonAsync<TradeResponse>(Json))!.Until, Is.Null);
+        });
+    }
+
+    // Review of add-manual-trades: an end no moment can be made of is a refusal of the request, not an error of the server.
+    [Test]
+    public async Task An_end_out_of_the_range_of_moments_is_422_on_the_entry_by_hand_and_on_the_move_of_the_end()
+    {
+        const long far = 9_999_999_999_999_999;
+        HttpResponseMessage counted = await _api.Http.PostAsJsonAsync("/api/trades/manual/preview", new ManualEntryRequest("SOLUSDT", "long", null, 100m, null, null, far));
+        HttpResponseMessage entered = await _api.Http.PostAsJsonAsync("/api/trades/manual", new ManualEntryRequest("SOLUSDT", "long", null, 100m, null, null, far));
+        HttpResponseMessage moved = await _api.Http.PutAsJsonAsync($"/api/trades/{Guid.NewGuid()}/until", new MoveTradeEndRequest(far));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((counted.StatusCode, entered.StatusCode, moved.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity)));
+            Assert.That((await entered.Content.ReadFromJsonAsync<EntryRefusedResponse>(Json))!.Checks.Single().Code, Is.EqualTo("until"));
+        });
+    }
+
+    [Test]
+    public async Task The_OpenAPI_document_has_the_entry_by_hand_and_the_clear_of_the_end()
+    {
+        await using WebApplicationFactory<Program> development = _api.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Development);
+            builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Bench"] = BenchDatabase.ConnectionString,
+                ["ExchangeAccounts:MasterKey"] = BenchTestApplication.TestMasterKey
+            }));
+        });
+        using HttpClient http = development.CreateClient();
+
+        JsonNode document = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!;
+
+        JsonObject schemas = document["components"]!["schemas"]!.AsObject();
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)document["paths"]!["/api/trades/manual"]!["post"]!["operationId"], Is.EqualTo("OpenManualTrade"));
+            Assert.That((string?)document["paths"]!["/api/trades/manual/preview"]!["post"]!["operationId"], Is.EqualTo("PreviewManualEntry"));
+            Assert.That(schemas["ManualEntryRequest"]!["properties"]!.AsObject().Select(property => property.Key),
+                Is.EqualTo(new[] { "symbol", "side", "accountId", "amount", "stop", "target", "until" }));
+            Assert.That(schemas["MoveTradeEndRequest"]!["properties"]!.AsObject().Select(property => property.Key), Does.Contain("clear"));
+            Assert.That(schemas["TradeResponse"]!["properties"]!.AsObject().Select(property => property.Key), Does.Contain("manual"));
+        });
+    }
+
     private async Task Opened(Guid id)
     {
         await _bench.Services.GetRequiredService<ITradeRepository>().ChangeAsync(id, null, book =>

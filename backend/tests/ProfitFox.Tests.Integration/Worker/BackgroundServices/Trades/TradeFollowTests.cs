@@ -119,7 +119,7 @@ public sealed class TradeFollowTests
         await _bench.Worker();
         Trade trade = await _bench.Opened();
         IIdeaRepository ideas = _bench.Api.Services.GetRequiredService<IIdeaRepository>();
-        Idea idea = (await ideas.FindAsync(trade.IdeaId, CancellationToken.None))!;
+        Idea idea = (await ideas.FindAsync(trade.IdeaId!.Value, CancellationToken.None))!;
         idea.State = IdeaState.Closed;
         idea.ExitTime = DateTimeOffset.UtcNow;
         idea.ExitReason = ProfitFox.Domain.ValueObjects.Trades.Enums.ExitReason.Stop;
@@ -251,7 +251,7 @@ public sealed class TradeFollowTests
         Trade closed = await _bench.Until(trade.Id, TradeState.Closed);
 
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Time));
-        Assert.That(closed.ClosedAt, Is.GreaterThanOrEqualTo(trade.Until));
+        Assert.That(closed.ClosedAt, Is.GreaterThanOrEqualTo(trade.Until!.Value));
         Assert.That(_bench.Bybit.OrdersOf(TradeBench.MainKey).Last().Request.ReduceOnly, Is.True);
     }
 
