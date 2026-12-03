@@ -27,6 +27,10 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // How late after the moment a window ago the book of a pair may begin to count the window from its first minute.
     private static readonly TimeSpan BookStartGrace = TimeSpan.FromMinutes(5);
 
+    // How late after the start of a window its first point of open interest may be (change add-pair-window-stats, design.md,
+    // decision 3): the points come less often than the minutes.
+    private static readonly TimeSpan InterestStartGrace = TimeSpan.FromMinutes(15);
+
     private static readonly TimeSpan PaymentsKept = TimeSpan.FromHours(48);
     private static readonly TimeSpan OneMinute = TimeSpan.FromMinutes(1);
     private readonly Dictionary<string, Pair> _pairs = new Dictionary<string, Pair>(StringComparer.Ordinal);
@@ -274,7 +278,9 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     }
 
     /// <summary>
-    ///     The snapshot of a pair now (spec market-overview «Снимок рынка»); null for a pair without a minute.
+    ///     The snapshot of a pair now (spec market-overview «Снимок рынка»); null for a pair without a minute. Its changes of
+    ///     1, 4 and 24 hours and its turnover of 24 hours are those of its windows (change add-pair-window-stats, design.md,
+    ///     decision 1), so a window of the pair page cannot part from its header.
     /// </summary>
     public MarketPair? Snapshot(string symbol)
     {
@@ -283,57 +289,108 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             return null;
         }
 
-        // The minute at or before the moment the window ago, or — when the book of the pair begins no later than five minutes
-        // after it, as right after the start (task 18.18) — its first minute.
-        decimal? Change(TimeSpan window)
-        {
-            DateTimeOffset moment = last.OpenTime - window;
-            LiveMinute? before = pair.AtOrBefore(moment) ?? pair.FirstAfter(moment, BookStartGrace);
-            return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
-        }
-
-        if (_shares.TryGetValue(symbol, out Instrument? share))
+        bool isShare = _shares.TryGetValue(symbol, out Instrument? share);
+        IReadOnlyList<PairWindow> windows = Windows(pair, last, isShare);
+        PairWindow hour = windows[0];
+        PairWindow four = windows[1];
+        PairWindow day = windows[^1];
+        if (isShare)
         {
             // A share (change add-moex-shares, spec market-overview «Снимок акции»): its last price in roubles, the changes by
             // the wall hours, the turnover of 24 hours, no open interest and no funding; out of the session the last values.
-            // Second round, finding 5: the minute a window ago is the last one not later than the moment — on Monday and after
-            // the holidays the close of the session before, older than the book keeps — and the turnover is the sum of the
-            // minutes of the last 24 hours whether a change was found or not.
-            decimal? ShareChange(TimeSpan window)
-            {
-                DateTimeOffset moment = last.OpenTime - window;
-                LiveMinute? before = pair.AtOrBefore(moment) ?? pair.CloseAtOrBefore(moment) ?? pair.FirstAfter(moment, BookStartGrace);
-                return before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
-            }
-
-            // Third round, finding N5: a share the feed has told no minute of yet has the close read from history as its
-            // price and no turnover to tell.
-            decimal? sum = pair.Told ? pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Where(Traded).Sum(minute => minute.Turnover) : null;
-            return new MarketPair(symbol, last.Close, ShareChange(TimeSpan.FromHours(1)), ShareChange(TimeSpan.FromHours(4)), ShareChange(TimeSpan.FromHours(24)), sum, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
+            return new MarketPair(symbol, last.Close, hour.Change, four.Change, day.Change, day.Turnover, null, null, null, null, time.GetUtcNow(), InstrumentKind.Moex)
             {
                 Exchange = Exchange.TInvest,
-                Share = share.Share
+                Share = share!.Share,
+                Windows = windows
             };
         }
 
-        decimal? day = Change(TimeSpan.FromHours(24));
-
-        decimal? turnover = day is null ? null : pair.Between(last.OpenTime - TimeSpan.FromHours(24) + OneMinute, last.OpenTime + OneMinute).Sum(minute => minute.Turnover);
         IReadOnlyList<FundingPayment> payments = pair.Payments;
         DateTimeOffset? next = payments.Count >= 2 ? payments[^1].Time + (payments[^1].Time - payments[^2].Time) : null;
         return new MarketPair(
             symbol,
             last.Close,
-            Change(TimeSpan.FromHours(1)),
-            Change(TimeSpan.FromHours(4)),
-            day,
-            turnover,
+            hour.Change,
+            four.Change,
+            day.Change,
+            day.Turnover,
             pair.OpenInterest?.Value,
             pair.OpenInterest is { } interest ? interest.Value * last.Close : null,
             pair.Rate?.Value,
             next,
             time.GetUtcNow(),
-            _kinds.GetValueOrDefault(symbol, InstrumentKind.Crypto));
+            _kinds.GetValueOrDefault(symbol, InstrumentKind.Crypto))
+        {
+            Windows = windows
+        };
+    }
+
+    // The windows of 1 to 24 hours of a pair (change add-pair-window-stats, design.md, decisions 1–4). A window ends with the
+    // close of the last minute and holds the minutes opened in (last − window, last]. Its change is from the minute at or
+    // before the open of the last minute a window back — or, when the book of the pair begins no later than five minutes
+    // after it, as right after the start (task 18.18), its first minute. The turnover, the volume and the buy volume of a pair
+    // are empty with the change; those of a share are counted from its minutes with trades, as its turnover always was.
+    private static PairWindow[] Windows(Pair pair, LiveMinute last, bool isShare)
+    {
+        DateTimeOffset end = last.OpenTime + OneMinute;
+
+        // The minutes of the longest window, oldest first: each window sums the newest of them.
+        LiveMinute[] minutes = [.. pair.Between(end - TimeSpan.FromHours(PairWindow.Lengths[^1]), end)];
+        OpenInterestPoint? newest = pair.InterestNewest;
+        var windows = new PairWindow[PairWindow.Lengths.Count];
+        for (int index = 0; index < windows.Length; index++)
+        {
+            int hours = PairWindow.Lengths[index];
+            var length = TimeSpan.FromHours(hours);
+            DateTimeOffset moment = last.OpenTime - length;
+            LiveMinute? before = pair.AtOrBefore(moment) ?? (isShare ? pair.CloseAtOrBefore(moment) : null) ?? pair.FirstAfter(moment, BookStartGrace);
+            decimal? change = before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
+            if (isShare)
+            {
+                // Third round of add-moex-shares, finding N5: a share the feed has told no minute of yet has the close read
+                // from history as its price and no turnover to tell.
+                windows[index] = pair.Told ? Sums(minutes, moment, change) with { Hours = hours } : new PairWindow(hours, change, null, null, null, null, null);
+                continue;
+            }
+
+            if (change is null)
+            {
+                windows[index] = new PairWindow(hours, null, null, null, null, null, null);
+                continue;
+            }
+
+            DateTimeOffset start = end - length;
+            OpenInterestPoint? first = pair.InterestAtOrBefore(start) ?? pair.InterestFirstAfter(start, InterestStartGrace);
+            decimal? interest = newest is not null && first is { Value: > 0 } ? newest.Value / first.Value - 1 : null;
+            decimal funding = pair.Payments.Where(payment => payment.Time > start && payment.Time <= end).Sum(payment => payment.Rate);
+            windows[index] = Sums(minutes, moment, change) with { Hours = hours, OpenInterestChange = interest, FundingSum = funding };
+        }
+
+        return windows;
+    }
+
+    // The sums of the minutes opened after the moment; the buy volume is empty when a minute with trades did not tell one, as
+    // that of a candle (spec market-live-feed «Объём покупок свечи из минут»).
+    private static PairWindow Sums(LiveMinute[] minutes, DateTimeOffset moment, decimal? change)
+    {
+        decimal turnover = 0;
+        decimal volume = 0;
+        decimal? bought = 0;
+        for (int index = minutes.Length - 1; index >= 0 && minutes[index].OpenTime > moment; index--)
+        {
+            LiveMinute minute = minutes[index];
+            if (!Traded(minute))
+            {
+                continue;
+            }
+
+            turnover += minute.Turnover;
+            volume += minute.Volume;
+            bought = bought is { } sum && minute.BuyVolume is { } buy ? sum + buy : null;
+        }
+
+        return new PairWindow(0, change, turnover, volume, bought, null, null);
     }
 
     private Pair PairOf(string symbol)
@@ -488,6 +545,36 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             {
                 _interest.RemoveRange(0, old);
             }
+        }
+
+        public OpenInterestPoint? InterestNewest => _interest.Count > 0 ? _interest[^1] : null;
+
+        // The last point with a time at or before the moment (change add-pair-window-stats, design.md, decision 3).
+        public OpenInterestPoint? InterestAtOrBefore(DateTimeOffset moment)
+        {
+            for (int index = _interest.Count - 1; index >= 0; index--)
+            {
+                if (_interest[index].Time <= moment)
+                {
+                    return _interest[index];
+                }
+            }
+
+            return null;
+        }
+
+        // The first point with a time after the moment and no later than the grace after it.
+        public OpenInterestPoint? InterestFirstAfter(DateTimeOffset moment, TimeSpan grace)
+        {
+            foreach (OpenInterestPoint point in _interest)
+            {
+                if (point.Time > moment)
+                {
+                    return point.Time <= moment + grace ? point : null;
+                }
+            }
+
+            return null;
         }
 
         public OpenInterestPoint? InterestBefore(DateTimeOffset moment)

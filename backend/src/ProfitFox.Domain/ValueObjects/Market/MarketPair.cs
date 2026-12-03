@@ -34,6 +34,12 @@ public sealed record MarketPair(
     public ShareTerms? Share { get; init; }
 
     /// <summary>
+    ///     The windows of 1 to 24 hours, shortest first (change add-pair-window-stats); empty for a snapshot taken without
+    ///     them.
+    /// </summary>
+    public IReadOnlyList<PairWindow> Windows { get; init; } = [];
+
+    /// <summary>
     ///     The currency of the price and the turnover: <c>USDT</c> for a pair, <c>RUB</c> for a share.
     /// </summary>
     public string Currency => Currencies.Of(Exchange);

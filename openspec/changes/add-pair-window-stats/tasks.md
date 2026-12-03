@@ -6,11 +6,11 @@
 
 ## 1. Окна в книге рынка
 
-- [ ] 1.1 Тип окна `PairWindow` в `backend/src/ProfitFox.Domain/ValueObjects/Market` с XML-описанием полей
+- [x] 1.1 Тип окна `PairWindow` в `backend/src/ProfitFox.Domain/ValueObjects/Market` с XML-описанием полей
   (design.md, решение 5): `Hours`, `Change`, `Turnover`, `Volume`, `BuyVolume`, `OpenInterestChange`, `FundingSum`,
   все значения `decimal?`. В `MarketPair` — поле `Windows` (по умолчанию пустой список). Проверка: решение собирается,
   все тесты, что создают `MarketPair`, зелёные без правок.
-- [ ] 1.2 Тесты в `backend/tests/ProfitFox.Tests.Unit/Application/Services/Market/MarketBookTests.cs` на настоящем
+- [x] 1.2 Тесты в `backend/tests/ProfitFox.Tests.Unit/Application/Services/Market/MarketBookTests.cs` на настоящем
   `MarketBook`. Проверка: тесты собираются и падают без окон. Сценарии:
   - «Окна снимка пары»: «Окно 4 часа», «Окна сдвигаются»;
   - «Изменение цены в окне»: все три;
@@ -21,7 +21,7 @@
   - «Окна акции»: «Окно через ночь».
   Плюс: у снимка `Change1h`, `Change4h`, `Change24h` и `Turnover24h` равны значениям окон 1, 4 и 24 часа; у акции
   `OpenInterestChange` и `FundingSum` пусты.
-- [ ] 1.3 Общая функция окна в `MarketBook.Snapshot` (решения 1–4): изменение, оборот, объём и объём покупателей по
+- [x] 1.3 Общая функция окна в `MarketBook.Snapshot` (решения 1–4): изменение, оборот, объём и объём покупателей по
   границам решения 2. OI — через новый `Pair.InterestAtOrBefore` и первую точку в пределах 15 минут. Выплаты — в
   `(начало, конец]`. Поля `Change1h`, `Change4h`, `Change24h`, `Turnover24h` берутся из окон. `InterestBefore` не
   меняется. Проверка: тесты 1.2 зелёные, остальные тесты `MarketBookTests` и `IdeaScanner*Tests` не меняются и
