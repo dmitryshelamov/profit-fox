@@ -490,7 +490,7 @@ public sealed class Trader(
                 await EntryAsync(book, feed, ban, risk, now, cancellationToken);
                 break;
             case TradeState.Open:
-                TradeCloseReason? close = ban.Halted ? TradeCloseReason.Halt : trade.Until <= now ? TradeCloseReason.Time : null;
+                TradeCloseReason? close = ban.Halted ? TradeCloseReason.Halt : trade.Until is { } until && until <= now ? TradeCloseReason.Time : null;
                 if (close is null && trade.StopMoved)
                 {
                     book = await MovedStopAsync(book, feed, now, cancellationToken);
@@ -809,7 +809,8 @@ public sealed class Trader(
     /// </summary>
     private async Task<string?> RefusalAsync(Trade trade, TradeSettings risk, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (trade.Until - now < risk.ExpiryMargin)
+        // A trade by hand without an end has no end to be near (change add-manual-trades, design.md, decision 4).
+        if (trade.Until is { } until && until - now < risk.ExpiryMargin)
         {
             return "до срока идеи меньше запаса";
         }

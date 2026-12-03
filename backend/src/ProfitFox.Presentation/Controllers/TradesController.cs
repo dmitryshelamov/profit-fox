@@ -6,6 +6,7 @@ using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
 using ProfitFox.Application.Commands.Trades.DropTradeHandStop;
 using ProfitFox.Application.Commands.Trades.MoveTradeEnd;
+using ProfitFox.Application.Commands.Trades.OpenManualTrade;
 using ProfitFox.Application.Commands.Trades.OpenTrade;
 using ProfitFox.Application.Commands.Trades.ResolveTrade;
 using ProfitFox.Application.Commands.Trades.SetTradeHandStop;
@@ -17,6 +18,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
+using ProfitFox.Domain.ValueObjects.Trades.Enums;
 using ProfitFox.Presentation.Contracts.Errors;
 using ProfitFox.Presentation.Contracts.Errors.Converters;
 using ProfitFox.Presentation.Contracts.Trades;
@@ -27,7 +29,8 @@ namespace ProfitFox.Presentation.Controllers;
 /// <summary>
 ///     <c>/api/trades</c> (change take-idea-trades, design.md, decision 13; spec idea-trades): the count of an entry, the entry,
 ///     the lists of the open and the closed trades, one trade and its feed of events (change add-trade-events), «Сохранить срок» (change add-trade-window), «Закрыть по рынку»,
-///     «Разобрана», and what a new limit of the loss would do to the trades (change apply-loss-limit-to-open-trades). A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
+///     «Разобрана», what a new limit of the loss would do to the trades (change apply-loss-limit-to-open-trades), and the count
+///     and the entry by hand without an idea (change add-manual-trades). A refused entry answers 422 with the checks that did not pass; a trade or an idea that is not there 404;
 ///     a trade its state does not allow 409; Bybit that did not answer 503 and another refusal of Bybit 502. The API reads
 ///     Bybit and sends no order: the trading Worker does.
 /// </summary>
@@ -87,11 +90,79 @@ public class TradesController(ISender sender) : ControllerBase
         });
     }
 
+    /// <summary>
+    ///     The count of an entry by hand without an idea for its window (change add-manual-trades, design.md, decision 3): as the
+    ///     count of an entry by an idea, without the numbers of an idea. A pair Bybit does not know answers 404, a side that is
+    ///     neither <c>long</c> nor <c>short</c> 422 with the check <c>side</c>.
+    /// </summary>
+    [HttpPost("manual/preview", Name = "PreviewManualEntry")]
+    [ProducesResponseType<EntryPreviewResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<EntryRefusedResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<EntryPreviewResponse>> PreviewManual(ManualEntryRequest request, CancellationToken cancellation)
+    {
+        if (Side(request.Side) is not { } side)
+        {
+            return SideRefused();
+        }
+
+        return await Answer<EntryPreviewResponse>(async () =>
+            TradeResponses.Of(await sender.Send(new PreviewManualEntryQuery(request.Symbol, side, request.AccountId, request.Amount, request.Stop, request.Target, Moment(request.Until)), cancellation)));
+    }
+
+    /// <summary>
+    ///     The entry by hand without an idea from the page of a pair (change add-manual-trades, design.md, decision 3): the same
+    ///     answers as the entry by an idea; a side that is neither <c>long</c> nor <c>short</c> answers 422 with the check
+    ///     <c>side</c>.
+    /// </summary>
+    [HttpPost("manual", Name = "OpenManualTrade")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<EntryRefusedResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<TradeResponse>> OpenManual(ManualEntryRequest request, CancellationToken cancellation)
+    {
+        if (Side(request.Side) is not { } side)
+        {
+            return SideRefused();
+        }
+
+        return await Answer<TradeResponse>(async () =>
+        {
+            Trade trade = await sender.Send(new OpenManualTradeCommand(request.Symbol, side, request.AccountId, request.Amount, request.Stop, request.Target, Moment(request.Until)), cancellation);
+            return CreatedAtRoute("GetTrade", new { id = trade.Id }, TradeResponses.Of(trade));
+        });
+    }
+
+    private static TradeSide? Side(string side)
+    {
+        return side switch
+        {
+            "long" => TradeSide.Long,
+            "short" => TradeSide.Short,
+            _ => null
+        };
+    }
+
+    private UnprocessableEntityObjectResult SideRefused()
+    {
+        return UnprocessableEntity(new EntryRefusedResponse([new EntryCheckResponse("side", false, "Сторона сделки — long или short")]));
+    }
+
+    private static DateTimeOffset? Moment(long? milliseconds)
+    {
+        return milliseconds is { } moment ? DateTimeOffset.FromUnixTimeMilliseconds(moment) : null;
+    }
+
     /// <param name="state"><c>open</c> (by default) or <c>closed</c>.</param>
     /// <param name="sort">A column of the list: the click from the newest for the open, the exit for the closed by default.</param>
     /// <param name="direction"><c>asc</c> or <c>desc</c>.</param>
     /// <param name="page">The page, from 1.</param>
     /// <param name="pageSize">50, 100 or 200.</param>
+    /// <param name="symbol">Only the trades of this pair (change add-manual-trades, design.md, decision 5).</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet(Name = "ListTrades")]
     [ProducesResponseType<TradePageResponse>(StatusCodes.Status200OK)]
@@ -102,6 +173,7 @@ public class TradesController(ISender sender) : ControllerBase
         [FromQuery] string? direction,
         [FromQuery] int? page,
         [FromQuery] int? pageSize,
+        [FromQuery] string? symbol,
         CancellationToken cancellation)
     {
         if (state is not (null or "open" or "closed"))
@@ -111,7 +183,7 @@ public class TradesController(ISender sender) : ControllerBase
 
         return await Answer<TradePageResponse>(async () =>
         {
-            TradeListResult result = await sender.Send(new GetTradesQuery(state != "closed", new ListRequest(sort, direction, page, pageSize)), cancellation);
+            TradeListResult result = await sender.Send(new GetTradesQuery(state != "closed", new ListRequest(sort, direction, page, pageSize), string.IsNullOrEmpty(symbol) ? null : symbol), cancellation);
             return new TradePageResponse(
                 [.. result.Page.Items.Select(item => TradeResponses.Of(item))],
                 result.Page.Total,
@@ -232,6 +304,7 @@ public class TradesController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<ActionResult<TradeResponse>> MoveEnd(Guid id, MoveTradeEndRequest request, CancellationToken cancellation)
     {
         // More than none and not more than a year of minutes: a bigger duration would overflow the time (review of change
@@ -241,13 +314,20 @@ public class TradesController(ISender sender) : ControllerBase
             return Problem($"Срок сделки по акции — от 1 до {MaxTradingAfterMinutes} минут торгового времени.", statusCode: StatusCodes.Status400BadRequest);
         }
 
-        DateTimeOffset? until = request.Until is { } moment ? DateTimeOffset.FromUnixTimeMilliseconds(moment) : null;
+        // «Без срока» takes the end away; an end given with it is not a request (change add-manual-trades, design.md, decision 4).
+        bool clear = request.Clear == true;
+        if (clear && (request.Until is not null || request.TradingAfter is not null))
+        {
+            return UnprocessableEntity(new ErrorResponse([new RequestError("EndAndClear", "Срок задают или убирают: until и clear вместе не принимаются.") { Field = "clear" }]));
+        }
+
+        DateTimeOffset? until = Moment(request.Until);
         TimeSpan? after = request.TradingAfter is { } minutes ? TimeSpan.FromMinutes(minutes) : null;
         try
         {
             return await Answer<TradeResponse>(async () =>
             {
-                Trade trade = await sender.Send(new MoveTradeEndCommand(id, until, after), cancellation);
+                Trade trade = await sender.Send(new MoveTradeEndCommand(id, until, after, clear), cancellation);
                 return trade.OnShare ? await Window(id, cancellation) : TradeResponses.Of(trade);
             });
         }

@@ -13,56 +13,56 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База
 
-- [ ] 1.1 Сверить ветку с `main`: `openspec validate add-manual-trades --strict` проходит; на ветке нет
+- [x] 1.1 Сверить ветку с `main`: `openspec validate add-manual-trades --strict` проходит; на ветке нет
   `add-to-trade` и `add-trade-events` или они уже в `main` — записать, какие из них есть. Проверить: запись в «База».
-- [ ] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
+- [x] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
   числа и хэш записаны в «База».
 
 ## 2. Домен
 
-- [ ] 2.1 Поля идеи `Trade` и `Until` — `null`-допускающие, `Trade.Manual`, инвариант «все поля идеи заданы или все
+- [x] 2.1 Поля идеи `Trade` и `Until` — `null`-допускающие, `Trade.Manual`, инвариант «все поля идеи заданы или все
   пусты; ручная — только Bybit; у сделки по идее срок есть» (design, решение 1). Проверить тестами `TradeTests`:
   ручная сделка без срока создаётся; смесь полей и ручная акция — исключение; прежние тесты зелёные без правок
   ожиданий.
-- [ ] 2.2 `Trade.ClearEnd()` и `MoveEnd` у сделки без срока (design, решение 4). Проверить тестами: сценарии
+- [x] 2.2 `Trade.ClearEnd()` и `MoveEnd` у сделки без срока (design, решение 4). Проверить тестами: сценарии
   «Задать срок», «Убрать срок», «Срок ближе минуты» требования «Срок в окне ручной сделки»; `ClearEnd` у сделки по
   идее и не в «Открыта» — исключение.
-- [ ] 2.3 Стоп ручной сделки через `IdeaStop` (design, решение 2). Проверить тестами `TradeRecountTests` и
+- [x] 2.3 Стоп ручной сделки через `IdeaStop` (design, решение 2). Проверить тестами `TradeRecountTests` и
   `TradeIdeaStopTests`: сценарии требований «Стоп ручной сделки» (все три) и «Стоп ручной сделки при смене предела»
   (все три); возврат стопа руками к «Риску» у ручной сделки без введённого стопа — стоп по пределу.
-- [ ] 2.4 `EntryIntent` и `EntryCalculator` без идеи: проверки `levels` для введённых уровней и `until`, без `idea` и
+- [x] 2.4 `EntryIntent` и `EntryCalculator` без идеи: проверки `levels` для введённых уровней и `until`, без `idea` и
   `time` (design, решение 3). Проверить тестами `EntryCalculatorTests`: сценарии требований «Проверки ручного входа»
   (все четыре) и «Расчёт ручного входа» (первые два); все прежние тесты `EntryCalculatorTests` зелёные без правок
   ожиданий.
 
 ## 3. Хранение
 
-- [ ] 3.1 Миграция `202612030101_allow_manual_trades` с тремя ограничениями (design, решение 1); `TradeRows` пишет и
+- [x] 3.1 Миграция `202612030101_allow_manual_trades` с тремя ограничениями (design, решение 1); `TradeRows` пишет и
   читает пустые поля идеи и срок. Проверить тестами `TradeRepositoryTests`: ручная сделка без срока сохраняется и
   читается как была; строка со смесью полей идеи и ручная строка не Bybit отклоняются базой; прежние строки читаются.
-- [ ] 3.2 Список сделок: `symbol` в выборке, сортировки `left` и `strategy` с пустыми в конце (design, решение 5).
+- [x] 3.2 Список сделок: `symbol` в выборке, сортировки `left` и `strategy` с пустыми в конце (design, решение 5).
   Проверить тестами `TradeRepositoryTests`: сделки без срока после сделок со сроком при обоих направлениях; фильтр
   по паре.
-- [ ] 3.3 Ручная сделка вне идей. Проверить тестами `IdeaRepositoryTests`/`GetIdeasQuery`: сценарии требования
+- [x] 3.3 Ручная сделка вне идей. Проверить тестами `IdeaRepositoryTests`/`GetIdeasQuery`: сценарии требования
   «Ручная сделка вне статистики идей» — пометки «в сделке» у идеи нет, «скрыть пары в сделке» скрывает пару ручной
   сделки; `DayAsync` и счётчики пределов считают ручную сделку.
 
 ## 4. Application и Worker
 
-- [ ] 4.1 `EntryContextReader.ReadManualAsync`, `PreviewManualEntryQuery`, `OpenManualTradeCommand` (design, решение
+- [x] 4.1 `EntryContextReader.ReadManualAsync`, `PreviewManualEntryQuery`, `OpenManualTradeCommand` (design, решение
   3). Проверить тестами `EntryTests`: сценарии «Лонг вручную», «Шорт вручную», «Пара Т-Инвест» (отказ), «Цена ушла
   после расчёта»; ручная сделка получает план прибыли из «Риска», пока он включён; пределы под замком входа считают
   ручную сделку.
-- [ ] 4.2 Закрытие по сроку и проверка перед отправкой без срока (design, решение 4). Проверить тестами
+- [x] 4.2 Закрытие по сроку и проверка перед отправкой без срока (design, решение 4). Проверить тестами
   `TraderWorkerTests` и `TradeEventHandlerTests`: сценарии требования «Срок ручной сделки» (все три); сделка без срока
   входит и не отказывает «до срока меньше запаса»; стоп-кран закрывает ручную сделку.
-- [ ] 4.3 `MoveTradeEndCommand` с `clear` (design, решение 4). Проверить тестами `MoveTradeEndTests`: срок задан у
+- [x] 4.3 `MoveTradeEndCommand` с `clear` (design, решение 4). Проверить тестами `MoveTradeEndTests`: срок задан у
   ручной без срока; убран у ручной; отказ у сделки по идее; `DropTradeHandStop` у ручной без введённого стопа и без
   предела — отказ «стопа при входе нет».
 
 ## 5. Presentation
 
-- [ ] 5.1 `POST /api/trades/manual/preview`, `POST /api/trades/manual`, `clear` в `PUT /api/trades/{id}/until`,
+- [x] 5.1 `POST /api/trades/manual/preview`, `POST /api/trades/manual`, `clear` в `PUT /api/trades/{id}/until`,
   `symbol` в `GET /api/trades`, `manual` и пустые поля идеи в `TradeResponse` (design, решения 3–5). Проверить тестами
   `TradesControllerTests`: 200/201, 404 пары нет, 422 стороны и `until` вместе с `clear`, 422 `EntryRefusedResponse`;
   ручная сделка в списке с `manual = true` и `ideaId = null`.
@@ -97,7 +97,19 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## База
 
-Снимается в задачах 1.1 и 1.2.
+До правок, 2026-12-03, ветка `feat/add-manual-trades` на `49aaa70e` (над `main` `2c2ddf01`):
+
+- `openspec validate add-manual-trades --strict` — valid.
+- `add-to-trade` (PR #76, `e28067f3`) и `add-trade-events` (PR #79, `61a03c89`) уже в `main` и на ветке: их изменения в
+  `Trade.cs`, `TradeRows.cs`, `TradeWindow.tsx` — база этого изменения, конфликтов слияния нет. Их папки в
+  `openspec/changes` не архивированы.
+- `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок.
+- `dotnet test ProfitFox.slnx`: Unit — 1566 из 1566; Integration — 1600 из 1600.
+- `npm test` (после `npm ci`): 48 файлов, 829 тестов, все пройдены; `typecheck`, `lint`, `format:check`, `build` —
+  чисто.
+- SHA-256 `/openapi/v1.json` (API этой копии, Release, Development, порт 5240, временная база в контейнере):
+  `448eba08e4ee5ecc8a971471fc7a0cae05d79c8a687065ac5ed5fb3868ff51bd`; `openapi-typescript` из этого ответа даёт
+  `schema.d.ts`, равный лежащему в репозитории.
 
 ## Открыто после применения
 

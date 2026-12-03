@@ -382,6 +382,134 @@ public sealed class EntryCalculatorTests
         Assert.That((count.Profit.State, count.Profit.Prices), Is.EqualTo((EntryProfitState.Planned, (ProfitPlanPricing?)null)));
     }
 
+    // Change add-manual-trades, task 2.4 (design.md, decision 3): the entry without an idea.
+    private static readonly DateTimeOffset Friday = new DateTimeOffset(2026, 12, 5, 11, 0, 0, TimeSpan.Zero);
+
+    private static EntryInput Manual(
+        TradeSide side = TradeSide.Long,
+        decimal? stop = null,
+        decimal? target = null,
+        DateTimeOffset? until = null,
+        decimal price = 238.42m,
+        EntryCounters? counters = null,
+        DateTimeOffset? now = null)
+    {
+        return new EntryInput(EntryIntent.Manual("SOLUSDT", side, stop, target, until), Settings, 100m, Account(), price, Sol, counters ?? Counters(), now ?? Friday);
+    }
+
+    [Test]
+    public void The_checks_of_an_entry_by_hand_have_no_checks_of_an_idea_and_check_the_end()
+    {
+        Assert.That(
+            EntryCalculator.Count(Manual()).Checks.Select(check => check.Code),
+            Is.EqualTo(new[]
+            {
+                "limits", "halt", "trader", "levels", "until", "pair", "key", "margin", "oneWay", "pairTrade", "position", "amount", "open", "total",
+                "minimum", "leverage", "liquidation", "free"
+            }));
+    }
+
+    // Spec manual-trades «Расчёт лонга».
+    [Test]
+    public void A_long_by_hand_of_100_USDT_at_238_42_is_0_4_with_the_typed_stop_target_and_end()
+    {
+        DateTimeOffset until = Friday.AddHours(7);
+        EntryCalculation count = EntryCalculator.Count(Manual(stop: 233.00m, target: 248.00m, until: until));
+        Assert.Multiple(() =>
+        {
+            Assert.That(count.Passed, Is.True, string.Join("; ", count.Checks.Where(check => !check.Passed).Select(check => check.Text)));
+            Assert.That((count.Side, count.Quantity), Is.EqualTo((TradeSide.Long, 0.4m)));
+            Assert.That((count.Stop, count.StopSource, count.IdeaStop), Is.EqualTo(((decimal?)233.00m, (StopSource?)StopSource.Idea, (decimal?)233.00m)));
+            Assert.That(count.LimitStop, Is.EqualTo(231.27m));
+            Assert.That(count.Target, Is.EqualTo(248.00m));
+            Assert.That(count.LossAtStop, Is.LessThan(0m));
+            Assert.That(count.ProfitAtTarget, Is.GreaterThan(0m));
+            Assert.That(count.Until, Is.EqualTo(until));
+            Assert.That((count.IdeaEntry, count.IdeaTarget), Is.EqualTo(((decimal?)null, (decimal?)null)));
+        });
+    }
+
+    // Spec manual-trades «Расчёт без срока», «Стоп не введён».
+    [Test]
+    public void An_entry_by_hand_without_an_end_has_none_and_without_a_stop_has_it_at_the_limit()
+    {
+        EntryCalculation count = EntryCalculator.Count(Manual());
+        Assert.Multiple(() =>
+        {
+            Assert.That(count.Passed, Is.True, string.Join("; ", count.Checks.Where(check => !check.Passed).Select(check => check.Text)));
+            Assert.That(count.Until, Is.Null);
+            Assert.That((count.Stop, count.StopSource), Is.EqualTo(((decimal?)231.27m, (StopSource?)StopSource.Limit)));
+            Assert.That((count.Target, count.ProfitAtTarget), Is.EqualTo(((decimal?)null, (decimal?)null)));
+        });
+    }
+
+    // Spec manual-trades «Стоп дальше предела».
+    [Test]
+    public void A_typed_stop_of_a_short_beyond_the_limit_gives_way_to_the_limit()
+    {
+        EntryCalculation count = EntryCalculator.Count(Manual(side: TradeSide.Short, stop: 250.00m));
+        Assert.That((count.Stop, count.StopSource, count.IdeaStop), Is.EqualTo(((decimal?)245.57m, (StopSource?)StopSource.Limit, (decimal?)250.00m)));
+    }
+
+    // Spec manual-trades «Стоп с той стороны».
+    [Test]
+    public void A_typed_stop_of_a_long_above_the_price_does_not_pass_the_levels()
+    {
+        EntryCheck levels = Checked(Manual(stop: 240.00m), "levels");
+        Assert.That((levels.Passed, levels.Text), Is.EqualTo((false, "Стоп лонга 240 выше цены 238.42")));
+    }
+
+    // Spec manual-trades «Цель с той стороны».
+    [Test]
+    public void A_typed_target_of_a_short_above_the_price_does_not_pass_the_levels()
+    {
+        EntryCheck levels = Checked(Manual(side: TradeSide.Short, target: 241.00m), "levels");
+        Assert.That((levels.Passed, levels.Text), Is.EqualTo((false, "Цель шорта 241 выше цены 238.42")));
+    }
+
+    // Spec manual-trades «Цена ушла после расчёта».
+    [Test]
+    public void A_price_below_the_typed_stop_of_a_long_refuses_the_entry()
+    {
+        EntryCalculation count = EntryCalculator.Count(Manual(stop: 233.00m, price: 232.50m));
+        Assert.That(count.Passed, Is.False);
+        Assert.That(count.Checks.Single(check => check.Code == "levels").Text, Is.EqualTo("Стоп лонга 233 выше цены 232.5"));
+    }
+
+    // Spec manual-trades «Срок ближе минуты».
+    [Test]
+    public void An_end_nearer_than_a_minute_does_not_pass()
+    {
+        var now = new DateTimeOffset(2026, 12, 5, 15, 30, 0, TimeSpan.Zero);
+        EntryCheck near = Checked(Manual(until: now.AddSeconds(59), now: now), "until");
+        EntryCheck far = Checked(Manual(until: now.AddMinutes(1), now: now), "until");
+        EntryCheck none = Checked(Manual(now: now), "until");
+        Assert.That((near.Passed, near.Text), Is.EqualTo((false, "Срок ближе минуты")));
+        Assert.That((far.Passed, none.Passed, none.Text), Is.EqualTo((true, true, "Без срока: по сроку не закроется")));
+    }
+
+    // Spec manual-trades «Предел числа сделок».
+    [Test]
+    public void Five_open_trades_of_five_refuse_an_entry_by_hand()
+    {
+        EntryCalculation count = EntryCalculator.Count(Manual(counters: new EntryCounters(false, true, 5, 300m, false)));
+        Assert.That((count.Passed, count.Checks.Single(check => check.Code == "open").Passed), Is.EqualTo((false, false)));
+    }
+
+    // An entry by an idea keeps its count: its intent gives its levels, end and idea.
+    [Test]
+    public void The_intent_of_an_idea_carries_its_side_levels_end_and_idea()
+    {
+        Idea idea = Idea(side: EntrySide.Short, entry: 240, stop: 245, target: 230);
+        var intent = EntryIntent.Of(idea);
+        Assert.Multiple(() =>
+        {
+            Assert.That((intent.Symbol, intent.Side, intent.Idea), Is.EqualTo(("SOLUSDT", TradeSide.Short, idea)));
+            Assert.That((intent.Stop, intent.Target), Is.EqualTo((EntryCalculator.Levels(idea).Stop, EntryCalculator.Levels(idea).Target)));
+            Assert.That(intent.Until, Is.EqualTo(idea.Until ?? idea.Moment + idea.After));
+        });
+    }
+
     private static EntryAccount Account()
     {
         return new EntryAccount(Guid.NewGuid(), "Основной", null, "ISOLATED_MARGIN", [], 1250.40m);

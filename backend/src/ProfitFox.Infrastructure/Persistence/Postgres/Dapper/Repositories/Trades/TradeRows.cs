@@ -12,6 +12,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 ///     <see cref="ProfitPlanColumns" />. Every change writes the end of the trade back, since the owner may move it (change
 ///     add-trade-window, design.md, decision 2), and its stop with its source, the limit it was counted by and its mark to be
 ///     sent, since a new limit of the loss counts the stop anew (change apply-loss-limit-to-open-trades, design.md, decision 2).
+///     A trade by hand keeps the fields of its idea and maybe its end empty (change add-manual-trades, design.md, decision 1).
 /// </summary>
 internal static class TradeRows
 {
@@ -114,7 +115,7 @@ internal static class TradeRows
             trade.StrategyId,
             trade.Strategy,
             trade.Version,
-            Timeframe = Timeframes.Name(trade.Timeframe),
+            Timeframe = trade.Timeframe is { } timeframe ? Timeframes.Name(timeframe) : null,
             trade.IdeaMoment,
             trade.IdeaUntil,
             trade.Until,
@@ -254,27 +255,28 @@ internal static class TradeRows
     {
         public Guid Id { get; init; }
 
-        public Guid IdeaId { get; init; }
+        // The fields of the idea and the end are null for a trade by hand (change add-manual-trades, design.md, decision 1).
+        public Guid? IdeaId { get; init; }
 
         public string Symbol { get; init; } = "";
 
         public string Side { get; init; } = "";
 
-        public Guid StrategyId { get; init; }
+        public Guid? StrategyId { get; init; }
 
-        public string Strategy { get; init; } = "";
+        public string? Strategy { get; init; }
 
-        public int Version { get; init; }
+        public int? Version { get; init; }
 
-        public string Timeframe { get; init; } = "";
+        public string? Timeframe { get; init; }
 
-        public DateTimeOffset IdeaMoment { get; init; }
+        public DateTimeOffset? IdeaMoment { get; init; }
 
-        public DateTimeOffset IdeaUntil { get; init; }
+        public DateTimeOffset? IdeaUntil { get; init; }
 
-        public DateTimeOffset Until { get; init; }
+        public DateTimeOffset? Until { get; init; }
 
-        public decimal IdeaEntry { get; init; }
+        public decimal? IdeaEntry { get; init; }
 
         public Guid? AccountId { get; init; }
 
@@ -389,7 +391,7 @@ internal static class TradeRows
                 StrategyId = StrategyId,
                 Strategy = Strategy,
                 Version = Version,
-                Timeframe = Timeframes.TryParse(Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{Timeframe} is not a timeframe."),
+                Timeframe = Timeframe is null ? null : Timeframes.TryParse(Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{Timeframe} is not a timeframe."),
                 IdeaMoment = IdeaMoment,
                 IdeaUntil = IdeaUntil,
                 Until = Until,

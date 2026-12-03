@@ -74,8 +74,27 @@ public sealed class MigrationTests
 
         await using var connection = new NpgsqlConnection(connectionString);
         long[] versions = [.. await connection.QueryAsync<long>("SELECT \"Version\" FROM \"VersionInfo\" ORDER BY \"Version\"")];
-        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L, 202612020003L, 202612030001L }));
+        Assert.That(versions, Is.EqualTo(new[] { 202611200001L, 202611210001L, 202611220001L, 202611220002L, 202611230001L, 202611230002L, 202611230003L, 202611230004L, 202611250001L, 202611250002L, 202611270001L, 202611280001L, 202611280002L, 202611280003L, 202611280004L, 202611280005L, 202611280006L, 202611280007L, 202611280008L, 202611290001L, 202611290002L, 202611290003L, 202611290004L, 202611290005L, 202611300001L, 202611300002L, 202611300101L, 202611300201L, 202611300202L, 202612010001L, 202612010101L, 202612010102L, 202612010201L, 202612020001L, 202612020002L, 202612020003L, 202612030001L, 202612030101L }));
         Assert.That(await TablesOf(connectionString), Is.SupersetOf(new[] { "strategies", "strategy_versions", "strategy_signals" }));
+    }
+
+    // Change add-manual-trades, task 3.1: the trades by an idea pass the checks, and without a trade by hand the migration goes
+    // back.
+    [Test]
+    public async Task Down_of_the_manual_trades_migration_gives_the_fields_of_the_idea_back_their_not_null()
+    {
+        string connectionString = await BenchDatabase.NewDatabase();
+
+        await using (ServiceProvider services = BenchDatabase.Migrated(connectionString))
+        {
+            using IServiceScope scope = services.CreateScope();
+            scope.ServiceProvider.GetRequiredService<IMigrationRunner>().MigrateDown(202612030001);
+        }
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        string[] nullable = [.. await connection.QueryAsync<string>(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'trades' AND column_name IN ('idea_id', 'until', 'idea_entry') AND is_nullable = 'YES'")];
+        Assert.That(nullable, Is.Empty);
     }
 
     [Test]

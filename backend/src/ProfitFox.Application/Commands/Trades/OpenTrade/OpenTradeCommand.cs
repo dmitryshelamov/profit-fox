@@ -2,6 +2,7 @@ using MediatR;
 
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Services.Trades;
+using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
@@ -38,22 +39,23 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             throw new TradeEntryRefusedException([.. count.Checks.Where(check => !check.Passed)]);
         }
 
+        Idea idea = context.Input.Idea ?? throw new InvalidOperationException("An entry by an idea reads its idea.");
         TradeSettings settings = context.Input.Settings;
         DateTimeOffset now = time.GetUtcNow();
         now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
         var trade = new Trade
         {
             Id = Guid.NewGuid(),
-            IdeaId = context.Input.Idea.Id,
-            Symbol = context.Input.Idea.Symbol,
+            IdeaId = idea.Id,
+            Symbol = idea.Symbol,
             Side = count.Side,
-            StrategyId = context.Input.Idea.StrategyId,
-            Strategy = context.Input.Idea.StrategyName,
-            Version = context.Input.Idea.StrategyVersion,
-            Timeframe = context.Input.Idea.Timeframe,
-            IdeaMoment = context.Input.Idea.Moment,
-            IdeaUntil = context.Input.Idea.Until ?? context.Input.Idea.Moment + context.Input.Idea.After,
-            Until = context.Input.Idea.Until ?? context.Input.Idea.Moment + context.Input.Idea.After,
+            StrategyId = idea.StrategyId,
+            Strategy = idea.StrategyName,
+            Version = idea.StrategyVersion,
+            Timeframe = idea.Timeframe,
+            IdeaMoment = idea.Moment,
+            IdeaUntil = idea.Until ?? idea.Moment + idea.After,
+            Until = idea.Until ?? idea.Moment + idea.After,
             IdeaEntry = count.IdeaEntry,
             AccountId = context.Account.Id,
             AccountName = context.Account.Name,
@@ -90,7 +92,7 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
                 Lot = terms.Lot,
                 Currency = Trade.Rub,
                 FeeRate = (settings.FeePercent ?? 0m) / 100m,
-                IdeaAfter = context.Input.Idea.After,
+                IdeaAfter = idea.After,
                 Side = trade.Side,
                 StrategyId = trade.StrategyId,
                 Strategy = trade.Strategy,
@@ -118,6 +120,7 @@ internal sealed class OpenTradeCommandHandler(EntryContextReader reader, ITradeR
             };
         }
 
+        trade.Checked();
         var entry = new TradeOrder(trade.Id, 1, TradeOrderPurpose.Entry, null, trade.Quantity, TradeOrderStatus.Pending, 0, now, null, null, now, RequestId: trade.OnShare ? Guid.NewGuid() : null);
         if (await trades.OpenAsync(trade, entry, settings.MaxOpenTrades!.Value, settings.MaxTotalAmount!.Value, cancellationToken) is { } refusal)
         {

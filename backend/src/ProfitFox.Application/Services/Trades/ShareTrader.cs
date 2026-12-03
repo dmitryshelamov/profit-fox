@@ -721,7 +721,7 @@ public sealed class ShareTrader(
     /// </summary>
     public static bool Due(Trade trade, TradingCalendar calendar, DateTimeOffset now)
     {
-        return trade.TradingDuration is { } after ? calendar.Elapsed(trade.IdeaMoment, now) >= after : trade.Until <= now;
+        return trade.TradingDuration is { } after ? calendar.Elapsed(trade.IdeaMoment!.Value, now) >= after : trade.Until <= now;
     }
 
     /// <summary>
@@ -984,7 +984,7 @@ public sealed class ShareTrader(
             return "основная сессия закрыта";
         }
 
-        if (trade.IdeaAfter is { } after && after - calendar.Elapsed(trade.IdeaMoment, now) < risk.ExpiryMargin)
+        if (trade.IdeaAfter is { } after && after - calendar.Elapsed(trade.IdeaMoment!.Value, now) < risk.ExpiryMargin)
         {
             return "до срока идеи меньше запаса";
         }
