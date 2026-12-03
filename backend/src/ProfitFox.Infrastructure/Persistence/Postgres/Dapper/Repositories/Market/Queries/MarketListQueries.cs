@@ -31,6 +31,15 @@ internal static class MarketListQueries
                 """;
     }
 
+    // The last event of the pump of each pair of the page after the moment (change add-pump-events, design.md, decision 9).
+    public const string Pumps =
+        """
+        SELECT DISTINCT ON (p.symbol) p.symbol AS "Symbol", p.moment AS "Moment", p.price AS "Price", p.rise AS "Rise"
+        FROM pump_events p
+        WHERE p.symbol = ANY(@Symbols) AND p.moment > @PumpSince
+        ORDER BY p.symbol, p.moment DESC
+        """;
+
     public const string Badges =
         """
         SELECT i.symbol AS "Symbol", COALESCE(s.name, i.strategy_name) AS "Strategy", i.timeframe AS "Timeframe", i.side AS "Side"

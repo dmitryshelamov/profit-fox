@@ -51,20 +51,21 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
     {
         var parameters = new DynamicParameters();
         string where = Where(query, parameters);
+        parameters.Add("PumpSince", query.PumpSince, System.Data.DbType.DateTimeOffset);
         parameters.Add("Limit", query.Order.PageSize);
         parameters.Add("Offset", query.Order.Offset);
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM market_pairs m WHERE {where}", parameters, cancellationToken: cancellationToken));
         string sql = $"SELECT {MarketListQueries.Columns} FROM market_pairs m WHERE {where} {ListColumns.OrderBy(ListColumns.Market, query.Order, "m.symbol")} LIMIT @Limit OFFSET @Offset";
         Row[] rows = [.. await connection.QueryAsync<Row>(new CommandDefinition(sql, parameters, cancellationToken: cancellationToken))];
-        return new ListPage<MarketPairRow>(await WithIdeas(connection, rows, cancellationToken), total, query.Order.Page, query.Order.PageSize);
+        return new ListPage<MarketPairRow>(await WithIdeas(connection, rows, query.PumpSince, cancellationToken), total, query.Order.Page, query.Order.PageSize);
     }
 
-    public async Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken)
+    public async Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         Row[] rows = [.. await connection.QueryAsync<Row>(new CommandDefinition($"SELECT {MarketListQueries.Columns} FROM market_pairs m WHERE m.symbol = @Symbol", new { Symbol = symbol }, cancellationToken: cancellationToken))];
-        return rows.Length == 0 ? null : (await WithIdeas(connection, rows, cancellationToken))[0];
+        return rows.Length == 0 ? null : (await WithIdeas(connection, rows, pumpSince, cancellationToken))[0];
     }
 
     public async Task<FilterCount> CountAsync(IReadOnlyList<FilterCondition> conditions, CancellationToken cancellationToken)
@@ -105,15 +106,28 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
         string market = ListColumns.Conditions(query.Conditions, FieldPlace.Market, parameters, "c");
         string idea = ListColumns.Conditions(query.Conditions, FieldPlace.Idea, parameters, "c");
         bool ofIdea = query.IdeasOnly || !string.IsNullOrEmpty(query.Strategy) || !string.IsNullOrEmpty(query.Timeframe) || ListColumns.Has(query.Conditions, FieldPlace.Idea);
-        return ofIdea ? $"{MarketListQueries.Search} AND {kind} AND {market} AND {MarketListQueries.OpenIdea(idea)}" : $"{MarketListQueries.Search} AND {kind} AND {market}";
+        // Only the pairs with an event of the pump since the moment (change add-pump-events, design.md, decision 9).
+        string pump = query.PumpsOnly ? $"{ListColumns.PumpOfPair} IS NOT NULL" : "TRUE";
+        return ofIdea ? $"{MarketListQueries.Search} AND {kind} AND {market} AND {pump} AND {MarketListQueries.OpenIdea(idea)}" : $"{MarketListQueries.Search} AND {kind} AND {market} AND {pump}";
     }
 
-    private static async Task<IReadOnlyList<MarketPairRow>> WithIdeas(NpgsqlConnection connection, Row[] rows, CancellationToken cancellationToken)
+    // The open ideas of the rows and, with a moment, the last event of the pump of each after it: a statement each.
+    private static async Task<IReadOnlyList<MarketPairRow>> WithIdeas(NpgsqlConnection connection, Row[] rows, DateTimeOffset? pumpSince, CancellationToken cancellationToken)
     {
         string[] symbols = [.. rows.Select(row => row.Symbol)];
         ILookup<string, Badge> badges = (await connection.QueryAsync<Badge>(new CommandDefinition(MarketListQueries.Badges, new { Symbols = symbols }, cancellationToken: cancellationToken)))
             .ToLookup(badge => badge.Symbol, StringComparer.Ordinal);
-        return [.. rows.Select(row => new MarketPairRow(row.ToDomain(), [.. badges[row.Symbol].Select(badge => new IdeaBadge(badge.Strategy, badge.Timeframe, badge.Side))]))];
+        Dictionary<string, PumpBadge> pumps = pumpSince is { } since && symbols.Length > 0
+            ? (await connection.QueryAsync<Pump>(new CommandDefinition(MarketListQueries.Pumps, new { Symbols = symbols, PumpSince = since }, cancellationToken: cancellationToken)))
+                .ToDictionary(pump => pump.Symbol, pump => new PumpBadge(pump.Moment, pump.Price, pump.Rise), StringComparer.Ordinal)
+            : [];
+        return
+        [
+            .. rows.Select(row => new MarketPairRow(row.ToDomain(), [.. badges[row.Symbol].Select(badge => new IdeaBadge(badge.Strategy, badge.Timeframe, badge.Side))])
+            {
+                Pump = pumps.GetValueOrDefault(row.Symbol)
+            })
+        ];
     }
 
     private static NpgsqlParameter Array(string name, NpgsqlDbType type, IEnumerable<object?> values)
@@ -175,4 +189,15 @@ internal sealed class MarketPairRepository(NpgsqlDataSource database) : IMarketP
     }
 
     private sealed record Badge(string Symbol, string Strategy, string Timeframe, string Side);
+
+    private sealed class Pump
+    {
+        public string Symbol { get; init; } = "";
+
+        public DateTimeOffset Moment { get; init; }
+
+        public decimal Price { get; init; }
+
+        public decimal Rise { get; init; }
+    }
 }

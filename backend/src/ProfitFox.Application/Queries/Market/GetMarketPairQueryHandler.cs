@@ -21,7 +21,8 @@ internal sealed class GetMarketPairQueryHandler(
     IMarketPairRepository market,
     TimeProvider? time = null,
     ITradingCalendarProvider? calendars = null,
-    ILogger<GetMarketPairQueryHandler>? logger = null) : IRequestHandler<GetMarketPairQuery, MarketPairInternal?>
+    ILogger<GetMarketPairQueryHandler>? logger = null,
+    IPumpSettingsRepository? pumps = null) : IRequestHandler<GetMarketPairQuery, MarketPairInternal?>
 {
     /// <exception cref="HistoryUnavailableException">The catalog of pairs did not answer.</exception>
     public async Task<MarketPairInternal?> Handle(GetMarketPairQuery request, CancellationToken cancellationToken)
@@ -29,7 +30,7 @@ internal sealed class GetMarketPairQueryHandler(
         IReadOnlyList<Instrument> listed = await catalog.LinearUsdtPerpetuals(cancellationToken);
         if (listed.FirstOrDefault(pair => pair.Symbol == request.Symbol) is { } found)
         {
-            return new MarketPairInternal(found, await market.FindAsync(found.Symbol, cancellationToken));
+            return new MarketPairInternal(found, await market.FindAsync(found.Symbol, cancellationToken, await PumpSinceAsync(cancellationToken)));
         }
 
         IReadOnlyList<Instrument> shares;
@@ -58,5 +59,12 @@ internal sealed class GetMarketPairQueryHandler(
         }
 
         return new MarketPairInternal(share, await market.FindAsync(share.Symbol, cancellationToken)) { Trading = trading };
+    }
+
+    // The events of the pump of the row count from now less the showing of the settings (change add-pump-events, design.md,
+    // decision 9); without the settings the row has none.
+    private async Task<DateTimeOffset?> PumpSinceAsync(CancellationToken cancellationToken)
+    {
+        return pumps is null ? null : (time ?? TimeProvider.System).GetUtcNow() - TimeSpan.FromHours((await pumps.GetAsync(cancellationToken)).ShownHours);
     }
 }

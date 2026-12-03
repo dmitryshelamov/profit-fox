@@ -10,7 +10,8 @@ export const drawn = {
   range: null as { from: number; to: number } | null,
   view: null as 'content' | 'range' | null,
   setData: 0,
-  click: null as ((param: { time?: number }) => void) | null,
+  /** The listener of the clicks; `hoveredObjectId` is the id of the marker under the pointer, as the library tells it. */
+  click: null as ((param: { time?: number; hoveredObjectId?: unknown }) => void) | null,
   /** The data of every series by its type, the last given (change add-ideas-and-market). */
   series: {} as Record<string, unknown[]>,
   /** The bars given one at a time to a series of candles: the live candle. */

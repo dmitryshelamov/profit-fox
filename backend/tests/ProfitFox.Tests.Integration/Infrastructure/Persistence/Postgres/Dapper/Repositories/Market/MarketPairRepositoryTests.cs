@@ -108,6 +108,62 @@ public sealed class MarketPairRepositoryTests
         Assert.That(read.Share, Is.Null);
     }
 
+    /// <summary>
+    ///     Change add-pump-events, task 4.1 (design.md, decision 9): the row of a pair has its last event of the pump since the
+    ///     moment given, in the list and alone; without a moment no row has one.
+    /// </summary>
+    [Test]
+    public async Task The_row_of_a_pair_has_its_last_pump_since_the_moment_given()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        await pairs.ReplaceAsync([Pair("BTCUSDT", 97_000m, Now), Pair("FIGHTUSDT", 0.0045m, Now), Pair("WIFUSDT", 3.1m, Now)], CancellationToken.None);
+        await BenchServices.Get<IPumpEventRepository>().AddAsync(
+        [
+            new PumpEvent("FIGHTUSDT", Now.AddDays(-3), 0.003m, 0.31m, 700_000m),
+            new PumpEvent("FIGHTUSDT", Now.AddMinutes(-12), 0.00402m, 0.34m, 2_100_000m),
+            new PumpEvent("WIFUSDT", Now.AddHours(-25), 3m, 0.4m, 900_000m)
+        ], CancellationToken.None);
+        DateTimeOffset since = Now.AddHours(-24);
+
+        ListPage<MarketPairRow> page = await pairs.ListAsync(new MarketListQuery(new ListOrder("symbol", false, 1, 50), PumpSince: since), CancellationToken.None);
+
+        Assert.That(page.Items.Select(row => (row.Pair.Symbol, row.Pump)),
+            Is.EqualTo(new[] { ("BTCUSDT", (PumpBadge?)null), ("FIGHTUSDT", new PumpBadge(Now.AddMinutes(-12), 0.00402m, 0.34m)), ("WIFUSDT", null) }));
+        Assert.That((await pairs.FindAsync("FIGHTUSDT", CancellationToken.None, since))!.Pump, Is.EqualTo(new PumpBadge(Now.AddMinutes(-12), 0.00402m, 0.34m)));
+        Assert.That((await pairs.FindAsync("FIGHTUSDT", CancellationToken.None))!.Pump, Is.Null, "no moment, no pump");
+    }
+
+    /// <summary>
+    ///     Change add-pump-events, task 4.1: only the pairs with a pump since the moment, and the sort by the moment of the pump
+    ///     either way with the pairs without one last (spec pump-events «Памп в списке пар»).
+    /// </summary>
+    [Test]
+    public async Task Only_pumps_and_the_sort_by_the_pump_put_the_pairs_without_one_last()
+    {
+        IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
+        await pairs.ReplaceAsync([.. new[] { "AUSDT", "BUSDT", "CUSDT", "DUSDT", "EUSDT" }.Select(symbol => Pair(symbol, 1m, Now))], CancellationToken.None);
+        await BenchServices.Get<IPumpEventRepository>().AddAsync(
+        [
+            new PumpEvent("BUSDT", Now.AddHours(-5), 1m, 0.3m, 600_000m),
+            new PumpEvent("DUSDT", Now.AddMinutes(-3), 1m, 0.3m, 600_000m),
+            new PumpEvent("EUSDT", Now.AddHours(-30), 1m, 0.3m, 600_000m)
+        ], CancellationToken.None);
+        DateTimeOffset since = Now.AddHours(-24);
+
+        ListPage<MarketPairRow> only = await pairs.ListAsync(new MarketListQuery(new ListOrder("symbol", false, 1, 50), PumpsOnly: true, PumpSince: since), CancellationToken.None);
+        ListPage<MarketPairRow> down = await pairs.ListAsync(new MarketListQuery(new ListOrder("pump", true, 1, 50), PumpSince: since), CancellationToken.None);
+        ListPage<MarketPairRow> up = await pairs.ListAsync(new MarketListQuery(new ListOrder("pump", false, 1, 50), PumpSince: since), CancellationToken.None);
+
+        Assert.That((only.Total, only.Items.Select(row => row.Pair.Symbol)), Is.EqualTo((2, new[] { "BUSDT", "DUSDT" })).Using<(int, IEnumerable<string>)>(Same));
+        Assert.That(down.Items.Select(row => row.Pair.Symbol), Is.EqualTo(new[] { "DUSDT", "BUSDT", "AUSDT", "CUSDT", "EUSDT" }));
+        Assert.That(up.Items.Select(row => row.Pair.Symbol), Is.EqualTo(new[] { "BUSDT", "DUSDT", "AUSDT", "CUSDT", "EUSDT" }));
+    }
+
+    private static bool Same((int, IEnumerable<string>) a, (int, IEnumerable<string>) b)
+    {
+        return a.Item1 == b.Item1 && a.Item2.SequenceEqual(b.Item2);
+    }
+
     private static MarketPair Pair(string symbol, decimal price, DateTimeOffset at)
     {
         return new MarketPair(symbol, price, 0.01m, 0.02m, null, 1_000_000m, 24_000m, 24_000m * price, 0.0001m, at.AddHours(2), at);

@@ -362,9 +362,11 @@ vi.mock('lightweight-charts', async () => {
             cancelAnimationFrame(frame);
           }
         }),
-        subscribeClick: vi.fn((handler: (param: { time?: number }) => void) => {
-          drawn.click = handler;
-        }),
+        subscribeClick: vi.fn(
+          (handler: (param: { time?: number; hoveredObjectId?: unknown }) => void) => {
+            drawn.click = handler;
+          },
+        ),
         unsubscribeClick: vi.fn(() => {
           drawn.click = null;
         }),

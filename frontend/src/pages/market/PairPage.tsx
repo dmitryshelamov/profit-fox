@@ -9,6 +9,8 @@ import {
   getMarketPair,
   getPairChart,
   getPairOpenInterest,
+  pairPumps,
+  pairPumpsKey,
 } from '@/api/market';
 import { isInstrumentKind, kindWords } from '@/modules/instrument-kind/useInstrumentKind';
 import { IdeaChoiceRow, storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
@@ -552,6 +554,13 @@ function ChartSection({
     [drawnIdeas, timeframe, chosen],
   );
   const lines = useMemo(() => ideaLines(chosen, timeframe), [chosen, timeframe]);
+  // The events of the pump of the pair (change add-pump-events, design.md, decision 12): the chart marks those of its
+  // candles while no idea is chosen; a failed read leaves the chart without them.
+  const pumps = useQuery({
+    queryKey: pairPumpsKey(symbol),
+    queryFn: () => pairPumps(symbol),
+    refetchInterval: marketRefreshMs,
+  });
   const nothing =
     ideas.data !== undefined &&
     Number(ideas.data.total) === 0 &&
@@ -619,6 +628,7 @@ function ChartSection({
               marks={marks}
               selected={idea}
               lines={lines}
+              pumps={pumps.data}
               timeframe={timeframe}
               onEdge={() => loadEarlier()}
               // The mark of the chosen idea clicked again takes the choice off (task 2.3).

@@ -1,5 +1,6 @@
 import { api, type Schemas, unwrap } from './client';
 import { pageOf, pageQuery, type PageRequest } from './lists';
+import { type Written, written } from './signals';
 
 export type MarketPair = Schemas['MarketPairResponse'];
 export type MarketPage = Schemas['MarketPageResponse'];
@@ -22,6 +23,22 @@ export type ShareTerms = Schemas['ShareTermsResponse'];
 /** Whether the main session of a share goes, and when the next one opens (change add-moex-shares). */
 export type TradingState = Schemas['TradingStateResponse'];
 
+/** The last fresh event of the pump of a pair in its row (change add-pump-events): moment in ms, price, rise as a fraction. */
+export type PumpBadge = Schemas['PumpBadgeResponse'];
+
+/** An event of the pump of a pair: its moment in ms, price, rise as a fraction and the turnover of its window. */
+export type PumpEvent = Schemas['PumpEventResponse'];
+
+/** The settings of the pump (spec pump-events «Настройки пампа»), in percent, hours and USDT. */
+export type PumpSettings = Schemas['PumpSettingsResponse'];
+export type PumpSettingsRequest = Schemas['PumpSettingsRequest'];
+
+/** The key of the settings of the pump; apart from `['market', …]`, so a save that drops the list keeps them. */
+export const pumpSettingsKey = ['pump-settings'] as const;
+
+/** The key of the events of the pump of a pair. */
+export const pairPumpsKey = (symbol: string) => ['pumps', symbol] as const;
+
 /** The choices above the table of «Рынок». */
 export interface MarketChoices {
   readonly search?: string;
@@ -30,6 +47,8 @@ export interface MarketChoices {
   readonly timeframe?: string;
   /** The kind of the pair; every kind when not given. */
   readonly kind?: InstrumentKind;
+  /** Only the pairs with a fresh event of the pump (change add-pump-events). */
+  readonly pumpsOnly?: boolean;
 }
 
 export async function listMarketPairs(
@@ -43,6 +62,7 @@ export async function listMarketPairs(
     ...(choices.strategy ? { strategy: choices.strategy } : {}),
     ...(choices.timeframe ? { timeframe: choices.timeframe } : {}),
     ...(choices.kind ? { kind: choices.kind } : {}),
+    ...(choices.pumpsOnly ? { pumpsOnly: true } : {}),
   };
   return pageOf(await api.GET('/api/market/pairs', { params: { query } }));
 }
@@ -85,4 +105,23 @@ export async function getPairOpenInterest(
 /** The address of the stream of the live candle of a pair on a timeframe. */
 export function liveCandleUrl(symbol: string, timeframe: string): string {
   return `/api/market/pairs/${encodeURIComponent(symbol)}/live?timeframe=${encodeURIComponent(timeframe)}`;
+}
+
+/** The events of the pump of a pair, the latest first, at most 200 (spec pump-events «События пары»). */
+export async function pairPumps(symbol: string): Promise<readonly PumpEvent[]> {
+  return unwrap(
+    await api.GET('/api/market/pairs/{symbol}/pumps', { params: { path: { symbol } } }),
+  );
+}
+
+/** The settings of the pump; the defaults before the first save. */
+export async function pumpSettings(): Promise<PumpSettings> {
+  return unwrap(await api.GET('/api/market/pump-settings'));
+}
+
+/** Saves all six settings of the pump at once; a value out of its bounds comes back as an error at its field. */
+export async function savePumpSettings(
+  request: PumpSettingsRequest,
+): Promise<Written<PumpSettings>> {
+  return written(await api.PUT('/api/market/pump-settings', { body: request }));
 }

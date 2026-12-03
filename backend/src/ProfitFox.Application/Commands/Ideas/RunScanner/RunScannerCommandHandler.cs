@@ -34,7 +34,9 @@ internal sealed class RunScannerCommandHandler(
     ITradingCalendarProvider? calendars = null,
     ProfitFox.Domain.ValueObjects.Trades.ShareCosts? shareCosts = null,
     CandidatePilot? candidates = null,
-    ICandidateRepository? candidateStore = null) : IRequestHandler<RunScannerCommand, bool>
+    ICandidateRepository? candidateStore = null,
+    IPumpEventRepository? pumpEvents = null,
+    IPumpSettingsRepository? pumpSettings = null) : IRequestHandler<RunScannerCommand, bool>
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(5);
 
@@ -47,9 +49,13 @@ internal sealed class RunScannerCommandHandler(
             await candidates.RegisterAsync(candidateStore, logger, cancellationToken);
         }
 
-        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts, candidates);
+        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts, candidates, pumpEvents, pumpSettings);
         await scanner.StartAsync(cancellationToken);
         logger.LogInformation("The scanner of ideas starts on {Worker} from {Since}.", request.Worker, scanner.CatchUpFrom?.ToString("O", CultureInfo.InvariantCulture) ?? "the whole day the feed holds");
+        if (pumpEvents is not null)
+        {
+            logger.LogInformation("The detector of the pump starts with {Settings}.", PumpDetector.Describe(scanner.PumpSettings));
+        }
         // A bounded queue (task 18.12): while the scanner is slow the feed is not read on, so the catch-up of a day does not
         // pile up in memory; nothing is dropped.
         var queue = Channel.CreateBounded<MarketEvent>(new BoundedChannelOptions(Math.Max(1, settings.QueueCapacity))

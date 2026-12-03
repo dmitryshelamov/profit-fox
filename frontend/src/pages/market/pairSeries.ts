@@ -1,7 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts';
 
 import type { Idea } from '@/api/ideas';
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
 import { lengthOf } from '@/preview/preview';
 import { localClock } from '@/shared/time';
 
@@ -18,6 +18,43 @@ const exitMarkWords: Record<string, string> = {
 export function candleOf(ms: number, timeframe: string): number {
   const length = lengthOf(timeframe);
   return Math.floor(ms / length) * length;
+}
+
+/** A mark of an event of the pump on the chart (change add-pump-events): its id, its candle and its words. */
+export interface PumpMark {
+  readonly id: string;
+  readonly time: number;
+  readonly text: string;
+}
+
+/** The ids of the marks of the pump start with this, so a click on one is told from a click on the mark of an idea. */
+export const pumpMarkPrefix = 'pump-';
+
+/**
+ * The marks of the events of the pump of a pair (change add-pump-events, design.md, decision 12; spec pump-events «Отметка
+ * пампа на графике»): «памп +34 %» on the candle of the timeframe that the minute of the event falls in — the minute
+ * closed at the moment opens a minute before it —, only for the candles on the chart: the closed ones loaded and the live
+ * one, where a fresh event falls until its candle closes (review of add-pump-events, task 9.1).
+ */
+export function pumpMarks(
+  events: readonly PumpEvent[],
+  timeframe: string,
+  candles: readonly ChartCandle[],
+  liveOpenTime: number | null = null,
+): PumpMark[] {
+  const loaded = new Set(candles.map((candle) => Number(candle.openTime)));
+  // The live candle is drawn only after the closed ones (PairChart), so it counts only with them.
+  if (liveOpenTime !== null && candles.length > 0) {
+    loaded.add(liveOpenTime);
+  }
+
+  return events
+    .map((event) => ({
+      id: `${pumpMarkPrefix}${Number(event.moment)}`,
+      time: candleOf(Number(event.moment) - 60_000, timeframe),
+      text: `памп +${Math.round(Number(event.rise) * 100)} %`,
+    }))
+    .filter((mark) => loaded.has(mark.time));
 }
 
 /** A mark of an idea on the chart: its entry or its exit, on the candle of the timeframe the moment falls in. */

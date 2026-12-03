@@ -16,7 +16,7 @@ import {
 } from 'lightweight-charts';
 import { useEffect, useRef } from 'react';
 
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 
@@ -31,6 +31,8 @@ import {
   minMoveOf,
   panelMargins,
   paneStretch,
+  pumpMarkPrefix,
+  pumpMarks,
   rightRoom,
   scaleAmount,
   scalePrice,
@@ -63,6 +65,9 @@ const interestColor = '#7AA7FF';
 
 /** How close to the left edge, in bars, the chart asks for the page before. */
 export const edgeBars = 10;
+
+/** No events of the pump: one array, so the marks are not drawn again on every render. */
+const noPumps: readonly PumpEvent[] = [];
 
 interface Drawn {
   readonly chart: IChartApi;
@@ -141,6 +146,7 @@ export function PairChart({
   marks,
   selected,
   lines,
+  pumps = noPumps,
   onEdge,
   onPick,
   timeframe,
@@ -155,6 +161,8 @@ export function PairChart({
   readonly selected: string | null;
   /** The lines of the open ideas: entry, stop and target from the candle of the entry to that of the term. */
   readonly lines: readonly IdeaLine[];
+  /** The events of the pump of the pair (change add-pump-events): marked over their candles while no idea is chosen. */
+  readonly pumps?: readonly PumpEvent[];
   readonly onEdge: () => void;
   readonly onPick: (id: string) => void;
   /** The timeframe of the candles: the room to the right of the last one is counted in its bars. */
@@ -257,7 +265,15 @@ export function PairChart({
     interestSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
     fundingSeries?.priceScale().applyOptions({ scaleMargins: panelMargins });
 
-    const click = (param: { time?: Time }) => {
+    const click = (param: { time?: Time; hoveredObjectId?: unknown }) => {
+      // A mark of the pump chooses nothing (change add-pump-events, design.md, decision 12).
+      if (
+        typeof param.hoveredObjectId === 'string' &&
+        param.hoveredObjectId.startsWith(pumpMarkPrefix)
+      ) {
+        return;
+      }
+
       const mark = latest.current.marks.find(
         (candidate) => candidate.time / 1000 === Number(param.time),
       );
@@ -396,29 +412,42 @@ export function PairChart({
     );
   }, [funding]);
 
+  // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
+  // every tick of its price.
+  const liveOpenTime = live === null ? null : Number(live.openTime);
   useEffect(() => {
-    drawn.current?.markers.setMarkers(
-      [...marks]
-        .sort((a, b) => a.time - b.time)
-        .map((mark) => ({
-          time: seconds(mark.time),
-          position: mark.side === 'short' ? ('aboveBar' as const) : ('belowBar' as const),
-          shape:
-            mark.kind === 'exit'
-              ? ('circle' as const)
-              : mark.side === 'short'
-                ? ('arrowDown' as const)
-                : ('arrowUp' as const),
-          color:
-            mark.id === selected
-              ? chartColors.selected
-              : mark.kind === 'exit'
-                ? chartColors.exit
-                : chartColors[mark.side === 'short' ? 'short' : 'long'],
-          text: mark.text,
-        })),
-    );
-  }, [marks, selected, candles]);
+    // The marks of the pump stand with those of the ideas while no idea is chosen (change add-pump-events): over their
+    // candle — the live one too, for a fresh event —, square, in the color of an event; with an idea chosen only its marks
+    // are drawn.
+    const pumped = (
+      selected === null ? pumpMarks(pumps, timeframe, candles, liveOpenTime) : []
+    ).map((mark) => ({
+      id: mark.id,
+      time: seconds(mark.time),
+      position: 'aboveBar' as const,
+      shape: 'square' as const,
+      color: chartColors.pump,
+      text: mark.text,
+    }));
+    const ideas = [...marks].map((mark) => ({
+      time: seconds(mark.time),
+      position: mark.side === 'short' ? ('aboveBar' as const) : ('belowBar' as const),
+      shape:
+        mark.kind === 'exit'
+          ? ('circle' as const)
+          : mark.side === 'short'
+            ? ('arrowDown' as const)
+            : ('arrowUp' as const),
+      color:
+        mark.id === selected
+          ? chartColors.selected
+          : mark.kind === 'exit'
+            ? chartColors.exit
+            : chartColors[mark.side === 'short' ? 'short' : 'long'],
+      text: mark.text,
+    }));
+    drawn.current?.markers.setMarkers([...ideas, ...pumped].sort((a, b) => a.time - b.time));
+  }, [marks, selected, candles, pumps, timeframe, liveOpenTime]);
 
   // The lines of the open ideas (task 18.26): the entry, the stop and the target, each a line from the candle of the entry
   // to the candle of the term, no further than a third of the bars in view, with their labels to the right of their ends

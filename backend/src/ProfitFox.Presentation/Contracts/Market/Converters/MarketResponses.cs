@@ -1,6 +1,7 @@
 using ProfitFox.Application.Queries.Market;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.ValueObjects.Lists;
+using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
 
 namespace ProfitFox.Presentation.Contracts.Market.Converters;
@@ -28,7 +29,34 @@ public static class MarketResponses
             [.. row.Ideas.Select(idea => new IdeaBadgeResponse(idea.Strategy, idea.Timeframe, idea.Side))],
             Exchanges.Name(row.Pair.Exchange),
             row.Pair.Currency,
-            Terms(row.Pair.Share));
+            Terms(row.Pair.Share),
+            Pump: row.Pump is { } pump ? new PumpBadgeResponse(pump.Moment.ToUnixTimeMilliseconds(), (double)pump.Price, (double)pump.Rise) : null);
+    }
+
+    /// <summary>
+    ///     An event of the pump of a pair (change add-pump-events, design.md, decision 10).
+    /// </summary>
+    public static PumpEventResponse Of(PumpEvent pump)
+    {
+        return new PumpEventResponse(pump.Moment.ToUnixTimeMilliseconds(), (double)pump.Price, (double)pump.Rise, (double)pump.Turnover);
+    }
+
+    public static PumpSettingsResponse Of(PumpSettings settings)
+    {
+        return new PumpSettingsResponse(settings.Enabled, (double)settings.RisePercent, settings.WindowHours, settings.TurnoverUsdt, settings.PauseHours, settings.ShownHours);
+    }
+
+    public static PumpSettings Of(PumpSettingsRequest request)
+    {
+        return new PumpSettings
+        {
+            Enabled = request.Enabled,
+            RisePercent = request.RisePercent,
+            WindowHours = request.WindowHours,
+            TurnoverUsdt = request.TurnoverUsdt,
+            PauseHours = request.PauseHours,
+            ShownHours = request.ShownHours
+        };
     }
 
     private static ShareTermsResponse? Terms(ShareTerms? share)

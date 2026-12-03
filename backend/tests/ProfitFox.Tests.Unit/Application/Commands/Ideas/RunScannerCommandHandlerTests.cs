@@ -117,7 +117,7 @@ public sealed class RunScannerCommandHandlerTests
             throw new NotSupportedException();
         }
 
-        public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken)
+        public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null)
         {
             throw new NotSupportedException();
         }
