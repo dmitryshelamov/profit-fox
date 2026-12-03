@@ -120,6 +120,13 @@ public sealed class IdeaScanner
     // The pilot of the shadow selection (change add-idea-candidate-shadow); null or disabled — the ideas are written as before.
     private readonly CandidatePilot? _candidates;
 
+    // The detector of the pump (change add-pump-events, design.md, decisions 1, 5 and 8), its store and its settings; without
+    // a store no event is raised. The events found wait here for the next write.
+    private readonly PumpDetector _pump = new PumpDetector();
+    private readonly IPumpEventRepository? _pumpEvents;
+    private readonly IPumpSettingsRepository? _pumpSettings;
+    private readonly List<PumpEvent> _pumpsFound = [];
+
     // The shares of the set whose close of the session before is still to be settled, by ticker, and the reads that ended.
     private readonly Dictionary<string, ShareClose> _closes = new Dictionary<string, ShareClose>(StringComparer.Ordinal);
     private readonly ConcurrentQueue<CloseRead> _closesRead = new ConcurrentQueue<CloseRead>();
@@ -180,12 +187,16 @@ public sealed class IdeaScanner
         ILogger? logger = null,
         ITradingCalendarProvider? calendars = null,
         ShareCosts? shareCosts = null,
-        CandidatePilot? candidates = null)
+        CandidatePilot? candidates = null,
+        IPumpEventRepository? pumpEvents = null,
+        IPumpSettingsRepository? pumpSettings = null)
     {
         _logger = logger;
         _shareCosts = TradeCosts.For(MarketExchange.TInvest, shareCosts ?? ShareCosts.Default);
         _calendars = calendars;
         _candidates = candidates;
+        _pumpEvents = pumpEvents;
+        _pumpSettings = pumpSettings;
         Book = book;
         _history = history;
         _ideas = ideas;
@@ -198,6 +209,11 @@ public sealed class IdeaScanner
     }
 
     public MarketBook Book { get; }
+
+    /// <summary>
+    ///     The settings the detector of the pump looks at the minutes with (change add-pump-events).
+    /// </summary>
+    public PumpSettings PumpSettings => _pump.Settings;
 
     /// <summary>
     ///     Since when ideas are counted without a break: the start of the scanner once the feed caught up, or the end of
@@ -356,7 +372,8 @@ public sealed class IdeaScanner
     }
 
     /// <summary>
-    ///     Starts the scanner now: the open ideas are read to be walked on.
+    ///     Starts the scanner now: the open ideas are read to be walked on, and the detector of the pump takes its settings and
+    ///     the last event of each pair (change add-pump-events, design.md, decision 5).
     /// </summary>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -364,6 +381,15 @@ public sealed class IdeaScanner
         _warmingSince = _started;
         _warmedThen = 0;
         _open = [.. await _ideas.OpenAsync(cancellationToken)];
+        if (_pumpSettings is not null)
+        {
+            _pump.Use(await _pumpSettings.GetAsync(cancellationToken));
+        }
+
+        if (_pumpEvents is not null)
+        {
+            _pump.Remember(await _pumpEvents.LatestAsync(cancellationToken));
+        }
     }
 
     public Task ApplyAsync(MarketEvent item, CancellationToken cancellationToken)
@@ -381,6 +407,22 @@ public sealed class IdeaScanner
         {
             case LiveMinute { Closed: true } minute when Book.IsShare(minute.Symbol):
                 _lastShareMinute = _lastShareMinute is { } newest && newest >= minute.OpenTime ? newest : minute.OpenTime;
+                break;
+            case LiveMinute { Closed: true } minute when _pumpEvents is not null:
+                // A minute of the catch-up raises its event with its own moment (change add-pump-events, spec «События при
+                // догоне»); the event waits for the next write.
+                if (_pump.Look(Book, minute) is { } pump)
+                {
+                    _pumpsFound.Add(pump);
+                    _logger?.LogInformation(
+                        "The pump of {Symbol} at {Moment:O}: +{Rise} % to {Price} on {Turnover} USDT over the window.",
+                        pump.Symbol,
+                        pump.Moment,
+                        decimal.Round(pump.Rise * 100, 1).ToString(CultureInfo.InvariantCulture),
+                        pump.Price.ToString(CultureInfo.InvariantCulture),
+                        decimal.Round(pump.Turnover).ToString(CultureInfo.InvariantCulture));
+                }
+
                 break;
             case MarketPairs listed:
                 _pairs = listed.Pairs.ToDictionary(pair => pair.Symbol, pair => pair.Id, StringComparer.Ordinal);
@@ -481,6 +523,9 @@ public sealed class IdeaScanner
         if (_reconciled is null || now - _reconciled >= _settings.ReconcileInterval)
         {
             await ReconcileAsync(cancellationToken);
+            // The settings of the pump are read again with the strategies (change add-pump-events, design.md, decision 8): a
+            // failed read keeps those before and touches no idea.
+            await Guarded("the pump settings", ReadPumpSettingsAsync, cancellationToken);
             _reconciled = now;
         }
 
@@ -495,6 +540,7 @@ public sealed class IdeaScanner
         // The writes go one by one, each on its own (task 18.8): a failed snapshot does not stop the ideas, and the ideas of
         // a candle wait for the database rather than go.
         await Guarded("the new ideas", WritePendingAsync, cancellationToken);
+        await Guarded("the pump events", WritePumpsAsync, cancellationToken);
         Walk(now);
         Release();
         await Guarded("the snapshot of the market", SnapshotAsync, cancellationToken);
@@ -2127,6 +2173,33 @@ public sealed class IdeaScanner
     private bool Reached(string symbol, DateTimeOffset moment, DateTimeOffset last)
     {
         return (Book.LastMinuteOf(symbol) is { } pair && pair + OneMinute >= moment) || (_live && last >= moment + PairWait);
+    }
+
+    private async Task ReadPumpSettingsAsync(CancellationToken cancellationToken)
+    {
+        if (_pumpSettings is null)
+        {
+            return;
+        }
+
+        PumpSettings settings = await _pumpSettings.GetAsync(cancellationToken);
+        if (settings != _pump.Settings)
+        {
+            _logger?.LogInformation("The settings of the pump changed to {Settings}; they act on the next minutes.", PumpDetector.Describe(settings));
+            _pump.Use(settings);
+        }
+    }
+
+    // The events found since the last write, in one statement; those of a failed write wait for the next pass.
+    private async Task WritePumpsAsync(CancellationToken cancellationToken)
+    {
+        if (_pumpEvents is null || _pumpsFound.Count == 0)
+        {
+            return;
+        }
+
+        await _pumpEvents.AddAsync([.. _pumpsFound], cancellationToken);
+        _pumpsFound.Clear();
     }
 
     private async Task SnapshotAsync(CancellationToken cancellationToken)

@@ -156,6 +156,60 @@ public sealed class MemoryMarketPairRepository : IMarketPairRepository
 }
 
 /// <summary>
+///     The events of the pump in memory (change add-pump-events, task 3.1): a pair and moment once; a write fails while
+///     <see cref="Failing" />.
+/// </summary>
+public sealed class MemoryPumpEventRepository : IPumpEventRepository
+{
+    public List<PumpEvent> Events { get; } = [];
+
+    public bool Failing { get; set; }
+
+    public Task AddAsync(IReadOnlyCollection<PumpEvent> events, CancellationToken cancellationToken)
+    {
+        if (Failing)
+        {
+            throw new InvalidOperationException("the database is down");
+        }
+
+        Events.AddRange(events.Where(pump => !Events.Any(held => held.Symbol == pump.Symbol && held.Moment == pump.Moment)));
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<PumpEvent>> LatestAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PumpEvent>>([.. Events.GroupBy(pump => pump.Symbol).Select(pair => pair.MaxBy(pump => pump.Moment)!)]);
+    }
+
+    public Task<IReadOnlyList<PumpEvent>> ListAsync(string symbol, int limit, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PumpEvent>>([.. Events.Where(pump => pump.Symbol == symbol).OrderByDescending(pump => pump.Moment).Take(limit)]);
+    }
+}
+
+/// <summary>
+///     The settings of the pump in memory (change add-pump-events, task 3.1): <see cref="Current" /> is what the database
+///     holds; a read fails while <see cref="Failing" />.
+/// </summary>
+public sealed class MemoryPumpSettingsRepository : IPumpSettingsRepository
+{
+    public PumpSettings Current { get; set; } = PumpSettings.Default;
+
+    public bool Failing { get; set; }
+
+    public Task<PumpSettings> GetAsync(CancellationToken cancellationToken)
+    {
+        return Failing ? throw new InvalidOperationException("the database is down") : Task.FromResult(Current);
+    }
+
+    public Task SaveAsync(PumpSettings settings, CancellationToken cancellationToken)
+    {
+        Current = settings;
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
 ///     Whether strategies give ideas, in memory.
 /// </summary>
 public sealed class MemoryStrategyIdeasRepository : IStrategyIdeasRepository

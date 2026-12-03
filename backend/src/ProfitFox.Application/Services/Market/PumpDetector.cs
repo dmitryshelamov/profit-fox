@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using ProfitFox.Application.Ports.MarketData.Feed;
 using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
@@ -89,6 +91,16 @@ public sealed class PumpDetector
 
         Note(minute.Symbol, moment);
         return new PumpEvent(minute.Symbol, moment, minute.Close, rise, turnover);
+    }
+
+    /// <summary>
+    ///     The settings as the journal tells them.
+    /// </summary>
+    public static string Describe(PumpSettings settings)
+    {
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(settings.Enabled ? "on" : "off")}, a rise of {settings.RisePercent} % over {settings.WindowHours} h on {settings.TurnoverUsdt} USDT, a pause of {settings.PauseHours} h, shown for {settings.ShownHours} h");
     }
 
     private void Note(string symbol, DateTimeOffset moment)

@@ -56,7 +56,9 @@ internal sealed class ScannerRig
             Burst,
             Log,
             calendar is null ? null : Calendars = new RigCalendars(calendar),
-            candidates: candidates);
+            candidates: candidates,
+            pumpEvents: Pumps,
+            pumpSettings: PumpSettings);
     }
 
     /// <summary>
@@ -133,6 +135,16 @@ internal sealed class ScannerRig
     public FakeRecentHistory History { get; } = new FakeRecentHistory();
 
     public IdeasSettings Burst { get; } = new IdeasSettings();
+
+    /// <summary>
+    ///     The events of the pump the scanner writes (change add-pump-events).
+    /// </summary>
+    public MemoryPumpEventRepository Pumps { get; } = new MemoryPumpEventRepository();
+
+    /// <summary>
+    ///     The settings of the pump the scanner reads (change add-pump-events): the defaults until a test saves others.
+    /// </summary>
+    public MemoryPumpSettingsRepository PumpSettings { get; } = new MemoryPumpSettingsRepository();
 
     public IdeaScanner Scanner { get; }
 
