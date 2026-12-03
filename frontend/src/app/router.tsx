@@ -185,17 +185,25 @@ const ideasRoute = createRoute({
   },
 });
 
-/** «Рынок»: the page of the list stands in the address (spec bench-ui «Страницы списка»). */
+/**
+ * «Рынок»: the page of the list stands in the address (spec bench-ui «Страницы списка»), and so does the tab — «Пары»
+ * without a parameter, `?tab=settings` for «Настройки» (change add-pump-events, design.md, decision 11).
+ */
 const marketRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/market',
-  validateSearch: pageSearch,
+  validateSearch: (search: Record<string, unknown>): { tab?: 'settings'; page?: number } => ({
+    ...(search.tab === 'settings' ? { tab: 'settings' as const } : {}),
+    ...pageSearch(search),
+  }),
   component: function MarketRoute() {
-    const { page } = marketRoute.useSearch();
+    const { tab, page } = marketRoute.useSearch();
     const navigate = marketRoute.useNavigate();
     return (
       <MarketPage
+        tab={tab ?? 'pairs'}
         page={page ?? 1}
+        onTab={(next) => void navigate({ search: next === 'settings' ? { tab: next } : {} })}
         onPage={(next) => void navigate({ search: next > 1 ? { page: next } : {} })}
       />
     );

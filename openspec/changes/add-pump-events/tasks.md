@@ -68,13 +68,13 @@
 
 ## 5. Фронтенд: вкладки «Рынка» и настройки пампа
 
-- [ ] 5.1 Пересобрать `frontend/src/api/generated/schema.d.ts` (`npm run generate:api` на поднятом API); `pumpsOnly`,
+- [x] 5.1 Пересобрать `frontend/src/api/generated/schema.d.ts` (`npm run generate:api` на поднятом API); `pumpsOnly`,
   `pairPumps(symbol)`, `pumpSettings()` и `savePumpSettings()` в `frontend/src/api/market.ts`. Проверка:
   `npm run typecheck` проходит.
-- [ ] 5.2 Тесты первыми — новый `settings.test.tsx` в `frontend/src/pages/market` и правка `list.test.tsx`: сценарии
+- [x] 5.2 Тесты первыми — новый `settings.test.tsx` в `frontend/src/pages/market` и правка `list.test.tsx`: сценарии
   «Вкладка „Настройки“ в „Рынке“» (пять); сохранение шлёт все шесть значений одним `PUT`; прежние тесты таблицы
   проходят под вкладкой «Пары». Проверка: падают до 5.3.
-- [ ] 5.3 Вкладки «Пары» и «Настройки» в `MarketPage.tsx` на `shared/ui/Tabs`, вкладка в адресе через
+- [x] 5.3 Вкладки «Пары» и «Настройки» в `MarketPage.tsx` на `shared/ui/Tabs`, вкладка в адресе через
   `app/router.tsx`, как у «Идей»; `PumpSettingsForm.tsx` по образцу формы `RiskPage.tsx` с подсказкой у поля «Рост»;
   после сохранения — сброс кэша списка пар (решение 11). Проверка: тесты 5.2 зелёные.
 

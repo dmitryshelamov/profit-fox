@@ -420,6 +420,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/pumps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListPairPumps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pump-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPumpSettings"];
+        put: operations["SavePumpSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/chart": {
         parameters: {
             query?: never;
@@ -1751,6 +1783,7 @@ export interface components {
             currency: string;
             share?: null | components["schemas"]["ShareTermsResponse"];
             trading?: null | components["schemas"]["TradingStateResponse"];
+            pump?: null | components["schemas"]["PumpBadgeResponse"];
         };
         MoveTradeEndRequest: {
             /** Format: int64 */
@@ -1929,6 +1962,50 @@ export interface components {
             trigger: number | string;
             /** Format: double */
             share: number | string;
+        };
+        PumpBadgeResponse: {
+            /** Format: int64 */
+            moment: number | string;
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            rise: number | string;
+        };
+        PumpEventResponse: {
+            /** Format: int64 */
+            moment: number | string;
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            rise: number | string;
+            /** Format: double */
+            turnover: number | string;
+        };
+        PumpSettingsRequest: {
+            enabled: boolean;
+            /** Format: double */
+            risePercent: number | string;
+            /** Format: int32 */
+            windowHours: number | string;
+            /** Format: int64 */
+            turnoverUsdt: number | string;
+            /** Format: int32 */
+            pauseHours: number | string;
+            /** Format: int32 */
+            shownHours: number | string;
+        };
+        PumpSettingsResponse: {
+            enabled: boolean;
+            /** Format: double */
+            risePercent: number | string;
+            /** Format: int32 */
+            windowHours: number | string;
+            /** Format: int64 */
+            turnoverUsdt: number | string;
+            /** Format: int32 */
+            pauseHours: number | string;
+            /** Format: int32 */
+            shownHours: number | string;
         };
         RandomDifferenceResponse: {
             /** Format: double */
@@ -3832,6 +3909,7 @@ export interface operations {
                 timeframe?: string;
                 filter?: string;
                 kind?: string;
+                pumpsOnly?: boolean;
             };
             header?: never;
             path?: never;
@@ -3942,6 +4020,113 @@ export interface operations {
                     "text/plain": components["schemas"]["IdeaPageResponse"];
                     "application/json": components["schemas"]["IdeaPageResponse"];
                     "text/json": components["schemas"]["IdeaPageResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ListPairPumps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PumpEventResponse"][];
+                    "application/json": components["schemas"]["PumpEventResponse"][];
+                    "text/json": components["schemas"]["PumpEventResponse"][];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPumpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PumpSettingsResponse"];
+                    "application/json": components["schemas"]["PumpSettingsResponse"];
+                    "text/json": components["schemas"]["PumpSettingsResponse"];
+                };
+            };
+        };
+    };
+    SavePumpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PumpSettingsRequest"];
+                "text/json": components["schemas"]["PumpSettingsRequest"];
+                "application/*+json": components["schemas"]["PumpSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PumpSettingsResponse"];
+                    "application/json": components["schemas"]["PumpSettingsResponse"];
+                    "text/json": components["schemas"]["PumpSettingsResponse"];
                 };
             };
             /** @description Unprocessable Entity */
