@@ -1,5 +1,5 @@
 import type { RiskSettings, RiskState } from '@/api/risk';
-import type { EntryPreview, Trade, TradePage } from '@/api/trades';
+import type { AddPreview, EntryPreview, Trade, TradeAdd, TradePage } from '@/api/trades';
 
 import { type FakeRoute, json } from './fakeApi';
 
@@ -29,6 +29,9 @@ export function trade(overrides: Partial<Trade> = {}): Trade {
     accountId: 'a1',
     accountName: 'Основной',
     amount: 100,
+    // The amount with the adds (change add-to-trade): the amount at the entry unless the test gives adds.
+    totalAmount: overrides.amount ?? 100,
+    adds: [],
     leverage: 3,
     clickPrice: 237.4,
     quantity: 0.4,
@@ -217,6 +220,7 @@ export function shareTrade(overrides: Partial<Trade> = {}): Trade {
     accountId: 'a9',
     accountName: 'Акции',
     amount: 9201,
+    totalAmount: overrides.amount ?? 9201,
     leverage: 1,
     clickPrice: 306.7,
     quantity: 30,
@@ -326,6 +330,65 @@ export function preview(overrides: Partial<EntryPreview> = {}): EntryPreview {
       trailingActivePrice: null,
       trailingDistancePrice: null,
     },
+    ...overrides,
+  };
+}
+
+/**
+ * The count of an add of 100 USDT to the open long `SOLUSDT` of 100 USDT entered at 237.42, at 241.00 (change add-to-trade,
+ * board 25): the mean 239.21, the stop of the idea 231.38 pulled to 232.04 by the limit of 3 % from it, every check passed.
+ */
+export function addPreview(overrides: Partial<AddPreview> = {}): AddPreview {
+  return {
+    side: 'long',
+    price: 241,
+    amount: 100,
+    leverage: 3,
+    quantity: 0.4,
+    value: 96.4,
+    margin: 32.13,
+    amountBefore: 100,
+    amountAfter: 200,
+    heldBefore: 0.4,
+    heldAfter: 0.8,
+    averageBefore: 237.42,
+    averageAfter: 239.21,
+    stopBefore: 231.38,
+    stopSourceBefore: 'idea',
+    stopAfter: 232.04,
+    stopSourceAfter: 'limit',
+    lossLimit: 3,
+    lossAtStopGross: -5.74,
+    lossAtStop: -5.94,
+    target: 245.54,
+    profitAtTarget: 4.85,
+    liquidation: 160.67,
+    needed: 33.44,
+    amountLeft: 200,
+    levels: [],
+    free: 412.5,
+    checks: [
+      passed('open', 'Сделка открыта, ждущей добавки нет'),
+      passed('amount', 'Сумма на сделку 200 из 300 USDT'),
+      passed('total', 'В сделках 500 из 1 000 USDT'),
+      passed('free', 'Свободно 412.50 USDT, залог добавки с комиссиями 33.44'),
+      passed('time', 'До срока сделки 2 ч 12 мин, запас 1 мин'),
+      passed('liquidation', 'Стоп 232.04 ближе половины пути до ликвидации'),
+    ],
+    passed: true,
+    ...overrides,
+  };
+}
+
+/** An add of a trade: 105 USDT written at 13:48 of 29.11 and waiting for its fills, unless the test gives others. */
+export function tradeAdd(overrides: Partial<TradeAdd> = {}): TradeAdd {
+  return {
+    at: Date.UTC(2026, 10, 29, 10, 48),
+    amount: 105,
+    quantity: 0.4,
+    price: null,
+    state: 'pending',
+    reason: null,
     ...overrides,
   };
 }

@@ -16,7 +16,14 @@ import { Badge, type BadgeTone } from '@/shared/ui/Badge';
 import { Button } from '@/shared/ui/Button';
 import type { PagedColumn } from '@/shared/ui/PagedTable';
 
-import { lotsWords, moneyWords, plainPercent, signedIn, signedPercent } from './format';
+import {
+  amountWords,
+  lotsWords,
+  moneyWords,
+  plainPercent,
+  signedIn,
+  signedPercent,
+} from './format';
 
 const stateTone: Record<string, BadgeTone> = {
   pending: 'run',
@@ -146,7 +153,13 @@ const side: PagedColumn<Trade> = {
 export function amountText(trade: Trade): string {
   return isShare(trade)
     ? `${moneyWords(trade.amount, trade.currency)} · ${lotsWords(lotsOf(trade))}`
-    : `${Number(trade.amount)} · ${String(trade.leverage)}×`;
+    : `${Number(trade.totalAmount)} · ${String(trade.leverage)}×`;
+}
+
+/** The amount at the entry and of the adds of a trade that has adds: «вход 100 + добавки 105» (change add-to-trade). */
+export function addsText(trade: Trade): string | null {
+  const added = Number(trade.totalAmount) - Number(trade.amount);
+  return added > 0 ? `вход ${amountWords(trade.amount)} + добавки ${amountWords(added)}` : null;
 }
 
 /**
@@ -157,12 +170,17 @@ export function openAmountCell(trade: Trade) {
   const share =
     trade.heldShare === null || trade.heldShare === undefined ? null : Number(trade.heldShare);
   const text = amountText(trade);
-  return share !== null && share > 0 && share < 1 ? (
+  const left = share !== null && share > 0 && share < 1 ? share : null;
+  const adds = isShare(trade) ? null : addsText(trade);
+  return left !== null || adds !== null ? (
     <span className="flex flex-col items-end">
       <span>{text}</span>
-      <span className="font-sans text-[11px] text-muted">
-        осталось {plainPercent(share * 100)} %
-      </span>
+      {adds !== null && <span className="font-sans text-[11px] text-muted">{adds}</span>}
+      {left !== null && (
+        <span className="font-sans text-[11px] text-muted">
+          осталось {plainPercent(left * 100)} %
+        </span>
+      )}
     </span>
   ) : (
     text
@@ -334,6 +352,7 @@ export function openTradeColumns(
   onResolve: (trade: Trade) => void,
   resolving: string | null = null,
   sessionOpen: boolean | null | undefined = undefined,
+  onAdd?: (trade: Trade) => void,
 ): readonly PagedColumn<Trade>[] {
   return [
     pair,
@@ -368,17 +387,33 @@ export function openTradeColumns(
       unsorted: true,
       cell: (trade) =>
         trade.state === 'open' ? (
-          <Button
-            variant="plain"
-            size="sm"
-            aria-label={`Закрыть ${trade.symbol}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onClose(trade);
-            }}
-          >
-            Закрыть
-          </Button>
+          <span className="flex justify-end gap-1">
+            {/* Change add-to-trade, design.md, decision 11: an add from the row, of an open trade of Bybit only. */}
+            {onAdd && !isShare(trade) && (
+              <Button
+                variant="plain"
+                size="sm"
+                aria-label={`Добавить ${trade.symbol}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAdd(trade);
+                }}
+              >
+                Добавить
+              </Button>
+            )}
+            <Button
+              variant="plain"
+              size="sm"
+              aria-label={`Закрыть ${trade.symbol}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onClose(trade);
+              }}
+            >
+              Закрыть
+            </Button>
+          </span>
         ) : trade.state === 'error' ? (
           <Button
             variant="plain"

@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bodiesOf, fakeApi, json } from '@/test/fakeApi';
-import { manualTrade, preview as entryPreview, trade, tradePage } from '@/test/trades';
+import {
+  addPreview,
+  manualTrade,
+  preview as entryPreview,
+  trade,
+  tradeAdd,
+  tradePage,
+} from '@/test/trades';
 
 import {
+  addToTrade,
   changeTradePlan,
   closeReasons,
   dropTradeHandStop,
@@ -11,6 +19,7 @@ import {
   listTrades,
   moveTradeEnd,
   openManualTrade,
+  previewAdd,
   previewLossLimit,
   previewManualEntry,
   setTradeHandStop,
@@ -281,5 +290,39 @@ describe('the entry by hand on the API', () => {
     );
 
     expect(new URL(requests[0]!.url).searchParams.get('symbol')).toBe('SOLUSDT');
+  });
+});
+
+// Change add-to-trade, task 6.1 (design.md, decision 9): the count of an add and the add.
+describe('the add to a trade on the API', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks for the count of an add with its sum and gives it', async () => {
+    const requests = fakeApi({
+      'POST /api/trades/trade-sol/add/preview': () => json(addPreview()),
+    });
+
+    expect(await previewAdd('trade-sol', 100)).toEqual(addPreview());
+    expect(await bodiesOf(requests, 'POST', '/api/trades/trade-sol/add/preview')).toEqual([
+      { amount: 100 },
+    ]);
+  });
+
+  it('adds and gives the trade with the add', async () => {
+    const added = trade({ totalAmount: 205, adds: [tradeAdd()] });
+    fakeApi({ 'POST /api/trades/trade-sol/add': () => json(added) });
+
+    expect(await addToTrade('trade-sol', 105)).toEqual({ ok: true, trade: added });
+  });
+
+  it('gives the checks that failed on 409', async () => {
+    const failed = { code: 'open', passed: false, text: 'Прошлая добавка ещё не исполнилась' };
+    fakeApi({ 'POST /api/trades/trade-sol/add': () => json({ checks: [failed] }, 409) });
+
+    expect(await addToTrade('trade-sol', 105)).toEqual({
+      ok: false,
+      checks: [failed],
+      reasons: ['Прошлая добавка ещё не исполнилась'],
+    });
   });
 });

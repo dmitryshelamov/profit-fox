@@ -6,12 +6,14 @@ import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 import {
+  addPreview,
   manualTrade,
   riskSettings,
   riskState,
   shareRiskState,
   shareTrade,
   trade,
+  tradeAdd,
   tradePage,
 } from '@/test/trades';
 
@@ -2057,5 +2059,181 @@ describe('the window of a trade by hand', () => {
 
     expect(within(dialog).getAllByText(/по пределу 3 %/).length).toBeGreaterThan(0);
     expect(within(dialog).getByLabelText('Стоп')).toHaveValue('');
+  });
+});
+
+// Change add-to-trade, task 6.2 (design.md, decision 10): spec idea-trades «Добавка в окне сделки».
+describe('the add in the window of a trade', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const addField = (dialog: HTMLElement) =>
+    within(dialog).getByLabelText<HTMLInputElement>('Сумма добавки');
+  const addButton = (dialog: HTMLElement) =>
+    within(dialog).getByRole('button', { name: 'Добавить по рынку' });
+
+  // Scenario «Добавить по рынку»; the amount in the summary is the one with the adds.
+  it('counts the add as typed, adds by the market, empties the field and lists the add waiting', async () => {
+    let current = trade();
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(addPreview({ amount: 105, amountAfter: 205 })),
+      'POST /api/trades/trade-sol/add': () => {
+        current = trade({ totalAmount: 205, adds: [tradeAdd()] });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    const block = within(dialog).getByRole('region', { name: 'Добавить' });
+    expect(addButton(dialog)).toBeDisabled();
+    expect(within(dialog).getByRole('region', { name: 'Добавки' })).toHaveTextContent(
+      'добавок нет',
+    );
+
+    await userEvent.type(addField(dialog), '105');
+
+    await waitFor(() => expect(addButton(dialog)).toBeEnabled());
+    const count = within(block).getByLabelText('Расчёт добавки');
+    expect(count).toHaveTextContent('Цена сейчас241.00');
+    expect(count).toHaveTextContent('Сумма сделки100 → 205 USDT');
+    expect(count).toHaveTextContent('Средняя входа237.42 → 239.21');
+    expect(within(block).getByRole('list', { name: 'Проверки добавки' })).toHaveTextContent(
+      'Сделка открыта, ждущей добавки нет',
+    );
+    expect(await bodiesOf(requests, 'POST', '/api/trades/trade-sol/add/preview')).toContainEqual({
+      amount: 105,
+    });
+
+    await userEvent.click(addButton(dialog));
+
+    expect(await bodiesOf(requests, 'POST', '/api/trades/trade-sol/add')).toEqual([
+      { amount: 105 },
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getByRole('region', { name: 'Добавки' })).toHaveTextContent(
+        '105 USDTждёт исполнения',
+      ),
+    );
+    expect(addField(dialog).value).toBe('');
+
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Сумма · плечо205 · 3×вход 100 + добавки 105',
+    );
+  });
+
+  // Scenario «Проверка не пройдена».
+  it('shows a check not passed with its reason and keeps «Добавить по рынку» disabled', async () => {
+    routes(trade(), {
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(
+          addPreview({
+            amount: 250,
+            amountAfter: 350,
+            passed: false,
+            checks: [
+              { code: 'open', passed: true, text: 'Сделка открыта, ждущей добавки нет' },
+              {
+                code: 'amount',
+                passed: false,
+                text: 'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+              },
+            ],
+          }),
+        ),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.type(addField(dialog), '250');
+
+    const failed = await within(dialog).findByText(
+      'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+    );
+    expect(failed.closest('li')).toHaveAttribute('data-passed', 'false');
+    expect(addButton(dialog)).toBeDisabled();
+  });
+
+  // Scenario «Стоп подтянется».
+  it('shows the stop now and after the add with the reason: the limit from the new mean', async () => {
+    routes(trade(), {
+      'POST /api/trades/trade-sol/add/preview': () => json(addPreview()),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.type(addField(dialog), '100');
+
+    const count = await within(dialog).findByLabelText('Расчёт добавки');
+    expect(count).toHaveTextContent(
+      'Стоп231.38 стоп идеи → 232.04 по пределу 3 %предел от новой средней 239.21',
+    );
+    expect(count).toHaveTextContent('Потеря на стопе−5.94 USDT · −3.0 %');
+  });
+
+  // Scenario «Закрытая сделка».
+  it('has no block «Добавить» in a closed trade and keeps its list of adds', async () => {
+    routes(
+      trade({
+        state: 'closed',
+        closeReason: 'target',
+        exitPrice: 245.54,
+        closedAt: Date.UTC(2026, 10, 29, 15),
+        result: 6.2,
+        resultShare: 0.03,
+        unrealised: null,
+        totalAmount: 150,
+        adds: [
+          tradeAdd({ amount: 100, state: 'filled', price: 241 }),
+          tradeAdd({
+            at: Date.UTC(2026, 10, 29, 9, 10),
+            amount: 50,
+            quantity: 0.2,
+            state: 'cancelled',
+            reason: 'цена 230 прошла стоп сделки 231.38',
+          }),
+        ],
+      }),
+    );
+    renderApp('/trades?tab=closed&trade=trade-sol');
+    const dialog = await window_();
+
+    expect(within(dialog).queryByRole('region', { name: 'Добавить' })).toBeNull();
+    expect(within(dialog).queryByLabelText('Сумма добавки')).toBeNull();
+    const adds = within(dialog).getByRole('region', { name: 'Добавки' });
+    expect(adds).toHaveTextContent('100 USDT0.4 SOL по 241.00исполнена');
+    expect(adds).toHaveTextContent('50 USDTотменена: цена 230 прошла стоп сделки 231.38');
+  });
+
+  // The window read again — after «Сохранить стоп» here — keeps the sum typed.
+  it('keeps the sum typed while the window is read again', async () => {
+    let current = trade();
+    const requests = routes(current, {
+      'GET /api/trades/trade-sol': () => json(current),
+      'POST /api/trades/trade-sol/add/preview': () => json(addPreview()),
+      'PUT /api/trades/trade-sol/stop': () => {
+        current = trade({ stop: 233, stopSource: 'hand', activeStop: 233, stopMoved: true });
+        return json(current);
+      },
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    await userEvent.type(addField(dialog), '100');
+    const reads = () =>
+      requests.filter(
+        (request) => request.method === 'GET' && request.url.endsWith('/api/trades/trade-sol'),
+      ).length;
+    const before = reads();
+
+    fireEvent.change(within(dialog).getByLabelText('Стоп идеи'), { target: { value: '233.00' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить стоп' }));
+
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('trade-protection')).toHaveTextContent('руками'),
+    );
+    expect(addField(dialog).value).toBe('100');
   });
 });

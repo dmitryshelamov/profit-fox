@@ -24,6 +24,7 @@ import { Button, buttonLook } from '@/shared/ui/Button';
 import { Dialog } from '@/shared/ui/Dialog';
 import { useNow } from '@/shared/ui/useNow';
 
+import { AddsList, AddToTrade } from './AddToTrade';
 import { fieldValue, opensWords, signedIn, signedPercent, spanText } from './format';
 import { Protection, StopEditor } from './Protection';
 import {
@@ -164,6 +165,26 @@ export function TradeWindow({
               )}
             </section>
             <Protection trade={trade} onRefresh={onRefresh} />
+            {/* Change add-to-trade, design.md, decision 10: the add of an open trade; the list stays in every state. */}
+            {trade.state === 'open' && (
+              <section
+                aria-label="Добавить"
+                className="flex flex-col gap-3 border-t border-line pt-4"
+              >
+                <div className="grid grid-cols-[110px_1fr] gap-3">
+                  <h3 className="text-xs font-semibold text-muted uppercase">Добавить</h3>
+                  <span className="text-xs text-muted">
+                    докупить по рынку · срок, цель и плечо прежние
+                  </span>
+                </div>
+                <AddToTrade
+                  trade={trade}
+                  note="Сервер повторит проверки при добавке и перед отправкой."
+                  onAdded={onRefresh}
+                />
+              </section>
+            )}
+            {(trade.state === 'open' || trade.adds.length > 0) && <AddsList trade={trade} />}
           </>
         )}
         <TradeEvents trade={trade} />
@@ -285,7 +306,7 @@ function Summary({ trade }: { readonly trade: Trade }) {
     const percent =
       trade.unrealised === null || trade.unrealised === undefined
         ? null
-        : (Number(trade.unrealised) / Number(trade.amount)) * 100;
+        : (Number(trade.unrealised) / Number(trade.totalAmount)) * 100;
     left = (
       <>
         <Line narrow label={amountLabel}>

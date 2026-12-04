@@ -25,6 +25,7 @@ import { Tabs } from '@/shared/ui/Tabs';
 import { useListSettings } from '@/shared/ui/useListSettings';
 import { useNow } from '@/shared/ui/useNow';
 
+import { AddToTrade } from './AddToTrade';
 import { moneyWords, opensWords, signedIn } from './format';
 import {
   amountText,
@@ -85,6 +86,7 @@ export function TradesPage({
   const none = counts !== undefined && Number(counts.open) === 0 && Number(counts.closed) === 0;
 
   const [asked, setAsked] = useState<Trade | null>(null);
+  const [adding, setAdding] = useState<Trade | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const refresh = async () => {
     await Promise.all([
@@ -288,6 +290,7 @@ export function TradesPage({
                   (trade) => resolve.mutate({ trade, skipCheck: false }),
                   resolving,
                   sessionOpen,
+                  setAdding,
                 )}
                 dense
                 rows={open.data.items}
@@ -388,7 +391,7 @@ export function TradesPage({
       )}
       {/* One dialog at a time: the question «Позиция на Bybit закрыта?» goes first, and the window of the trade in the
           address comes back after it. */}
-      {trade !== null && asked === null && unchecked === null && (
+      {trade !== null && asked === null && unchecked === null && adding === null && (
         <TradeWindow
           key={trade}
           id={trade}
@@ -406,6 +409,16 @@ export function TradesPage({
           onRefresh={refresh}
         />
       )}
+      {adding !== null && (
+        <AddDialog
+          trade={adding}
+          onClose={() => setAdding(null)}
+          onAdded={async () => {
+            setAdding(null);
+            await refresh();
+          }}
+        />
+      )}
       {asked !== null && (
         <CloseDialog
           trade={asked}
@@ -420,6 +433,39 @@ export function TradesPage({
         />
       )}
     </Page>
+  );
+}
+
+/**
+ * The window of an add from the row of «Сделки» (change add-to-trade, design.md, decision 11; spec idea-trades «Добавка из
+ * строки „Сделок“»): the pair, the side, the amount of the trade and its result now over the same count and checks as the
+ * block «Добавить» of the window of the trade. It closes once the add is written.
+ */
+function AddDialog({
+  trade,
+  onClose,
+  onAdded,
+}: {
+  readonly trade: Trade;
+  readonly onClose: () => void;
+  readonly onAdded: () => Promise<void>;
+}) {
+  const side = trade.side === 'short' ? 'Шорт' : 'Лонг';
+  const title = `Добавить к ${trade.symbol} по рынку`;
+  return (
+    <Dialog label={title} title={title} className="w-[560px]" onClose={onClose}>
+      <p className="-mt-2 text-muted">
+        {side} на {moneyWords(trade.totalAmount, trade.currency)} · {String(trade.leverage)}×
+        {trade.manual ? ', вручную · без идеи' : ''}, сейчас{' '}
+        {signedIn(trade.unrealised, trade.currency)}. Срок, цель и плечо прежние.
+      </p>
+      <AddToTrade
+        trade={trade}
+        note="Сервер повторит проверки при добавке и перед отправкой. После добавки окно закроется, строка покажет сумму с добавками."
+        onCancel={onClose}
+        onAdded={onAdded}
+      />
+    </Dialog>
   );
 }
 
