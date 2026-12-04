@@ -28,6 +28,7 @@ import { AddsList, AddToTrade } from './AddToTrade';
 import { fieldValue, opensWords, signedIn, signedPercent, spanText } from './format';
 import { Protection, StopEditor } from './Protection';
 import {
+  addsText,
   amountText,
   carryText,
   endless,
@@ -270,10 +271,14 @@ function Summary({ trade }: { readonly trade: Trade }) {
       </>
     );
   } else if (trade.state === 'closed') {
+    const adds = share ? null : addsText(trade);
     left = (
       <>
         <Line narrow label={amountLabel}>
-          {amountText(trade)}
+          <span className="flex flex-col">
+            <span>{amountText(trade)}</span>
+            {adds !== null && <span className="font-sans text-[11px] text-muted">{adds}</span>}
+          </span>
         </Line>
         <Line narrow label="Вход">
           {priceWords(trade.entryPrice)} · {momentText(trade.openedAt)}

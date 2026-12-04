@@ -2222,6 +2222,44 @@ describe('the add in the window of a trade', () => {
     expect(adds).toHaveTextContent('50 USDTотменена: цена 230 прошла стоп сделки 231.38');
   });
 
+  it('shows «вход X + добавка Y» under the amount of a closed trade with adds', async () => {
+    routes(
+      trade({
+        state: 'closed',
+        closeReason: 'target',
+        exitPrice: 245.54,
+        closedAt: Date.UTC(2026, 10, 29, 15),
+        result: 6.2,
+        resultShare: 0.03,
+        unrealised: null,
+        totalAmount: 205,
+        adds: [tradeAdd({ amount: 105, state: 'filled', price: 241 })],
+      }),
+    );
+    renderApp('/trades?tab=closed&trade=trade-sol');
+    const dialog = await window_();
+
+    expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
+      'Сумма · плечо205 · 3×вход 100 + добавка 105',
+    );
+  });
+
+  it('dims the count while the sum typed is not the one counted', async () => {
+    routes(trade(), {
+      'POST /api/trades/trade-sol/add/preview': () => json(addPreview()),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+    await userEvent.type(addField(dialog), '100');
+    const count = await within(dialog).findByLabelText('Расчёт добавки');
+    await waitFor(() => expect(count.parentElement).not.toHaveClass('opacity-50'));
+
+    await userEvent.type(addField(dialog), '5');
+
+    expect(within(dialog).getByLabelText('Расчёт добавки').parentElement).toHaveClass('opacity-50');
+    expect(addButton(dialog)).toBeDisabled();
+  });
+
   // The window read again — after «Сохранить стоп» here — keeps the sum typed.
   it('keeps the sum typed while the window is read again', async () => {
     let current = trade();

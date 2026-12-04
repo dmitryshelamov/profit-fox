@@ -47,6 +47,14 @@ public sealed record TradeOrder(
     public bool AddWaiting => Purpose == TradeOrderPurpose.Add && Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent;
 
     /// <summary>
+    ///     The part of the sum of an add its fills do not hold (review of the main session): all of it before any fill, nought
+    ///     for any other order.
+    /// </summary>
+    public decimal AddUnfilledAmount => Purpose == TradeOrderPurpose.Add && Amount is { } amount && Quantity > 0
+        ? amount * Math.Max(0m, Quantity - (Filled ?? 0m)) / Quantity
+        : 0m;
+
+    /// <summary>
     ///     The <c>orderLinkId</c> of the order at Bybit.
     /// </summary>
     public string LinkId => TradeOrderId.Format(TradeId, Number);

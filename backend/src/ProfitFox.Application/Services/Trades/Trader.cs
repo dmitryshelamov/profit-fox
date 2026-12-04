@@ -88,6 +88,10 @@ public sealed class Trader(
 
     // An entry the exchange ended with less than its quantity (finding 3): since when what entered has not changed.
     private readonly Dictionary<Guid, (decimal Entered, DateTimeOffset Since)> _entries = [];
+    // What the fills of an add told filled held when first seen so, per trade (review of the main session).
+    private readonly Dictionary<Guid, (int Number, decimal Filled, DateTimeOffset Since)> _addFills = [];
+    // The trades whose late fills of an add are read on this pass before the add is settled with a part.
+    private readonly HashSet<Guid> _addFillsRead = [];
     private bool _pricesLive = true;
     private DateTimeOffset _pricesPolled = DateTimeOffset.MinValue;
     private DateTimeOffset _marked = DateTimeOffset.MinValue;
@@ -495,7 +499,7 @@ public sealed class Trader(
             case TradeState.Open:
                 // An add to the position goes, is given up or settled before the stop and the plan (change add-to-trade,
                 // design.md, decisions 3 to 5): its stop and plan counted anew go on this pass.
-                book = await AddsAsync(book, feed, ban, risk, now, cancellationToken);
+                book = await GuardedAddsAsync(book, feed, ban, risk, now, cancellationToken);
                 trade = book.Trade;
                 TradeCloseReason? close = ban.Halted ? TradeCloseReason.Halt : trade.Until is { } until && until <= now ? TradeCloseReason.Time : null;
                 if (close is null && trade.StopMoved)
@@ -531,7 +535,7 @@ public sealed class Trader(
                 await FlatAsync(book, feed, now, cancellationToken);
                 break;
             case TradeState.Closing:
-                book = await AddsAsync(book, feed, ban, risk, now, cancellationToken);
+                book = await GuardedAddsAsync(book, feed, ban, risk, now, cancellationToken);
                 if (book.Orders.FirstOrDefault(order => order.Purpose == TradeOrderPurpose.Close && order.Status == TradeOrderStatus.Pending) is { } pending && pending.NextAttemptAt <= now)
                 {
                     await CloseAsync(book, pending, feed, now, cancellationToken);
@@ -818,6 +822,21 @@ public sealed class Trader(
     ///     stays from the entry. A sent add without an answer past the wait is asked about. A trade that closes gives its adds
     ///     waiting up. The trade as it is now.
     /// </summary>
+    // A failure of the adds is logged and the pass of the trade goes on (review of the main session): the end by time, the
+    // emergency stop and a moved stop never wait for an add.
+    private async Task<TradeBook> GuardedAddsAsync(TradeBook book, Feed feed, TradeHalt ban, TradeSettings risk, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await AddsAsync(book, feed, ban, risk, now, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not LeaseLostException && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception, "The adds of trade {Trade} on {Symbol} failed on this pass.", book.Trade.Id, book.Trade.Symbol);
+            return await trades.ChangeAsync(book.Trade.Id, _worker, _ => false, null, cancellationToken) ?? book;
+        }
+    }
+
     private async Task<TradeBook> AddsAsync(TradeBook book, Feed feed, TradeHalt ban, TradeSettings risk, DateTimeOffset now, CancellationToken cancellationToken)
     {
         foreach (TradeOrder ended in book.Orders.Where(order => order is { Purpose: TradeOrderPurpose.Add, AddSettled: false } && order.Status is TradeOrderStatus.Filled or TradeOrderStatus.Cancelled or TradeOrderStatus.Rejected).ToList())
@@ -928,7 +947,11 @@ public sealed class Trader(
         {
             ExchangeOrderUpdate? found = await trading.OrderAsync(feed.Credentials, trade.Symbol, add.LinkId, cancellationToken);
             bool filled = (await trading.FillsAsync(feed.Credentials, add.CreatedAt - Overlap, cancellationToken)).Any(fill => fill.OrderLinkId == add.LinkId);
-            if (found is not null || filled)
+            // The history of the exchange may lag behind its position (review of the main session): a position of the side of
+            // the trade grown by the add means the add went.
+            bool held = (await trading.PositionsAsync(feed.Credentials, trade.Symbol, cancellationToken))
+                .Any(position => position.OneWay && position.Side == trade.Side && position.Size >= trade.Numbers.Held + add.Quantity);
+            if (found is not null || filled || held)
             {
                 logger.LogWarning("The add {Order} of trade {Trade} was at Bybit after all ({Reason} not applied): it is led on.", add.LinkId, trade.Id, reason);
                 await trades.ChangeAsync(trade.Id, _worker, changed =>
@@ -970,11 +993,22 @@ public sealed class Trader(
         Trade trade = book.Trade;
         // The attempt is written before the send: an add that may have gone is never cancelled without asking the exchange.
         int attempts = add.Attempts + 1;
-        await trades.ChangeAsync(trade.Id, _worker, changed =>
+        // The owner may have closed the trade, or the emergency stop come, after this pass read it: then the add does not go.
+        TradeBook? written = await trades.ChangeAsync(trade.Id, _worker, changed =>
         {
-            changed.Put(changed.Orders.Single(order => order.Number == add.Number) with { Attempts = attempts, NextAttemptAt = now + Backoff(attempts) });
+            if (changed.Trade.State != TradeState.Open || changed.Orders.FirstOrDefault(order => order.Number == add.Number) is not { Status: TradeOrderStatus.Pending } current)
+            {
+                return false;
+            }
+
+            changed.Put(current with { Attempts = attempts, NextAttemptAt = now + Backoff(attempts) });
             return true;
         }, null, cancellationToken);
+        if (written is null)
+        {
+            return;
+        }
+
         var order = new ExchangeOrderRequest(trade.Symbol, trade.Side, add.Quantity, add.LinkId, null, null, false);
         logger.LogInformation("Trade {Trade}: the add {Order} goes to Bybit, {Side} {Quantity} {Symbol} for {Amount} USDT.", trade.Id, add.LinkId, trade.Side, add.Quantity, trade.Symbol, add.Amount);
         ExchangeAnswer answer = await trading.PlaceOrderAsync(feed.Credentials, order, cancellationToken);
@@ -1005,14 +1039,26 @@ public sealed class Trader(
                     return false;
                 }
 
-                if (current.Status != TradeOrderStatus.Filled)
-                {
-                    changed.Trade.AddDropped(current.Amount ?? 0m);
-                }
-
+                // Not filled, or filled in part on a trade that closes: the sum its fills do not hold goes back.
+                changed.Trade.AddDropped(current.AddUnfilledAmount);
                 changed.Put(current with { AddSettled = true });
                 return true;
             }, null, cancellationToken) ?? book;
+        }
+
+        if (!AddEnded(trade, add, now))
+        {
+            // Its fills are late: they are read from the exchange before the add is settled with a part.
+            if (_addFills.TryGetValue(trade.Id, out (int Number, decimal Filled, DateTimeOffset Since) seen) && now - seen.Since >= options.CloseWait
+                && now - _addsAsked.GetValueOrDefault(trade.Id) >= options.PollInterval)
+            {
+                _addsAsked[trade.Id] = now;
+                await ReconcileAsync(feed, cancellationToken);
+                _addFillsRead.Add(trade.Id);
+                return await trades.ChangeAsync(trade.Id, _worker, _ => false, null, cancellationToken) ?? book;
+            }
+
+            return book;
         }
 
         if (await market.RulesAsync(trade.Symbol, cancellationToken) is not { } rules)
@@ -1046,10 +1092,7 @@ public sealed class Trader(
 
             current.Put(order with { AddSettled = true });
             // Filled in part: the sum of the part not filled goes back (design.md, «Решения при реализации», 7).
-            if (order is { Amount: { } amount, Filled: { } part } && part < order.Quantity && order.Quantity > 0)
-            {
-                current.Trade.AddDropped(amount * (order.Quantity - part) / order.Quantity);
-            }
+            current.Trade.AddDropped(order.AddUnfilledAmount);
 
             if (current.Trade.State != TradeState.Open || current.Trade.Numbers.EntryPrice is not { } average)
             {
@@ -1293,7 +1336,8 @@ public sealed class Trader(
             // The orders of the levels stay: they may be at the exchange, and the settle of the tick cancels them there.
             foreach (TradeOrder order in changed.Orders.Where(order => order.Purpose != TradeOrderPurpose.Milestone && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
             {
-                changed.Put(order with { Status = TradeOrderStatus.Cancelled });
+                changed.Put(order with { Status = TradeOrderStatus.Cancelled, AddSettled = true });
+                changed.Trade.AddDropped(order.AddUnfilledAmount);
             }
 
             return true;
@@ -1512,6 +1556,38 @@ public sealed class Trader(
     }
 
     /// <summary>
+    ///     Whether an add told filled can be settled (review of the main session): its fills hold its whole quantity, or — the
+    ///     exchange ended it with a part — what they hold has not changed for <see cref="TradingSettings.CloseWait" />. The order
+    ///     may be told filled before its fills come.
+    /// </summary>
+    private bool AddEnded(Trade trade, TradeOrder add, DateTimeOffset now)
+    {
+        decimal filled = add.Filled ?? 0m;
+        if (filled >= add.Quantity)
+        {
+            _addFills.Remove(trade.Id);
+            return true;
+        }
+
+        if (!_addFills.TryGetValue(trade.Id, out (int Number, decimal Filled, DateTimeOffset Since) seen) || seen.Number != add.Number || seen.Filled != filled)
+        {
+            _addFills[trade.Id] = (add.Number, filled, now);
+            _addFillsRead.Remove(trade.Id);
+            return false;
+        }
+
+        // The exchange ended it with a part, or its fills are late: what its fills hold has not changed for the wait, and the
+        // fills were read since then (the tick reads them on its next pass), so it is settled with what it got.
+        if (now - seen.Since < options.CloseWait)
+        {
+            return false;
+        }
+
+        // The caller reads the fills first, then this settles with what they hold.
+        return _addFillsRead.Remove(trade.Id) && filled > 0;
+    }
+
+    /// <summary>
     ///     Whether the entry of a trade ended, so its plan may be counted (finding 3): the order is filled and the fills hold its
     ///     whole quantity, or — the exchange ended it with a part — what entered has not changed for
     ///     <see cref="TradingSettings.CloseWait" />. The order may be told filled before its fills come.
@@ -1548,13 +1624,15 @@ public sealed class Trader(
             _breakevens.Add(book.Trade.Symbol);
         }
 
-        foreach (Guid gone in _pricing.Keys.Concat(_breakevenRetries.Keys).Concat(_trailingRetries.Keys).Concat(_entries.Keys).Concat(_addsAsked.Keys).Where(id => holding.All(book => book.Trade.Id != id)).ToList())
+        foreach (Guid gone in _pricing.Keys.Concat(_breakevenRetries.Keys).Concat(_trailingRetries.Keys).Concat(_entries.Keys).Concat(_addsAsked.Keys).Concat(_addFills.Keys).Where(id => holding.All(book => book.Trade.Id != id)).ToList())
         {
             _pricing.Remove(gone);
             _breakevenRetries.Remove(gone);
             _trailingRetries.Remove(gone);
             _entries.Remove(gone);
             _addsAsked.Remove(gone);
+            _addFills.Remove(gone);
+            _addFillsRead.Remove(gone);
         }
     }
 

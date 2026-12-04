@@ -101,6 +101,70 @@ public sealed class TradeEventHandlerTests
         Assert.That((read.State, read.Reason), Is.EqualTo((TradeState.Error, (string?)"позиция на бирже больше сделки — 0.5 против 0.4")));
     }
 
+    // Review of the main session: Bybit told the add filled, then the position, and only then the fills of the add.
+    [Test]
+    public async Task A_position_grown_by_an_add_told_filled_before_its_fills_is_no_error()
+    {
+        Trade trade = await Adding(0.4m);
+        TradeOrder add = await Add(trade.Id);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        var told = new ExchangeOrderUpdate(trade.Symbol, add.LinkId, "order-add", ExchangeOrderState.Filled, 0.4m, null);
+        await handler.HandleAsync(Worker, _bench.Main.Id, told, MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+        await handler.HandleAsync(Worker, _bench.Main.Id, Position(trade.Symbol, 0.8m), MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        TradeBook book = await Book(trade.Id);
+        Assert.That((book.Trade.State, (await Add(trade.Id)).Status, (await Add(trade.Id)).AddSettled), Is.EqualTo((TradeState.Open, TradeOrderStatus.Filled, false)));
+    }
+
+    // Review of the main session: a fill of an add is an entry, and never ends the order of the entry.
+    [Test]
+    public async Task A_fill_of_an_add_does_not_end_the_order_of_the_entry()
+    {
+        Idea idea = await _bench.Idea(left: TimeSpan.FromMinutes(30));
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.2m, 0.05m, FillKind.Entry, null, now));
+            book.Trade.Apply(book.Fills);
+            book.Put(book.Orders.Single(order => order.Purpose == TradeOrderPurpose.Entry) with { Status = TradeOrderStatus.Sent });
+            book.Trade.AddOrdered(96m);
+            book.Put(new TradeOrder(book.Trade.Id, book.NextNumber, TradeOrderPurpose.Add, null, 0.4m, TradeOrderStatus.Sent, 1, now, "order-add", null, now, Amount: 96m, ClickPrice: 240m, AddSettled: false));
+            return true;
+        }, ["e1"], CancellationToken.None);
+        TradeOrder add = await Add(trade.Id);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        var fill = new ExchangeFill("e2", trade.Symbol, add.LinkId, TradeSide.Long, 240m, 0.4m, 0.05m, ExchangeFillType.Trade, ExchangeStopType.None, DateTimeOffset.UtcNow);
+        await handler.HandleAsync(Worker, _bench.Main.Id, fill, MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        TradeBook read = await Book(trade.Id);
+        Assert.That(read.Orders.Single(order => order.Number == 1).Status, Is.EqualTo(TradeOrderStatus.Sent));
+    }
+
+    // Review of the main session: a trade closed by its fills gives up the add not sent yet and its sum.
+    [Test]
+    public async Task A_trade_closed_by_its_fills_cancels_its_add_not_sent_and_takes_its_sum_back()
+    {
+        Trade trade = await Adding(null);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Trade.AddOrdered(96m);
+            book.Put(new TradeOrder(book.Trade.Id, book.NextNumber, TradeOrderPurpose.Add, null, 0.4m, TradeOrderStatus.Pending, 0, now, null, null, now, Amount: 96m, ClickPrice: 240m, AddSettled: false));
+            return true;
+        }, null, CancellationToken.None);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        var stop = new ExchangeFill("x1", trade.Symbol, null, TradeSide.Short, 231.38m, 0.4m, 0.05m, ExchangeFillType.Trade, ExchangeStopType.StopLoss, DateTimeOffset.UtcNow);
+        await handler.HandleAsync(Worker, _bench.Main.Id, stop, MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        TradeBook read = await Book(trade.Id);
+        TradeOrder add = read.Orders.Single(order => order.Purpose == TradeOrderPurpose.Add);
+        Assert.That((read.Trade.State, read.Trade.AddedAmount, add.Status, add.AddSettled), Is.EqualTo((TradeState.Closed, 0m, TradeOrderStatus.Cancelled, true)));
+    }
+
     // An open long of 0.4 SOLUSDT entered at 237.40 and, with a quantity, an add of it sent and not filled.
     private async Task<Trade> Adding(decimal? quantity)
     {

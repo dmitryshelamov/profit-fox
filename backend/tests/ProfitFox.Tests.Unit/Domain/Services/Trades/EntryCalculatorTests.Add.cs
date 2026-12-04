@@ -105,6 +105,15 @@ public sealed partial class EntryCalculatorTests
         Assert.That((time.Passed, time.Text), Is.EqualTo((false, "До срока сделки меньше запаса 1 мин")));
     }
 
+    // Review of the main session: an add waits for the end of the entry, whose fills it would otherwise be taken for.
+    [Test]
+    public void An_add_while_the_entry_still_fills_is_refused()
+    {
+        Trade trade = TradeGenerator.OpenBtc();
+        EntryCheck open = AddChecked(AddOf(trade, 105m, orders: [TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry, status: TradeOrderStatus.Sent)]), "open");
+        Assert.That((open.Passed, open.Text), Is.EqualTo((false, "Вход сделки ещё не исполнился целиком")));
+    }
+
     // Spec idea-trades «Прошлая добавка не исполнилась».
     [Test]
     public void An_add_while_another_waits_is_refused()

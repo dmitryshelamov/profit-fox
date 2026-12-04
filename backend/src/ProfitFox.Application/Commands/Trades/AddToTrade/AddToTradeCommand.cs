@@ -45,6 +45,11 @@ internal sealed class AddToTradeCommandHandler(EntryContextReader reader, ITrade
                 return new EntryRefusal(new EntryCheck("open", false, "Добавка — только к открытой сделке"));
             }
 
+            if (changed.Orders.FirstOrDefault(order => order.Number == 1) is { Status: not TradeOrderStatus.Filled })
+            {
+                return new EntryRefusal(new EntryCheck("open", false, "Вход сделки ещё не исполнился целиком"));
+            }
+
             if (changed.Orders.Any(order => order.AddWaiting))
             {
                 return new EntryRefusal(new EntryCheck("open", false, "Прошлая добавка ещё не исполнилась"));

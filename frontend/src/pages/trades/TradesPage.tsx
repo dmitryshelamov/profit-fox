@@ -30,6 +30,7 @@ import { moneyWords, opensWords, signedIn } from './format';
 import {
   amountText,
   closedTradeColumns,
+  endless,
   isShare,
   openTradeColumns,
   tradeRowLabel,
@@ -90,7 +91,11 @@ export function TradesPage({
   const [refusal, setRefusal] = useState<string | null>(null);
   const refresh = async () => {
     await Promise.all([
-      client.invalidateQueries({ queryKey: tradesKey }),
+      // The count of an add is not read again after the add: the field is emptied, and the next sum asks for its own.
+      client.invalidateQueries({
+        queryKey: tradesKey,
+        predicate: (query) => query.queryKey[1] !== 'add',
+      }),
       client.invalidateQueries({ queryKey: riskStateKey }),
     ]);
   };
@@ -453,11 +458,19 @@ function AddDialog({
   const side = trade.side === 'short' ? 'Шорт' : 'Лонг';
   const title = `Добавить к ${trade.symbol} по рынку`;
   return (
-    <Dialog label={title} title={title} className="w-[560px]" onClose={onClose}>
+    <Dialog label={title} className="w-[560px]" onClose={onClose}>
+      <header className="flex items-start justify-between gap-3">
+        <h2 className="text-base font-bold">{title}</h2>
+        <Button variant="plain" size="sm" aria-label="Закрыть окно" onClick={onClose}>
+          ×
+        </Button>
+      </header>
       <p className="-mt-2 text-muted">
         {side} на {moneyWords(trade.totalAmount, trade.currency)} · {String(trade.leverage)}×
-        {trade.manual ? ', вручную · без идеи' : ''}, сейчас{' '}
-        {signedIn(trade.unrealised, trade.currency)}. Срок, цель и плечо прежние.
+        {trade.manual ? ', вручную · без идеи' : ''}
+        {trade.manual && endless(trade)
+          ? ', без срока.'
+          : `, сейчас ${signedIn(trade.unrealised, trade.currency)}. Срок, цель и плечо прежние.`}
       </p>
       <AddToTrade
         trade={trade}
@@ -497,8 +510,8 @@ function CloseDialog({
     >
       <p className="text-muted">
         {side} на{' '}
-        {isShare(trade) ? amountText(trade) : `${moneyWords(trade.amount, trade.currency)}`}, сейчас{' '}
-        {signedIn(trade.unrealised, trade.currency)}. Стенд{' '}
+        {isShare(trade) ? amountText(trade) : `${moneyWords(trade.totalAmount, trade.currency)}`},
+        сейчас {signedIn(trade.unrealised, trade.currency)}. Стенд{' '}
         {trade.side === 'short' ? 'купит' : 'продаст'} всю позицию по рынку; стоп и цель{' '}
         {isShare(trade) ? 'снимет стенд' : 'снимет биржа'}.
       </p>

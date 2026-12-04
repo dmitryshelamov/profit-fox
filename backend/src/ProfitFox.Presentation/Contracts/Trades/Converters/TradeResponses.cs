@@ -46,7 +46,7 @@ public static class TradeResponses
             trade.Numbers.Fees,
             trade.Numbers.Funding,
             trade.Result,
-            trade.Result is { } result && trade.Amount > 0 ? result / trade.Amount : null,
+            trade.Result is { } result && trade.TotalAmount > 0 ? result / trade.TotalAmount : null,
             trade.Unrealised,
             trade.MarkedAt?.ToUnixTimeMilliseconds(),
             trade.CreatedAt.ToUnixTimeMilliseconds(),

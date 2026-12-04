@@ -59,7 +59,9 @@ export function AddToTrade({
         return;
       }
 
+      // The checks shown are the ones of before the refusal: count again, so the list matches it.
       setReasons(result.reasons);
+      void count.refetch();
     },
     onError: (failure) => setReasons([failure.message]),
   });
@@ -70,6 +72,11 @@ export function AddToTrade({
     !count.isFetching &&
     !add.isPending;
   const left = preview?.amountLeft;
+  // The count of the sum before, kept while the new one is typed or read, is dimmed: it is not the one to add.
+  const stale = count.isPlaceholderData || amount !== typed;
+  const amountFailed =
+    preview?.checks.some((check) => check.code === 'amount' && !check.passed) === true;
+  const invalid = text.trim() !== '' && typed === null;
   return (
     <div className="flex flex-col gap-3">
       <label className="grid grid-cols-[110px_150px_auto] items-center gap-3 text-xs">
@@ -80,8 +87,8 @@ export function AddToTrade({
           inputMode="decimal"
           unit="USDT"
           value={text}
-          aria-invalid={text.trim() !== '' && typed === null}
-          className={text.trim() !== '' && typed === null ? 'border-err' : ''}
+          aria-invalid={invalid || (amountFailed && !stale)}
+          className={invalid || (amountFailed && !stale) ? 'border-err' : ''}
           onChange={(event) => {
             setText(event.target.value);
             setReasons([]);
@@ -98,8 +105,12 @@ export function AddToTrade({
           {count.error.message}
         </p>
       )}
-      {preview !== undefined && <AddCount trade={trade} preview={preview} />}
-      {preview !== undefined && <AddChecks checks={preview.checks} />}
+      {preview !== undefined && (
+        <div className={`flex flex-col gap-3 ${stale ? 'opacity-50' : ''}`}>
+          <AddCount trade={trade} preview={preview} />
+          <AddChecks checks={preview.checks} />
+        </div>
+      )}
       <Refusal reasons={reasons} />
       <div className="flex items-center gap-3 border-t border-line pt-3">
         <p className="flex-1 text-xs text-muted">{note}</p>

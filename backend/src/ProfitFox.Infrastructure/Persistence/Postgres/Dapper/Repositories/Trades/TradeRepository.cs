@@ -496,7 +496,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             "exitReason" => "coalesce(t.close_reason, t.state)",
             "fees" => "t.fees",
             "result" => "t.result",
-            "share" => "t.result / t.amount",
+            "share" => "t.result / (t.amount + t.added_amount)",
             "ideaResult" => "i.result",
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, "Not a field of the list of trades.")
         };

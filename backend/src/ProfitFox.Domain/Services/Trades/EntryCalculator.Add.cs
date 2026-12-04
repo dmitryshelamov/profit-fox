@@ -49,6 +49,8 @@ public static partial class EntryCalculator
         decimal amountAfter = trade.TotalAmount + input.Amount;
         decimal? left = settings.MaxAmount is { } max ? Math.Max(0m, max - trade.TotalAmount) : null;
         bool waiting = input.Orders.Any(order => order.AddWaiting);
+        // An add goes only once the entry ended: the fills of an add while the entry is still filling would be taken for it.
+        bool entering = input.Orders.FirstOrDefault(order => order.Number == 1) is { Status: not TradeOrderStatus.Filled };
 
         var checks = new List<EntryCheck>
         {
@@ -56,9 +58,11 @@ public static partial class EntryCalculator
                 ? new EntryCheck("open", false, "Добавка к сделке по акции пока не делается")
                 : trade.State != TradeState.Open
                     ? new EntryCheck("open", false, "Добавка — только к открытой сделке")
-                    : waiting
-                        ? new EntryCheck("open", false, "Прошлая добавка ещё не исполнилась")
-                        : new EntryCheck("open", true, "Сделка открыта, ждущей добавки нет"),
+                    : entering
+                        ? new EntryCheck("open", false, "Вход сделки ещё не исполнился целиком")
+                        : waiting
+                            ? new EntryCheck("open", false, "Прошлая добавка ещё не исполнилась")
+                            : new EntryCheck("open", true, "Сделка открыта, ждущей добавки нет"),
             Check("halt", !input.Counters.Halted, "Стоп-кран не сработал", "Добавка запрещена стоп-краном"),
             Check("trader", input.Counters.TraderAlive, "Торговый Worker работает", "Торговый Worker не работает"),
             settings.MaxAmount is { } maxAmount

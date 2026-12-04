@@ -75,7 +75,7 @@ export function nowOf(trade: Trade) {
     return <span className="text-faint">—</span>;
   }
 
-  const percent = (Number(trade.unrealised) / Number(trade.amount)) * 100;
+  const percent = (Number(trade.unrealised) / Number(trade.totalAmount)) * 100;
   return (
     <span className={`flex flex-col items-end ${signTone(trade.unrealised)}`}>
       <span>{signedIn(trade.unrealised, trade.currency)}</span>
@@ -156,11 +156,17 @@ export function amountText(trade: Trade): string {
     : `${Number(trade.totalAmount)} · ${String(trade.leverage)}×`;
 }
 
+/** An add of the trade waits for its fills or is sent: the row gives no «Добавить» until it is filled or cancelled. */
+export const addWaits = (trade: Trade): boolean =>
+  trade.adds.some((add) => add.state === 'pending' || add.state === 'sent');
+
 /** The amount at the entry and of the adds of a trade that has adds: «вход 100 + добавки 105» (change add-to-trade). */
 export function addsText(trade: Trade): string | null {
   const added = Number(trade.totalAmount) - Number(trade.amount);
   // One add, as on board 33, is «добавка»; more of them are «добавки».
-  const counted = trade.adds.filter((add) => add.state === 'pending' || add.state === 'filled');
+  const counted = trade.adds.filter(
+    (add) => add.state === 'pending' || add.state === 'sent' || add.state === 'filled',
+  );
   const word = counted.length > 1 ? 'добавки' : 'добавка';
   return added > 0 ? `вход ${amountWords(trade.amount)} + ${word} ${amountWords(added)}` : null;
 }
@@ -392,7 +398,7 @@ export function openTradeColumns(
         trade.state === 'open' ? (
           <span className="flex justify-end gap-1">
             {/* Change add-to-trade, design.md, decision 11: an add from the row, of an open trade of Bybit only. */}
-            {onAdd && !isShare(trade) && (
+            {onAdd && !isShare(trade) && !addWaits(trade) && (
               <Button
                 variant="plain"
                 size="sm"

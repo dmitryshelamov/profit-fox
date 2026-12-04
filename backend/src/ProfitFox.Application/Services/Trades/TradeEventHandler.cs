@@ -182,13 +182,17 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             book.Fills.Add(kept);
             TradeState before = book.Trade.State;
             book.Trade.Apply(book.Fills);
-            if (kept.Kind == FillKind.Entry && book.Trade.Numbers.Entered >= book.Trade.Quantity)
+            TradeOrder? add = TradeOrderId.Parse(fill.OrderLinkId) is { } link && link.TradeId == book.Trade.Id
+                ? book.Orders.FirstOrDefault(order => order is { Purpose: TradeOrderPurpose.Add } && order.Number == link.Number)
+                : null;
+            // A fill of an add counts in what entered, and never ends the order of the entry (change add-to-trade).
+            if (kept.Kind == FillKind.Entry && add is null && book.Trade.Numbers.Entered >= book.Trade.Quantity)
             {
                 Move(book, 1, TradeOrderStatus.Filled, null);
             }
 
             // An add keeps what its fills hold and their mean price, and ends once they hold its quantity (change add-to-trade).
-            if (TradeOrderId.Parse(fill.OrderLinkId) is { } link && book.Orders.FirstOrDefault(order => order.Number == link.Number) is { Purpose: TradeOrderPurpose.Add } add)
+            if (add is not null)
             {
                 decimal had = add.Filled ?? 0m;
                 decimal filled = had + fill.Quantity;
@@ -204,6 +208,13 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
                 foreach (TradeOrder order in book.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close && order.Status is TradeOrderStatus.Pending or TradeOrderStatus.Sent).ToList())
                 {
                     book.Put(order with { Status = order.Status == TradeOrderStatus.Pending ? TradeOrderStatus.Cancelled : TradeOrderStatus.Filled });
+                }
+
+                // An add not sent yet never goes for a closed trade: it gives its sum back (review of the main session).
+                foreach (TradeOrder order in book.Orders.Where(order => order is { Purpose: TradeOrderPurpose.Add, Status: TradeOrderStatus.Pending }).ToList())
+                {
+                    book.Put(order with { Status = TradeOrderStatus.Cancelled, Refusal = "сделка закрыта", AddSettled = true });
+                    book.Trade.AddDropped(order.AddUnfilledAmount);
                 }
             }
 
@@ -313,7 +324,11 @@ public sealed class TradeEventHandler(ITradeRepository trades, TimeProvider time
             bool stale = position.Size <= trade.Numbers.Entered && book.Fills.Any(fill => fill.Reason == TradeCloseReason.Milestone);
             // An add sent and not filled yet may be in the position before its fills come (change add-to-trade, design.md,
             // decision 6); the entry must have ended — its order filled —, so a part of an add is not taken for the rest of it.
-            decimal adding = book.Orders.Where(order => order.AddWaiting).Sum(order => order.Quantity);
+            // An add told filled before its fills came is waited for too (review of the main session): what of it is not in
+            // the fills yet may already be in the position.
+            decimal adding = book.Orders
+                .Where(order => order.AddWaiting || order is { Purpose: TradeOrderPurpose.Add, Status: TradeOrderStatus.Filled, AddSettled: false })
+                .Sum(order => Math.Max(0m, order.Quantity - (order.Filled ?? 0m)));
             bool entered = trade.Numbers.Entered >= trade.Quantity && book.Orders.FirstOrDefault(order => order.Number == 1) is null or { Status: TradeOrderStatus.Filled };
             if (position.Size > trade.Numbers.Held + adding && entered && !stale)
             {

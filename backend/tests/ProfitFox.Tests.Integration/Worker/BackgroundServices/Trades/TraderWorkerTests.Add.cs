@@ -230,6 +230,65 @@ public sealed partial class TraderWorkerTests
         Assert.That((added.Numbers.Held, added.AddedAmount, added.TotalAmount), Is.EqualTo((0.002m, 100m, 200m)));
     }
 
+    // Review of the main session: Bybit tells the add filled whole while only half of its fills came; the stop and the plan
+    // wait for the rest, then count from the mean of all of it.
+    [Test]
+    public async Task An_add_told_filled_before_all_its_fills_is_settled_only_once_they_came()
+    {
+        await _bench.Worker(trading: WorkerHost.Trading(closeWait: "00:00:05"));
+        Trade trade = await OpenBtc();
+        await Allow(400m);
+        _bench.Bybit.Price(Btc, 105000m);
+        _bench.Main.SplitEntry = 0.5m;
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 210m));
+        await Poll.Until("the add is told filled with half of its fills", async () =>
+            (await _bench.Orders(trade.Id)).Single(order => order.Purpose == TradeOrderPurpose.Add) is { Status: TradeOrderStatus.Filled, Filled: 0.001m });
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        TradeOrder waiting = (await _bench.Orders(trade.Id)).Single(order => order.Purpose == TradeOrderPurpose.Add);
+        Trade read = await _bench.Read(trade.Id);
+        Assert.That((waiting.AddSettled, read.LimitBase, read.Stop, read.State), Is.EqualTo((false, 100000m, 97000m, TradeState.Open)));
+
+        _bench.Bybit.Release(TradeBench.MainKey);
+        Trade added = await AddSettled(trade.Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((added.Numbers.Held, added.TotalAmount, added.State), Is.EqualTo((0.003m, 310m, TradeState.Open)));
+            Assert.That(added.LimitBase, Is.EqualTo(added.Numbers.EntryPrice));
+            Assert.That(added.Stop, Is.GreaterThan(99425m), "the stop counts from the mean of the whole add");
+        });
+    }
+
+    // Review of the main session: the answer of the add is lost and the history of Bybit lags behind its position; the add
+    // given up past the wait is found by the position grown by it, and is led on, not cancelled.
+    [Test]
+    public async Task An_add_given_up_while_the_history_lags_is_found_by_the_position_and_led_on()
+    {
+        await _bench.DisposeAsync();
+        _bench = await TraderBench.Start(entryWait: TimeSpan.FromSeconds(1));
+        await _bench.Worker(trading: WorkerHost.Trading(backoff: "00:00:30", control: "00:10:00"));
+        Trade trade = await OpenBtc();
+        _bench.Main.Silent = 4;
+        _bench.Main.HistoryLags = true;
+        _bench.Main.Answer("order-create", new ExchangeAnswer(ExchangeAnswerKind.Temporary, "lost"));
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 100m));
+        await Poll.Until("the add was tried", () => Task.FromResult(_bench.CallsOf("order-create") == 2));
+        _bench.Bybit.HideFills(TradeBench.MainKey, Btc, TradeSide.Long);
+        await Poll.Until("the add is led on as sent", async () =>
+            (await _bench.Orders(trade.Id)).Single(order => order.Purpose == TradeOrderPurpose.Add).Status == TradeOrderStatus.Sent);
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+
+        TradeOrder add = (await _bench.Orders(trade.Id)).Single(order => order.Purpose == TradeOrderPurpose.Add);
+        Trade read = await _bench.Read(trade.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(add.Status, Is.EqualTo(TradeOrderStatus.Sent), "not cancelled");
+            Assert.That((read.State, read.TotalAmount), Is.EqualTo((TradeState.Open, 200m)));
+        });
+    }
+
     // A long of 0.001 BTCUSDT for 100 USDT entered at 100000 with the stop by the limit at 97000; the trade may grow to 300 USDT.
     private async Task<Trade> OpenBtc()
     {
