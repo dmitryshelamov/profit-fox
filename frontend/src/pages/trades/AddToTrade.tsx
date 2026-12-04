@@ -135,11 +135,20 @@ function sourceWords(trade: Trade, source: string, limit: number | string | null
   return trade.manual ? 'ваш стоп' : 'стоп идеи';
 }
 
-function CountRow({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+/** A row of the count; a wide one takes the whole width, a narrow one half of it, as «Цена сейчас» and «Количество». */
+function CountRow({
+  label,
+  children,
+  narrow = false,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+  readonly narrow?: boolean;
+}) {
   return (
     <>
       <dt className="text-muted">{label}</dt>
-      <dd className="font-mono">{children}</dd>
+      <dd className={`font-mono ${narrow ? '' : 'col-span-3'}`}>{children}</dd>
     </>
   );
 }
@@ -162,10 +171,12 @@ function AddCount({ trade, preview }: { readonly trade: Trade; readonly preview:
   return (
     <dl
       aria-label="Расчёт добавки"
-      className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 rounded-[10px] border border-line bg-app/40 px-4 py-3 text-xs"
+      className="grid grid-cols-[110px_1fr_90px_1fr] gap-x-3 gap-y-1.5 rounded-[10px] border border-line bg-app/40 px-4 py-3 text-xs"
     >
-      <CountRow label="Цена сейчас">{priceWords(preview.price)}</CountRow>
-      <CountRow label="Количество">
+      <CountRow label="Цена сейчас" narrow>
+        {priceWords(preview.price)}
+      </CountRow>
+      <CountRow label="Количество" narrow>
         {Number(preview.quantity)} {coin}
       </CountRow>
       <CountRow label="Сумма сделки">
@@ -184,14 +195,17 @@ function AddCount({ trade, preview }: { readonly trade: Trade; readonly preview:
               {priceWords(preview.stopAfter)}{' '}
               {sourceWords(trade, preview.stopSourceAfter, preview.lossLimit)}
             </span>
+            {preview.stopSourceAfter === 'hand' && (
+              <span className="ml-3 font-sans text-[11px] text-muted">добавка его не двигает</span>
+            )}
           </span>
-          <span className="font-sans text-[11px] text-muted">
-            {preview.stopSourceAfter === 'hand'
-              ? 'стоп поставлен руками: добавка его не двигает'
-              : moved
-                ? `предел от новой средней ${priceWords(preview.averageAfter)}`
-                : 'стоп ближе предела от новой средней: добавка его не двигает'}
-          </span>
+          {!moved && preview.stopSourceAfter !== 'hand' && (
+            <span className="font-sans text-[11px] text-muted">
+              Предел от новой средней {priceWords(preview.averageAfter)};{' '}
+              {sourceWords(trade, preview.stopSourceAfter, preview.lossLimit)} ближе, добавка его не
+              двигает.
+            </span>
+          )}
         </span>
       </CountRow>
       <CountRow label="Потеря на стопе">

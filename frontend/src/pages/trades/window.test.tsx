@@ -2120,7 +2120,7 @@ describe('the add in the window of a trade', () => {
     expect(addField(dialog).value).toBe('');
 
     expect(within(dialog).getByTestId('trade-summary')).toHaveTextContent(
-      'Сумма · плечо205 · 3×вход 100 + добавки 105',
+      'Сумма · плечо205 · 3×вход 100 + добавка 105',
     );
   });
 
@@ -2167,10 +2167,25 @@ describe('the add in the window of a trade', () => {
     await userEvent.type(addField(dialog), '100');
 
     const count = await within(dialog).findByLabelText('Расчёт добавки');
-    expect(count).toHaveTextContent(
-      'Стоп231.38 стоп идеи → 232.04 по пределу 3 %предел от новой средней 239.21',
-    );
+    expect(count).toHaveTextContent('Стоп231.38 стоп идеи → 232.04 по пределу 3 %Потеря на стопе');
     expect(count).toHaveTextContent('Потеря на стопе−5.94 USDT · −3.0 %');
+  });
+
+  // Scenario «Ваш стоп ближе предела»: the stop stays and the count says why.
+  it('says why the stop stays when it is nearer than the limit from the new mean', async () => {
+    routes(trade({ manual: true }), {
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(addPreview({ stopAfter: 231.38, stopSourceAfter: 'idea' })),
+    });
+    renderApp('/trades?trade=trade-sol');
+    const dialog = await window_();
+
+    await userEvent.type(addField(dialog), '100');
+
+    const count = await within(dialog).findByLabelText('Расчёт добавки');
+    expect(count).toHaveTextContent(
+      'Стоп231.38 ваш стоп → 231.38 ваш стопПредел от новой средней 239.21; ваш стоп ближе, добавка его не двигает.',
+    );
   });
 
   // Scenario «Закрытая сделка».

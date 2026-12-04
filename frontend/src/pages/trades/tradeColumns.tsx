@@ -159,7 +159,10 @@ export function amountText(trade: Trade): string {
 /** The amount at the entry and of the adds of a trade that has adds: «вход 100 + добавки 105» (change add-to-trade). */
 export function addsText(trade: Trade): string | null {
   const added = Number(trade.totalAmount) - Number(trade.amount);
-  return added > 0 ? `вход ${amountWords(trade.amount)} + добавки ${amountWords(added)}` : null;
+  // One add, as on board 33, is «добавка»; more of them are «добавки».
+  const counted = trade.adds.filter((add) => add.state === 'pending' || add.state === 'filled');
+  const word = counted.length > 1 ? 'добавки' : 'добавка';
+  return added > 0 ? `вход ${amountWords(trade.amount)} + ${word} ${amountWords(added)}` : null;
 }
 
 /**

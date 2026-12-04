@@ -1304,7 +1304,24 @@ describe('the add from the row of «Сделки»', () => {
     renderApp('/trades');
 
     const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
-    expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавки 105');
+    expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105');
+  });
+
+  // Two adds, one of them cancelled, are «добавка»; two that count are «добавки».
+  it('says «добавки» when more than one add counts in the amount', async () => {
+    const twice = trade({
+      totalAmount: 250,
+      adds: [
+        tradeAdd({ state: 'filled', price: 105000 }),
+        tradeAdd({ at: 2, amount: 45, state: 'pending' }),
+        tradeAdd({ at: 3, amount: 10, state: 'cancelled', reason: 'добавка не ушла вовремя' }),
+      ],
+    });
+    routes({ 'GET /api/trades': tradePage([twice], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('250 · 3×вход 100 + добавки 150');
   });
 
   // Scenario «Добавка из строки» and «Кнопка не открывает окно сделки».
@@ -1346,7 +1363,7 @@ describe('the add from the row of «Сделки»', () => {
       { amount: 105 },
     ]);
     const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
-    await waitFor(() => expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавки 105'));
+    await waitFor(() => expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105'));
   });
 
   // Scenario «Проверка не пройдена в окне добавки».
