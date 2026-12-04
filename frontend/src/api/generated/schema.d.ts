@@ -916,6 +916,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trades/{id}/add/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["PreviewAdd"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trades/{id}/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddToTrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trades/{id}": {
         parameters: {
             query?: never;
@@ -1064,6 +1096,78 @@ export interface components {
             name: null | string;
             apiKey: null | string;
             secret: null | string;
+        };
+        AddLevelResponse: {
+            /** Format: int32 */
+            level: number | string;
+            /** Format: double */
+            trigger: number | string;
+            /** Format: double */
+            priceBefore: null | number | string;
+            /** Format: double */
+            quantityBefore: null | number | string;
+            /** Format: double */
+            priceAfter: number | string;
+            /** Format: double */
+            quantityAfter: number | string;
+        };
+        AddPreviewResponse: {
+            side: string;
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            amount: number | string;
+            /** Format: int32 */
+            leverage: number | string;
+            /** Format: double */
+            quantity: number | string;
+            /** Format: double */
+            value: number | string;
+            /** Format: double */
+            margin: number | string;
+            /** Format: double */
+            amountBefore: number | string;
+            /** Format: double */
+            amountAfter: number | string;
+            /** Format: double */
+            heldBefore: number | string;
+            /** Format: double */
+            heldAfter: number | string;
+            /** Format: double */
+            averageBefore: null | number | string;
+            /** Format: double */
+            averageAfter: null | number | string;
+            /** Format: double */
+            stopBefore: number | string;
+            stopSourceBefore: string;
+            /** Format: double */
+            stopAfter: number | string;
+            stopSourceAfter: string;
+            /** Format: double */
+            lossLimit: null | number | string;
+            /** Format: double */
+            lossAtStopGross: null | number | string;
+            /** Format: double */
+            lossAtStop: null | number | string;
+            /** Format: double */
+            target: null | number | string;
+            /** Format: double */
+            profitAtTarget: null | number | string;
+            /** Format: double */
+            liquidation: number | string;
+            /** Format: double */
+            needed: number | string;
+            /** Format: double */
+            amountLeft: null | number | string;
+            levels: components["schemas"]["AddLevelResponse"][];
+            /** Format: double */
+            free: null | number | string;
+            checks: components["schemas"]["EntryCheckResponse"][];
+            passed: boolean;
+        };
+        AddRequest: {
+            /** Format: double */
+            amount: number | string;
         };
         AddTInvestAccountRequest: {
             name: null | string;
@@ -2417,6 +2521,18 @@ export interface components {
         TInvestBrokersRequest: {
             token: null | string;
         };
+        TradeAddResponse: {
+            /** Format: int64 */
+            at: number | string;
+            /** Format: double */
+            amount: number | string;
+            /** Format: double */
+            quantity: number | string;
+            /** Format: double */
+            price: null | number | string;
+            state: string;
+            reason: null | string;
+        };
         TradeEventFillResponse: {
             side: string;
             kind: string;
@@ -2611,6 +2727,9 @@ export interface components {
             trailingDistance: null | number | string;
             /** Format: double */
             breakevenPrice: null | number | string;
+            /** Format: double */
+            totalAmount: number | string;
+            adds: components["schemas"]["TradeAddResponse"][];
             /** @default bybit */
             exchange: string;
             /** @default USDT */
@@ -5869,6 +5988,143 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["EntryRefusedResponse"];
+                    "application/json": components["schemas"]["EntryRefusedResponse"];
+                    "text/json": components["schemas"]["EntryRefusedResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    PreviewAdd: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRequest"];
+                "text/json": components["schemas"]["AddRequest"];
+                "application/*+json": components["schemas"]["AddRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["AddPreviewResponse"];
+                    "application/json": components["schemas"]["AddPreviewResponse"];
+                    "text/json": components["schemas"]["AddPreviewResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    AddToTrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRequest"];
+                "text/json": components["schemas"]["AddRequest"];
+                "application/*+json": components["schemas"]["AddRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["TradeResponse"];
+                    "application/json": components["schemas"]["TradeResponse"];
+                    "text/json": components["schemas"]["TradeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

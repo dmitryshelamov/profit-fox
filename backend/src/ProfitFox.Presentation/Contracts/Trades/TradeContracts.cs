@@ -195,6 +195,8 @@ public sealed record TradeResponse(
     decimal? TrailingTrigger,
     decimal? TrailingDistance,
     decimal? BreakevenPrice,
+    decimal TotalAmount,
+    IReadOnlyList<TradeAddResponse> Adds,
     string Exchange = "bybit",
     string Currency = "USDT",
     decimal Lot = 1m,
@@ -209,6 +211,64 @@ public sealed record TradeResponse(
     long? TradingAfter = null,
     long? SessionMinutes = null,
     bool Manual = false);
+
+/// <summary>
+///     An add to the position of a trade (change add-to-trade, design.md, decision 9): when it was written in milliseconds,
+///     the sum in USDT, the quantity, the mean price of its fills — empty before the first —, where it is (<c>pending</c>,
+///     <c>sent</c>, <c>filled</c>, <c>rejected</c>, <c>cancelled</c>) and why it was cancelled or refused.
+/// </summary>
+public sealed record TradeAddResponse(long At, decimal Amount, decimal Quantity, decimal? Price, string State, string? Reason);
+
+/// <summary>
+///     The add to the position of an open trade asked for (change add-to-trade, design.md, decision 9): the sum in USDT.
+/// </summary>
+public sealed record AddRequest(decimal Amount);
+
+/// <summary>
+///     A level of the plan of a trade in the count of an add: its number and trigger in percent, the price and the quantity of
+///     its order standing now — empty when there is none — and the ones it would have after the add.
+/// </summary>
+public sealed record AddLevelResponse(int Level, decimal Trigger, decimal? PriceBefore, decimal? QuantityBefore, decimal PriceAfter, decimal QuantityAfter);
+
+/// <summary>
+///     The count of an add to an open trade (change add-to-trade, design.md, decision 2; spec idea-trades «Расчёт добавки»):
+///     the side, the price now, the sum, the leverage, the quantity, the value and the margin of the add; the amount of the
+///     trade, the quantity held and the mean price of the entry before and after it; the stop now and after with their
+///     sources (<c>idea</c>, <c>limit</c>, <c>hand</c>) and the limit of the loss in percent; the loss at the stop after for the
+///     whole position before the fees and with them, the target and the profit at it with the fees; the estimated liquidation,
+///     the free USDT needed, how much the trade may still grow by the limit of the amount of a trade; the levels of the plan;
+///     the free USDT of the account; every check and whether all passed.
+/// </summary>
+public sealed record AddPreviewResponse(
+    string Side,
+    decimal Price,
+    decimal Amount,
+    int Leverage,
+    decimal Quantity,
+    decimal Value,
+    decimal Margin,
+    decimal AmountBefore,
+    decimal AmountAfter,
+    decimal HeldBefore,
+    decimal HeldAfter,
+    decimal? AverageBefore,
+    decimal? AverageAfter,
+    decimal StopBefore,
+    string StopSourceBefore,
+    decimal StopAfter,
+    string StopSourceAfter,
+    decimal? LossLimit,
+    decimal? LossAtStopGross,
+    decimal? LossAtStop,
+    decimal? Target,
+    decimal? ProfitAtTarget,
+    decimal Liquidation,
+    decimal Needed,
+    decimal? AmountLeft,
+    IReadOnlyList<AddLevelResponse> Levels,
+    decimal? Free,
+    IReadOnlyList<EntryCheckResponse> Checks,
+    bool Passed);
 
 /// <summary>
 ///     A stop order of a trade on a share at the broker (change take-moex-idea-trades, design.md, decision 12): its kind

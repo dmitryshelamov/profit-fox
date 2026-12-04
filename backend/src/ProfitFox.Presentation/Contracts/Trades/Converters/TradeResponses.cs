@@ -14,7 +14,7 @@ namespace ProfitFox.Presentation.Contracts.Trades.Converters;
 /// </summary>
 public static class TradeResponses
 {
-    public static TradeResponse Of(Trade trade, double? ideaResult = null, IReadOnlyList<TradeOrder>? milestones = null, decimal? limitStop = null, decimal? breakevenPrice = null)
+    public static TradeResponse Of(Trade trade, double? ideaResult = null, IReadOnlyList<TradeOrder>? milestones = null, decimal? limitStop = null, decimal? breakevenPrice = null, IReadOnlyList<TradeOrder>? adds = null)
     {
         return new TradeResponse(
             trade.Id,
@@ -46,7 +46,7 @@ public static class TradeResponses
             trade.Numbers.Fees,
             trade.Numbers.Funding,
             trade.Result,
-            trade.Result is { } result && trade.Amount > 0 ? result / trade.Amount : null,
+            trade.Result is { } result && trade.TotalAmount > 0 ? result / trade.TotalAmount : null,
             trade.Unrealised,
             trade.MarkedAt?.ToUnixTimeMilliseconds(),
             trade.CreatedAt.ToUnixTimeMilliseconds(),
@@ -68,7 +68,9 @@ public static class TradeResponses
             trade.Plan.BreakevenTrigger,
             trade.Plan.Trailing ? trade.Plan.TrailingTrigger : null,
             trade.Plan.Trailing ? trade.Plan.TrailingDistance : null,
-            breakevenPrice ?? trade.BreakevenStop)
+            breakevenPrice ?? trade.BreakevenStop,
+            trade.TotalAmount,
+            [.. (adds ?? []).Where(order => order.Purpose == TradeOrderPurpose.Add).OrderBy(order => order.Number).Select(Of)])
         {
             Manual = trade.Manual
         };
@@ -82,7 +84,7 @@ public static class TradeResponses
     public static TradeResponse Of(TradeListItem item, decimal? limitStop = null, decimal? breakevenPrice = null)
     {
         Trade trade = item.Trade;
-        TradeResponse response = Of(trade, item.IdeaResult, item.Milestones, limitStop, breakevenPrice);
+        TradeResponse response = Of(trade, item.IdeaResult, item.Milestones, limitStop, breakevenPrice, item.Adds);
         if (!trade.OnShare)
         {
             return response;
@@ -104,6 +106,50 @@ public static class TradeResponses
             WaitingUntil = item.Close?.NextAttemptAt.ToUnixTimeMilliseconds(),
             StopOrders = [.. item.StopOrders.Select(order => new TradeStopOrderResponse(order.Purpose == TradeOrderPurpose.Stop ? "stop" : "target", order.Price, order.Quantity, TradeNames.Of(order.Status), order.Refusal))]
         };
+    }
+
+    // An add to the position (change add-to-trade, design.md, decision 9): its price is the mean price of its fills.
+    private static TradeAddResponse Of(TradeOrder add)
+    {
+        return new TradeAddResponse(add.CreatedAt.ToUnixTimeMilliseconds(), add.Amount ?? 0m, add.Quantity, add.Filled > 0 ? add.Price : null, TradeNames.Of(add.Status), add.Refusal);
+    }
+
+    /// <summary>
+    ///     The count of an add to an open trade (change add-to-trade, design.md, decision 9).
+    /// </summary>
+    public static AddPreviewResponse Of(AddPreviewInternal preview)
+    {
+        AddCalculation count = preview.Calculation;
+        return new AddPreviewResponse(
+            TradeNames.Of(count.Side),
+            count.Price,
+            count.Amount,
+            count.Leverage,
+            count.Quantity,
+            count.Value,
+            count.Margin,
+            count.AmountBefore,
+            count.AmountAfter,
+            count.HeldBefore,
+            count.HeldAfter,
+            count.AverageBefore,
+            count.AverageAfter,
+            count.StopBefore,
+            TradeNames.Of(count.StopSourceBefore),
+            count.StopAfter,
+            TradeNames.Of(count.StopSourceAfter),
+            count.LossLimit,
+            count.LossAtStopGross,
+            count.LossAtStop,
+            count.Target,
+            count.ProfitAtTarget,
+            count.Liquidation,
+            count.Needed,
+            count.AmountLeft,
+            [.. count.Levels.Select(level => new AddLevelResponse(level.Level, level.Trigger, level.PriceBefore, level.QuantityBefore, level.PriceAfter, level.QuantityAfter))],
+            preview.Free,
+            [.. count.Checks.Select(Of)],
+            count.Passed);
     }
 
     // The orders of the levels of the plan as it is: the ones the owner took out of it are not told (change

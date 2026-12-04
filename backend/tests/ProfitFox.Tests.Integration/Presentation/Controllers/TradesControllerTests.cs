@@ -33,7 +33,7 @@ namespace ProfitFox.Tests.Integration.Presentation.Controllers;
 ///     an account with a trade.
 /// </summary>
 [NonParallelizable]
-public sealed class TradesControllerTests
+public sealed partial class TradesControllerTests
 {
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
     private MarketDataServer _market = null!;

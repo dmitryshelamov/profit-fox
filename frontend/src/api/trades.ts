@@ -12,6 +12,8 @@ export type EntryPreview = Schemas['EntryPreviewResponse'];
 export type EntryCheck = Schemas['EntryCheckResponse'];
 /** A trade a new limit of the loss would give another stop (change apply-loss-limit-to-open-trades, design.md, decision 6). */
 export type LossLimitPreview = Schemas['LossLimitPreviewResponse'];
+export type AddPreview = Schemas['AddPreviewResponse'];
+export type TradeAdd = Schemas['TradeAddResponse'];
 
 /** The key of everything about trades: the lists, the count of an entry. */
 export const tradesKey = ['trades'] as const;
@@ -143,6 +145,47 @@ export async function openTrade(ask: EntryAsk): Promise<Entered> {
   }
 
   return { ok: false, reasons: reasonsOf(result.error, result.response) };
+}
+
+/**
+ * The count of an add of `amount` USDT to an open trade with every check, read at Bybit now (change add-to-trade, design.md,
+ * decision 9); Bybit down is an {@link ApiError} of 503.
+ */
+export async function previewAdd(id: string, amount: number): Promise<AddPreview> {
+  return unwrap(
+    await api.POST('/api/trades/{id}/add/preview', { params: { path: { id } }, body: { amount } }),
+  );
+}
+
+/** The answer to «Добавить по рынку»: the trade with the add written, or the checks that failed and the reasons. */
+export type Added =
+  | { readonly ok: true; readonly trade: Trade }
+  | {
+      readonly ok: false;
+      readonly checks: readonly EntryCheck[];
+      readonly reasons: readonly string[];
+    };
+
+/**
+ * «Добавить по рынку» (change add-to-trade, design.md, decision 9): an add of `amount` USDT to an open trade. The server
+ * repeats every check; the checks that failed come back with 409, a refusal of Bybit as its reason, so the window stays
+ * open and shows them.
+ */
+export async function addToTrade(id: string, amount: number): Promise<Added> {
+  const result = await api.POST('/api/trades/{id}/add', {
+    params: { path: { id } },
+    body: { amount },
+  });
+  if (result.response.ok && result.data) {
+    return { ok: true, trade: result.data };
+  }
+
+  const body = (result.error ?? {}) as { checks?: EntryCheck[] };
+  return {
+    ok: false,
+    checks: Array.isArray(body.checks) ? body.checks : [],
+    reasons: reasonsOf(result.error, result.response),
+  };
 }
 
 /**

@@ -4,6 +4,7 @@ using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.Security;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.Services.Accounts;
@@ -78,6 +79,38 @@ public sealed class EntryContextReader(
         PairRules rules = await market.RulesAsync(intent.Symbol, cancellationToken) ?? throw new KeyNotFoundException($"There is no perpetual pair {intent.Symbol} on Bybit.");
         decimal price = await market.PriceAsync(intent.Symbol, cancellationToken) ?? 0m;
         return await ReadBybitAsync(intent, price, rules, accountId, amount, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Reads what an add to the position of a trade counts by (change add-to-trade, design.md, decision 2): the trade with its
+    ///     orders, the settings of its exchange, the last price and the rules of its pair, the account of the trade read at Bybit
+    ///     with its key — its margin mode, the positions of the pair and its free USDT —, and the counters of the base. A trade
+    ///     on a share is read without the broker: its add is refused by the checks.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
+    /// <exception cref="ExchangeUnavailableException">Bybit did not answer.</exception>
+    /// <exception cref="ExchangeException">Bybit refused a read for another reason.</exception>
+    public async Task<AddContext> ReadAddAsync(Guid tradeId, decimal amount, CancellationToken cancellationToken)
+    {
+        TradeBook book = await trades.BookAsync(tradeId, cancellationToken) ?? throw new KeyNotFoundException($"There is no trade {tradeId}.");
+        Trade trade = book.Trade;
+        TradeSettings risk = await settings.GetAsync(trade.Exchange, cancellationToken);
+        decimal price = 0m;
+        PairRules? rules = null;
+        EntryAccount? state = null;
+        ExchangeAccount? account = trade.AccountId is { } id ? await accounts.FindAsync(id, cancellationToken) : null;
+        if (!trade.OnShare)
+        {
+            price = await market.PriceAsync(trade.Symbol, cancellationToken) ?? 0m;
+            rules = await market.RulesAsync(trade.Symbol, cancellationToken);
+            state = account is null ? null : (await Read(account, trade.Symbol, cancellationToken)).Item1;
+        }
+
+        (int open, decimal openAmount, bool taken) = await trades.CountersAsync(trade.Exchange, trade.AccountId, trade.Symbol, cancellationToken);
+        TradeHalt ban = await halt.GetAsync(trade.Exchange, cancellationToken);
+        bool alive = (await trader.StateAsync(cancellationToken))?.Alive ?? false;
+        var input = new AddInput(trade, book.Orders, risk, amount, state, price, rules, new EntryCounters(ban.Halted, alive, open, openAmount, taken), time.GetUtcNow());
+        return new AddContext(input, account);
     }
 
     // The settings, the account, its reads at Bybit and the counters of an entry on Bybit, by an idea or by hand.
@@ -273,6 +306,12 @@ public sealed class EntryContextReader(
         return new EntryAccount(account.Id, account.Name, reason, null, [], null);
     }
 }
+
+/// <summary>
+///     What an add to the position of a trade was counted from, with the account of the trade; null once it was removed (change
+///     add-to-trade, design.md, decision 2).
+/// </summary>
+public sealed record AddContext(AddInput Input, ExchangeAccount? Account);
 
 /// <summary>
 ///     What an entry was counted from, with the account and its key for the calls that follow; the key is null when the secret

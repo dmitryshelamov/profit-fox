@@ -14,7 +14,7 @@ namespace ProfitFox.Tests.Unit.Domain.Services.Trades;
 ///     idea-trades «Расчёт перед входом», «Условия входа по идее», «Размер сделки», «Плечо сделки», «Одна сделка на пару»,
 ///     «Только односторонний режим», «Только изолированная маржа», «Уровни сделки»; spec trade-risk).
 /// </summary>
-public sealed class EntryCalculatorTests
+public sealed partial class EntryCalculatorTests
 {
     private static readonly DateTimeOffset Now = IdeaGenerator.Noon.AddHours(1);
 

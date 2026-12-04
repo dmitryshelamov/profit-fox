@@ -22,6 +22,11 @@ public sealed record TradeListItem(Trade Trade, double? IdeaResult)
     public TradeOrder? Close { get; init; }
 
     /// <summary>
+    ///     The adds to the position of the trade in their order, ended or not (change add-to-trade, design.md, decision 9).
+    /// </summary>
+    public IReadOnlyList<TradeOrder> Adds { get; init; } = [];
+
+    /// <summary>
     ///     The name of the company of a share, from the snapshot of the market; null on Bybit.
     /// </summary>
     public string? Company { get; init; }

@@ -80,6 +80,26 @@ public sealed class FillKindsTests
         });
     }
 
+    // Change add-to-trade, task 2.1: the fills of an add to the position are the entry (design.md, decision 1).
+    [Test]
+    public void A_fill_of_an_add_to_the_position_is_the_entry()
+    {
+        Trade trade = TradeGenerator.Long();
+        TradeOrder add = TradeGenerator.Add(trade, 2, 100m, 241m, 0.4m, TradeOrderStatus.Sent);
+        var fill = new ExchangeFill("a1", "SOLUSDT", add.LinkId, TradeSide.Long, 241m, 0.4m, 0.05m, ExchangeFillType.Trade, ExchangeStopType.None, At);
+        Assert.That(FillKinds.Of(fill, trade, [TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), add]), Is.EqualTo((FillKind.Entry, (TradeCloseReason?)null)));
+    }
+
+    // Change add-to-trade, task 2.1: a buy from no order of the bench still makes the position bigger.
+    [Test]
+    public void A_fill_of_the_side_of_the_trade_from_no_order_of_the_bench_still_makes_the_position_bigger()
+    {
+        Trade trade = TradeGenerator.Long();
+        TradeOrder add = TradeGenerator.Add(trade, 2, 100m, 241m, 0.4m, TradeOrderStatus.Sent);
+        var fill = new ExchangeFill("w1", "SOLUSDT", "web-1", TradeSide.Long, 241m, 0.4m, 0.05m, ExchangeFillType.Trade, ExchangeStopType.None, At);
+        Assert.That(FillKinds.Of(fill, trade, [TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), add]), Is.EqualTo((FillKind.Increase, (TradeCloseReason?)null)));
+    }
+
     private static ExchangeFill Fill(ExchangeStopType stop, string? link = null)
     {
         return new ExchangeFill("x", "SOLUSDT", link, TradeSide.Short, 237.67m, 0.4m, 0.05m, ExchangeFillType.Trade, stop, At);

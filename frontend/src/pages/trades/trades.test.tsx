@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
+import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 import {
+  addPreview,
   manualTrade,
   riskSettings,
   riskState,
@@ -12,6 +13,7 @@ import {
   shareSettings,
   shareTrade,
   trade,
+  tradeAdd,
   tradePage,
 } from '@/test/trades';
 
@@ -55,7 +57,7 @@ describe('the section «Сделки»', () => {
       '2 ч 12 мин',
       '+1.18 USDT+1.2 %',
       'Открыта',
-      'Закрыть',
+      'ДобавитьЗакрыть',
     ]);
     expect(within(row).getByText('+1.18 USDT').parentElement).toHaveClass('text-ok');
     expect(screen.getByRole('tab', { name: /Открытые/ })).toHaveTextContent('1');
@@ -1244,7 +1246,7 @@ describe('a trade by hand in «Сделки»', () => {
       'без срока',
       '+1.18 USDT+1.2 %',
       'Открыта',
-      'Закрыть',
+      'ДобавитьЗакрыть',
     ]);
   });
 
@@ -1284,5 +1286,263 @@ describe('a trade by hand in «Сделки»', () => {
 
     const row = await screen.findByRole('row', { name: 'XRPUSDT вручную' });
     expect(within(row).getByText('по пределу 3 %')).toBeInTheDocument();
+  });
+});
+
+// Change add-to-trade, tasks 6.3 and 6.4 (design.md, decisions 7 and 11): the amount of a trade with its adds and spec
+// idea-trades «Добавка из строки „Сделок“».
+describe('the add from the row of «Сделки»', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const added = trade({ totalAmount: 205, adds: [tradeAdd({ state: 'filled', price: 105000 })] });
+
+  // 6.3: the row shows the amount with the adds.
+  it('shows the amount of a trade with its adds in the row', async () => {
+    routes({ 'GET /api/trades': tradePage([added], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105');
+  });
+
+  // Two adds, one of them cancelled, are «добавка»; two that count are «добавки».
+  it('says «добавки» when more than one add counts in the amount', async () => {
+    const twice = trade({
+      totalAmount: 250,
+      adds: [
+        tradeAdd({ state: 'filled', price: 105000 }),
+        tradeAdd({ at: 2, amount: 45, state: 'pending' }),
+        tradeAdd({ at: 3, amount: 10, state: 'cancelled', reason: 'добавка не ушла вовремя' }),
+      ],
+    });
+    routes({ 'GET /api/trades': tradePage([twice], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('250 · 3×вход 100 + добавки 150');
+  });
+
+  // Scenario «Добавка из строки» and «Кнопка не открывает окно сделки».
+  it('opens the window of the add over the section, not the window of the trade, adds and closes it', async () => {
+    let page = tradePage([trade()], { closed: 37 });
+    const requests = routes({
+      'GET /api/trades': (request) => page(request),
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(addPreview({ amount: 105, amountAfter: 205 })),
+      'POST /api/trades/trade-sol/add': () => {
+        page = tradePage([trade({ totalAmount: 205, adds: [tradeAdd()] })], { closed: 37 });
+        return json(trade({ totalAmount: 205, adds: [tradeAdd()] }));
+      },
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+    expect(screen.queryByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeNull();
+    expect(window.location.search).not.toContain('trade=');
+    expect(dialog).toHaveTextContent(
+      'Лонг на 100 USDT · 3×, сейчас +1.18 USDT. Срок, цель и плечо прежние.',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Не добавлять' })).toBeInTheDocument();
+
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '105');
+    const add = within(dialog).getByRole('button', { name: 'Добавить по рынку' });
+    await waitFor(() => expect(add).toBeEnabled());
+    expect(within(dialog).getByLabelText('Расчёт добавки')).toHaveTextContent(
+      'Сумма сделки100 → 205 USDT',
+    );
+    await userEvent.click(add);
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' })).toBeNull(),
+    );
+    expect(await bodiesOf(requests, 'POST', '/api/trades/trade-sol/add')).toEqual([
+      { amount: 105 },
+    ]);
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    await waitFor(() => expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105'));
+  });
+
+  // Scenario «Проверка не пройдена в окне добавки».
+  it('shows a check not passed in the window of the add and keeps «Добавить по рынку» disabled', async () => {
+    routes({
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(
+          addPreview({
+            amount: 250,
+            amountAfter: 350,
+            passed: false,
+            checks: [
+              {
+                code: 'amount',
+                passed: false,
+                text: 'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+              },
+            ],
+          }),
+        ),
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '250');
+
+    expect(
+      await within(dialog).findByText(
+        'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Добавить по рынку' })).toBeDisabled();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Не добавлять' }));
+    expect(screen.queryByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' })).toBeNull();
+  });
+
+  it('names the whole position, with the adds, in the question before closing by the market', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [trade({ totalAmount: 205, adds: [tradeAdd({ state: 'filled', price: 105000 })] })],
+        { closed: 37 },
+      ),
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть SOLUSDT' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Закрыть SOLUSDT по рынку?' });
+    expect(dialog).toHaveTextContent('Лонг на 205 USDT, сейчас');
+  });
+
+  it('divides the result now by the amount with the adds, as the window does', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [
+          trade({
+            totalAmount: 200,
+            unrealised: 2,
+            adds: [tradeAdd({ amount: 100, state: 'filled', price: 241 })],
+          }),
+        ],
+        { closed: 37 },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(row).toHaveTextContent('+2.00 USDT+1.0 %');
+  });
+
+  it('counts an add sent to the exchange as «добавка» and hides «Добавить» while an add waits', async () => {
+    const sent = trade({
+      totalAmount: 250,
+      adds: [
+        tradeAdd({ state: 'filled', price: 105000 }),
+        tradeAdd({ at: 2, amount: 45, state: 'sent' }),
+      ],
+    });
+    routes({ 'GET /api/trades': tradePage([sent], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('250 · 3×вход 100 + добавки 150');
+    expect(within(row).queryByRole('button', { name: 'Добавить SOLUSDT' })).toBeNull();
+    expect(within(row).getByRole('button', { name: 'Закрыть SOLUSDT' })).toBeInTheDocument();
+  });
+
+  it('closes the window of the add with «×», says «без срока» of a trade by hand and outlines the amount not passed', async () => {
+    routes({
+      'GET /api/trades': tradePage([manualTrade({ symbol: 'XRPUSDT', side: 'short' })]),
+      'POST /api/trades/trade-manual/add/preview': () =>
+        json(
+          addPreview({
+            passed: false,
+            checks: [{ code: 'amount', passed: false, text: 'Сделка стала бы больше предела' }],
+          }),
+        ),
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить XRPUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к XRPUSDT по рынку' });
+
+    expect(dialog).toHaveTextContent('вручную · без идеи, без срока');
+    expect(dialog).not.toHaveTextContent('Срок, цель и плечо прежние');
+
+    const field = within(dialog).getByLabelText('Сумма добавки');
+    await userEvent.type(field, '250');
+    await within(dialog).findByText('Сделка стала бы больше предела');
+    expect(field).toBeInvalid();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Закрыть окно' }));
+    expect(screen.queryByRole('dialog', { name: 'Добавить к XRPUSDT по рынку' })).toBeNull();
+  });
+
+  it('reads the count again after a refusal of the add, so the checks match it', async () => {
+    let refused = false;
+    routes({
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(
+          refused
+            ? addPreview({
+                passed: false,
+                checks: [{ code: 'open', passed: false, text: 'Ждёт другая добавка' }],
+              })
+            : addPreview(),
+        ),
+      'POST /api/trades/trade-sol/add': () => {
+        refused = true;
+        return json(
+          {
+            reasons: ['Ждёт другая добавка'],
+            checks: [{ code: 'open', passed: false, text: 'Ждёт другая добавка' }],
+          },
+          409,
+        );
+      },
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '105');
+    const add = within(dialog).getByRole('button', { name: 'Добавить по рынку' });
+    await waitFor(() => expect(add).toBeEnabled());
+
+    await userEvent.click(add);
+
+    const failed = await within(dialog).findByRole('list', { name: 'Проверки добавки' });
+    await waitFor(() =>
+      expect(within(failed).getByText('Ждёт другая добавка').closest('li')).toHaveAttribute(
+        'data-passed',
+        'false',
+      ),
+    );
+    expect(within(dialog).queryByText('Сделка открыта, ждущей добавки нет')).toBeNull();
+    expect(add).toBeDisabled();
+  });
+
+  // Scenario «Сделка ждёт входа»; a trade on a share has no add yet, a trade by hand has it.
+  it('gives «Добавить» to an open trade of Bybit by an idea or by hand only', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          id: 't-pending',
+          symbol: 'ARBUSDT',
+          state: 'pending',
+          entryPrice: null,
+          unrealised: null,
+        }),
+        manualTrade({ symbol: 'XRPUSDT' }),
+        shareTrade(),
+      ]),
+    });
+    renderApp('/trades');
+
+    expect(await screen.findByRole('button', { name: 'Добавить XRPUSDT' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Добавить ARBUSDT' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить SBER' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Закрыть SBER' })).toBeInTheDocument();
   });
 });

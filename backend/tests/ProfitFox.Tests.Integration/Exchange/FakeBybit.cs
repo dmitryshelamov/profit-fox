@@ -571,12 +571,20 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
             account.Positions.TryGetValue(order.Symbol, out Position? held);
             decimal quantity = order.ReduceOnly ? Math.Min(order.Quantity, held?.Side != order.Side ? held?.Size ?? 0m : 0m) : order.Quantity;
-            bool part = order.ReduceOnly && account.PartialClose is { } share && quantity > 0;
+            decimal? share = order.ReduceOnly ? account.PartialClose : account.PartialOpen;
+            bool part = share is not null && quantity > 0;
             if (part)
             {
-                // The book fills a part of the close and the rest is cancelled.
-                quantity = rules.QuantityStep > 0 ? decimal.Floor(quantity * account.PartialClose!.Value / rules.QuantityStep) * rules.QuantityStep : quantity * account.PartialClose!.Value;
-                account.PartialClose = null;
+                // The book fills a part of the order and the rest is cancelled.
+                quantity = rules.QuantityStep > 0 ? decimal.Floor(quantity * share!.Value / rules.QuantityStep) * rules.QuantityStep : quantity * share!.Value;
+                if (order.ReduceOnly)
+                {
+                    account.PartialClose = null;
+                }
+                else
+                {
+                    account.PartialOpen = null;
+                }
             }
 
             bool told = part && account.PartialReportsFilled;
@@ -1041,6 +1049,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         ///     The share of the next close the book fills; the rest of it is cancelled.
         /// </summary>
         public decimal? PartialClose { get; set; }
+
+        /// <summary>
+        ///     The share of the next order that opens or adds the book fills; the rest of it is cancelled.
+        /// </summary>
+        public decimal? PartialOpen { get; set; }
 
         /// <summary>
         ///     The order of a close filled in part is told as filled.

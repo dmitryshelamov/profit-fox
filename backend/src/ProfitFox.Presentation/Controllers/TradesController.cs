@@ -2,6 +2,7 @@ using MediatR;
 
 using Microsoft.AspNetCore.Mvc;
 
+using ProfitFox.Application.Commands.Trades.AddToTrade;
 using ProfitFox.Application.Commands.Trades.ChangeTradePlan;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
 using ProfitFox.Application.Commands.Trades.DropTradeHandStop;
@@ -223,6 +224,48 @@ public class TradesController(ISender sender) : ControllerBase
                 decimal.Round(result.Shares.OpenUnrealised, 2),
                 result.SessionOpen,
                 result.Opens?.ToUnixTimeMilliseconds());
+        });
+    }
+
+    /// <summary>
+    ///     The count of an add to this open trade for its window and the row of «Сделки» (change add-to-trade, design.md,
+    ///     decision 9): the whole count with every check, passed or not. A trade that is not there answers 404.
+    /// </summary>
+    [HttpPost("{id:guid}/add/preview", Name = "PreviewAdd")]
+    [ProducesResponseType<AddPreviewResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<AddPreviewResponse>> PreviewAdd(Guid id, AddRequest request, CancellationToken cancellation)
+    {
+        return await Answer<AddPreviewResponse>(async () => TradeResponses.Of(await sender.Send(new PreviewAddQuery(id, request.Amount), cancellation)));
+    }
+
+    /// <summary>
+    ///     «Добавить по рынку» (change add-to-trade, design.md, decision 9): the add to this open trade is written with every check
+    ///     made anew, and the trading Worker sends it; the answer is the window of the trade. A trade that is not there answers
+    ///     404; a check that did not pass 409 with the checks that did not pass.
+    /// </summary>
+    [HttpPost("{id:guid}/add", Name = "AddToTrade")]
+    [ProducesResponseType<TradeResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<EntryRefusedResponse>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<TradeResponse>> Add(Guid id, AddRequest request, CancellationToken cancellation)
+    {
+        return await Answer<TradeResponse>(async () =>
+        {
+            try
+            {
+                await sender.Send(new AddToTradeCommand(id, request.Amount), cancellation);
+            }
+            catch (TradeEntryRefusedException exception)
+            {
+                return Conflict(new EntryRefusedResponse([.. exception.Failed.Select(TradeResponses.Of)]));
+            }
+
+            return await Window(id, cancellation);
         });
     }
 

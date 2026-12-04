@@ -208,6 +208,11 @@ public sealed class PreviewLossLimitQueryHandlerTests
             throw Unused();
         }
 
+        public Task<(TradeBook? Book, EntryRefusal? Refusal)> AddAsync(Guid id, decimal amount, decimal maxTotalAmount, Func<TradeBook, EntryRefusal?> add, CancellationToken cancellationToken)
+        {
+            throw Unused();
+        }
+
         public Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken)
         {
             throw Unused();

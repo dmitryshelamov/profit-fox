@@ -48,6 +48,8 @@ public sealed class Trade
     private decimal? _lossLimit;
     private decimal? _ideaStop;
     private ProfitPlan _plan = ProfitPlan.None;
+    private decimal? _limitBase;
+    private decimal _addedAmount;
 
     public required Guid Id { get; init; }
 
@@ -167,6 +169,32 @@ public sealed class Trade
     public required int Leverage { get; init; }
 
     public required decimal ClickPrice { get; init; }
+
+    /// <summary>
+    ///     The price the limit of the loss of the trade is counted from (change add-to-trade, design.md, decision 4): the price
+    ///     of the click, and after an add the new mean price of the entry when it is on the side of the profit from the last one.
+    /// </summary>
+    public decimal LimitBase
+    {
+        get => _limitBase ?? ClickPrice;
+        init => _limitBase = value;
+    }
+
+    /// <summary>
+    ///     The sum of the sums of the adds to the position that wait, were sent or filled (change add-to-trade, design.md,
+    ///     decision 7); an add cancelled or refused takes its sum back.
+    /// </summary>
+    public decimal AddedAmount
+    {
+        get => _addedAmount;
+        init => _addedAmount = value;
+    }
+
+    /// <summary>
+    ///     The amount of the trade with its adds: the amount at the entry and the sums of the adds (change add-to-trade,
+    ///     design.md, decision 7). The limits and the state of the risk count it.
+    /// </summary>
+    public decimal TotalAmount => _amount + _addedAmount;
 
     /// <summary>
     ///     The quantity of the entry order.
@@ -427,12 +455,18 @@ public sealed class Trade
     {
         // A stop of the idea on the side of the profit from the price of the click is nearer than any limit (change
         // edit-trade-stop-and-plan, design.md, decision 2): only the owner sets one, and it stands as it is.
-        if (IdeaStop is { } own && (ClickPrice - own) * (int)Side <= 0)
+        return RiskStop(LimitBase, percent, tickSize);
+    }
+
+    // The stop by the rule of the entry with the limit counted from the price base.
+    private (decimal Stop, StopSource Source) RiskStop(decimal limitBase, decimal percent, decimal tickSize)
+    {
+        if (IdeaStop is { } own && (limitBase - own) * (int)Side <= 0)
         {
             return (ProtectiveStop.ToStep(own, tickSize, MidpointRounding.AwayFromZero), StopSource.Idea);
         }
 
-        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, ClickPrice, IdeaStop, Capped(percent, tickSize), tickSize);
+        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, limitBase, IdeaStop, Capped(limitBase, percent, tickSize), tickSize);
         return (price, source);
     }
 
@@ -443,14 +477,87 @@ public sealed class Trade
     /// </summary>
     public decimal LimitStop(decimal percent, decimal tickSize)
     {
-        return ProtectiveStop.Of(Side, ClickPrice, null, Capped(percent, tickSize), tickSize).LimitPrice;
+        return ProtectiveStop.Of(Side, LimitBase, null, Capped(LimitBase, percent, tickSize), tickSize).LimitPrice;
     }
 
     // The limit not beyond a step short of half the way to the liquidation at the leverage of the trade.
-    private decimal Capped(decimal percent, decimal tickSize)
+    private decimal Capped(decimal limitBase, decimal percent, decimal tickSize)
     {
-        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / ClickPrice * 100m : 0m);
+        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / limitBase * 100m : 0m);
         return Math.Min(percent, half);
+    }
+
+    /// <summary>
+    ///     The price base of the limit and the stop this trade would have once an add took its mean price of the entry to
+    ///     <paramref name="average" /> (change add-to-trade, design.md, decision 4; spec trade-risk «Стоп после добавки»): the
+    ///     base moves to the new mean only on the side of the profit; the stop is counted from it by the rule of the entry with
+    ///     the limit <paramref name="percent" />, and only comes nearer — a stop set by hand, a stop with no limit to count by,
+    ///     and a stop the new count would take farther stay as they are. The trade does not change.
+    /// </summary>
+    public (decimal LimitBase, decimal Stop, StopSource Source) AfterAdd(decimal average, decimal? percent, decimal tickSize)
+    {
+        decimal limitBase = (average - LimitBase) * (int)Side > 0 ? average : LimitBase;
+        if (_stopSource == StopSource.Hand || percent is not { } limit)
+        {
+            return (limitBase, _stop, _stopSource);
+        }
+
+        (decimal stop, StopSource source) = RiskStop(limitBase, limit, tickSize);
+        return (stop - _stop) * (int)Side > 0 || (stop == _stop && source == _stopSource) ? (limitBase, stop, source) : (limitBase, _stop, _stopSource);
+    }
+
+    /// <summary>
+    ///     An add to the position of this open trade filled and took its mean price of the entry to <paramref name="average" />
+    ///     (change add-to-trade, design.md, decision 4): the base of the limit and the stop become those of
+    ///     <see cref="AfterAdd" />, the limit is kept, and a stop that moved is marked to be sent and forgets the last refusal.
+    ///     Whether the stop moved.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open.</exception>
+    public bool Added(decimal average, decimal tickSize, decimal? percent)
+    {
+        if (State != TradeState.Open)
+        {
+            throw new InvalidOperationException($"An add counts the stop of a trade anew only while it is open, not {State}.");
+        }
+
+        (decimal limitBase, decimal stop, StopSource source) = AfterAdd(average, percent, tickSize);
+        _limitBase = limitBase;
+        if (stop == _stop && source == _stopSource)
+        {
+            return false;
+        }
+
+        _stop = stop;
+        _stopSource = source;
+        _lossLimit = percent ?? _lossLimit;
+        StopMoved = true;
+        StopRefusal = null;
+        return true;
+    }
+
+    /// <summary>
+    ///     An add of <paramref name="amount" /> to the position of this open trade was written (change add-to-trade, design.md,
+    ///     decision 7): the amount of the trade grows by it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The trade is not open, or the sum is not above nought.</exception>
+    public void AddOrdered(decimal amount)
+    {
+        if (State != TradeState.Open || OnShare)
+        {
+            throw new InvalidOperationException($"Only an open trade on Bybit takes an add to its position, not one {State} on {Exchange}.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amount);
+        _addedAmount += amount;
+    }
+
+    /// <summary>
+    ///     An add of <paramref name="amount" /> was cancelled or refused before it filled (change add-to-trade, design.md,
+    ///     decision 7): the amount of the trade takes it back.
+    /// </summary>
+    public void AddDropped(decimal amount)
+    {
+        _addedAmount = Math.Max(0m, _addedAmount - amount);
     }
 
     /// <summary>

@@ -124,6 +124,7 @@ public static class TradeNames
             TradeOrderPurpose.Milestone => "milestone",
             TradeOrderPurpose.Stop => "stop",
             TradeOrderPurpose.Target => "target",
+            TradeOrderPurpose.Add => "add",
             _ => "close"
         };
     }
@@ -135,6 +136,7 @@ public static class TradeNames
             "entry" => TradeOrderPurpose.Entry,
             "milestone" => TradeOrderPurpose.Milestone,
             "stop" => TradeOrderPurpose.Stop,
+            "add" => TradeOrderPurpose.Add,
             "target" => TradeOrderPurpose.Target,
             _ => TradeOrderPurpose.Close
         };
