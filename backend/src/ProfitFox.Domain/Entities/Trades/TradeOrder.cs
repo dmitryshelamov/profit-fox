@@ -13,8 +13,9 @@ namespace ProfitFox.Domain.Entities.Trades;
 ///     took it and when it ended — filled, refused or cancelled — the store writes in the write that changes its state, never
 ///     over the first one; the domain does not set them, and an order written before the change has neither (change
 ///     add-trade-events, design.md, decision 1). An add to the position (change add-to-trade, design.md, decisions 1 and 4)
-///     has the sum the owner gave and the price at his click, and whether the trade has counted its stop and plan anew after
-///     its fills; every other order has neither sum nor price and nothing to settle.
+///     has the sum the owner gave and the price at his click, the quantity its fills hold with their mean price as its price,
+///     and whether the trade has counted its stop and plan anew after its fills; every other order has neither sum nor price
+///     of the click and nothing to settle.
 /// </summary>
 public sealed record TradeOrder(
     Guid TradeId,
@@ -36,7 +37,8 @@ public sealed record TradeOrder(
     DateTimeOffset? EndedAt = null,
     decimal? Amount = null,
     decimal? ClickPrice = null,
-    bool AddSettled = true)
+    bool AddSettled = true,
+    decimal? Filled = null)
 {
     /// <summary>
     ///     Whether the order is an add to the position (change add-to-trade, design.md, decision 1) that has not ended yet: no

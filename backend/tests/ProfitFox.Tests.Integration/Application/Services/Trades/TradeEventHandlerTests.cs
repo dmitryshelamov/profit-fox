@@ -55,6 +55,89 @@ public sealed class TradeEventHandlerTests
         Assert.That((await Close(trade.Id)).Status, Is.EqualTo(ended));
     }
 
+    // Change add-to-trade, spec idea-trades «Позиция выросла раньше исполнений добавки»: the position of 0.8 with an add of 0.4
+    // sent and not filled is no error; once the fills of the add come, the trade holds 0.8 and the add is filled.
+    [Test]
+    public async Task A_position_grown_by_an_add_sent_before_its_fills_is_no_error()
+    {
+        Trade trade = await Adding(0.4m);
+        TradeOrder add = await Add(trade.Id);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        await handler.HandleAsync(Worker, _bench.Main.Id, Position(trade.Symbol, 0.8m), MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+        Assert.That((await Book(trade.Id)).Trade.State, Is.EqualTo(TradeState.Open));
+
+        var fill = new ExchangeFill("e2", trade.Symbol, add.LinkId, TradeSide.Long, 240m, 0.4m, 0.05m, ExchangeFillType.Trade, ExchangeStopType.None, DateTimeOffset.UtcNow);
+        await handler.HandleAsync(Worker, _bench.Main.Id, fill, MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        TradeBook book = await Book(trade.Id);
+        Assert.That((book.Trade.State, book.Trade.Numbers.Held, book.Trade.Numbers.EntryPrice), Is.EqualTo((TradeState.Open, 0.8m, (decimal?)238.70m)));
+        Assert.That((await Add(trade.Id)).Status, Is.EqualTo(TradeOrderStatus.Filled));
+    }
+
+    // Spec idea-trades «Позиция выросла больше добавки».
+    [Test]
+    public async Task A_position_grown_by_more_than_the_add_sent_is_an_error()
+    {
+        Trade trade = await Adding(0.4m);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        await handler.HandleAsync(Worker, _bench.Main.Id, Position(trade.Symbol, 1.2m), MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        Trade read = (await Book(trade.Id)).Trade;
+        Assert.That((read.State, read.Reason), Is.EqualTo((TradeState.Error, (string?)"позиция на бирже больше сделки — 1.2 против 0.4")));
+    }
+
+    // Spec idea-trades «Позицию увеличили руками»: without an add the position bigger than the trade is an error as before.
+    [Test]
+    public async Task A_position_grown_by_hand_without_an_add_is_an_error()
+    {
+        Trade trade = await Adding(null);
+        var handler = new TradeEventHandler(_trades, TimeProvider.System, NullLogger.Instance);
+
+        await handler.HandleAsync(Worker, _bench.Main.Id, Position(trade.Symbol, 0.5m), MessageSource.Stream, await _trades.HoldingAsync(CancellationToken.None), CancellationToken.None);
+
+        Trade read = (await Book(trade.Id)).Trade;
+        Assert.That((read.State, read.Reason), Is.EqualTo((TradeState.Error, (string?)"позиция на бирже больше сделки — 0.5 против 0.4")));
+    }
+
+    // An open long of 0.4 SOLUSDT entered at 237.40 and, with a quantity, an add of it sent and not filled.
+    private async Task<Trade> Adding(decimal? quantity)
+    {
+        Idea idea = await _bench.Idea(left: TimeSpan.FromMinutes(30));
+        Trade trade = await _bench.Sender.Send(new OpenTradeCommand(idea.Id, null, null));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await _trades.ChangeAsync(trade.Id, null, book =>
+        {
+            book.Fills.Add(new TradeFill("e1", book.Trade.Id, TradeSide.Long, 237.40m, 0.4m, 0.05m, FillKind.Entry, null, now));
+            book.Trade.Apply(book.Fills);
+            book.Put(book.Orders.Single(order => order.Purpose == TradeOrderPurpose.Entry) with { Status = TradeOrderStatus.Filled });
+            if (quantity is { } size)
+            {
+                book.Trade.AddOrdered(96m);
+                book.Put(new TradeOrder(book.Trade.Id, book.NextNumber, TradeOrderPurpose.Add, null, size, TradeOrderStatus.Sent, 1, now, "order-add", null, now, Amount: 96m, ClickPrice: 240m, AddSettled: false));
+            }
+
+            return true;
+        }, ["e1"], CancellationToken.None);
+        return trade;
+    }
+
+    private static ExchangePosition Position(string symbol, decimal size)
+    {
+        return new ExchangePosition(symbol, TradeSide.Long, size, 237.40m, 231.38m, 245.54m, 3m, true, 0m, 240m);
+    }
+
+    private async Task<TradeBook> Book(Guid id)
+    {
+        return (await _trades.ChangeAsync(id, null, _ => false, null, CancellationToken.None))!;
+    }
+
+    private async Task<TradeOrder> Add(Guid id)
+    {
+        return (await Book(id)).Orders.Single(order => order.Purpose == TradeOrderPurpose.Add);
+    }
+
     // An open long of 0.4 SOLUSDT with its close by hand written and, for Sent, taken by the exchange.
     private async Task<Trade> Closing(TradeOrderStatus going)
     {

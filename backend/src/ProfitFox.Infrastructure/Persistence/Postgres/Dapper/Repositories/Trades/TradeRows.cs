@@ -44,7 +44,7 @@ internal static class TradeRows
         trade_id AS "TradeId", number AS "Number", purpose AS "Purpose", reason AS "Reason", quantity AS "Quantity", status AS "Status",
         attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt",
         price AS "Price", level AS "Level", cancel_requested AS "CancelRequested", request_id AS "RequestId", sent_at AS "SentAt", ended_at AS "EndedAt",
-        amount AS "Amount", click_price AS "ClickPrice", add_settled AS "AddSettled"
+        amount AS "Amount", click_price AS "ClickPrice", add_settled AS "AddSettled", filled AS "Filled"
         """;
 
     public const string FillColumns =
@@ -84,14 +84,14 @@ internal static class TradeRows
     public const string UpsertOrder =
         """
         INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level,
-                                  cancel_requested, request_id, sent_at, ended_at, amount, click_price, add_settled)
+                                  cancel_requested, request_id, sent_at, ended_at, amount, click_price, add_settled, filled)
         VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level,
                 @CancelRequested, @RequestId, CASE WHEN @Status = 'sent' THEN now() END, CASE WHEN @Status IN ('filled', 'rejected', 'cancelled') THEN now() END,
-                @Amount, @ClickPrice, @AddSettled)
+                @Amount, @ClickPrice, @AddSettled, @Filled)
         ON CONFLICT (trade_id, number) DO UPDATE SET reason = EXCLUDED.reason, quantity = EXCLUDED.quantity, status = EXCLUDED.status,
             attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal,
             level = EXCLUDED.level, cancel_requested = EXCLUDED.cancel_requested, price = EXCLUDED.price,
-            request_id = EXCLUDED.request_id, add_settled = EXCLUDED.add_settled,
+            request_id = EXCLUDED.request_id, add_settled = EXCLUDED.add_settled, filled = EXCLUDED.filled,
             sent_at = coalesce(trade_orders.sent_at, CASE WHEN EXCLUDED.status = 'sent' THEN now() END),
             ended_at = coalesce(trade_orders.ended_at, CASE WHEN EXCLUDED.status IN ('filled', 'rejected', 'cancelled') THEN now() END)
         """;
@@ -222,7 +222,8 @@ internal static class TradeRows
             order.RequestId,
             order.Amount,
             order.ClickPrice,
-            order.AddSettled
+            order.AddSettled,
+            order.Filled
         };
     }
 
@@ -494,9 +495,11 @@ internal static class TradeRows
 
         public bool AddSettled { get; init; } = true;
 
+        public decimal? Filled { get; init; }
+
         public TradeOrder ToDomain()
         {
-            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested, RequestId, SentAt, EndedAt, Amount, ClickPrice, AddSettled);
+            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested, RequestId, SentAt, EndedAt, Amount, ClickPrice, AddSettled, Filled);
         }
     }
 

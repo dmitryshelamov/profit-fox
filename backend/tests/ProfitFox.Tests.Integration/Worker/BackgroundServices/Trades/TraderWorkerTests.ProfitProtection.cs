@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Npgsql;
 
+using ProfitFox.Application.Commands.Trades.AddToTrade;
 using ProfitFox.Application.Commands.Trades.CloseTrade;
 using ProfitFox.Application.Contracts.Trades;
 using ProfitFox.Application.Ports.Exchange;
@@ -474,6 +475,114 @@ public sealed partial class TraderWorkerTests
     // ------------------------------------------------------------------ the bench of these tests
 
     // A long of 0.4 TSTUSDT at 100.00, stop 98.00, target 103.00, with the plan switched on; open.
+    // ------------------------------------------------------------------ change add-to-trade, 4.4: the plan after an add
+
+    // Spec «Рубеж от новой средней»: the add of 0.4 at 101.50 gives the mean 100.75; the old order is cancelled before the new
+    // one goes, so the orders never sell more than the position.
+    [Test]
+    public async Task After_an_add_the_level_is_placed_anew_from_the_new_mean_on_all_the_entries()
+    {
+        await _bench.Worker();
+        Trade trade = await Protected(new ProfitPlan { Levels = [new ProfitLevel(2m, 50m)] });
+        await LevelsSent(trade.Id, 1);
+        _bench.Bybit.Price(Pair, 101.50m);
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 40.6m));
+
+        await Poll.Until("the new level is sent", async () => (await Levels(trade.Id)).Any(order => order is { Status: TradeOrderStatus.Sent, Price: 102.77m }));
+        IReadOnlyList<TradeOrder> levels = await Levels(trade.Id);
+        string[] calls = [.. _bench.Bybit.CallsNow().Where(call => call.Symbol == Pair).Select(call => call.Call)];
+        Assert.Multiple(() =>
+        {
+            Assert.That(levels.Select(order => (order.Level, order.Price, order.Quantity, order.Status)), Is.EqualTo(new[]
+            {
+                ((int?)1, (decimal?)102.00m, 0.2m, TradeOrderStatus.Cancelled),
+                ((int?)1, (decimal?)102.77m, 0.4m, TradeOrderStatus.Sent)
+            }));
+            Assert.That(_bench.Bybit.OpenOrdersOf(TradeBench.MainKey).Select(order => (order.Side, order.Quantity, order.Price)), Is.EqualTo(new[] { (TradeSide.Short, 0.4m, (decimal?)102.77m) }));
+            Assert.That(Array.LastIndexOf(calls, "order-cancel"), Is.LessThan(Array.LastIndexOf(calls, "order-create")), "the old level is cancelled before the new one goes");
+        });
+    }
+
+    // Spec «Исполненный рубеж»: the first level sold 0.2 at 101.00; the add of 0.2 at 101.00 gives the mean 100.50 of the
+    // position and 0.6 entered; only the second level goes again, at 102.51 for half of all the entries.
+    [Test]
+    public async Task After_an_add_a_filled_level_is_not_placed_again()
+    {
+        await _bench.Worker();
+        Trade trade = await Protected(new ProfitPlan { Levels = [new ProfitLevel(1m, 50m), new ProfitLevel(2m, 50m)] });
+        await LevelsSent(trade.Id, 2);
+        _bench.Bybit.Price(Pair, 101.00m);
+        await Poll.Until("the first level filled", async () => (await Levels(trade.Id))[0].Status == TradeOrderStatus.Filled && (await _bench.Read(trade.Id)).Numbers.Held == 0.2m);
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 20.2m));
+
+        await Poll.Until("the second level is sent anew", async () => (await Levels(trade.Id)).Any(order => order is { Status: TradeOrderStatus.Sent, Price: 102.51m }));
+        IReadOnlyList<TradeOrder> levels = await Levels(trade.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(levels.Count(order => order.Level == 1), Is.EqualTo(1), "the filled level stays alone");
+            Assert.That(levels.Single(order => order is { Level: 2, Status: TradeOrderStatus.Sent }).Quantity, Is.EqualTo(0.3m));
+            Assert.That(_bench.Bybit.OpenOrdersOf(TradeBench.MainKey).Select(order => (order.Quantity, order.Price)), Is.EqualTo(new[] { (0.3m, (decimal?)102.51m) }));
+            Assert.That(_bench.Bybit.PositionOf(TradeBench.MainKey, Pair)!.Size, Is.EqualTo(0.4m));
+        });
+    }
+
+    // Spec «Трейлинг от новой средней».
+    [Test]
+    public async Task After_an_add_the_trailing_goes_to_Bybit_anew_from_the_new_mean()
+    {
+        await _bench.Worker();
+        Trade trade = await Protected(Trailing);
+        await Poll.Until("the trailing is placed", async () => (await _bench.Read(trade.Id)).Trailing == TrailingState.Placed);
+        _bench.Bybit.Price(Pair, 101.50m);
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 40.6m));
+
+        await Poll.Until("the trailing starts from the new mean", () => Task.FromResult(_bench.Bybit.PositionOf(TradeBench.MainKey, Pair)!.TrailingActive == 101.76m));
+        Assert.That(_bench.Bybit.PositionOf(TradeBench.MainKey, Pair)!.Trailing, Is.EqualTo(0.50m), "0.5 % of 100.75 on the step of the price");
+        await Poll.Until("the trailing is placed again", async () => (await _bench.Read(trade.Id)).Trailing == TrailingState.Placed);
+    }
+
+    // Spec «Безубыток уже перенесён, цена прошла новую цену»: the stop at 100.11; the add of 0.4 at 102.00 gives the mean
+    // 101.00 and the breakeven 101.12.
+    [Test]
+    public async Task After_an_add_a_breakeven_the_price_passed_moves_to_the_new_breakeven_on_Bybit()
+    {
+        await _bench.Worker();
+        Trade trade = await Protected(Breakeven);
+        await Watching();
+        _bench.Bybit.Price(Pair, 100.30m);
+        await Poll.Until("the stop is at the breakeven", async () => (await _bench.Read(trade.Id)).BreakevenAt is not null);
+        _bench.Bybit.Price(Pair, 102.00m);
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 40.8m));
+
+        await Poll.Until("the new breakeven is at Bybit", () => Task.FromResult(_bench.Bybit.PositionOf(TradeBench.MainKey, Pair)!.Stop == 101.12m));
+        await Poll.Until("the new breakeven is confirmed", async () => (await _bench.Read(trade.Id)).BreakevenAt is not null);
+        Trade read = await _bench.Read(trade.Id);
+        Assert.That((read.Numbers.EntryPrice, read.BreakevenStop, read.ActiveStop), Is.EqualTo(((decimal?)101.00m, (decimal?)101.12m, 101.12m)));
+    }
+
+    // Spec «Безубыток уже перенесён, цена не прошла новую цену»: the add of 0.4 at 100.20 gives the mean 100.10 and the
+    // breakeven 100.22, beyond the price.
+    [Test]
+    public async Task After_an_add_a_breakeven_the_price_did_not_pass_is_taken_back_and_the_stop_of_the_trade_goes()
+    {
+        await _bench.Worker();
+        Trade trade = await Protected(Breakeven);
+        await Watching();
+        _bench.Bybit.Price(Pair, 100.30m);
+        await Poll.Until("the stop is at the breakeven", async () => (await _bench.Read(trade.Id)).BreakevenAt is not null);
+        _bench.Bybit.Price(Pair, 100.20m);
+
+        await _bench.Sender.Send(new AddToTradeCommand(trade.Id, 40.08m));
+
+        await Poll.Until("the stop of the trade is at Bybit", () => Task.FromResult(_bench.Bybit.PositionOf(TradeBench.MainKey, Pair)!.Stop == 98.00m));
+        Trade read = await _bench.Read(trade.Id);
+        Assert.That((read.Numbers.EntryPrice, read.BreakevenStop, read.BreakevenAt, read.ActiveStop), Is.EqualTo(((decimal?)100.10m, (decimal?)null, (DateTimeOffset?)null, 98.00m)));
+    }
+
     private async Task<Trade> Protected(ProfitPlan plan, TimeSpan? left = null)
     {
         _bench.Bybit.Pair(Pair, 100m);
