@@ -99,7 +99,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 8. Проверка
 
-- [ ] 8.1 Полный прогон: тесты бэкенда и фронтенда, `typecheck`, `lint`, `format:check`, `build`, сборка образов.
+- [x] 8.1 Полный прогон: тесты бэкенда и фронтенда, `typecheck`, `lint`, `format:check`, `build`, сборка образов.
   Проверить: числа записаны рядом с базой из 1.2, новый SHA-256 `/openapi/v1.json` записан.
 - [x] 8.2 Живая проверка экрана на dev-стенде без настоящего Bybit и без торгового Worker'а: окно открытой сделки,
   ввод суммы, расчёт, отказ предела суммы, добавка «ждёт исполнения»; окно закрытой сделки с добавками; кнопка
@@ -108,7 +108,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 - [ ] 8.3 С владельцем на его аккаунте, на открытой сделке минимальной суммы с рубежом и трейлингом: добавить
   минимальную сумму. Проверить: позиция, средняя, стоп, заявки рубежей и трейлинг на Bybit совпадают с окном;
   результаты записаны в «Открыто после применения».
-- [ ] 8.4 `openspec validate add-to-trade --strict`; раздел «Открыто после применения» заполнен или пуст.
+- [x] 8.4 `openspec validate add-to-trade --strict`; раздел «Открыто после применения» заполнен или пуст.
 
 ## База
 
@@ -128,6 +128,23 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
   `922779321bf5a91090e630ffec7683ad93314ce81cf4fba7a9a2f172fddd24c5`; `openapi-typescript` из этого ответа после
   `prettier` даёт `schema.d.ts`, равный лежащему в репозитории.
 
+## После применения
+
+2026-12-04, ветка `apply/add-to-trade`, рядом с базой выше:
+
+- `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок.
+- `dotnet test ProfitFox.slnx -c Release`: Unit — 1646 из 1646 (база 1612); Integration — 1673 из 1673 (база 1637).
+- `dotnet format ProfitFox.slnx --verify-no-changes` не проходит, как на базе: `FINALNEWLINE` — у всех файлов `.cs`, новых
+  тоже; прочие строки (`WHITESPACE`, `IMPORTS`, `IDE1006`) — в 36 файлах, и в каждом из них ошибка была до изменения.
+  Изменение новых ошибок не добавляет.
+- `npm test`: 48 файлов, 882 теста, все пройдены (база 868); `typecheck`, `lint`, `format:check`, `build` — чисто.
+- Образы `ProfitFox.Presentation/Dockerfile` и `ProfitFox.Worker/Dockerfile` собираются. В песочнице применения
+  Docker Hub отвечал 429, а контейнер сборки не доверял прокси песочницы, поэтому `node:22` взят с зеркала
+  `mirror.gcr.io` и к сборке добавлен только сертификат прокси; сами Dockerfile не менялись.
+- SHA-256 `/openapi/v1.json` (так же, как в базе): `d4283b43781b18bc12ab9c5cf332a5078446ab43c66e3f41b6dacff3bf6795bd`;
+  `schema.d.ts` сгенерирован из этого ответа и прогнан через `prettier`.
+- `openspec validate add-to-trade --strict` — valid.
+
 ## Открыто после применения
 
 - **1.3 и 8.3 — проверки на настоящем Bybit.** Владельца в сессии применения не было: факт «рыночная заявка без TP/SL
@@ -137,3 +154,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 - **8.2 — стенд экрана.** Снимки в `mockups/after/` сняты Playwright при 1440×900 со стенда Vite, где `/api` отвечали
   данные тестов (`src/test/trades.ts`), без бэкенда, Worker'а и Bybit: экран сверен с досками 25 и 33, а ответы API
   проверены интеграционными тестами 5.1. Владелец может повторить проверку на dev-стенде с бэкендом.
+- **Нестабильный прежний тест.** `TraderWorkerTests.A_changed_trailing_goes_to_Bybit_with_its_new_numbers` (из
+  `edit-trade-stop-and-plan`) один раз упал при полном прогоне Debug: `FakeBybit` уже держал новый трейлинг, а сделка ещё
+  не записала `Placed`. Это гонка в самом тесте: он ждёт Bybit, а базу читает сразу. В пяти отдельных прогонах и в
+  полном прогоне Release тест прошёл. Тест не правился.
