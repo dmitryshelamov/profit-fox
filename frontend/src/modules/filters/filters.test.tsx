@@ -418,11 +418,14 @@ describe('the lists after a change of their filter', () => {
     );
 
     expect(await summary.findByRole('row', { name: 's-0 v1 1h' })).toBeInTheDocument();
-    const last = requests
-      .map((request) => new URL(request.url))
-      .filter((url) => url.pathname === '/api/ideas/summary')
-      .at(-1)!;
-    expect(last.searchParams.get('page')).toBe('1');
+    // The row comes back from the cache of the first page before that page is asked again, so the request is waited
+    // for: at the moment the row appears the last request is still the one of the second page.
+    const last = () =>
+      requests
+        .map((request) => new URL(request.url))
+        .filter((url) => url.pathname === '/api/ideas/summary')
+        .at(-1)!;
+    await waitFor(() => expect(last().searchParams.get('page')).toBe('1'));
   });
 
   // Task 19.13: «Сохранить» is taken until the save and the reading of the lists end: one click, one filter.

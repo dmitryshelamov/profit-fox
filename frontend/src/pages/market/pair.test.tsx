@@ -1591,7 +1591,9 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     await scrollChart({ from: 3, to: 120 });
     act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
     const alert = await screen.findByRole('alert', { name: 'OI графика' });
-    expect(drawn.candles).toHaveLength(1000);
+    // The alert and the earlier candles come in one render, and the chart is given its candles by an effect after it:
+    // at the moment the alert appears the chart still has the first 500.
+    await waitFor(() => expect(drawn.candles).toHaveLength(1000));
 
     fail = false;
     await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
