@@ -26,6 +26,14 @@ public interface ITradeRepository
     ///     The counters of an entry: the trades that hold their pairs, the sum of their amounts, and whether one holds the pair
     ///     on the account.
     /// </summary>
+    /// <summary>
+    ///     Writes an add to the position of a trade (change add-to-trade, design.md, decision 2): under the lock of the entry the
+    ///     emergency stop and the limit of the amount in all trades of <paramref name="maxTotalAmount" /> are checked anew for
+    ///     <paramref name="amount" />, then under the lock of the trade <paramref name="add" /> either refuses or puts the add in
+    ///     the book, which is written whole. Null book when there is no such trade.
+    /// </summary>
+    Task<(TradeBook? Book, EntryRefusal? Refusal)> AddAsync(Guid id, decimal amount, decimal maxTotalAmount, Func<TradeBook, EntryRefusal?> add, CancellationToken cancellationToken);
+
     Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken);
 
     Task<Trade?> FindAsync(Guid id, CancellationToken cancellationToken);

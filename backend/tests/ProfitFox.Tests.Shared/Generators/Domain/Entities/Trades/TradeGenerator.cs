@@ -233,4 +233,39 @@ public static class TradeGenerator
     {
         return new TradeOrder(trade.Id, number, TradeOrderPurpose.Milestone, TradeCloseReason.Milestone, quantity, status, 0, trade.CreatedAt, null, refusal, trade.CreatedAt, price, level);
     }
+
+    /// <summary>
+    ///     An add to the position of the trade (change add-to-trade): a market order of the side of the trade of the quantity,
+    ///     with the sum the owner gave and the price at his click.
+    /// </summary>
+    public static TradeOrder Add(Trade trade, int number, decimal amount, decimal clickPrice, decimal quantity, TradeOrderStatus status = TradeOrderStatus.Pending, bool settled = true)
+    {
+        return new TradeOrder(trade.Id, number, TradeOrderPurpose.Add, null, quantity, status, 0, trade.CreatedAt, null, null, trade.CreatedAt, Amount: amount, ClickPrice: clickPrice, AddSettled: settled);
+    }
+
+    /// <summary>
+    ///     A long on <c>BTCUSDT</c> of 100 USDT at 3× clicked at 100000, 0.001 of it, the stop 97000 by the limit of 3 % and no
+    ///     target, open by one fill of its entry at the price of the click (change add-to-trade), unless the test gives others.
+    /// </summary>
+    public static Trade OpenBtc(
+        TradeSide side = TradeSide.Long,
+        decimal amount = 100m,
+        decimal quantity = 0.001m,
+        decimal clickPrice = 100000m,
+        decimal? stop = null,
+        StopSource stopSource = StopSource.Limit,
+        decimal? ideaStop = null,
+        decimal? lossLimit = 3m,
+        decimal? target = null,
+        bool manual = false,
+        DateTimeOffset? until = null,
+        ProfitPlan? plan = null)
+    {
+        decimal protective = stop ?? clickPrice * (1 - (int)side * 0.03m);
+        Trade trade = manual
+            ? Manual(symbol: "BTCUSDT", side: side, amount: amount, quantity: quantity, clickPrice: clickPrice, stop: protective, stopSource: stopSource, typedStop: ideaStop, lossLimit: lossLimit, target: target, until: until, plan: plan)
+            : Long(symbol: "BTCUSDT", side: side, amount: amount, quantity: quantity, clickPrice: clickPrice, stop: protective, stopSource: stopSource, ideaStop: ideaStop, lossLimit: lossLimit, target: target, until: until, plan: plan);
+        trade.Apply([new TradeFill("e1", trade.Id, side, clickPrice, quantity, 0m, FillKind.Entry, null, trade.CreatedAt.AddSeconds(1))]);
+        return trade;
+    }
 }

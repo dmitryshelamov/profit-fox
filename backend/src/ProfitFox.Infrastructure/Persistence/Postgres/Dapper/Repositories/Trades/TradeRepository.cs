@@ -66,6 +66,42 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
         return null;
     }
 
+    public async Task<(TradeBook? Book, EntryRefusal? Refusal)> AddAsync(Guid id, decimal amount, decimal maxTotalAmount, Func<TradeBook, EntryRefusal?> add, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
+        // The lock of the entry first, as the entry takes it: the limit of the amount in all trades counts this add with any
+        // entry or add written at the same time (change add-to-trade, design.md, decision 2).
+        await connection.ExecuteAsync(new CommandDefinition("SELECT pg_advisory_xact_lock(@Key)", new { Key = TraderFence.EntryLock }, transaction, cancellationToken: cancellationToken));
+        TradeBook? book = await Read(connection, transaction, id, true, null, cancellationToken);
+        if (book is null)
+        {
+            return (null, null);
+        }
+
+        Trade trade = book.Trade;
+        if (await connection.ExecuteScalarAsync<bool>(new CommandDefinition("SELECT EXISTS (SELECT 1 FROM trade_halt WHERE id = @Id AND halted_at IS NOT NULL)", new { Id = TradeHaltRepository.Id(trade.Exchange) }, transaction, cancellationToken: cancellationToken)))
+        {
+            return (book, new EntryRefusal(new EntryCheck("halt", false, "Добавка запрещена стоп-краном")));
+        }
+
+        (_, decimal total, _) = await Counters(connection, transaction, trade.Exchange, trade.AccountId, trade.Symbol, cancellationToken);
+        if (total + amount > maxTotalAmount)
+        {
+            return (book, new EntryRefusal(new EntryCheck("total", false, $"В сделках было бы {TradeTexts.Money(total + amount)} USDT при пределе {TradeTexts.Money(maxTotalAmount)}")));
+        }
+
+        if (add(book) is { } refusal)
+        {
+            return (book, refusal);
+        }
+
+        await connection.ExecuteAsync(new CommandDefinition(TradeRows.UpdateTrade, TradeRows.Update(book.Trade), transaction, cancellationToken: cancellationToken));
+        await connection.ExecuteAsync(new CommandDefinition(TradeRows.UpsertOrder, book.Orders.Select(TradeRows.Of).ToArray(), transaction, cancellationToken: cancellationToken));
+        await transaction.CommitAsync(cancellationToken);
+        return (book, null);
+    }
+
     public async Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken)
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
@@ -416,6 +452,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             Milestones = [.. orders[row.Id].Where(order => order.Purpose == TradeOrderPurpose.Milestone)],
             StopOrders = [.. orders[row.Id].Where(order => order.Purpose is TradeOrderPurpose.Stop or TradeOrderPurpose.Target)],
             Close = orders[row.Id].LastOrDefault(order => order.Purpose == TradeOrderPurpose.Close),
+            Adds = [.. orders[row.Id].Where(order => order.Purpose == TradeOrderPurpose.Add)],
             Company = row.Company,
             FeeEstimated = row.FeeEstimated,
             FeeUnconfirmed = row.FeeUnconfirmed
@@ -428,7 +465,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
     {
         return await connection.QuerySingleAsync<(int, decimal, bool)>(new CommandDefinition(
             $"""
-             SELECT count(*)::int, coalesce(sum(amount), 0), coalesce(bool_or(account_id = @Account AND symbol = @Symbol), false)
+             SELECT count(*)::int, coalesce(sum(amount + added_amount), 0), coalesce(bool_or(account_id = @Account AND symbol = @Symbol), false)
              FROM trades WHERE state IN {TradeRows.Holding} AND exchange = @Exchange
              """,
             new { Account = accountId, Symbol = symbol, Exchange = Exchanges.Name(exchange) },
@@ -445,7 +482,7 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
             "account" => "t.account_name",
             "strategy" => "t.strategy_name",
             "side" => "t.side",
-            "amount" => "t.amount",
+            "amount" => "(t.amount + t.added_amount)",
             "created" => "t.created_at",
             "entryTime" => "t.opened_at",
             "entry" => "t.entry_price",

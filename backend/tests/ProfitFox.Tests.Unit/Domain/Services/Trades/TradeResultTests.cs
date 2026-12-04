@@ -145,6 +145,51 @@ public sealed class TradeResultTests
         Assert.That(TradeResult.IsSnapshot(snapshot) && !TradeResult.IsSnapshot(entry), Is.True);
     }
 
+    // Change add-to-trade, task 2.2: spec idea-trades «Добавка и закрытие».
+    [Test]
+    public void A_long_bought_at_100000_and_105000_and_sold_at_104000_with_fees_of_0_23_makes_2_77()
+    {
+        var result = TradeResult.Of(TradeSide.Long, [
+            Kept("e1", TradeSide.Long, 100000m, 0.001m, 0.05m, FillKind.Entry),
+            Kept("a1", TradeSide.Long, 105000m, 0.001m, 0.06m, FillKind.Entry, minutes: 10),
+            Kept("x1", TradeSide.Short, 104000m, 0.002m, 0.12m, FillKind.Exit, TradeCloseReason.Manual, 20)
+        ]);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Result, Is.EqualTo(2.77m));
+            Assert.That((result.Entered, result.Held), Is.EqualTo((0.002m, 0m)));
+            Assert.That(result.EntryPrice, Is.EqualTo(102500m));
+            Assert.That(result.EnteredPrice, Is.EqualTo(102500m));
+        });
+    }
+
+    // Change add-to-trade, task 2.2: spec idea-trades «Рубеж до добавки».
+    [Test]
+    public void A_sale_on_a_level_before_an_add_counts_by_the_mean_at_its_moment()
+    {
+        TradeFill entry = Kept("e1", TradeSide.Long, 100000m, 0.002m, 0m, FillKind.Entry);
+        TradeFill level = Kept("x1", TradeSide.Short, 102000m, 0.001m, 0m, FillKind.Exit, TradeCloseReason.Milestone, 10);
+        TradeFill add = Kept("a1", TradeSide.Long, 103000m, 0.001m, 0m, FillKind.Entry, minutes: 20);
+        TradeFill close = Kept("x2", TradeSide.Short, 104000m, 0.002m, 0m, FillKind.Exit, TradeCloseReason.Manual, 30);
+        Assert.Multiple(() =>
+        {
+            Assert.That(TradeResult.Of(TradeSide.Long, [entry, level]).Result, Is.EqualTo(2m));
+            var added = TradeResult.Of(TradeSide.Long, [entry, level, add]);
+            Assert.That((added.EntryPrice, added.Held), Is.EqualTo(((decimal?)101500m, 0.002m)));
+            var closed = TradeResult.Of(TradeSide.Long, [entry, level, add, close]);
+            Assert.That(closed.Result, Is.EqualTo(7m));
+            Assert.That(closed.EnteredPrice, Is.EqualTo(101000m));
+        });
+    }
+
+    // Change add-to-trade, task 2.2: a short add takes the mean the other way (spec idea-trades «Добавка шорта»).
+    [Test]
+    public void A_short_sold_at_100000_and_102000_has_the_mean_101000()
+    {
+        var result = TradeResult.Of(TradeSide.Short, [Kept("e1", TradeSide.Short, 100000m, 0.001m, 0m, FillKind.Entry), Kept("a1", TradeSide.Short, 102000m, 0.001m, 0m, FillKind.Entry, minutes: 5)]);
+        Assert.That((result.EntryPrice, result.Held, result.Unrealised(TradeSide.Short, 100000m)), Is.EqualTo(((decimal?)101000m, 0.002m, 2m)));
+    }
+
     private static (FillKind Kind, TradeCloseReason? Reason) Kind(ExchangeFill fill)
     {
         return FillKinds.Of(fill, TradeGenerator.Long(), []);

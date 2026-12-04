@@ -14,11 +14,11 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 1. База и факты о Bybit
 
-- [ ] 1.1 Убедиться, что ветка содержит `hand-stop-over-loss-limit` (`StopSource.Hand`), `edit-trade-stop-and-plan`
+- [x] 1.1 Убедиться, что ветка содержит `hand-stop-over-loss-limit` (`StopSource.Hand`), `edit-trade-stop-and-plan`
   (`CancelRequested`) и `add-manual-trades` (сделка без идеи и срока). Проверить: `openspec validate add-to-trade --strict` проходит; требования «Сверка с биржей»,
   «Защитный стоп», «Предел суммы на сделку», «Предел общей суммы», «Свободные деньги», «Пределы считают исходную сумму»,
   «Стоп ручной сделки при смене предела» в `openspec/specs` имеют те же имена сценариев, что в дельтах.
-- [ ] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
+- [x] 1.2 Снять базу до правок: сборка Release, тесты бэкенда и фронтенда, SHA-256 `/openapi/v1.json`. Проверить:
   числа и хэш записаны в разделе «База».
 - [ ] 1.3 С владельцем на его аккаунте, минимальной позицией по ликвидной паре: рыночная заявка той же стороны без
   TP/SL при стоящем позиционном TP/SL и трейлинге — увеличивает позицию, а TP, SL и трейлинг остаются и покрывают её
@@ -27,23 +27,23 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 2. Домен
 
-- [ ] 2.1 `TradeOrderPurpose.Add`, поля заявки `Amount`, `ClickPrice`, `AddSettled`; `FillKinds.Of` — исполнения `Add`
+- [x] 2.1 `TradeOrderPurpose.Add`, поля заявки `Amount`, `ClickPrice`, `AddSettled`; `FillKinds.Of` — исполнения `Add`
   как вход (design, решение 1). Проверить тестами `FillKindsTests`: исполнение добавки — `Entry`; чужая покупка —
   `Increase`, как раньше.
-- [ ] 2.2 `TradeResult.Of` по скользящей средней и `EnteredPrice` (design, решение 8). Проверить тестами
+- [x] 2.2 `TradeResult.Of` по скользящей средней и `EnteredPrice` (design, решение 8). Проверить тестами
   `TradeResultTests`: сценарии spec `idea-trades` «Добавка и закрытие», «Рубеж до добавки»; прежние тесты зелёные без
   правок ожиданий.
-- [ ] 2.3 `Trade.LimitBase`, `AddedAmount`, `TotalAmount`, `Trade.Added` (design, решения 4 и 7). Проверить тестами
+- [x] 2.3 `Trade.LimitBase`, `AddedAmount`, `TotalAmount`, `Trade.Added` (design, решения 4 и 7). Проверить тестами
   `TradeTests`: сценарии требования «Стоп после добавки» — все шесть — и «Предел от отсчёта добавки»; `LimitBase` у
   новой сделки — цена клика; прежние тесты `Recount`, стопа руками и `LimitStop` зелёные без правок ожиданий.
-- [ ] 2.4 `EntryCalculator.CountAdd` (design, решение 2). Проверить тестами: сценарии «Расчёт добавки в плюсе»,
+- [x] 2.4 `EntryCalculator.CountAdd` (design, решение 2). Проверить тестами: сценарии «Расчёт добавки в плюсе»,
   «Проверка не прошла», «Количество ноль», требования «Проверки добавки» — все четыре, «Добавка больше остатка
   предела», «Добавка в пределе», «Добавка не помещается», «Залог добавки»; сделка не «Открыта» — проверка не пройдена.
-- [ ] 2.5 Миграция и `TradeRows`, `TradeRepository` (design, Migration Plan). Проверить тестами
+- [x] 2.5 Миграция и `TradeRows`, `TradeRepository` (design, Migration Plan). Проверить тестами
   `TradeRepositoryTests`, `MigrationTests`: сделка и заявка добавки читаются такими же; у прежней сделки `limit_base`
   — цена клика; `CountersAsync` считает `TotalAmount`.
 
-- [ ] 2.6 Ручная сделка (design, решение 12). Проверить тестами `TradeTests` и `EntryCalculator`: сценарии
+- [x] 2.6 Ручная сделка (design, решение 12). Проверить тестами `TradeTests` и `EntryCalculator`: сценарии
   требования `manual-trades` «Добавка к ручной сделке» — все три — и «Предел после добавки»; прежние тесты ручных
   сделок зелёные без правок ожиданий.
 
@@ -112,8 +112,25 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## База
 
-Снимается в задаче 1.2.
+До правок, 2026-12-04, ветка `apply/add-to-trade` от `feat/add-to-trade-row` на `3db27cd` (над `main` `d928a10`):
+
+- `openspec validate add-to-trade --strict` (openspec 2.3.0) — сначала два предупреждения «Requirement text is very
+  long (>500 characters)» у MODIFIED «Сверка с биржей» и «Защитный стоп»; после сжатия их текста (design.md, «Решения
+  при реализации», 1) — valid. Имена требований и сценариев MODIFIED совпадают с `openspec/specs`.
+- `dotnet build ProfitFox.slnx -c Release`: 0 предупреждений, 0 ошибок.
+- `dotnet test ProfitFox.slnx -c Release`: Unit — 1612 из 1612; Integration — 1637 из 1637.
+- `dotnet format ProfitFox.slnx --verify-no-changes` уже на базе не проходит: 1153 `FINALNEWLINE` (файлы `.cs` с
+  переводом строки в конце при `insert_final_newline = false`) и 29 строк `WHITESPACE`/`IMPORTS` в чужих файлах; CI его
+  не запускает. Изменение не добавляет ни одной новой ошибки, кроме `FINALNEWLINE` у новых файлов, как у всех.
+- `npm test` (после `npm ci`): 48 файлов, 868 тестов, все пройдены; `typecheck`, `lint`, `format:check`, `build` —
+  чисто.
+- SHA-256 `/openapi/v1.json` (API базы, Release, Development, порт 5240, временная база в контейнере):
+  `922779321bf5a91090e630ffec7683ad93314ce81cf4fba7a9a2f172fddd24c5`; `openapi-typescript` из этого ответа после
+  `prettier` даёт `schema.d.ts`, равный лежащему в репозитории.
 
 ## Открыто после применения
 
-Пусто.
+- **1.3 и 8.3 — проверки на настоящем Bybit.** Владельца в сессии применения не было: факт «рыночная заявка без TP/SL
+  при стоящем позиционном TP/SL и трейлинге увеличивает позицию, а TP, SL и трейлинг остаются и покрывают её целиком»
+  не проверен; группы 4–8 сделаны против `FakeBybit`, который так себя и ведёт. До проверки владелец добавку на
+  настоящем аккаунте не делает (design.md, Risks).

@@ -22,7 +22,7 @@ namespace ProfitFox.Tests.Integration.Infrastructure.Persistence.Postgres.Dapper
 ///     counted anew, a fill kept once by its id, the lists with pages and sorting, and the trades of a removed account.
 /// </summary>
 [NonParallelizable]
-public sealed class TradeRepositoryTests
+public sealed partial class TradeRepositoryTests
 {
     private ITradeRepository _trades = null!;
 

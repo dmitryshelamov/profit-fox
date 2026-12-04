@@ -12,7 +12,7 @@ namespace ProfitFox.Tests.Unit.Domain.Services.Trades;
 ///     Change take-idea-trades, task 3.1: the states of a trade and its moves (design.md, decisions 10 and 12; spec idea-trades
 ///     «Состояния сделки»).
 /// </summary>
-public sealed class TradeTests
+public sealed partial class TradeTests
 {
     private static readonly DateTimeOffset At = TradeGenerator.Click;
 

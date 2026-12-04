@@ -17,7 +17,7 @@ namespace ProfitFox.Domain.Services.Trades;
 ///     the profit are estimated at the taker fee of <see cref="TradeCosts.Default" /> on both sides. The checks go in the
 ///     order of the dialog, and every one is told, passed or not.
 /// </summary>
-public static class EntryCalculator
+public static partial class EntryCalculator
 {
     /// <summary>
     ///     The margin of maintenance the price of the liquidation is estimated with: that of the first tier of Bybit.

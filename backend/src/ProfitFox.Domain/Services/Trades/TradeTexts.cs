@@ -63,4 +63,18 @@ public static class TradeTexts
 
         return minutes % 10 == 1 && minutes % 100 != 11 ? $"меньше {minutes} минуты" : $"меньше {minutes} минут";
     }
+
+    /// <summary>
+    ///     A span of time in short words: «2 ч 12 мин», «12 мин», «40 с» (change add-to-trade).
+    /// </summary>
+    public static string Span(TimeSpan span)
+    {
+        if (span < TimeSpan.FromMinutes(1))
+        {
+            return $"{Math.Max(0, (int)span.TotalSeconds)} с";
+        }
+
+        int hours = (int)span.TotalHours, minutes = span.Minutes;
+        return hours > 0 ? minutes > 0 ? $"{hours} ч {minutes} мин" : $"{hours} ч" : $"{minutes} мин";
+    }
 }
