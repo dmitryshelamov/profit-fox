@@ -440,9 +440,10 @@ internal sealed class TradeRepository(NpgsqlDataSource database) : ITradeReposit
     // The rows with the orders of the levels of their trades (change add-profit-protection): a trade without a plan has none.
     private static async Task<List<TradeListItem>> Items(NpgsqlConnection connection, IReadOnlyList<TradeRows.TradeRow> rows, CancellationToken cancellationToken)
     {
-        // The stop orders and the close not sent of a trade on a share too (change take-moex-idea-trades, design.md, decision 12).
+        // The stop orders and the close not sent of a trade on a share too (change take-moex-idea-trades, design.md, decision 12),
+        // and the adds of a trade on Bybit (change add-to-trade).
         ILookup<Guid, TradeOrder> orders = (await connection.QueryAsync<TradeRows.OrderRow>(new CommandDefinition(
-                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND (purpose IN ('milestone', 'stop', 'target') OR purpose = 'close' AND status = 'pending') ORDER BY trade_id, number",
+                $"SELECT {TradeRows.OrderColumns} FROM trade_orders WHERE trade_id = ANY(@Ids) AND (purpose IN ('milestone', 'stop', 'target', 'add') OR purpose = 'close' AND status = 'pending') ORDER BY trade_id, number",
                 new { Ids = rows.Select(row => row.Id).ToArray() },
                 cancellationToken: cancellationToken)))
             .Select(row => row.ToDomain())

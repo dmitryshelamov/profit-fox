@@ -73,7 +73,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 5. API
 
-- [ ] 5.1 `POST /api/trades/{id}/add/preview`, `POST /api/trades/{id}/add`, `totalAmount` и `adds` в `TradeResponse`
+- [x] 5.1 `POST /api/trades/{id}/add/preview`, `POST /api/trades/{id}/add`, `totalAmount` и `adds` в `TradeResponse`
   (design, решение 9). Проверить тестами `TradesControllerTests`: 200, 404, 409 с непройденными проверками;
   `adds` по порядку с ценой исполнения и причиной отмены.
 
