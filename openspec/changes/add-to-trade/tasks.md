@@ -49,7 +49,7 @@ typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. Кажда�
 
 ## 3. Команда и запрос
 
-- [ ] 3.1 `PreviewAddQuery`, `AddToTradeCommand`, `EntryContextReader.ReadAddAsync` (design, решение 2). Проверить
+- [x] 3.1 `PreviewAddQuery`, `AddToTradeCommand`, `EntryContextReader.ReadAddAsync` (design, решение 2). Проверить
   тестами `Tests.Integration/Application/Commands/Trades/AddToTradeTests`: сценарии «Добавка в плюсе» (до Worker'а —
   заявка `Add` в `Pending` с суммой и ценой клика), «Сделка не открыта», «Прошлая добавка не исполнилась», «Стоп-кран»;
   две команды одновременно пишут одну заявку; на биржу команда не ходит.
