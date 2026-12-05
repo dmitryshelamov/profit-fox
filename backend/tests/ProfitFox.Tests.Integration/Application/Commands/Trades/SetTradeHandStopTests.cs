@@ -120,41 +120,29 @@ public sealed class SetTradeHandStopTests
         Assert.That((read.Stop, read.StopSource, read.StopMoved), Is.EqualTo((trade.Stop, trade.StopSource, false)));
     }
 
-    // Spec «Предела нет, стоп у ликвидации».
+    // Spec «Предела нет, стоп за ликвидацией».
     [Test]
-    public async Task Without_a_limit_a_stop_half_the_way_to_the_liquidation_is_refused_and_a_nearer_one_stands()
+    public async Task Without_a_limit_a_stop_beyond_the_liquidation_stands()
     {
         (_, Trade trade) = await Opened();
         ITradeSettingsRepository settings = _bench.Services.GetRequiredService<ITradeSettingsRepository>();
         await settings.SaveAsync(TradeBench.Limits with { MaxLossPercent = null }, CancellationToken.None);
 
-        // Leverage 3×: half the way to the liquidation is 16.67 % below the click 237.40, about 197.83.
-        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 197.00m)));
-        Trade set = await _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 220.00m));
+        // Leverage 3×: the liquidation is about 33 % below the click 237.40, about 159.
+        Trade set = await _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 150.00m));
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(refused!.Message, Is.EqualTo("Стоп должен быть ближе половины пути до ликвидации."));
-            Assert.That((set.Stop, set.StopSource), Is.EqualTo((220.00m, StopSource.Hand)));
-        });
+        Assert.That((set.Stop, set.StopSource), Is.EqualTo((150.00m, StopSource.Hand)));
     }
 
-    // Spec «Предел есть, стоп у ликвидации»: the limit 3 %, the leverage 3×, the click 100 — 83 is refused, 84 stands.
+    // Spec «Предел есть, стоп за ликвидацией»: the limit 3 %, the leverage 3×, the click 100 — 60 stands.
     [Test]
-    public async Task With_a_limit_a_stop_half_the_way_to_the_liquidation_is_refused_and_a_nearer_one_stands()
+    public async Task With_a_limit_a_stop_beyond_the_liquidation_stands()
     {
         Trade trade = await OpenedAt100();
 
-        TradeConflictException? refused = Assert.ThrowsAsync<TradeConflictException>(() => _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 83m)));
-        Trade kept = (await _trades.FindAsync(trade.Id, CancellationToken.None))!;
-        Trade set = await _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 84m));
+        Trade set = await _bench.Sender.Send(new SetTradeHandStopCommand(trade.Id, 60m));
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(refused!.Message, Is.EqualTo("Стоп должен быть ближе половины пути до ликвидации."));
-            Assert.That((kept.Stop, kept.StopSource, kept.StopMoved), Is.EqualTo((trade.Stop, trade.StopSource, false)));
-            Assert.That((set.Stop, set.StopSource), Is.EqualTo((84m, StopSource.Hand)));
-        });
+        Assert.That((set.Stop, set.StopSource), Is.EqualTo((60m, StopSource.Hand)));
     }
 
     [Test]

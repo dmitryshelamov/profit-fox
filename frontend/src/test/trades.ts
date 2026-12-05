@@ -373,7 +373,7 @@ export function addPreview(overrides: Partial<AddPreview> = {}): AddPreview {
       passed('total', 'В сделках 500 из 1 000 USDT'),
       passed('free', 'Свободно 412.50 USDT, залог добавки с комиссиями 33.44'),
       passed('time', 'До срока сделки 2 ч 12 мин, запас 1 мин'),
-      passed('liquidation', 'Стоп 232.04 ближе половины пути до ликвидации'),
+      passed('liquidation', 'Стоп 232.04 ближе ликвидации (≈ 159.5)'),
     ],
     passed: true,
     ...overrides,

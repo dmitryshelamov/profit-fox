@@ -254,11 +254,18 @@ public sealed partial class EntryCalculatorTests
     }
 
     [Test]
-    public void A_stop_beyond_half_the_way_to_the_liquidation_is_refused()
+    public void A_stop_beyond_half_the_way_to_the_liquidation_passes()
     {
-        // The limit of the loss is wider than the rule of the settings allows, as if saved before the leverage grew.
         EntryCheck check = Checked(Input(settings: Settings with { Leverage = 10, MaxLossPercent = 6m }, idea: Idea(stop: null, target: null)), "liquidation");
-        Assert.That(check.Passed, Is.False);
+        Assert.That((check.Passed, check.Text), Is.EqualTo((true, "Стоп ближе ликвидации (≈ 214.8)")));
+    }
+
+    // The limit of the loss has no upper bound: a stop beyond the liquidation passes and tells that the liquidation comes first.
+    [Test]
+    public void A_stop_beyond_the_liquidation_passes_and_says_so()
+    {
+        EntryCheck check = Checked(Input(settings: Settings with { Leverage = 10, MaxLossPercent = 20m }, idea: Idea(stop: null, target: null)), "liquidation");
+        Assert.That((check.Passed, check.Text), Is.EqualTo((true, "Стоп за ликвидацией (≈ 214.8): раньше сработает ликвидация")));
     }
 
     [Test]

@@ -78,11 +78,5 @@ export async function liftHalt(
   return { ok: false, reason: problem.detail ?? problem.title ?? result.response.statusText };
 }
 
-/** Half the way to the liquidation in percent at the leverage, cut to a tenth: `16.6` at 3×, `5` at 10×. */
-export function halfWayText(leverage: number): string {
-  const half = Math.trunc((100 / (2 * leverage)) * 10) / 10;
-  return String(half);
-}
-
 /** How often the state of the risk module is read again (spec idea-trades «Раздел „Сделки“»: at least every 5 s). */
 export const riskRefreshMs = 5_000;

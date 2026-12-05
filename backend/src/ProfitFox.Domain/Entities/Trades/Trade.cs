@@ -466,7 +466,7 @@ public sealed class Trade
             return (ProtectiveStop.ToStep(own, tickSize, MidpointRounding.AwayFromZero), StopSource.Idea);
         }
 
-        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, limitBase, IdeaStop, Capped(limitBase, percent, tickSize), tickSize);
+        (decimal price, StopSource source, _) = ProtectiveStop.Of(Side, limitBase, IdeaStop, percent, tickSize);
         return (price, source);
     }
 
@@ -477,14 +477,7 @@ public sealed class Trade
     /// </summary>
     public decimal LimitStop(decimal percent, decimal tickSize)
     {
-        return ProtectiveStop.Of(Side, LimitBase, null, Capped(LimitBase, percent, tickSize), tickSize).LimitPrice;
-    }
-
-    // The limit not beyond a step short of half the way to the liquidation at the leverage of the trade.
-    private decimal Capped(decimal limitBase, decimal percent, decimal tickSize)
-    {
-        decimal half = 100m / (2 * Leverage) - (tickSize > 0 ? tickSize / limitBase * 100m : 0m);
-        return Math.Min(percent, half);
+        return ProtectiveStop.Of(Side, LimitBase, null, percent, tickSize).LimitPrice;
     }
 
     /// <summary>

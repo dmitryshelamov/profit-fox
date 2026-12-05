@@ -6,7 +6,6 @@ import type { RequestError } from '@/api/client';
 import {
   exchangeNames,
   getRiskSettings,
-  halfWayText,
   liftHalt,
   maxProfitLevels,
   probeFee,
@@ -681,11 +680,6 @@ function RiskForm({
           hint="У каждой сделки стоп на бирже. Он срабатывает, даже когда стенд выключен."
         >
           {numberField('maxLossPercent', 'Потеря на сделку не больше', '%')}
-          {!share && leverageKnown && (
-            <p className="text-xs text-muted">
-              меньше {halfWayText(leverage)} % при плече {leverage}× — половина пути до ликвидации
-            </p>
-          )}
           {share && <p className="text-xs text-muted">больше 0 и меньше 50 %</p>}
           <LossLimitWarning
             exchange={exchange}

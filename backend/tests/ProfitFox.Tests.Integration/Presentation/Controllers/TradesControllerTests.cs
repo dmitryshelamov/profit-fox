@@ -88,11 +88,9 @@ public sealed partial class TradesControllerTests
     [Test]
     public async Task A_limit_of_the_loss_out_of_the_rules_is_422_at_its_field()
     {
-        HttpResponseMessage wide = await _api.Http.GetAsync("/api/trades/settings/loss-limit-preview?percent=17");
         HttpResponseMessage none = await _api.Http.GetAsync("/api/trades/settings/loss-limit-preview?percent=0");
 
-        Assert.That((wide.StatusCode, none.StatusCode), Is.EqualTo((HttpStatusCode.UnprocessableEntity, HttpStatusCode.UnprocessableEntity)));
-        Assert.That((await wide.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Code, error.Field)), Is.EqualTo(new[] { ("TooWide", (string?)"maxLossPercent") }));
+        Assert.That(none.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
         Assert.That((await none.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Code, error.Field)), Is.EqualTo(new[] { ("Positive", (string?)"maxLossPercent") }));
     }
 

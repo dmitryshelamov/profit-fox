@@ -157,19 +157,13 @@ describe('the section «Риск»', () => {
     expect(await field('Попыток вернуть стоп')).toHaveValue('3');
   });
 
-  // Scenario «Подсказка к пределу потери».
-  it('hints under the loss limit how far half the way to liquidation is at the leverage in the field', async () => {
+  // Scenario «Предел потери без верхней границы».
+  it('shows no half-way-to-liquidation bound under the loss limit', async () => {
     routes();
     renderApp('/risk');
 
-    expect(
-      await screen.findByText('меньше 16.6 % при плече 3× — половина пути до ликвидации'),
-    ).toBeInTheDocument();
-    await userEvent.clear(await field('Плечо'));
-    await userEvent.type(await field('Плечо'), '10');
-    expect(
-      await screen.findByText('меньше 5 % при плече 10× — половина пути до ликвидации'),
-    ).toBeInTheDocument();
+    expect(await field('Потеря на сделку не больше')).toBeInTheDocument();
+    expect(screen.queryByText(/половина пути до ликвидации/)).not.toBeInTheDocument();
   });
 
   // Scenario «Правка не сохранена».
@@ -237,9 +231,9 @@ describe('the section «Риск»', () => {
             status: 422,
             errors: [
               {
-                code: 'OutOfRange',
+                code: 'Positive',
                 field: 'maxLossPercent',
-                reason: 'При плече 10× предел потери должен быть меньше 5 %',
+                reason: 'предел потери — больше нуля',
               },
               { code: 'OutOfRange', field: 'entryWaitSeconds', reason: 'от 10 до 120 секунд' },
             ],
@@ -252,16 +246,16 @@ describe('the section «Риск»', () => {
     await userEvent.clear(await field('Плечо'));
     await userEvent.type(await field('Плечо'), '10');
     await userEvent.clear(await field('Потеря на сделку не больше'));
-    await userEvent.type(await field('Потеря на сделку не больше'), '6');
+    await userEvent.type(await field('Потеря на сделку не больше'), '0');
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     const loss = await field('Потеря на сделку не больше');
     await waitFor(() =>
-      expect(loss).toHaveAccessibleDescription(/предел потери должен быть меньше 5 %/),
+      expect(loss).toHaveAccessibleDescription(/предел потери — больше нуля/),
     );
     expect(await field('Ждать приёма входа')).toHaveAccessibleDescription('от 10 до 120 секунд');
     expect(await field('Плечо')).toHaveValue('10');
-    expect(loss).toHaveValue('6');
+    expect(loss).toHaveValue('0');
     expect(screen.getByText(/2 несохранённые правки/)).toBeInTheDocument();
   });
 

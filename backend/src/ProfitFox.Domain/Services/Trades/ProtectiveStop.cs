@@ -22,6 +22,13 @@ public static class ProtectiveStop
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(price);
         int sign = (int)side;
         decimal limit = ToStep(price * (1 - sign * maxLossPercent / 100m), tickSize, sign > 0 ? MidpointRounding.ToPositiveInfinity : MidpointRounding.ToNegativeInfinity);
+        // The limit has no upper bound: a long with a limit of 100 % or more has no price there, so its stop goes to the
+        // lowest price above nought — one step of the pair, or a ten-thousandth of the price without one.
+        if (limit <= 0)
+        {
+            limit = tickSize > 0 ? tickSize : price / 10_000m;
+        }
+
         if (ideaStop is { } stop && (price - stop) * sign > 0 && (price - stop) * sign / price * 100m <= maxLossPercent)
         {
             decimal rounded = ToStep(stop, tickSize, MidpointRounding.AwayFromZero);

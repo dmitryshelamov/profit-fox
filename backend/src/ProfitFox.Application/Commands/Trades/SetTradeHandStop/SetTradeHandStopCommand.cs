@@ -23,8 +23,8 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IT
 {
     /// <exception cref="KeyNotFoundException">There is no trade of the id.</exception>
     /// <exception cref="TradeConflictException">
-    ///     The trade is not open, the price of the pair is not known, the stop is not on the side of the loss from it, or the
-    ///     stop is half the way to the liquidation at the leverage of the trade or farther — at any limit of the loss.
+    ///     The trade is not open, the price of the pair is not known, or the stop is not on the side of the loss from it. A
+    ///     stop beyond the liquidation is taken: the liquidation then comes first.
     /// </exception>
     public async Task<Trade> Handle(SetTradeHandStopCommand request, CancellationToken cancellationToken)
     {
@@ -40,12 +40,6 @@ internal sealed class SetTradeHandStopCommandHandler(ITradeRepository trades, IT
             throw new TradeConflictException(trade.Side == TradeSide.Long
                 ? $"Стоп лонга должен быть ниже цены {TradeTexts.Price(price)}."
                 : $"Стоп шорта должен быть выше цены {TradeTexts.Price(price)}.");
-        }
-
-        // Decision 5: the guard of the liquidation stands at any limit — before, the limit capped the stop instead.
-        if ((trade.ClickPrice - stop) * sign / trade.ClickPrice * 100m >= 100m / (2 * trade.Leverage))
-        {
-            throw new TradeConflictException("Стоп должен быть ближе половины пути до ликвидации.");
         }
 
         TradeState? state = null;
