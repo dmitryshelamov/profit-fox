@@ -68,14 +68,23 @@ public sealed class RiskControllerTests
 
     // Spec «Отказ под полем».
     [Test]
-    public async Task A_loss_too_wide_for_the_leverage_is_422_at_the_loss()
+    public async Task A_loss_of_nought_is_422_at_the_loss()
     {
-        HttpResponseMessage refused = await _api.Http.PutAsJsonAsync("/api/risk/bybit/settings", new TradeSettingsRequest(null, null, 10, null, null, null, 6m, null, null, null, null));
+        HttpResponseMessage refused = await _api.Http.PutAsJsonAsync("/api/risk/bybit/settings", new TradeSettingsRequest(null, null, 10, null, null, null, 0m, null, null, null, null));
 
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
         Assert.That(
             (await refused.Content.ReadFromJsonAsync<ErrorResponse>(Json))!.Errors.Select(error => (error.Field, error.Reason)),
-            Is.EqualTo(new[] { ((string?)"maxLossPercent", "при плече 10× предел потери должен быть меньше 5 %") }));
+            Is.EqualTo(new[] { ((string?)"maxLossPercent", "предел потери — больше нуля") }));
+    }
+
+    // Spec «Предел потери без верхней границы»: any limit above nought at any leverage is saved.
+    [Test]
+    public async Task A_loss_beyond_the_liquidation_is_saved()
+    {
+        HttpResponseMessage saved = await _api.Http.PutAsJsonAsync("/api/risk/bybit/settings", new TradeSettingsRequest(null, null, 10, null, null, null, 100m, null, null, null, null));
+
+        Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
     // Change add-profit-protection, task 7.1: spec trade-profit-protection «Параметры сохранены».
