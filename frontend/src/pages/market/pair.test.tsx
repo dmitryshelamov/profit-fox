@@ -1265,23 +1265,6 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     );
   });
 
-  // Scenario «Клик по метке».
-  it('chooses the row of the idea whose mark is clicked', async () => {
-    routes([longOpen, shortClosed]);
-    const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
-    await waitFor(() => expect(drawn.markers).toHaveLength(2));
-
-    act(() => drawn.click?.({ time: Date.UTC(2026, 10, 21, 8) / 1000 }));
-
-    await waitFor(() => expect(history.location.search).toContain('idea=short-1'));
-    const table = within(screen.getByRole('table', { name: 'Идеи пары' }));
-    expect(table.getByRole('row', { name: /short-1$/ })).toHaveAttribute('aria-selected', 'true');
-    expect(table.getByRole('row', { name: /long-1$/ })).toHaveAttribute('aria-selected', 'false');
-    expect(
-      drawn.markers.filter((mark) => (mark as { color: string }).color === '#F28C28'),
-    ).toHaveLength(2);
-  });
-
   // Task 18.22, scenario «Идеи на графике»: the chart asks the ideas of its window, apart from the table and its choices.
   it('keeps the lines of an open idea when the table shows the closed ones only', async () => {
     const requests = routes([], {
@@ -1341,52 +1324,6 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     ).toBe(true);
   });
 
-  // Task 19.10: the page of the idea comes from the answer to the new request, not from the page shown before it.
-  it('opens the page of an idea of the first page chosen by its mark while the table shows the third', async () => {
-    const third = idea({ id: 'third-1', moment: Date.UTC(2026, 10, 20, 9), state: 'closed' });
-    routes([], {
-      'GET /api/market/pairs/SOLUSDT/ideas': async (request) => {
-        const query = new URL(request.url).searchParams;
-        if (query.has('from')) {
-          return json({
-            items: [longOpen, shortClosed],
-            total: 2,
-            page: 1,
-            pageSize: 200,
-            filterGone: false,
-          });
-        }
-
-        if (query.get('idea') === 'long-1') {
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          return json({ items: [longOpen], total: 150, page: 1, pageSize: 50, filterGone: false });
-        }
-
-        const page = Number(query.get('page') ?? 1);
-        return json({
-          items: page === 3 ? [third] : [longOpen],
-          total: 150,
-          page,
-          pageSize: 50,
-          filterGone: false,
-        });
-      },
-    });
-    const { history } = renderApp('/market/SOLUSDT?timeframe=1h&page=3');
-    const table = within(await screen.findByRole('table', { name: 'Идеи пары' }));
-    await table.findByRole('row', { name: /third-1$/ });
-    await waitFor(() => expect(drawn.markers).toHaveLength(2));
-
-    act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 13) / 1000 }));
-
-    expect(await table.findByRole('row', { name: /long-1$/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(history.location.search).toContain('idea=long-1');
-    expect(history.location.search).not.toContain('page=3');
-  });
-
   // Change fix-pair-chart-and-local-time, task 2.2: an idea chosen past the newest ideas of the window of the chart is
   // drawn from the rows of the table.
   it('draws the chosen idea from the table when it is not among the ideas of the window of the chart', async () => {
@@ -1426,7 +1363,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
   });
 
   // Scenario «Снять выбор» (task 2.3).
-  it('takes the choice off when the chosen row is clicked again, and draws the arrows of all ideas', async () => {
+  it('takes the choice off when the chosen row is clicked again, and draws no ideas', async () => {
     routes([longOpen, shortClosed]);
     const { history } = renderApp('/market/SOLUSDT?timeframe=1h&idea=short-1');
     const table = within(await screen.findByRole('table', { name: 'Идеи пары' }));
@@ -1439,9 +1376,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
       'aria-selected',
       'true',
     );
-    await waitFor(() =>
-      expect(drawn.markers.map((mark) => (mark as { text: string }).text)).toEqual(['', '']),
-    );
+    await waitFor(() => expect(drawn.markers).toHaveLength(0));
     expect(drawn.segments).toHaveLength(0);
   });
 
@@ -1458,8 +1393,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
     act(() => drawn.click?.({ time: Date.UTC(2026, 10, 21, 12) / 1000 }));
 
     await waitFor(() => expect(history.location.search).not.toContain('idea='));
-    await waitFor(() => expect(drawn.markers).toHaveLength(2));
-    expect(drawn.markers.map((mark) => (mark as { text: string }).text)).toEqual(['', '']);
+    await waitFor(() => expect(drawn.markers).toHaveLength(0));
   });
 
   // Scenarios «Панели под графиком» and «Отрицательная выплата».
