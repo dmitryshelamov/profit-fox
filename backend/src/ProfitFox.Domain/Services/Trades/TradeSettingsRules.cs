@@ -134,13 +134,10 @@ public static class TradeSettingsRules
 
         if (settings.MaxLossPercent is { } loss)
         {
+            // No upper bound and no tie to the leverage: the stop may stand beyond the liquidation.
             if (loss <= 0)
             {
                 problems.Add(new SettingsProblem("maxLossPercent", "Positive", "предел потери — больше нуля"));
-            }
-            else if (settings.Leverage is { } lever and >= 1 and <= MaxLeverage && loss >= HalfWayToLiquidation(lever))
-            {
-                problems.Add(new SettingsProblem("maxLossPercent", "TooWide", $"при плече {lever}× предел потери должен быть меньше {HalfWayText(lever)} %"));
             }
         }
 
@@ -268,23 +265,6 @@ public static class TradeSettingsRules
         }
 
         return missing;
-    }
-
-    /// <summary>
-    ///     Half of the way to the liquidation in percent at the leverage: <c>100 / (2 × leverage)</c> (design.md, decision 9).
-    /// </summary>
-    public static decimal HalfWayToLiquidation(int leverage)
-    {
-        return 100m / (2 * leverage);
-    }
-
-    /// <summary>
-    ///     Half of the way to the liquidation as the page writes it: cut, not rounded, to a tenth, so that a number below it
-    ///     is allowed — <c>16.6</c> at 3×, <c>5</c> at 10×.
-    /// </summary>
-    public static string HalfWayText(int leverage)
-    {
-        return (decimal.Truncate(HalfWayToLiquidation(leverage) * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture);
     }
 
     private static string Number(decimal value)

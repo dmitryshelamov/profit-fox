@@ -89,19 +89,14 @@ public sealed class TradeSettingsRulesTests
             Is.EqualTo(new[] { new SettingsProblem("defaultAmount", "AboveLimit", "сумма по умолчанию больше предела на сделку 200 USDT") }));
     }
 
-    // Spec «Предел слишком широк для плеча».
-    [Test]
-    public void A_loss_of_6_percent_at_10x_is_refused_at_the_loss()
+    // Spec «Предел потери без верхней границы».
+    [TestCase(10, 6)]
+    [TestCase(10, 5)]
+    [TestCase(1, 100)]
+    [TestCase(20, 250)]
+    public void A_loss_limit_beyond_the_liquidation_is_allowed(int leverage, decimal loss)
     {
-        Assert.That(
-            TradeSettingsRules.Check(Full with { Leverage = 10, MaxLossPercent = 6m }),
-            Is.EqualTo(new[] { new SettingsProblem("maxLossPercent", "TooWide", "при плече 10× предел потери должен быть меньше 5 %") }));
-    }
-
-    [Test]
-    public void A_loss_exactly_half_the_way_to_the_liquidation_is_refused()
-    {
-        Assert.That(TradeSettingsRules.Check(Full with { Leverage = 10, MaxLossPercent = 5m }).Single().Field, Is.EqualTo("maxLossPercent"));
+        Assert.That(TradeSettingsRules.Check(Full with { Leverage = leverage, MaxLossPercent = loss }), Is.Empty);
     }
 
     // Spec «Допустимая пара».
@@ -109,16 +104,6 @@ public sealed class TradeSettingsRulesTests
     public void A_loss_of_3_percent_at_3x_is_allowed()
     {
         Assert.That(TradeSettingsRules.Check(Full), Is.Empty);
-    }
-
-    // Spec «Подсказка к пределу потери».
-    [TestCase(3, "16.6")]
-    [TestCase(10, "5")]
-    [TestCase(1, "50")]
-    [TestCase(7, "7.1")]
-    public void Half_the_way_to_the_liquidation_is_written_cut_to_a_tenth(int leverage, string text)
-    {
-        Assert.That(TradeSettingsRules.HalfWayText(leverage), Is.EqualTo(text));
     }
 
     // Spec «Не задан убыток за день».

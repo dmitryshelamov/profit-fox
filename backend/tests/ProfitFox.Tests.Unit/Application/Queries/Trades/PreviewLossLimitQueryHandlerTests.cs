@@ -103,10 +103,9 @@ public sealed class PreviewLossLimitQueryHandlerTests
     {
         var handler = new PreviewLossLimitQueryHandler(new Trades(_holding), new Settings(), _market);
 
-        TradeSettingsRequestException? refused = Assert.ThrowsAsync<TradeSettingsRequestException>(() => handler.Handle(new PreviewLossLimitQuery(17m), CancellationToken.None));
+        TradeSettingsRequestException? refused = Assert.ThrowsAsync<TradeSettingsRequestException>(() => handler.Handle(new PreviewLossLimitQuery(0m), CancellationToken.None));
 
-        Assert.That(refused!.Problems.Select(problem => (problem.Field, problem.Code)), Is.EqualTo(new[] { ("maxLossPercent", "TooWide") }));
-        Assert.ThrowsAsync<TradeSettingsRequestException>(() => handler.Handle(new PreviewLossLimitQuery(0m), CancellationToken.None));
+        Assert.That(refused!.Problems.Select(problem => (problem.Field, problem.Code)), Is.EqualTo(new[] { ("maxLossPercent", "Positive") }));
     }
 
     private Task<IReadOnlyList<LossLimitPreviewRow>> Preview(decimal percent)

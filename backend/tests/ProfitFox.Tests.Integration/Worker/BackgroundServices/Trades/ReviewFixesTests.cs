@@ -290,10 +290,10 @@ public sealed class ReviewFixesTests
         Assert.That(_bench.CallsOf("order-create"), Is.Zero);
     }
 
-    // 12.15 (N1): at 10× with a limit of 4.9 % a move of 0.2 % its way is within the drift and past half the way to the
-    // liquidation from the price now.
+    // 12.15 (N1), reversed: the limit of the loss has no upper bound, so at 10× with a limit of 4.9 % a move of 0.2 % its
+    // way — within the drift, past half the way to the liquidation from the price now — still enters.
     [Test]
-    public async Task An_entry_whose_stop_is_no_longer_nearer_than_half_the_way_to_the_liquidation_is_given_up()
+    public async Task An_entry_whose_stop_is_past_half_the_way_to_the_liquidation_still_goes()
     {
         _bench = await TraderBench.Start();
         await _bench.Api.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(
@@ -305,7 +305,7 @@ public sealed class ReviewFixesTests
 
         await _bench.Worker();
 
-        Assert.That((await _bench.Until(trade.Id, TradeState.Cancelled)).Reason, Does.Contain("половины пути до ликвидации"));
+        Assert.That(_bench.CallsOf("order-create"), Is.EqualTo(1));
     }
 
     // 12.17 (N3): the last close is filled, and the position is still there with what the trade holds — the rest is closed.

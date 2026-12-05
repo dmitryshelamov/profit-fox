@@ -104,12 +104,10 @@ public static partial class EntryCalculator
         checks.Add(rules is null
             ? new EntryCheck("leverage", false, "Плечо пары неизвестно")
             : Check("leverage", leverage <= rules.MaxLeverage, $"Плечо {leverage}× не больше максимума пары", $"Плечо {leverage}× больше максимума пары {TradeTexts.Price(rules.MaxLeverage)}×"));
+        // The limit of the loss has no upper bound, so the stop may be beyond the liquidation: the entry goes, and the check
+        // tells that the liquidation then comes first.
         checks.Add(stop is { } guard && priced
-            ? Check(
-                "liquidation",
-                Math.Abs(price - guard) / price < 1m / (2 * leverage),
-                $"Стоп ближе ликвидации (≈ {Approximate(liquidation, tick)})",
-                $"Стоп дальше половины пути до ликвидации (≈ {Approximate(liquidation, tick)})")
+            ? new EntryCheck("liquidation", true, LiquidationText("Стоп", guard, liquidation, sign, tick))
             : new EntryCheck("liquidation", false, "Стопа нет: задайте предел потери на сделку"));
         checks.Add(input.Account?.Free is { } free
             ? Check("free", free >= needed, "Свободных USDT хватает", $"Свободных USDT не хватает: {TradeTexts.Money(decimal.Round(free, 2))} из {TradeTexts.Money(decimal.Round(needed, 2))}")
@@ -515,6 +513,14 @@ public static partial class EntryCalculator
 
         decimal after = counters.OpenAmount + amount;
         return Check("total", after <= max, $"В сделках {TradeTexts.Money(counters.OpenAmount)} из {TradeTexts.Money(max)} USDT", $"В сделках было бы {TradeTexts.Money(after)} USDT при пределе {TradeTexts.Money(max)}");
+    }
+
+    // Where the stop stands against the liquidation: nearer, or beyond it, so that the liquidation comes first.
+    private static string LiquidationText(string stopName, decimal stop, decimal liquidation, int sign, decimal tick)
+    {
+        return (stop - liquidation) * sign > 0
+            ? $"{stopName} ближе ликвидации (≈ {Approximate(liquidation, tick)})"
+            : $"{stopName} за ликвидацией (≈ {Approximate(liquidation, tick)}): раньше сработает ликвидация";
     }
 
     private static string Approximate(decimal price, decimal tick)

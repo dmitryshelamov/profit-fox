@@ -99,12 +99,9 @@ public static partial class EntryCalculator
             rules is not null && quantity > 0 && quantity >= rules.MinQuantity && value >= rules.MinNotional,
             "Количество и стоимость не меньше минимума",
             "Сумма меньше минимума биржи для пары"));
+        // As at the entry: a stop beyond the liquidation does not stop the add, the check tells it.
         checks.Add(priced
-            ? Check(
-                "liquidation",
-                Math.Abs(price - stopAfter) / price < 1m / (2 * leverage),
-                $"Стоп {TradeTexts.Price(stopAfter)} ближе половины пути до ликвидации",
-                $"Стоп {TradeTexts.Price(stopAfter)} дальше половины пути до ликвидации (≈ {Approximate(liquidation, tick)})")
+            ? new EntryCheck("liquidation", true, LiquidationText($"Стоп {TradeTexts.Price(stopAfter)}", stopAfter, liquidation, sign, tick))
             : new EntryCheck("liquidation", false, "Цена пары неизвестна"));
 
         return new AddCalculation(

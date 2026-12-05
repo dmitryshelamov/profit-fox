@@ -889,8 +889,7 @@ public sealed class Trader(
     ///     Why an add about to be sent no longer goes, by the price of Bybit now and the settings of the risk module now (spec
     ///     idea-trades «Проверки добавки»): the end of the trade is nearer than the margin, the price passed the stop or the
     ///     target of the trade, the price went from the price of the click of the add in the way of the trade by more than
-    ///     <see cref="TradingSettings.EntryDrift" />, or the stop after the add is not nearer than half the way to the
-    ///     liquidation from the price now. Null when it goes.
+    ///     <see cref="TradingSettings.EntryDrift" />. The stop after the add may be beyond the liquidation. Null when it goes.
     /// </summary>
     private async Task<string?> AddRefusalAsync(Trade trade, TradeOrder add, TradeSettings risk, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -922,17 +921,8 @@ public sealed class Trader(
             return $"цена {TradeTexts.Price(price)} ушла от цены клика добавки {TradeTexts.Price(click)} в сторону сделки на {TradeTexts.Price(decimal.Round(drift * 100, 2))} % — больше допуска {TradeTexts.Price(options.EntryDrift * 100)} %";
         }
 
-        // The stop after the add, from the mean price it would give; without the rules of the pair the stop of the trade now.
-        decimal stop = trade.Stop;
-        if (await market.RulesAsync(trade.Symbol, cancellationToken) is { } rules && trade.Numbers.EntryPrice is { } before)
-        {
-            decimal held = trade.Numbers.Held;
-            decimal average = (held * before + add.Quantity * price) / (held + add.Quantity);
-            stop = trade.AfterAdd(average, risk.MaxLossPercent, rules.TickSize).Stop;
-        }
-
-        decimal distance = Math.Abs(price - stop) / price;
-        return distance >= 1m / (2 * trade.Leverage) ? $"стоп {TradeTexts.Price(stop)} от цены {TradeTexts.Price(price)} не ближе половины пути до ликвидации" : null;
+        // The stop after the add may be beyond the liquidation: the limit of the loss has no upper bound.
+        return null;
     }
 
     /// <summary>
@@ -1126,8 +1116,8 @@ public sealed class Trader(
     ///     end of the idea is nearer than the margin, the price passed the stop or the target of the trade, the price went from
     ///     the price of the click in the way of the trade by more than <see cref="TradingSettings.EntryDrift" /> — the limit of
     ///     the loss is counted from the price of the click (design.md, decision 8), so the loss at the stop stays within the
-    ///     limit plus the drift —, or the stop is not nearer than half the way to the liquidation from the price now. Null when
-    ///     it goes.
+    ///     limit plus the drift. The stop may be beyond the liquidation: the limit of the loss has no upper bound. Null when it
+    ///     goes.
     /// </summary>
     private async Task<string?> RefusalAsync(Trade trade, TradeSettings risk, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -1160,8 +1150,7 @@ public sealed class Trader(
             return $"цена {TradeTexts.Price(price)} ушла от цены клика {TradeTexts.Price(trade.ClickPrice)} в сторону сделки на {TradeTexts.Price(decimal.Round(drift * 100, 2))} % — больше допуска {TradeTexts.Price(options.EntryDrift * 100)} %";
         }
 
-        decimal distance = Math.Abs(price - trade.Stop) / price;
-        return distance >= 1m / (2 * trade.Leverage) ? $"стоп {TradeTexts.Price(trade.Stop)} от цены {TradeTexts.Price(price)} не ближе половины пути до ликвидации" : null;
+        return null;
     }
 
     /// <summary>

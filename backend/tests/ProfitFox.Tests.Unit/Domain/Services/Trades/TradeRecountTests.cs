@@ -113,26 +113,21 @@ public sealed class TradeRecountTests
         Assert.That((trade.Stop, trade.ActiveStop), Is.EqualTo((97m, 100.30m)));
     }
 
-    // Decision 2, step 1: the leverage of the trade may be above the leverage of the settings now.
+    // The limit of the loss has no upper bound: it is not cut at half the way to the liquidation at the leverage of the trade.
     [Test]
-    public void A_limit_beyond_half_the_way_to_the_liquidation_stops_a_step_short_of_it()
+    public void A_limit_beyond_half_the_way_to_the_liquidation_is_taken_as_given()
     {
         Trade trade = Opened(TradeSide.Long, ideaStop: null, stop: 97m, source: StopSource.Limit, lossLimit: 3m, leverage: 10);
         trade.Recount(8m, Tick);
-        Assert.Multiple(() =>
-        {
-            Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((95.01m, StopSource.Limit)));
-            Assert.That(trade.LossLimit, Is.EqualTo(8m));
-            Assert.That(Math.Abs(trade.ClickPrice - trade.Stop) / trade.ClickPrice, Is.LessThan(1m / (2 * trade.Leverage)));
-        });
+        Assert.That((trade.Stop, trade.StopSource, trade.LossLimit), Is.EqualTo((92m, StopSource.Limit, 8m)));
     }
 
     [Test]
-    public void A_stop_of_the_idea_beyond_half_the_way_to_the_liquidation_gives_way_to_it()
+    public void A_stop_of_the_idea_beyond_half_the_way_to_the_liquidation_stands_within_the_limit()
     {
         Trade trade = Opened(TradeSide.Short, ideaStop: 107m, stop: 103m, source: StopSource.Limit, lossLimit: 3m, leverage: 10);
         trade.Recount(10m, Tick);
-        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((104.99m, StopSource.Limit)));
+        Assert.That((trade.Stop, trade.StopSource), Is.EqualTo((107m, StopSource.Idea)));
     }
 
     // Spec «Сделка закрывается»; and in error or ended.
