@@ -250,9 +250,7 @@ describe('the section «Риск»', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     const loss = await field('Потеря на сделку не больше');
-    await waitFor(() =>
-      expect(loss).toHaveAccessibleDescription(/предел потери — больше нуля/),
-    );
+    await waitFor(() => expect(loss).toHaveAccessibleDescription(/предел потери — больше нуля/));
     expect(await field('Ждать приёма входа')).toHaveAccessibleDescription('от 10 до 120 секунд');
     expect(await field('Плечо')).toHaveValue('10');
     expect(loss).toHaveValue('0');
