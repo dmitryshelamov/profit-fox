@@ -67,24 +67,14 @@ export interface IdeaMark {
 }
 
 /**
- * The marks of the ideas of a pair (spec market-overview «Идеи на графике»): with no idea chosen only an arrow of the
- * entry of each idea, without text; with one chosen only its marks — the entry with its side and strategy on the candle
- * of the moment of the idea, and the exit with its reason and outcome on the candle of the exit. Each on the candle of
- * the shown timeframe its moment falls in, whatever the timeframe of the idea.
+ * The marks of the chosen idea of a pair (spec market-overview «Идеи на графике»): with no idea chosen none — the arrows
+ * of all the ideas hid the candles, an idea is chosen in the table; with one chosen only its marks — the entry with its
+ * side and strategy on the candle of the moment of the idea, and the exit with its reason and outcome on the candle of the
+ * exit. Each on the candle of the shown timeframe its moment falls in, whatever the timeframe of the idea.
  */
-export function ideaMarks(
-  ideas: readonly Idea[],
-  timeframe: string,
-  selected: Idea | null,
-): IdeaMark[] {
+export function ideaMarks(selected: Idea | null, timeframe: string): IdeaMark[] {
   if (selected === null) {
-    return ideas.map((idea) => ({
-      id: idea.id,
-      time: candleOf(Number(idea.moment), timeframe),
-      kind: 'entry',
-      side: idea.side,
-      text: '',
-    }));
+    return [];
   }
 
   const entry: IdeaMark = {

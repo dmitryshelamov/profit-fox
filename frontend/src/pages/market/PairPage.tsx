@@ -669,10 +669,7 @@ function ChartSection({
           null),
     [idea, drawnIdeas, rows],
   );
-  const marks = useMemo(
-    () => ideaMarks(drawnIdeas, timeframe, chosen),
-    [drawnIdeas, timeframe, chosen],
-  );
+  const marks = useMemo(() => ideaMarks(chosen, timeframe), [chosen, timeframe]);
   const lines = useMemo(() => ideaLines(chosen, timeframe), [chosen, timeframe]);
   // The events of the pump of the pair (change add-pump-events, design.md, decision 12): the chart marks those of its
   // candles while no idea is chosen; a failed read leaves the chart without them.
@@ -755,7 +752,7 @@ function ChartSection({
               pumps={pumps.data}
               timeframe={timeframe}
               onEdge={() => loadEarlier()}
-              // The mark of the chosen idea clicked again takes the choice off (task 2.3).
+              // Only the chosen idea has marks: a click on one takes the choice off (task 2.3).
               onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
             />
           )}
