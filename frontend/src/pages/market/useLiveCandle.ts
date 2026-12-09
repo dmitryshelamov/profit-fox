@@ -17,7 +17,7 @@ export interface LiveState {
 /**
  * The live candle of a pair on a timeframe from the stream of the API (spec market-overview «Живая свеча»): each event
  * `candle` replaces the last candle; a closed one is kept. A broken stream says so and connects again after
- * {@link reconnectMs}. The stream is closed with the page: the API then stops taking the forming candles.
+ * {@link reconnectMs}, once a break however many errors it tells: not more than one connection in 2 seconds. The stream is closed with the page: the API then stops taking the forming candles.
  */
 export function useLiveCandle(symbol: string, timeframe: string): LiveState {
   const [live, setLive] = useState<LiveState>({
@@ -37,8 +37,13 @@ export function useLiveCandle(symbol: string, timeframe: string): LiveState {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
     const connect = () => {
-      source = new EventSource(liveCandleUrl(symbol, timeframe));
-      source.addEventListener('candle', (event) => {
+      timer = null;
+      const current = new EventSource(liveCandleUrl(symbol, timeframe));
+      source = current;
+      // Defect 3c of the stand (change redesign-pair-page): the API ends a broken stream with its own event «error», and
+      // then the stream closes with another — one break, one new connection; an error of a stream closed before is none.
+      let broken = false;
+      current.addEventListener('candle', (event) => {
         const candle = JSON.parse((event as MessageEvent<string>).data) as LiveCandle;
         setLive((old) => ({
           candle,
@@ -49,14 +54,17 @@ export function useLiveCandle(symbol: string, timeframe: string): LiveState {
           reconnects: old.state === 'stopped' ? old.reconnects + 1 : old.reconnects,
         }));
       });
-      source.addEventListener('error', () => {
-        source?.close();
-        if (gone) {
+      current.addEventListener('error', () => {
+        current.close();
+        if (gone || broken || source !== current) {
           return;
         }
 
+        broken = true;
         setLive((old) => ({ ...old, state: 'stopped' }));
-        timer = setTimeout(connect, reconnectMs);
+        if (timer === null) {
+          timer = setTimeout(connect, reconnectMs);
+        }
       });
     };
     connect();
