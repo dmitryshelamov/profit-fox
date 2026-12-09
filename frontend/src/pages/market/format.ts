@@ -44,8 +44,10 @@ export function amountText(value: Value): string {
 }
 
 /**
- * The net buys of a window with their sign (change redesign-pair-page, mockup 34): in millions with one decimal, without
- * a trailing `.0` — `-0.8 млн`, `+28.8 млн`, `+62 млн`, `+124 млн` — and in billions past a billion.
+ * The net buys of a window with their sign (change redesign-pair-page, mockup 34): from a tenth of a million in millions
+ * with one decimal, without a trailing `.0` — `-0.8 млн`, `+28.8 млн`, `+62 млн`, `+124 млн` —, in billions past a
+ * billion; under a tenth of a million in thousands, as the amounts — `+17 тыс` —, and under a thousand as they are. An
+ * even zero is `0`.
  */
 export function netBuysText(value: Value): string {
   if (none(value)) {
@@ -53,14 +55,22 @@ export function netBuysText(value: Value): string {
   }
 
   const amount = Number(value);
-  const sign = amount > 0 ? '+' : amount < 0 ? '-' : '';
+  if (amount === 0) {
+    return '0';
+  }
+
+  const sign = amount > 0 ? '+' : '-';
   const size = Math.abs(amount);
   if (size >= 1e9) {
     return `${sign}${(size / 1e9).toFixed(2)} млрд`;
   }
 
-  const millions = Math.round(size / 1e5) / 10;
-  return millions === 0 ? '0' : `${sign}${millions >= 100 ? Math.round(millions) : millions} млн`;
+  if (size >= 1e5) {
+    const millions = Math.round(size / 1e5) / 10;
+    return `${sign}${millions >= 100 ? Math.round(millions) : millions} млн`;
+  }
+
+  return size >= 1e3 ? `${sign}${Math.round(size / 1e3)} тыс` : `${sign}${Math.round(size)}`;
 }
 
 /** The words of the status of a window or of a day (change redesign-pair-page, spec pair-summary «Статус по цене и OI»). */
