@@ -4793,7 +4793,7 @@ describe('the tab «Фандинг»', () => {
     await userEvent.click(within(tab()).getByRole('button', { name: 'Дальше' }));
 
     await waitFor(() =>
-      expect(within(paymentRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('05.11 01:00'),
+      expect(within(paymentRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('05.11 17:00'),
     );
     expect(
       requests

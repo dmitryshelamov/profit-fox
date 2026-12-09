@@ -118,7 +118,8 @@ describe('the window of the catalog of indicators', () => {
 
     await userEvent.type(within(dialog()).getByRole('searchbox'), 'фанд');
 
-    expect(names()).toEqual(['Фандинг, выплаты']);
+    // Change redesign-pair-page, task 7.5: «Прогнозная ставка фандинга» has the text too.
+    expect(names()).toEqual(['Фандинг, выплаты', 'Прогнозная ставка фандинга']);
   });
 
   // Scenario «Убрать индикатор».
