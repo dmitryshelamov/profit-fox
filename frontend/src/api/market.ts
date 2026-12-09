@@ -9,6 +9,8 @@ export type PairChart = Schemas['PairChartResponse'];
 export type PairOpenInterest = Schemas['PairOpenInterestResponse'];
 export type PairLongShort = Schemas['PairLongShortResponse'];
 export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
+export type PairIndicators = Schemas['PairIndicatorsResponse'];
+export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
 export type LiveCandle = Schemas['LiveCandleResponse'];
@@ -111,6 +113,16 @@ export async function getPairOpenInterest(
 export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The key levels and «Индикаторы сейчас» of a pair and the place of its open interest in its year (change
+ * redesign-pair-page, spec pair-summary «Обновление и ответ «Индикаторов сейчас»»): one answer, an empty value as null.
+ */
+export async function getPairIndicators(symbol: string): Promise<PairIndicators> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/indicators', { params: { path: { symbol } } }),
   );
 }
 

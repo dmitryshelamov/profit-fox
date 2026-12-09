@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 
-import type { MarketPair, PairLongShort } from '@/api/market';
+import type { MarketPair, PairIndicators, PairLongShort } from '@/api/market';
 
+import { IndicatorsNow } from './IndicatorsNow';
 import { NoData } from './NoData';
+import { PairLevels } from './PairLevels';
 import { dayWindowOf, PairSummary } from './PairSummary';
 
 /** A block of the column: its title, what stands on its right, and its rows — or that it has no data. */
@@ -30,19 +32,24 @@ function ColumnBlock({
  * with its blocks in a row («Узкий экран»). A block whose data did not come says so in its place and hides no other.
  *
  * The summary reads the window of 24 hours of the answer of the pair (task 4.9); the levels and the indicators come from
- * their request (task 8.5) and until then say that they have no data.
+ * their own request (task 8.5) and say that they have no data until it answers, while it still loads and after it fails.
  */
 export function PairColumn({
   pair,
   longShort,
+  indicators,
   className = '',
 }: {
   /** The answer of the pair: the summary reads its window of 24 hours. */
   readonly pair?: MarketPair;
   /** The long/short ratio of the pair: the summary reads its last point (change redesign-pair-page). */
   readonly longShort?: PairLongShort;
+  /** The key levels and the indicators now of the pair; undefined until they answer and after a failure. */
+  readonly indicators?: PairIndicators;
   readonly className?: string;
 }) {
+  const ready = indicators !== undefined && !indicators.loading ? indicators : undefined;
+  const price = pair?.price == null ? null : Number(pair.price);
   return (
     <aside
       aria-label="Колонка пары"
@@ -53,8 +60,14 @@ export function PairColumn({
           <PairSummary pair={pair} longShort={longShort} />
         ) : undefined}
       </ColumnBlock>
-      <ColumnBlock title="Ключевые уровни" />
-      <ColumnBlock title="Индикаторы сейчас" />
+      <ColumnBlock title="Ключевые уровни">
+        {ready && ready.levels.length > 0 && price !== null && price > 0 ? (
+          <PairLevels levels={ready.levels} price={price} />
+        ) : undefined}
+      </ColumnBlock>
+      <ColumnBlock title="Индикаторы сейчас">
+        {ready && ready.rsi.length > 0 ? <IndicatorsNow indicators={ready} /> : undefined}
+      </ColumnBlock>
     </aside>
   );
 }

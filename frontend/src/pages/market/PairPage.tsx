@@ -5,8 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { listPairIdeas } from '@/api/ideas';
 import {
   getMarketPair,
+  getPairIndicators,
   getPairLongShort,
   type MarketPair,
+  type PairIndicators,
   type PairLongShort,
   pairPumps,
   pairPumpsKey,
@@ -82,6 +84,16 @@ export function PairPage({
   // A read that failed shows nothing of before (spec pair-page-layout «Сбой одного источника»): TanStack keeps the data of
   // the last answer, and the tile, the row of the windows and the row of the summary would hold them.
   const ratio = longShort.isError ? undefined : longShort.data;
+  // The key levels, «Индикаторы сейчас» and the place of the open interest (change redesign-pair-page, spec pair-summary):
+  // counted on the server at least every 5 minutes, asked with the header so that a failure is asked again at the next
+  // renewal; a failure shows nothing of before, as the ratio.
+  const indicatorsRead = useQuery({
+    queryKey: ['pair-indicators', symbol],
+    queryFn: () => getPairIndicators(symbol),
+    enabled: pair.data !== undefined && pair.data !== null,
+    refetchInterval: marketRefreshMs,
+  });
+  const indicators = indicatorsRead.isError ? undefined : indicatorsRead.data;
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
@@ -113,6 +125,7 @@ export function PairPage({
         pair={pair.data}
         problem={pair.error?.message ?? null}
         longShort={ratio}
+        interestPlace={indicators?.interestPlace}
       />
       <PairBody
         key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
@@ -120,6 +133,7 @@ export function PairPage({
         share={share}
         pair={pair.data ?? undefined}
         longShort={ratio}
+        indicatorsNow={indicators}
         tabs={tabs}
         tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
@@ -145,6 +159,7 @@ function PairBody({
   share,
   pair,
   longShort,
+  indicatorsNow,
   tabs,
   tab,
   tradingOpen,
@@ -163,6 +178,8 @@ function PairBody({
   readonly pair: MarketPair | undefined;
   /** The long/short ratio of the pair, until it answers undefined (change redesign-pair-page). */
   readonly longShort: PairLongShort | undefined;
+  /** The key levels and the indicators now of the pair, until they answer undefined (change redesign-pair-page). */
+  readonly indicatorsNow: PairIndicators | undefined;
   /** The tabs of the page and the one open. */
   readonly tabs: readonly { value: PairTab; label: string }[];
   readonly tab: PairTab;
@@ -279,6 +296,7 @@ function PairBody({
         <PairColumn
           pair={pair}
           longShort={longShort}
+          indicators={indicatorsNow}
           className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
         />
       </div>

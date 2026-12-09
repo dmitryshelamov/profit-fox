@@ -35,12 +35,15 @@ function Tile({
   tone = 'text-text',
   extra,
   extraTone = '',
+  under,
 }: {
   readonly title: string;
   readonly value: string;
   readonly tone?: string;
   readonly extra?: string;
   readonly extraTone?: string;
+  /** A quiet line under the value, with its own name. */
+  readonly under?: { readonly label: string; readonly text: string };
 }) {
   return (
     <div role="group" className="flex flex-col gap-1">
@@ -51,6 +54,11 @@ function Tile({
         {value}
         {extra !== undefined && <span className={`ml-2 text-[12px] ${extraTone}`}>{extra}</span>}
       </span>
+      {under && (
+        <span aria-label={under.label} className="text-[11px] whitespace-nowrap text-faint">
+          {under.text}
+        </span>
+      )}
     </div>
   );
 }
@@ -113,12 +121,18 @@ export function PairHeader({
   pair,
   problem,
   longShort,
+  interestPlace,
 }: {
   readonly symbol: string;
   readonly pair: MarketPair | undefined;
   readonly problem: string | null;
   /** The long/short ratio of the pair (change redesign-pair-page); undefined until it answers or for a share. */
   readonly longShort?: PairLongShort;
+  /**
+   * The share of the daily values of the open interest of the year the current one is over (spec pair-summary «Место OI за
+   * год»); none for a pair with fewer than 30 of them.
+   */
+  readonly interestPlace?: number | string | null;
 }) {
   const now = useNow();
 
@@ -178,7 +192,18 @@ export function PairHeader({
             </>
           ) : (
             <>
-              <Tile title="OI" value={amountText(pair.openInterestUsdt)} />
+              <Tile
+                title="OI"
+                value={amountText(pair.openInterestUsdt)}
+                {...(interestPlace == null
+                  ? {}
+                  : {
+                      under: {
+                        label: 'Место OI за год',
+                        text: `выше ${Math.round(Number(interestPlace) * 100)} % за год`,
+                      },
+                    })}
+              />
               <Tile title="Фандинг" value={rateText(pair.fundingRate)} tone="text-warn" />
               <Tile
                 title="До выплаты"
