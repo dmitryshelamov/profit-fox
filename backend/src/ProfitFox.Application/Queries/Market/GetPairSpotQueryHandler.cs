@@ -17,7 +17,8 @@ namespace ProfitFox.Application.Queries.Market;
 ///     The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot; design.md, decisions 6 and 10). The
 ///     contract is that of the snapshot of the header — its turnover of 24 hours, the net buys of its windows of 1, 4 and 24
 ///     hours and its open interest —, so that the tab tells the figures the header does. The catalog finds the spot pair and
-///     the USDC perpetual of the coin; the spot is read as 288 candles of <c>5m</c> with their buy volume, the basis from the
+///     the USDC perpetual of the coin — the catalog read under the limit of the page and kept 5 minutes for all pairs —; the
+///     spot is read as 288 candles of <c>5m</c> with their buy volume, the basis from the
 ///     last 10 closed minutes of both markets, the USDC perpetual by its last point of open interest. The answer is kept 60
 ///     seconds, one that still loads 5 seconds; a failure of the service is that of the request. A share of MOEX has an
 ///     empty answer and nothing is asked (decision 12).
@@ -35,6 +36,11 @@ internal sealed class GetPairSpotQueryHandler(
     ///     How long the answer of a pair is kept.
     /// </summary>
     public static readonly TimeSpan Keep = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    ///     How long the catalog read is kept for all pairs.
+    /// </summary>
+    public static readonly TimeSpan CatalogKeep = TimeSpan.FromMinutes(5);
 
     private const int SpotCandles = 288;
     private const int BasisMinutes = 10;
@@ -83,19 +89,19 @@ internal sealed class GetPairSpotQueryHandler(
     {
         DateTimeOffset now = time.GetUtcNow();
         IReadSteps steps = (reads ?? new PageReads(time)).Of(symbol);
-        CoinInstruments? coin = (await catalog.Coins(CancellationToken.None)).Of(symbol);
+        CoinInstruments? coin = (await memory.Get("spot-catalog", CatalogKeep, () => Catalog(steps), null, CancellationToken.None)).Of(symbol);
         MarketPair? snapshot = (await market.FindAsync(symbol, CancellationToken.None))?.Pair;
         Instrument? spot = coin?.Spot;
         Instrument? usdc = coin?.UsdcPerpetual;
 
-        Task<RecentRead<HistoryCandle>> contractMinutes = Within(steps, "spot-basis-contract", token => history.Candles(pair.Id, Minute, now, BasisMinutes, token));
+        // The minutes of the contract serve the basis only (review of group 9): without a spot pair they are not read.
+        Task<RecentRead<HistoryCandle>> contractMinutes = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-basis-contract", token => history.Candles(pair.Id, Minute, now, BasisMinutes, token));
         Task<RecentRead<HistoryCandle>> spotMinutes = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-basis-spot", token => history.Candles(spot.Id, Minute, now, BasisMinutes, token));
         Task<RecentRead<HistoryCandle>> spotCandles = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-candles", token => history.Candles(spot.Id, FiveMinutes, now, SpotCandles, token));
         Task<RecentRead<OpenInterestPoint>> usdcInterest = usdc is null ? Task.FromResult(RecentRead<OpenInterestPoint>.StillLoading) : Within(steps, "spot-usdc-oi", token => history.OpenInterest(usdc.Id, FiveMinutes, now, 3, token, steps));
         await Task.WhenAll(contractMinutes, spotMinutes, spotCandles, usdcInterest);
 
-        bool loading = (await contractMinutes).Loading
-            || (spot is not null && ((await spotMinutes).Loading || (await spotCandles).Loading))
+        bool loading = (spot is not null && ((await contractMinutes).Loading || (await spotMinutes).Loading || (await spotCandles).Loading))
             || (usdc is not null && (await usdcInterest).Loading);
 
         (decimal? basis, DateTimeOffset? minute) = spot is null ? (null, null) : Basis((await contractMinutes).Items, (await spotMinutes).Items, now);
@@ -121,6 +127,24 @@ internal sealed class GetPairSpotQueryHandler(
             spotTurnover,
             periods,
             Interest(symbol, snapshot, usdc, usdc is null ? null : await usdcInterest));
+    }
+
+    // The catalog under the limit of the page (review of group 9): out of time, or cut by the timeout of its client, it is a
+    // service that did not answer, as in ChartPairs.
+    private async Task<CoinIndex> Catalog(IReadSteps steps)
+    {
+        try
+        {
+            return await steps.Run("catalog", token => catalog.Coins(token), CancellationToken.None);
+        }
+        catch (ReadTimedOutException exception)
+        {
+            throw new HistoryUnavailableException($"The instrument catalog of the market-data service did not answer in {(long)PageReads.Limit.TotalSeconds} s.", exception, dropped: true);
+        }
+        catch (OperationCanceledException exception)
+        {
+            throw new HistoryUnavailableException("The instrument catalog of the market-data service did not answer in the time of its client.", exception, dropped: true);
+        }
     }
 
     // The basis of the closes of the last closed minute both markets traded in; none when the last minute of one of them is
