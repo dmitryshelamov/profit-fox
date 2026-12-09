@@ -31,6 +31,11 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // decision 3): the points come less often than the minutes.
     private static readonly TimeSpan InterestStartGrace = TimeSpan.FromMinutes(15);
 
+    // The least part of a window the span between its point of open interest at the start and the newest point must cover
+    // for the change of the window (change redesign-pair-page, design.md, decision 5): with a point every 5 minutes a short
+    // window could else hold a change of a few minutes against the change of the price over all of it.
+    private const double InterestCover = 0.5;
+
     // The least part of the volume of a window whose buy volume must be known for its share of buys (change
     // add-pair-window-stats, design.md, decision 2): the minutes of the catch-up older than 4–8 hours come without it.
     private const decimal BuyShareCover = 0.9m;
@@ -366,13 +371,16 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
                 continue;
             }
 
-            // The change of the open interest is over the window (change redesign-pair-page, review of group 4): from the point
-            // at its start, no older than the start by the grace, to the newest point, which lies inside the window. A window
-            // with no point inside it — one of 5 minutes after a point 12 minutes old — has none, and so no status.
+            // The change of the open interest is over the window (change redesign-pair-page, design.md, decision 5): from the
+            // point at its start, no older than the start by the grace, to the newest point, which lies inside the window and
+            // is no older than the end by the grace, over a span of at least half the window. Otherwise the window has none —
+            // one of 5 minutes after a point 12 minutes old, one of 15 minutes whose points are 4 minutes apart — and so no
+            // status.
             DateTimeOffset start = end - length;
             OpenInterestPoint? atStart = pair.InterestAtOrBefore(start) is { } earlier && earlier.Time >= start - InterestStartGrace ? earlier : null;
             OpenInterestPoint? first = atStart ?? pair.InterestFirstAfter(start, InterestStartGrace);
-            decimal? interest = newest is not null && newest.Time > start && first is { Value: > 0 } && first.Time < newest.Time ? newest.Value / first.Value - 1 : null;
+            bool covered = newest is not null && first is not null && newest.Time > start && newest.Time - first.Time >= length * InterestCover;
+            decimal? interest = covered && first is { Value: > 0 } ? newest!.Value / first.Value - 1 : null;
             decimal funding = pair.Payments.Where(payment => payment.Time > start && payment.Time <= end).Sum(payment => payment.Rate);
             windows[index] = Sums(minutes, moment, change) with { Minutes = lengthMinutes, OpenInterestChange = interest, FundingSum = funding };
         }
