@@ -66,7 +66,7 @@ public static class IndicatorsNow
     ///     highest down, with their distance from <paramref name="price" />; one price that is several of them is one level with
     ///     all of them. A term the candles do not cover — a pair younger than it — has none.
     /// </summary>
-    public static IReadOnlyList<KeyLevel> Levels(IReadOnlyList<ClosedCandle> hours, decimal price)
+    public static IReadOnlyList<KeyLevel> Levels(IReadOnlyList<ClosedCandle> hours, decimal price, DateTimeOffset? since = null)
     {
         if (hours.Count == 0 || price <= 0)
         {
@@ -171,6 +171,11 @@ public static class IndicatorsNow
         DateTimeOffset start = candles[^1].CloseTime - term;
         ClosedCandle? before = candles.LastOrDefault(candle => candle.CloseTime <= start);
         return before is { Close: > 0 } ? (candles[^1].Close / before.Close) - 1 : null;
+    }
+
+    public static decimal? ChangeAgainst(IReadOnlyList<ClosedCandle> pair, IReadOnlyList<ClosedCandle> btc, TimeSpan term)
+    {
+        throw new NotImplementedException();
     }
 
     /// <summary>

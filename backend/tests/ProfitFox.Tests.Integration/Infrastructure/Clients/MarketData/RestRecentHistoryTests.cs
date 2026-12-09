@@ -369,6 +369,33 @@ public sealed class RestRecentHistoryTests
     }
 
     /// <summary>
+    ///     Change redesign-pair-page, review of group 8: the open interest of a year for «Место OI за год» is read under the
+    ///     limit of the page of each attempt, as the open interest of the chart.
+    /// </summary>
+    [Test]
+    public async Task A_History_of_the_open_interest_of_a_year_that_hangs_ends_at_the_limit_of_the_page()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        var clock = new FakeTimeProvider(Midnight.AddHours(12).AddMinutes(34));
+        server.Data.Time = clock;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.Data.BeforeInterest = async (_, cancellation) =>
+        {
+            asked.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellation);
+        };
+        var reads = new PageReads(clock, new TypedLogger<PageReads>(new ListLogger()));
+        var history = new RestRecentHistory(server.Http, server.Channel, clock);
+
+        Task<RecentRead<OpenInterestPoint>> read = history.OpenInterestPoints("btc", TimeSpan.FromDays(1), clock.GetUtcNow(), 366, CancellationToken.None, reads.Of("BTCUSDT"));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(PageReads.Limit);
+        ReadTimedOutException? outOfTime = Assert.ThrowsAsync<ReadTimedOutException>(async () => await read.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.That(outOfTime!.Step, Is.EqualTo("oi-history"));
+    }
+
+    /// <summary>
     ///     Task 23.2: the REST of open interest that hangs ends at the limit of the page as well.
     /// </summary>
     [Test]

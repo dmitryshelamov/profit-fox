@@ -53,7 +53,8 @@ public interface IRecentHistory
     ///     add-idea-score, design.md, decision 6). More than 1000 intervals are read in several windows, as the candles.
     /// </summary>
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
-    Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation);
+    /// <exception cref="Exceptions.ReadTimedOutException">An attempt did not end within the limit of <paramref name="steps" />.</exception>
+    Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null);
 
     /// <summary>
     ///     The points of the long/short ratio of the pair at times in [<paramref name="from" />, <paramref name="to" />), one

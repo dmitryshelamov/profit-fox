@@ -428,7 +428,7 @@ public sealed class FakeRecentHistory : IRecentHistory
         throw new NotSupportedException("The ideas read no long/short ratio.");
     }
 
-    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
         lock (Asked)
         {

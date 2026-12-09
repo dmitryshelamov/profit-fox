@@ -217,7 +217,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     ///     «OI» sees the point a backtest sees. An interval without a point has none. Read as the candles are, in windows of at
     ///     most <see cref="MaxLimit" /> intervals; one that is still loading makes the whole read so.
     /// </summary>
-    public async Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+    public async Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
         DateTimeOffset to = Floor(before, interval);
         DateTimeOffset from = to - (interval * Math.Max(count, 1));

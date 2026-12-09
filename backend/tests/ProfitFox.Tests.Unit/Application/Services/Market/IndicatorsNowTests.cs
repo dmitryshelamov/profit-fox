@@ -61,6 +61,33 @@ public sealed class IndicatorsNowTests
         Assert.That(levels.SelectMany(level => level.Marks).Select(mark => mark.Days).Distinct(), Is.EquivalentTo(new[] { 1, 7 }));
     }
 
+    // Review of group 8: the term of 30 days is told by the start of the history of the pair, not by its first hour, which
+    // may have had no trades.
+    [Test]
+    public void A_first_hour_without_trades_keeps_the_levels_of_30_days()
+    {
+        List<ClosedCandle> hours = Hours(720, index => (240m + (index % 5), 230m - (index % 7)));
+        DateTimeOffset since = hours[0].OpenTime;
+        hours.RemoveAt(0);
+
+        IReadOnlyList<KeyLevel> levels = IndicatorsNow.Levels(hours, 238.42m, since);
+
+        Assert.That(levels.SelectMany(level => level.Marks).Select(mark => mark.Days).Distinct(), Is.EquivalentTo(new[] { 1, 7, 30 }));
+        Assert.That(IndicatorsNow.Levels(hours, 238.42m, since.AddHours(1)).SelectMany(level => level.Marks).Select(mark => mark.Days), Has.None.EqualTo(30), "a pair younger than 30 days");
+    }
+
+    // Review of group 8: the pair and BTCUSDT are compared over one span — up to the last hour both have.
+    [Test]
+    public void Against_btc_both_end_at_the_last_hour_both_have()
+    {
+        List<ClosedCandle> pair = Hours(721, _ => (101m, 99m), close: index => index == 720 ? 120m : index == 720 - 168 ? 100m : index == 719 ? 110m : index == 719 - 168 ? 100m : 100m);
+        List<ClosedCandle> btc = Hours(720, _ => (101m, 99m), close: index => index == 719 ? 105m : 100m, start: pair[0].OpenTime);
+
+        decimal? against = IndicatorsNow.ChangeAgainst(pair, btc, 7 * Day);
+
+        Assert.That(against, Is.EqualTo(0.10m - 0.05m), "the hour of the pair BTC has no candle of yet is left out");
+    }
+
     // Design.md, decision 9: RSI is the one of the node «rsi» on the same closes.
     [Test]
     public void Rsi_is_that_of_the_node_on_the_same_closes()
