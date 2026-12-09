@@ -501,7 +501,7 @@ describe('the windows of a pair', () => {
   // Scenario «Таблица пары».
   it('shows a table of six rows and seven windows under the header, its 24 hours as the header', async () => {
     windowRoutes(windowsOfSol());
-    renderApp('/market/SOLUSDT');
+    renderApp('/market/SOLUSDT?tab=windows');
 
     const table = await screen.findByRole('table', { name: 'Окна пары' });
     expect(
@@ -576,7 +576,7 @@ describe('the windows of a pair', () => {
 
   it('colours the price and the open interest by their sign and the share of buys by its side of 50 %', async () => {
     windowRoutes(windowsOfSol());
-    renderApp('/market/SOLUSDT');
+    renderApp('/market/SOLUSDT?tab=windows');
 
     await screen.findByRole('table', { name: 'Окна пары' });
     expect(windowCell('Цена', 1)).toHaveClass('text-ok');
@@ -605,7 +605,7 @@ describe('the windows of a pair', () => {
           : window,
     );
     windowRoutes(windows);
-    renderApp('/market/SOLUSDT');
+    renderApp('/market/SOLUSDT?tab=windows');
 
     await screen.findByRole('table', { name: 'Окна пары' });
     expect(windowRow('Доля покупок')).toEqual(['—', '55 %', '—', '—', '—', '—', '—']);
@@ -615,7 +615,7 @@ describe('the windows of a pair', () => {
 
   it('shows no table while the snapshot has no windows', async () => {
     windowRoutes(null);
-    renderApp('/market/SOLUSDT');
+    renderApp('/market/SOLUSDT?tab=windows');
 
     expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
     expect(screen.queryByRole('table', { name: 'Окна пары' })).toBeNull();
@@ -1898,7 +1898,7 @@ describe('the ideas of a pair', () => {
     expect(table.getByRole('row', { name: /long-1$/ })).toHaveTextContent(
       /открыта · \d+ ч \d+ мин/,
     );
-    expect(screen.getByRole('heading', { name: /Идеи пары/ })).toHaveTextContent('4');
+    expect(screen.getByRole('tab', { name: /^Идеи/ })).toHaveTextContent('4');
   });
 
   // Task 20.8: «Вход, UTC+3», «Выход» and «Итог» stay on one line; the strategy gives way.

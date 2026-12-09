@@ -4,7 +4,6 @@ import { useEffect } from 'react';
 import { type IdeaChoices, listPairIdeas } from '@/api/ideas';
 import { IdeaChoiceRow, storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { pairColumns } from '@/pages/ideas/ideaColumns';
-import { SectionTitle } from '@/shared/ui/Page';
 import { PagedTable } from '@/shared/ui/PagedTable';
 import { Pager } from '@/shared/ui/Pager';
 import { useListSettings } from '@/shared/ui/useListSettings';
@@ -95,8 +94,8 @@ export function PairIdeas({
 
   return (
     <section aria-label="Идеи пары" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <SectionTitle title="Идеи пары" count={ideas.data ? Number(ideas.data.total) : undefined} />
+      {/* The number of the ideas stands on the tab «Идеи» (spec market-overview «Идеи пары», «Число на вкладке»). */}
+      <div className="flex flex-wrap items-center justify-end gap-4">
         {!nothing && (
           <IdeaChoiceRow
             kind="pair"

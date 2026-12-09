@@ -1,18 +1,20 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { listPairIdeas } from '@/api/ideas';
-import { getMarketPair, pairPumps, pairPumpsKey } from '@/api/market';
+import { getMarketPair, type MarketPair, pairPumps, pairPumpsKey } from '@/api/market';
 import { Page } from '@/shared/ui/Page';
+import { Tabs } from '@/shared/ui/Tabs';
 
 import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
+import { NoData } from './pair/NoData';
 import { PairHeader } from './pair/PairHeader';
 import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
 import { PairWindows } from './pair/PairWindows';
-import type { PairSearch } from './pair/search';
+import { type PairSearch, type PairTab, pairTabs } from './pair/search';
 import { useChartHistory } from './pair/useChartHistory';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
@@ -20,29 +22,54 @@ import { useLiveCandle } from './useLiveCandle';
 export { untilPayment } from './pair/PairHeader';
 export { clean, type PairSearch, pairSearch } from './pair/search';
 
+/** How the page changes its address: a new entry of the history, or in place of the one shown. */
+export type OnPairSearch = (change: PairSearch, options?: { readonly replace?: boolean }) => void;
+
 /**
  * The page of a pair (spec market-overview «Страница пары», «График пары», «Живая свеча», «Идеи на графике», «OI и
- * фандинг под графиком», «Идеи пары»): the numbers of the pair, the chart of the timeframe of the address with the live
- * candle, the marks and lines of its ideas, and the table of its ideas. A pair outside the set has no page.
+ * фандинг под графиком», «Идеи пары»; spec pair-page-layout): the numbers of the pair, the chart of the timeframe of the
+ * address with the live candle, the marks and lines of its ideas, and the tabs under it with the table of its ideas and
+ * its windows. A pair outside the set has no page.
  */
 export function PairPage({
   symbol,
   timeframe,
   idea,
   page,
+  tab,
   onSearch,
 }: {
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea?: string;
   readonly page?: number;
-  readonly onSearch: (change: PairSearch) => void;
+  readonly tab?: PairSearch['tab'];
+  readonly onSearch: OnPairSearch;
 }) {
   const pair = useQuery({
     queryKey: ['market-pair', symbol],
     queryFn: () => getMarketPair(symbol),
     refetchInterval: marketRefreshMs,
   });
+  const known = pair.data !== undefined || pair.isError;
+  const share = pair.data?.exchange === 'tinvest';
+  // A share of MOEX has «Идеи» and «Окна» only (design.md, decision 12).
+  const tabs = pairTabs.filter((item) => !share || item.share);
+  // An address with a chosen idea opens «Идеи» whatever tab it names (spec «Вкладка в адресе»): the page is opened on
+  // «Идеи» and the tab leaves the address; a tab clicked after that opens beside the idea.
+  const [landing, setLanding] = useState(idea !== undefined && tab !== undefined);
+  const shown: PairTab =
+    !landing && tab !== undefined && tabs.some((item) => item.value === tab) ? tab : 'ideas';
+  const search = useRef(onSearch);
+  search.current = onSearch;
+  useEffect(() => {
+    if (landing && tab === undefined) {
+      setLanding(false);
+    } else if (tab !== undefined && (landing || (known && shown !== tab))) {
+      // The tab the page does not open — that of a pair on a share, or one beside an idea led to — leaves the address.
+      search.current({ tab: undefined }, { replace: true });
+    }
+  }, [landing, tab, known, shown]);
 
   if (pair.data === null) {
     return (
@@ -59,15 +86,16 @@ export function PairPage({
   }
 
   // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
-  const share = pair.data?.exchange === 'tinvest';
   return (
     <Page>
       <PairHeader symbol={symbol} pair={pair.data} problem={pair.error?.message ?? null} />
-      {pair.data && <PairWindows symbol={symbol} pair={pair.data} />}
       <PairBody
         key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
-        known={pair.data !== undefined || pair.isError}
+        known={known}
         share={share}
+        pair={pair.data ?? undefined}
+        tabs={tabs}
+        tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
         symbol={symbol}
         timeframe={timeframe}
@@ -89,6 +117,9 @@ const chartIdeasMost = 200;
 function PairBody({
   known,
   share,
+  pair,
+  tabs,
+  tab,
   tradingOpen,
   symbol,
   timeframe,
@@ -102,12 +133,16 @@ function PairBody({
    */
   readonly known: boolean;
   readonly share: boolean;
+  readonly pair: MarketPair | undefined;
+  /** The tabs of the page and the one open. */
+  readonly tabs: readonly { value: PairTab; label: string }[];
+  readonly tab: PairTab;
   readonly tradingOpen: boolean;
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea: string | null;
   readonly page: number | undefined;
-  readonly onSearch: (change: PairSearch) => void;
+  readonly onSearch: OnPairSearch;
 }) {
   const live = useLiveCandle(symbol, timeframe);
   const history = useChartHistory({ symbol, timeframe, known, share, live });
@@ -181,7 +216,34 @@ function PairBody({
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
         />
       </ChartBlock>
-      <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
+      {known && (
+        // The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so
+        // the chart stays as it is.
+        <section className="flex flex-col gap-4">
+          <Tabs
+            label="Вкладки пары"
+            className="border-b border-line"
+            value={tab}
+            tabs={tabs.map((item) => ({
+              value: item.value,
+              label: item.label,
+              ...(item.value === 'ideas' && ideasState.ideas.data
+                ? { count: Number(ideasState.ideas.data.total) }
+                : {}),
+            }))}
+            onChange={(next) => onSearch({ tab: next === 'ideas' ? undefined : next })}
+          />
+          <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
+            {tab === 'ideas' ? (
+              <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
+            ) : tab === 'windows' ? (
+              pair && <PairWindows symbol={symbol} pair={pair} />
+            ) : (
+              <NoData />
+            )}
+          </div>
+        </section>
+      )}
     </>
   );
 }

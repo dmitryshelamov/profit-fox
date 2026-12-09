@@ -12,6 +12,7 @@ import {
   fundingSumText,
   signTone,
 } from '../format';
+import { NoData } from './NoData';
 
 type PairWindow = NonNullable<MarketPair['windows']>[number];
 
@@ -37,7 +38,7 @@ export function PairWindows({
 }) {
   const windows = pair.windows ?? [];
   if (windows.length === 0) {
-    return null;
+    return <NoData />;
   }
 
   const share = pair.exchange === 'tinvest';

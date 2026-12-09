@@ -233,7 +233,13 @@ const pairRoute = createRoute({
         timeframe={search.timeframe ?? '1h'}
         idea={search.idea}
         page={search.page}
-        onSearch={(change) => void navigate({ search: (old) => clean({ ...old, ...change }) })}
+        tab={search.tab}
+        onSearch={(change, options) =>
+          void navigate({
+            search: (old) => clean({ ...old, ...change }),
+            replace: options?.replace ?? false,
+          })
+        }
       />
     );
   },

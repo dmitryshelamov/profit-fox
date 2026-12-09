@@ -326,7 +326,7 @@ describe('the windows of a share of MOEX', () => {
       fundingSum: null,
     }));
     routes(share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, windows }));
-    renderApp('/market/SBER?timeframe=4h');
+    renderApp('/market/SBER?timeframe=4h&tab=windows');
 
     const table = await screen.findByRole('table', { name: 'Окна пары' });
     expect(
