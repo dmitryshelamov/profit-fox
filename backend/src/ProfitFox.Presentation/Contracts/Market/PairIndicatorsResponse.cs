@@ -21,7 +21,25 @@ public sealed record PairIndicatorsResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Order,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] AgainstBtcResponse? AgainstBtc,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Volatility,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? InterestPlace);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? InterestPlace)
+{
+    /// <summary>
+    ///     The place of the daily RSI in its year (spec «Место дневного RSI за год»), null for fewer than 30 values.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public RsiPlaceResponse? RsiPlace { get; init; }
+
+    /// <summary>
+    ///     The volatility of a year of <c>BTCUSDT</c>, a fraction; null on the page of <c>BTCUSDT</c> and of a share.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public double? BtcVolatility { get; init; }
+}
+
+/// <summary>
+///     The share of the daily values of RSI of the year below the current one, a fraction, and how many values the year has.
+/// </summary>
+public sealed record RsiPlaceResponse(double Share, int Days);
 
 /// <summary>
 ///     A key level: its price, its distance from the price, a fraction, and what it is — <c>high</c> or <c>low</c> of 1, 7

@@ -41,6 +41,12 @@ public enum SmaOrder
 }
 
 /// <summary>
+///     The place of the current daily RSI in its year: the share of the values below it, a fraction, and how many values the
+///     year has — fewer than 365 for a younger pair.
+/// </summary>
+public sealed record RsiPlace(decimal Share, int Days);
+
+/// <summary>
 ///     The key levels and «Индикаторы сейчас» of a pair counted from its candles (change redesign-pair-page, spec
 ///     pair-summary; design.md, decision 9): pure functions of the closed candles of 1h and 1d, of those of <c>BTCUSDT</c>
 ///     and of the daily points of open interest. An empty value is null.
@@ -119,6 +125,53 @@ public static class IndicatorsNow
 
         // As the node gives it: the double of the package as a decimal, none when it is not finite.
         return list.Count > 0 && list[^1].Rsi is { } rsi && double.IsFinite(rsi) ? (decimal)rsi : null;
+    }
+
+    /// <summary>
+    ///     The RSI of every close the period allows, as the node gives them, oldest first; the last one is that of
+    ///     <see cref="Rsi" />.
+    /// </summary>
+    public static IReadOnlyList<decimal> RsiSeries(IReadOnlyList<decimal> closes, int period = RsiPeriod)
+    {
+        if (closes.Count <= period)
+        {
+            return [];
+        }
+
+        var list = new RsiList(period);
+        DateTime time = DateTime.UnixEpoch;
+        foreach (decimal close in closes)
+        {
+            list.Add(time, (double)close);
+            time = time.AddMinutes(1);
+        }
+
+        List<decimal> series = [];
+        for (int index = 0; index < list.Count; index++)
+        {
+            if (list[index].Rsi is { } rsi && double.IsFinite(rsi))
+            {
+                series.Add((decimal)rsi);
+            }
+        }
+
+        return series;
+    }
+
+    /// <summary>
+    ///     The share of the last 365 values, the last one among them, that are below the last one, and how many there were
+    ///     (spec pair-summary «Место дневного RSI за год»); null for fewer than 30.
+    /// </summary>
+    public static RsiPlace? Place(IReadOnlyList<decimal> values)
+    {
+        IReadOnlyList<decimal> year = [.. values.TakeLast(365)];
+        if (year.Count < 30)
+        {
+            return null;
+        }
+
+        decimal current = year[^1];
+        return new RsiPlace((decimal)year.Count(value => value < current) / year.Count, year.Count);
     }
 
     /// <summary>
@@ -221,7 +274,8 @@ public static class IndicatorsNow
     }
 
     /// <summary>
-    ///     The standard deviation of the daily changes of the last 30 days, of the population; null for fewer than 30 changes.
+    ///     The volatility of a year: the standard deviation of the daily changes of the last 30 days, of the population, times
+    ///     √365 (spec pair-summary «Пара против BTC»); null for fewer than 30 changes.
     /// </summary>
     public static decimal? Volatility(IReadOnlyList<ClosedCandle> days)
     {
@@ -239,8 +293,9 @@ public static class IndicatorsNow
             return null;
         }
 
+        // A rate of a year (change redesign-pair-page, decision 13): the deviation of a day times √365.
         double mean = changes.Average();
-        return (decimal)Math.Sqrt(changes.Sum(change => Math.Pow(change - mean, 2)) / changes.Count);
+        return (decimal)(Math.Sqrt(changes.Sum(change => Math.Pow(change - mean, 2)) / changes.Count) * Math.Sqrt(365));
     }
 
     /// <summary>

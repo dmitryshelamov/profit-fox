@@ -33,6 +33,17 @@ public sealed record PairIndicatorsInternal(
     ///     it is kept as briefly as a failure.
     /// </summary>
     public bool Partial { get; init; }
+
+    /// <summary>
+    ///     The place of the daily RSI in its year (spec «Место дневного RSI за год»); null for fewer than 30 values.
+    /// </summary>
+    public RsiPlace? RsiPlace { get; init; }
+
+    /// <summary>
+    ///     The volatility of a year of <c>BTCUSDT</c>, under that of the pair; none on the page of <c>BTCUSDT</c> and of a
+    ///     share.
+    /// </summary>
+    public decimal? BtcVolatility { get; init; }
 }
 
 /// <summary>

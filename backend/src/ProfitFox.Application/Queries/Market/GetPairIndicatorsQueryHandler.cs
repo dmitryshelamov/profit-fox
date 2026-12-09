@@ -110,7 +110,12 @@ internal sealed class GetPairIndicatorsQueryHandler(
             IndicatorsNow.Order(price, sma50, sma200),
             against,
             IndicatorsNow.Volatility(read.Days),
-            interest is null ? null : IndicatorsNow.InterestPlace(interest)) { Partial = partial };
+            interest is null ? null : IndicatorsNow.InterestPlace(interest))
+        {
+            Partial = partial,
+            RsiPlace = IndicatorsNow.Place(IndicatorsNow.RsiSeries(dayCloses)),
+            BtcVolatility = btc is { } days ? IndicatorsNow.Volatility(days.Days) : null
+        };
     }
 
     // The closed candles of 1h and 1d of a pair; null while the service loads them.

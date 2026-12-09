@@ -180,7 +180,11 @@ public static class MarketResponses
             },
             indicators.AgainstBtc is { } btc ? new AgainstBtcResponse((double?)btc.Change7d, (double?)btc.Change30d, (double?)btc.Correlation, (double?)btc.Beta) : null,
             (double?)indicators.Volatility,
-            (double?)indicators.InterestPlace);
+            (double?)indicators.InterestPlace)
+        {
+            RsiPlace = indicators.RsiPlace is { } place ? new RsiPlaceResponse((double)place.Share, place.Days) : null,
+            BtcVolatility = (double?)indicators.BtcVolatility
+        };
     }
 
     public static PairLongShortResponse Of(string symbol, PairLongShortInternal ratio)
