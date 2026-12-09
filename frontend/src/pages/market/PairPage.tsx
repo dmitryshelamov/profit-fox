@@ -79,6 +79,9 @@ export function PairPage({
     enabled: pair.data !== undefined && pair.data !== null && !share,
     refetchInterval: marketRefreshMs,
   });
+  // A read that failed shows nothing of before (spec pair-page-layout «Сбой одного источника»): TanStack keeps the data of
+  // the last answer, and the tile, the row of the windows and the row of the summary would hold them.
+  const ratio = longShort.isError ? undefined : longShort.data;
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
@@ -109,14 +112,14 @@ export function PairPage({
         symbol={symbol}
         pair={pair.data}
         problem={pair.error?.message ?? null}
-        longShort={longShort.data}
+        longShort={ratio}
       />
       <PairBody
         key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
         known={known}
         share={share}
         pair={pair.data ?? undefined}
-        longShort={longShort.data}
+        longShort={ratio}
         tabs={tabs}
         tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
