@@ -18,6 +18,7 @@ using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Ideas.Converters;
 using ProfitFox.Presentation.Contracts.Market;
 using ProfitFox.Presentation.Contracts.Market.Converters;
+using ProfitFox.Presentation.Logging;
 
 namespace ProfitFox.Presentation.Controllers;
 
@@ -27,7 +28,7 @@ namespace ProfitFox.Presentation.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pairs, ILogger<MarketController> logger) : ControllerBase
+public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pairs, ILogger<MarketController> logger, MarketDataJournal journal) : ControllerBase
 {
     /// <summary>
     ///     What the page reads when the market-data service does not answer (change redesign-pair-page, defect 3b of the
@@ -408,7 +409,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
         }
         catch (HistoryUnavailableException exception)
         {
-            logger.LogWarning(exception, "The live candle of {Symbol} is refused: the market-data service did not answer.", symbol);
+            Write(exception, "live");
             await Results.Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway).ExecuteAsync(HttpContext);
             return;
         }
@@ -438,7 +439,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
         catch (Exception exception) when (!cancellation.IsCancellationRequested)
         {
             // The feed failed: the page is told, the stream ends, and the page connects again.
-            logger.LogWarning(exception, "The live candle of {Symbol} ended: its feed failed.", symbol);
+            Write(exception, "live");
             await Response.WriteAsync($"event: error\ndata: {JsonSerializer.Serialize(new { message = ServiceDown }, Json)}\n\n", cancellation);
             await Response.Body.FlushAsync(cancellation);
         }
@@ -461,8 +462,17 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
         }
         catch (HistoryUnavailableException exception)
         {
-            logger.LogWarning(exception, "A read of the market-data service failed: {Path}.", Request.Path.Value);
+            Write(exception, (HttpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? Request.Path.Value ?? "");
             return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    // A failed read goes to the journal once a minute for each route, with its stack (review of the stand).
+    private void Write(Exception exception, string route)
+    {
+        if (journal.Due(route))
+        {
+            logger.LogWarning(exception, "A read of the market-data service failed on {Route}; not written again for this route for a minute.", route);
         }
     }
 }
