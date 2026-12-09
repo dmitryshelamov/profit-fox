@@ -72,6 +72,19 @@ public sealed class MarketSpotApiTests
         Assert.That(answer.GetProperty("interest").EnumerateArray().Select(contract => contract.GetProperty("symbol").GetString()), Is.EqualTo(new[] { "BTCUSDT", "BTCPERP" }));
     }
 
+    // Task 9.6: the turnover of the contract of the tab is that of the header.
+    [Test]
+    public async Task The_turnover_of_the_contract_of_the_tab_is_that_of_the_header()
+    {
+        await using BenchTestApplication api = Api();
+
+        JsonElement spot = await Answer(api, "SOLUSDT");
+        HttpResponseMessage response = await api.Http.GetAsync("/api/market/pairs/SOLUSDT");
+        using var header = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.That(spot.GetProperty("contractTurnover").GetDouble(), Is.EqualTo(header.RootElement.GetProperty("turnover24h").GetDouble()));
+    }
+
     // Scenario «Пары нет».
     [Test]
     public async Task A_pair_outside_the_set_is_404()
