@@ -141,8 +141,8 @@ public sealed class GetPairFundingQueryHandlerTests
         var clock = new FakeTimeProvider(Now);
         var pairs = new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT") { ShareSymbols = ["SBER"] }, clock);
         var handler = new GetPairFundingQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
-        var payments = new GetPairFundingPaymentsQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
-        var chart = new GetPairChartFundingRateQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+        var payments = new GetPairFundingPaymentsQueryHandler(pairs, history, clock, new AnswerMemory(clock));
+        var chart = new GetPairChartFundingRateQueryHandler(pairs, history, clock, new AnswerMemory(clock));
 
         PairFundingInternal? share = await handler.Handle(new GetPairFundingQuery("SBER"), CancellationToken.None);
         PairFundingPaymentsInternal? sharePayments = await payments.Handle(new GetPairFundingPaymentsQuery("SBER", 1), CancellationToken.None);
@@ -310,12 +310,12 @@ public sealed class GetPairFundingQueryHandlerTests
     private static GetPairFundingPaymentsQueryHandler PaymentsHandler(IRecentHistory history, FakeTimeProvider? clock = null)
     {
         clock ??= new FakeTimeProvider(Now);
-        return new GetPairFundingPaymentsQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+        return new GetPairFundingPaymentsQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, clock, new AnswerMemory(clock));
     }
 
     private static GetPairChartFundingRateQueryHandler ChartHandler(IRecentHistory history, FakeTimeProvider clock)
     {
-        return new GetPairChartFundingRateQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+        return new GetPairChartFundingRateQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, clock, new AnswerMemory(clock));
     }
 
     private static HistoryPayment Payment(DateTimeOffset time, decimal rate)
