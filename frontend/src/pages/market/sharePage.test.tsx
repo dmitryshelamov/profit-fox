@@ -321,13 +321,15 @@ describe('the words of the state of the trading', () => {
   });
 });
 
-// Change add-pair-window-stats, task 4.1: spec pair-windows «Окна акции» — «Строки акции».
+// Change add-pair-window-stats, task 4.1; change redesign-pair-page, task 4.7: spec pair-windows «Окна акции» — «Строки
+// акции».
 describe('the windows of a share of MOEX', () => {
-  it('shows the rows of the price, the turnover, the volume and the share of buys, without OI and funding', async () => {
+  it('shows the rows of the price, the turnover, the volume, the share of buys and the net buys, and no others', async () => {
     const windows = windowsOfSol().map((window) => ({
       ...window,
       openInterestChange: null,
       fundingSum: null,
+      status: null,
     }));
     routes(share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, windows }));
     renderApp('/market/SBER?timeframe=4h&tab=windows');
@@ -337,8 +339,8 @@ describe('the windows of a share of MOEX', () => {
       within(table)
         .getAllByRole('rowheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Цена', 'Оборот, ₽', 'Объём', 'Доля покупок']);
-    expect(within(table).getAllByRole('columnheader')).toHaveLength(8);
+    ).toEqual(['Цена', 'Оборот, ₽', 'Объём', 'Доля покупок', 'Чистые покупки, ₽']);
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(11);
     expect(screen.queryByLabelText('OI')).toBeNull();
   });
 });

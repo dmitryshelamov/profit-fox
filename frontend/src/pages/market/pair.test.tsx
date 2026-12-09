@@ -523,13 +523,16 @@ function windowRow(caption: string): string[] {
     .map((cell) => cell.textContent ?? '');
 }
 
-/** The cell of a row of the table of windows in the column of the hours. */
-function windowCell(caption: string, hours: number): HTMLElement {
+/** The lengths of the windows in minutes, in the order of the columns of the table. */
+const windowMinutes = [5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440];
+
+/** The cell of a row of the table of windows in the column of the window of `minutes`. */
+function windowCell(caption: string, minutes: number): HTMLElement {
   const table = screen.getByRole('table', { name: 'Окна пары' });
   const row = within(table)
     .getAllByRole('row')
     .find((item) => within(item).queryByRole('rowheader')?.textContent === caption)!;
-  return within(row).getAllByRole('cell')[[1, 4, 8, 12, 16, 20, 24].indexOf(hours)]!;
+  return within(row).getAllByRole('cell')[windowMinutes.indexOf(minutes)]!;
 }
 
 function windowRoutes(windows: ReturnType<typeof windowsOfSol> | null) {
@@ -547,10 +550,13 @@ function windowRoutes(windows: ReturnType<typeof windowsOfSol> | null) {
   });
 }
 
-// Change add-pair-window-stats, task 4.1: spec pair-windows «Таблица окон на странице пары».
+// Change add-pair-window-stats, task 4.1; change redesign-pair-page, task 4.7: spec pair-windows «Таблица окон на странице
+// пары».
 describe('the windows of a pair', () => {
+  const dashes = Array<string>(10).fill('—');
+
   // Scenario «Таблица пары».
-  it('shows a table of six rows and seven windows under the header, its 24 hours as the header', async () => {
+  it('shows a table of eleven rows and ten windows, its 24 hours as the header', async () => {
     windowRoutes(windowsOfSol());
     renderApp('/market/SOLUSDT?tab=windows');
 
@@ -559,23 +565,53 @@ describe('the windows of a pair', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Окно', '1 ч', '4 ч', '8 ч', '12 ч', '16 ч', '20 ч', '24 ч']);
+    ).toEqual([
+      'Окно',
+      '5 мин',
+      '15 мин',
+      '30 мин',
+      '1 ч',
+      '4 ч',
+      '8 ч',
+      '12 ч',
+      '16 ч',
+      '20 ч',
+      '24 ч',
+    ]);
     expect(
       within(table)
         .getAllByRole('rowheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Цена', 'Оборот, $', 'Объём, SOL', 'Доля покупок', 'OI', 'Фандинг, выплаты']);
+    ).toEqual([
+      'Цена',
+      'Оборот, $',
+      'Объём, SOL',
+      'Доля покупок',
+      'Чистые покупки, $',
+      'OI',
+      'Ликвидации лонгов, $',
+      'Ликвидации шортов, $',
+      'Лонги, аккаунты',
+      'Фандинг, выплаты',
+      'Статус',
+    ]);
     expect(windowRow('Цена')).toEqual([
+      '-0.04 %',
+      '+0.12 %',
+      '+0.31 %',
       '+0.62 %',
       '+1.85 %',
       '+3.10 %',
       '+2.04 %',
       '+1.12 %',
-      '+2.96 %',
+      '-2.96 %',
       '+4.37 %',
     ]);
     expect(screen.getByLabelText('Цена')).toHaveTextContent('+4.37 % за 24 ч');
     expect(windowRow('Оборот, $')).toEqual([
+      '14 млн',
+      '41 млн',
+      '88 млн',
       '180 млн',
       '620 млн',
       '1.15 млрд',
@@ -586,6 +622,9 @@ describe('the windows of a pair', () => {
     ]);
     expect(screen.getByLabelText('Оборот 24 ч')).toHaveTextContent('3.10 млрд');
     expect(windowRow('Объём, SOL')).toEqual([
+      '60.0 тыс',
+      '170 тыс',
+      '370 тыс',
       '756 тыс',
       '2.62 млн',
       '4.88 млн',
@@ -595,6 +634,9 @@ describe('the windows of a pair', () => {
       '13.2 млн',
     ]);
     expect(windowRow('Доля покупок')).toEqual([
+      '47 %',
+      '54 %',
+      '56 %',
       '58 %',
       '55 %',
       '53 %',
@@ -603,7 +645,22 @@ describe('the windows of a pair', () => {
       '51 %',
       '52 %',
     ]);
+    expect(windowRow('Чистые покупки, $')).toEqual([
+      '-0.8 млн',
+      '+3.3 млн',
+      '+10.6 млн',
+      '+28.8 млн',
+      '+62 млн',
+      '+69 млн',
+      '-32 млн',
+      '+42 млн',
+      '+51 млн',
+      '+124 млн',
+    ]);
     expect(windowRow('OI')).toEqual([
+      '+0.0 %',
+      '+0.1 %',
+      '+0.2 %',
       '+0.4 %',
       '+1.3 %',
       '+2.6 %',
@@ -612,7 +669,14 @@ describe('the windows of a pair', () => {
       '+1.0 %',
       '-1.2 %',
     ]);
+    // The liquidations and the longs of the windows come with their data (groups 5 and 6).
+    expect(windowRow('Ликвидации лонгов, $')).toEqual(dashes);
+    expect(windowRow('Ликвидации шортов, $')).toEqual(dashes);
+    expect(windowRow('Лонги, аккаунты')).toEqual(dashes);
     expect(windowRow('Фандинг, выплаты')).toEqual([
+      '0',
+      '0',
+      '0',
       '0',
       '0',
       '+0.0184 %',
@@ -621,37 +685,67 @@ describe('the windows of a pair', () => {
       '+0.0310 %',
       '+0.0412 %',
     ]);
+    expect(windowRow('Статус')).toEqual([
+      '—',
+      'набор лонгов',
+      'набор лонгов',
+      'набор лонгов',
+      'набор лонгов',
+      'набор лонгов',
+      'набор лонгов',
+      'набор лонгов',
+      'набор шортов',
+      'закрытие шортов',
+    ]);
     // The header keeps its own figures: «OI» and «Фандинг» there are the ones of the pair, not rows of the table.
     expect(screen.getByLabelText('Фандинг')).toHaveTextContent('0.0184 %');
   });
 
-  it('colours the price and the open interest by their sign and the share of buys by its side of 50 %', async () => {
+  it('colours the price, the net buys and the open interest by their sign and the share of buys by its side of 50 %', async () => {
     windowRoutes(windowsOfSol());
     renderApp('/market/SOLUSDT?tab=windows');
 
     await screen.findByRole('table', { name: 'Окна пары' });
-    expect(windowCell('Цена', 1)).toHaveClass('text-ok');
-    expect(windowCell('OI', 24)).toHaveClass('text-err');
-    expect(windowCell('Доля покупок', 1)).toHaveClass('text-ok');
-    expect(windowCell('Доля покупок', 12)).toHaveClass('text-err');
-    expect(windowCell('Фандинг, выплаты', 8)).toHaveClass('text-warn');
-    expect(windowCell('Фандинг, выплаты', 1)).toHaveClass('text-faint');
+    expect(windowCell('Цена', 60)).toHaveClass('text-ok');
+    expect(windowCell('Цена', 5)).toHaveClass('text-err');
+    expect(windowCell('Чистые покупки, $', 5)).toHaveClass('text-err');
+    expect(windowCell('Чистые покупки, $', 240)).toHaveClass('text-ok');
+    expect(windowCell('OI', 1440)).toHaveClass('text-err');
+    expect(windowCell('Доля покупок', 60)).toHaveClass('text-ok');
+    expect(windowCell('Доля покупок', 720)).toHaveClass('text-err');
+    expect(windowCell('Фандинг, выплаты', 480)).toHaveClass('text-warn');
+    expect(windowCell('Фандинг, выплаты', 60)).toHaveClass('text-faint');
+  });
+
+  // Scenario «Цвет статуса»: longs opening green, shorts opening red; a closing by the side of the price.
+  it('writes the status in its colour', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT?tab=windows');
+
+    await screen.findByRole('table', { name: 'Окна пары' });
+    expect(windowCell('Статус', 60)).toHaveClass('text-ok');
+    expect(windowCell('Статус', 1200)).toHaveClass('text-err');
+    expect(windowCell('Статус', 1440)).toHaveClass('text-ok');
+    expect(windowCell('Статус', 5)).toHaveClass('text-faint');
+    expect(screen.getByText(/цена ↑ и OI ↑ — набор лонгов/)).toBeInTheDocument();
   });
 
   // Scenarios «Прочерк» and «Фандинг без выплат».
   it('puts a dash for an empty value and 0 for a window without payments', async () => {
     const windows = windowsOfSol().map((window) =>
-      window.hours === 1
-        ? { ...window, buyShare: null }
-        : Number(window.hours) >= 8
+      window.minutes === 60
+        ? { ...window, buyShare: null, netBuys: null }
+        : Number(window.minutes) >= 480
           ? {
               ...window,
               change: null,
               turnover: null,
               volume: null,
               buyShare: null,
+              netBuys: null,
               openInterestChange: null,
               fundingSum: null,
+              status: null,
             }
           : window,
     );
@@ -659,9 +753,41 @@ describe('the windows of a pair', () => {
     renderApp('/market/SOLUSDT?tab=windows');
 
     await screen.findByRole('table', { name: 'Окна пары' });
-    expect(windowRow('Доля покупок')).toEqual(['—', '55 %', '—', '—', '—', '—', '—']);
-    expect(windowRow('Фандинг, выплаты')).toEqual(['0', '0', '—', '—', '—', '—', '—']);
-    expect(windowRow('Цена').slice(2)).toEqual(['—', '—', '—', '—', '—']);
+    expect(windowRow('Доля покупок')).toEqual([
+      '47 %',
+      '54 %',
+      '56 %',
+      '—',
+      '55 %',
+      '—',
+      '—',
+      '—',
+      '—',
+      '—',
+    ]);
+    expect(windowRow('Чистые покупки, $').slice(3)).toEqual([
+      '—',
+      '+62 млн',
+      '—',
+      '—',
+      '—',
+      '—',
+      '—',
+    ]);
+    expect(windowRow('Фандинг, выплаты')).toEqual([
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '—',
+      '—',
+      '—',
+      '—',
+      '—',
+    ]);
+    expect(windowRow('Цена').slice(5)).toEqual(['—', '—', '—', '—', '—']);
+    expect(windowRow('Статус').slice(5)).toEqual(['—', '—', '—', '—', '—']);
   });
 
   // Change redesign-pair-page: the tab «Окна» of a pair whose page failed says that it has no data.
