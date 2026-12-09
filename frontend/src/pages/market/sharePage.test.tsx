@@ -358,19 +358,21 @@ describe('the summary of 24 hours of a share of MOEX', () => {
     routes(share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, windows }));
     renderApp('/market/SBER?timeframe=4h');
 
-    const summary = within(
-      await screen.findByRole('complementary', { name: 'Колонка пары' }),
-    ).getByRole('region', { name: 'Сводка за 24 ч' });
-    await waitFor(() => expect(within(summary).queryAllByRole('term')).not.toHaveLength(0));
+    // The body of the page is made again once the pair answers as a share: the block is asked anew.
+    const summary = () =>
+      within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+        name: 'Сводка за 24 ч',
+      });
+    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
     expect(
-      within(summary)
+      within(summary())
         .getAllByRole('term')
         .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
     ).toEqual([
       ['Цена', '+4.37 %'],
       ['Чистые покупки', '+124 млн ₽'],
     ]);
-    expect(within(summary).queryByLabelText('Статус за 24 ч')).toBeNull();
+    expect(within(summary()).queryByLabelText('Статус за 24 ч')).toBeNull();
   });
 });
 

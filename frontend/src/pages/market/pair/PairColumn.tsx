@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 
+import type { MarketPair } from '@/api/market';
+
 import { NoData } from './NoData';
+import { dayWindowOf, PairSummary } from './PairSummary';
 
 /** A block of the column: its title, what stands on its right, and its rows — or that it has no data. */
 function ColumnBlock({
@@ -26,16 +29,27 @@ function ColumnBlock({
  * «Ключевые уровни» and «Индикаторы сейчас», from the top; on a screen narrower than 1200 pixels it stands under the chart
  * with its blocks in a row («Узкий экран»). A block whose data did not come says so in its place and hides no other.
  *
- * The blocks get their numbers in their own groups of the change: the summary from the windows (task 4.9), the levels and
- * the indicators from their request (task 8.5). Until then each says that it has no data.
+ * The summary reads the window of 24 hours of the answer of the pair (task 4.9); the levels and the indicators come from
+ * their request (task 8.5) and until then say that they have no data.
  */
-export function PairColumn({ className = '' }: { readonly className?: string }) {
+export function PairColumn({
+  pair,
+  className = '',
+}: {
+  /** The answer of the pair: the summary reads its window of 24 hours. */
+  readonly pair?: MarketPair;
+  readonly className?: string;
+}) {
   return (
     <aside
       aria-label="Колонка пары"
       className={`grid grid-cols-3 content-start gap-4 min-[1200px]:grid-cols-1 ${className}`}
     >
-      <ColumnBlock title="Сводка за 24 ч" />
+      <ColumnBlock title="Сводка за 24 ч">
+        {pair !== undefined && dayWindowOf(pair) !== undefined ? (
+          <PairSummary pair={pair} />
+        ) : undefined}
+      </ColumnBlock>
       <ColumnBlock title="Ключевые уровни" />
       <ColumnBlock title="Индикаторы сейчас" />
     </aside>

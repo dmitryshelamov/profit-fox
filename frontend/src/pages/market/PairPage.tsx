@@ -230,7 +230,10 @@ function PairBody({
           // Only the chosen idea has marks: a click on one takes the choice off (task 2.3).
           onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
         />
-        <PairColumn className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0" />
+        <PairColumn
+          pair={pair}
+          className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
+        />
       </div>
       {catalog && (
         <Catalog set={set} share={share} onChange={setSet} onClose={() => setCatalog(false)} />
