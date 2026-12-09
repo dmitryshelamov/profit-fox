@@ -138,6 +138,22 @@ internal static class FakeRecentHistory
         return Points(data, request, id, InterestStep, time => new { time = Text(time), openInterest = 24_000m });
     }
 
+    /// <summary>
+    ///     The points of the long/short ratio (change redesign-pair-page, task 6.1): every 5 minutes, 58.12 % longs; an
+    ///     instrument of <see cref="FakeMarketData.NoLongShort" /> has none and no coverage, as one the exchange tells no ratio
+    ///     of.
+    /// </summary>
+    public static IResult LongShortRatio(FakeMarketData data, HttpRequest request, string id)
+    {
+        Record(data, request, $"long-short-ratio {id}");
+        if (data.NoLongShort.Contains(id))
+        {
+            return Results.Json(new { points = Array.Empty<object>(), coveredFrom = (string?)null, coveredUntil = (string?)null, continueFrom = (string?)null });
+        }
+
+        return Points(data, request, id, InterestStep, time => new { time = Text(time), @long = 0.5812m, @short = 0.4188m });
+    }
+
     // A page of points every step from the coverage, with where to read on when more than a page is in the window.
     private static IResult Points(FakeMarketData data, HttpRequest request, string id, TimeSpan step, Func<DateTimeOffset, object> point)
     {

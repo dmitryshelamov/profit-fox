@@ -237,6 +237,13 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         return new RecentRead<OpenInterestPoint>(Loading: false, points);
     }
 
+    /// <inheritdoc />
+    public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        // Change redesign-pair-page, task 6.1: the read is declared with its tests; task 6.2 reads it.
+        throw new NotImplementedException();
+    }
+
     // The points of 5 minutes at times in [from, to): the days before the current UTC day from History when there is a
     // channel, the rest from the REST.
     private async Task<RecentRead<OpenInterestPoint>> RawPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)

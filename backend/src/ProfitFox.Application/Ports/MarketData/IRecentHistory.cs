@@ -54,4 +54,14 @@ public interface IRecentHistory
     /// </summary>
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
     Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation);
+
+    /// <summary>
+    ///     The points of the long/short ratio of the pair at times in [<paramref name="from" />, <paramref name="to" />), one
+    ///     every five minutes, oldest first (change redesign-pair-page, design.md, decision 3): the days before the current UTC
+    ///     day from the stored history, the current day from the REST, as the open interest. A pair the exchange tells no
+    ///     ratio of has none. With <paramref name="steps" />, each attempt of the read runs under the limit of the page.
+    /// </summary>
+    /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
+    /// <exception cref="Exceptions.ReadTimedOutException">An attempt did not end within the limit of <paramref name="steps" />.</exception>
+    Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null);
 }

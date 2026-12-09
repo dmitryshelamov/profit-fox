@@ -24,6 +24,16 @@ public sealed class FakeMarketData
     /// </summary>
     public List<OpenInterestHistoryRequest> InterestRequests { get; } = [];
 
+    /// <summary>
+    ///     The calls of <c>LongShortRatioFeed.History</c> (change redesign-pair-page, task 6.1).
+    /// </summary>
+    public List<LongShortRatioHistoryRequest> LongShortRequests { get; } = [];
+
+    /// <summary>
+    ///     The instruments the service keeps no long/short ratio of (change redesign-pair-page): a contract on a share.
+    /// </summary>
+    public HashSet<string> NoLongShort { get; } = [];
+
     public StatusCode? Failure { get; set; }
 
     /// <summary>

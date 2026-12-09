@@ -78,6 +78,7 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGrpcService<FakeFundingFeed>();
                         endpoints.MapGrpcService<FakeFundingRateFeed>();
                         endpoints.MapGrpcService<FakeOpenInterestFeed>();
+                        endpoints.MapGrpcService<FakeLongShortRatioFeed>();
                         endpoints.MapGet("/api/instruments/bybit", () =>
                         {
                             lock (data)
@@ -105,6 +106,7 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGet("/api/instruments/{id}/candles", (HttpRequest request, string id) => FakeRecentHistory.Candles(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/funding-payments", (HttpRequest request, string id) => FakeRecentHistory.Funding(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/open-interest", (HttpRequest request, string id) => FakeRecentHistory.OpenInterest(data, request, id));
+                        endpoints.MapGet("/api/instruments/{id}/long-short-ratio", (HttpRequest request, string id) => FakeRecentHistory.LongShortRatio(data, request, id));
                     });
                 }))
             .StartAsync();

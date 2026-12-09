@@ -336,6 +336,11 @@ public sealed class GetPairChartQueryHandlerTests
             return new RecentRead<OpenInterestPoint>(Loading: false, []);
         }
 
+        public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            throw new NotSupportedException("The chart of candles reads no long/short ratio.");
+        }
+
         public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
         {
             throw new NotSupportedException("The chart reads the points of open interest by OpenInterest.");
