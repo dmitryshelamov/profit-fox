@@ -47,6 +47,9 @@ internal sealed class GetPairSpotQueryHandler(
     public static readonly TimeSpan CatalogKeep = TimeSpan.FromMinutes(5);
 
     private const decimal BuyCover = 0.9m;
+
+    // The share of the length of a period its candles cover at least (review of group 11).
+    private const double Cover = 0.9;
     private const decimal Flat = 0.01m;
     private const decimal SamePrice = 0.2m;
 
@@ -58,6 +61,9 @@ internal sealed class GetPairSpotQueryHandler(
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
     private static readonly TimeSpan FourHours = TimeSpan.FromHours(4);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+
+    // How long a read of candles that came is kept on its own (review of group 11).
+    private static readonly TimeSpan ReadKeep = TimeSpan.FromSeconds(60);
 
     // The periods of the table in minutes and the interval of the candles each is counted from (spec «Чистые покупки
     // контракта и спота»; design.md, decision 13).
@@ -169,13 +175,34 @@ internal sealed class GetPairSpotQueryHandler(
             Interest(symbol, snapshot, usdc, usdc is null ? null : await usdcInterest, multiplier, coin?.UsdcMultiplier ?? 1)) { Coin = coin?.BaseAsset };
     }
 
-    // The six reads of candles of a market (design.md, decision 13); the two daily reads are kept for their day.
+    // The six reads of candles of a market (design.md, decision 13; review of group 11): each read that came is kept on its
+    // own 60 seconds, so that a partial answer asks again only the one that did not; the two daily reads are kept as the
+    // totals counted from them — not as candles — to the end of the UTC day, those of its first 2 minutes 60 seconds.
     private async Task<MarketCandles?> Candles(Instrument instrument, IReadSteps steps, DateTimeOffset now)
     {
         DateTimeOffset day = Floor(now, Day);
-        List<Task<RecentRead<HistoryCandle>>> shorter = [.. Reads.Select(read => Within(steps, $"spot-{read.Interval.TotalMinutes}m", token => history.Candles(instrument.Id, read.Interval, now, read.Limit, token)))];
-        Task<RecentRead<HistoryCandle>> year = memory.Get($"spot-days:{instrument.Id}:{day.Ticks}:year", Day, () => Within(steps, "spot-1d", token => history.Candles(instrument.Id, Day, now, YearDays, token)), read => read.Loading, CancellationToken.None);
-        Task<RecentRead<HistoryCandle>> before = memory.Get($"spot-days:{instrument.Id}:{day.Ticks}:before", Day, () => Within(steps, "spot-1d-before", token => history.Candles(instrument.Id, Day, day - (Day * YearDays), YearDays, token)), read => read.Loading, CancellationToken.None);
+        TimeSpan dayKeep = now - day < TimeSpan.FromMinutes(2) ? ReadKeep : day + Day - now;
+        List<Task<RecentRead<HistoryCandle>>> shorter =
+        [
+            .. Reads.Select(read => memory.Get(
+                $"spot-read:{instrument.Id}:{read.Interval.Ticks}",
+                ReadKeep,
+                () => Within(steps, $"spot-{read.Interval.TotalMinutes}m", token => history.Candles(instrument.Id, read.Interval, now, read.Limit, token)),
+                candles => candles.Loading,
+                CancellationToken.None))
+        ];
+        Task<DayTotals?> year = memory.Get(
+            $"spot-days:{instrument.Id}:{day.Ticks}:year",
+            dayKeep,
+            async () => DayTotals.Of(await Within(steps, "spot-1d", token => history.Candles(instrument.Id, Day, now, YearDays, token)), now, [(90, 0), (90, 90), (365, 0)]),
+            totals => totals is null,
+            CancellationToken.None);
+        Task<DayTotals?> before = memory.Get(
+            $"spot-days:{instrument.Id}:{day.Ticks}:before",
+            dayKeep,
+            async () => DayTotals.Of(await Within(steps, "spot-1d-before", token => history.Candles(instrument.Id, Day, day - (Day * YearDays), YearDays, token)), now, [(365, 365)]),
+            totals => totals is null,
+            CancellationToken.None);
         await Task.WhenAll([.. shorter, year, before]);
         Dictionary<TimeSpan, RecentRead<HistoryCandle>> byInterval = [];
         for (int index = 0; index < Reads.Length; index++)
@@ -183,16 +210,14 @@ internal sealed class GetPairSpotQueryHandler(
             byInterval[Reads[index].Interval] = await shorter[index];
         }
 
-        byInterval[Day] = (await year).Loading || (await before).Loading
-            ? RecentRead<HistoryCandle>.StillLoading
-            : new RecentRead<HistoryCandle>(false, [.. (await before).Items.Concat((await year).Items).DistinctBy(candle => candle.OpenTime)]);
-        return new MarketCandles(byInterval);
+        return new MarketCandles(byInterval, await year, await before);
     }
 
-    // The candles of a market by interval.
-    private sealed class MarketCandles(Dictionary<TimeSpan, RecentRead<HistoryCandle>> reads)
+    // The candles of a market by interval below a day, and the totals of its days: those of the year read and of the year
+    // before it, null while they load.
+    private sealed class MarketCandles(Dictionary<TimeSpan, RecentRead<HistoryCandle>> reads, DayTotals? year, DayTotals? before)
     {
-        public bool Loading => reads.Values.Any(read => read.Loading);
+        public bool Loading => reads.Values.Any(read => read.Loading) || year is null || before is null;
 
         public RecentRead<HistoryCandle> Of(TimeSpan interval)
         {
@@ -203,23 +228,101 @@ internal sealed class GetPairSpotQueryHandler(
         // nothing while the read loads.
         public PeriodSums? Sums(TimeSpan interval, TimeSpan length, DateTimeOffset now)
         {
+            int days = (int)(length / Day);
+            if (interval == Day)
+            {
+                Totals? current = year?.Of(days, 0);
+                Totals? earlier = days == YearDays ? before?.Of(days, days) : year?.Of(days, days);
+                return current is { } totals ? PeriodSums.Of(totals, earlier, length) : null;
+            }
+
             RecentRead<HistoryCandle> read = reads[interval];
             if (read.Loading)
             {
                 return null;
             }
 
-            List<ClosedCandle> candles = Closed(read.Items, interval, now);
             DateTimeOffset end = Floor(now, interval);
-            (decimal turnover, decimal? net) = GetPairSpotQueryHandler.Sums(read.Items, candles, end - length, end);
-            (_, decimal? earlier) = GetPairSpotQueryHandler.Sums(read.Items, candles, end - length - length, end - length);
-            decimal? change = net is { } current && earlier is { } previous && previous != 0 ? (current - previous) / Math.Abs(previous) : null;
-            return new PeriodSums(turnover, net, change);
+            return PeriodSums.Of(Totals.Of(read, interval, end - length, end, now), Totals.Of(read, interval, end - length - length, end - length, now), length);
         }
     }
 
-    // The turnover of a period, its net buys and their change to the period before.
-    private sealed record PeriodSums(decimal Turnover, decimal? Net, decimal? Change);
+    // The totals of periods of whole days counted from a daily read, by their length and their days back from today; null
+    // while the read loads (review of group 11: a record of a few hundred bytes, not the candles).
+    private sealed class DayTotals(Dictionary<(int Days, int Back), Totals> totals)
+    {
+        public static DayTotals? Of(RecentRead<HistoryCandle> read, DateTimeOffset now, IReadOnlyList<(int Days, int Back)> periods)
+        {
+            if (read.Loading)
+            {
+                return null;
+            }
+
+            DateTimeOffset day = Floor(now, Day);
+            return new DayTotals(periods.ToDictionary(period => period, period => Totals.Of(read, Day, day - (Day * (period.Back + period.Days)), day - (Day * period.Back), now)));
+        }
+
+        public Totals? Of(int days, int back)
+        {
+            return totals.TryGetValue((days, back), out Totals found) ? found : null;
+        }
+    }
+
+    // The totals of the candles of a read opened in [start, end): the turnover, the volume, the volume whose buys are known,
+    // the net buys and the time the candles cover — what the service says it covers, or the candles there are without it.
+    private readonly record struct Totals(decimal Turnover, decimal Volume, decimal Known, decimal Net, TimeSpan Covered)
+    {
+        public static Totals Of(RecentRead<HistoryCandle> read, TimeSpan interval, DateTimeOffset start, DateTimeOffset end, DateTimeOffset now)
+        {
+            decimal turnover = 0;
+            decimal volume = 0;
+            decimal known = 0;
+            decimal net = 0;
+            List<HistoryCandle> inside = [.. read.Items.DistinctBy(candle => candle.OpenTime).Where(candle => candle.OpenTime >= start && candle.OpenTime < end)];
+            foreach (HistoryCandle told in inside)
+            {
+                var candle = told.ToClosedCandle(interval);
+                if (candle.CloseTime > now || candle.Volume <= 0)
+                {
+                    continue;
+                }
+
+                decimal candleTurnover = told.Turnover is { } text ? decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture) : candle.Volume * candle.Close;
+                turnover += candleTurnover;
+                volume += candle.Volume;
+                if (candle.BuyVolume is { } buy)
+                {
+                    known += candle.Volume;
+                    net += candleTurnover * ((2 * buy / candle.Volume) - 1);
+                }
+            }
+
+            TimeSpan covered = read.Coverage is { } ranges
+                ? ranges.Aggregate(TimeSpan.Zero, (sum, range) => sum + Max(TimeSpan.Zero, Min(range.Until, end) - Max(range.From, start)))
+                : interval * inside.Count;
+            return new Totals(turnover, volume, known, net, covered);
+        }
+
+        // The net buys when the candles cover 90 % of the length and the buys are known for 90 % of the volume (spec
+        // «Покрытие периода»); none otherwise.
+        public decimal? NetOf(TimeSpan length)
+        {
+            return Volume > 0 && Known >= Volume * BuyCover && Covered.Ticks >= length.Ticks * Cover ? Net : null;
+        }
+    }
+
+    // The turnover of a period, its net buys and their change to the period before: none when the period before is empty
+    // or under 1 % of its turnover by its size (spec «Изменение чистых покупок»).
+    private sealed record PeriodSums(decimal Turnover, decimal? Net, decimal? Change)
+    {
+        public static PeriodSums Of(Totals current, Totals? earlier, TimeSpan length)
+        {
+            decimal? net = current.NetOf(length);
+            decimal? previous = earlier?.NetOf(length);
+            bool flat = previous is not { } value || earlier is not { } before || Math.Abs(value) < before.Turnover * Flat || value == 0;
+            return new PeriodSums(current.Turnover, net, net is { } now && !flat ? (now - previous!.Value) / Math.Abs(previous.Value) : null);
+        }
+    }
 
     // The price of a coin of the contract and that of the spot when they are more than 20 % apart; null when they are not or
     // one of them is unknown. The contract by its last closed minute or the snapshot, the spot by its last closed minute or
@@ -277,33 +380,6 @@ internal sealed class GetPairSpotQueryHandler(
         return ((common.Close / multiplier / spotByMinute[common.OpenTime].Close) - 1, common.OpenTime);
     }
 
-    // The turnover of the candles opened in [start, end) and their net buys: the turnover the buyers started less that the
-    // sellers started, the turnover of a candle split by the share of its volume the buyers started, over the candles that
-    // told their buy volume; empty when they hold less than 90 % of the volume (spec «Чистые покупки контракта и спота»).
-    private static (decimal Turnover, decimal? Net) Sums(IReadOnlyList<HistoryCandle> read, List<ClosedCandle> candles, DateTimeOffset start, DateTimeOffset end)
-    {
-        var byOpen = read.DistinctBy(candle => candle.OpenTime).ToDictionary(candle => candle.OpenTime);
-        decimal turnover = 0;
-        decimal volume = 0;
-        decimal known = 0;
-        decimal net = 0;
-        foreach (ClosedCandle candle in candles.Where(candle => candle.OpenTime >= start && candle.OpenTime < end && candle.Volume > 0))
-        {
-            decimal candleTurnover = byOpen.TryGetValue(candle.OpenTime, out HistoryCandle? told) && told.Turnover is { } text
-                ? decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
-                : candle.Volume * candle.Close;
-            turnover += candleTurnover;
-            volume += candle.Volume;
-            if (candle.BuyVolume is { } buy)
-            {
-                known += candle.Volume;
-                net += candleTurnover * ((2 * buy / candle.Volume) - 1);
-            }
-        }
-
-        return (turnover, volume > 0 && known >= volume * BuyCover ? net : null);
-    }
-
     // The open interest of the coin (spec «OI монеты»): the USDT contract as the header tells it, the USDC perpetual by its
     // last point at the price of a coin, and the share of each of the sum in dollars with two contracts; the amounts in coins
     // of the coin, a unit of a contract holding as many as its multiplier (review of group 9).
@@ -334,6 +410,21 @@ internal sealed class GetPairSpotQueryHandler(
     private static DateTimeOffset Floor(DateTimeOffset moment, TimeSpan interval)
     {
         return new DateTimeOffset(moment.UtcTicks - (moment.UtcTicks % interval.Ticks), TimeSpan.Zero);
+    }
+
+    private static TimeSpan Max(TimeSpan first, TimeSpan second)
+    {
+        return first > second ? first : second;
+    }
+
+    private static DateTimeOffset Max(DateTimeOffset first, DateTimeOffset second)
+    {
+        return first > second ? first : second;
+    }
+
+    private static DateTimeOffset Min(DateTimeOffset first, DateTimeOffset second)
+    {
+        return first < second ? first : second;
     }
 
     private static int SignOf(decimal? net, decimal? turnover)
