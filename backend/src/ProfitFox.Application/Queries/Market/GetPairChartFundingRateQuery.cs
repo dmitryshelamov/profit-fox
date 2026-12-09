@@ -16,4 +16,11 @@ public sealed record GetPairChartFundingRateQuery(string Symbol, string? Timefra
 ///     The rate of the candles of the page at their open, none for a candle without a point; that the service still loads
 ///     it. Null for a pair outside the set.
 /// </summary>
-public sealed record PairChartFundingRateInternal(TimeSpan Timeframe, bool Loading, IReadOnlyList<FundingRatePoint> Points);
+public sealed record PairChartFundingRateInternal(TimeSpan Timeframe, bool Loading, IReadOnlyList<FundingRatePoint> Points)
+{
+    /// <summary>
+    ///     The opens of the candles of the page a payment fell in, oldest first, each once (spec «Прогнозная ставка
+    ///     фандинга»: the dots of the payments).
+    /// </summary>
+    public IReadOnlyList<DateTimeOffset> Payments { get; init; } = [];
+}

@@ -249,7 +249,10 @@ public static class MarketResponses
             symbol,
             Timeframes.Name(rates.Timeframe),
             rates.Loading,
-            [.. rates.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Rate))]);
+            [.. rates.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Rate))])
+        {
+            Payments = [.. rates.Payments.Select(payment => payment.ToUnixTimeMilliseconds())]
+        };
     }
 
     public static PairOpenInterestResponse Of(string symbol, PairOpenInterestInternal interest)

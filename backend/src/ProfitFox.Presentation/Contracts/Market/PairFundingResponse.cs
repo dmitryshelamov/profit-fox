@@ -57,4 +57,10 @@ public sealed record FundingPaymentResponse(
 ///     last rate of each candle, a fraction, at its open, in milliseconds; none for a candle without a point; the first page
 ///     has the current candle too. <see cref="Loading" /> while the service loads it.
 /// </summary>
-public sealed record PairChartFundingRateResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> Points);
+public sealed record PairChartFundingRateResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> Points)
+{
+    /// <summary>
+    ///     The opens of the candles a payment fell in, in milliseconds, oldest first (spec «Прогнозная ставка фандинга»).
+    /// </summary>
+    public IReadOnlyList<long> Payments { get; init; } = [];
+}
