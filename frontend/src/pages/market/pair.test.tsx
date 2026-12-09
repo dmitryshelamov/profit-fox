@@ -70,6 +70,45 @@ function interestRoute(step = hour): FakeRoute {
   };
 }
 
+/**
+ * The long/short ratio of the window of a page of the chart (change redesign-pair-page): 58.12 % longs on every candle, but
+ * 57.31 % on the last one.
+ */
+function longShortChartRoute(step = hour): FakeRoute {
+  return (request) => {
+    const query = new URL(request.url).searchParams;
+    const before = Number(query.get('before') ?? fourteen);
+    const candles = candlesBefore(before, step, 500);
+    return json({
+      symbol: 'SOLUSDT',
+      timeframe: query.get('timeframe'),
+      loading: false,
+      points: candles.map((candle, index) => ({
+        time: candle.openTime,
+        value: index === candles.length - 1 ? 0.5731 : 0.5812,
+      })),
+    });
+  };
+}
+
+/** The long/short ratio of the pair (change redesign-pair-page): its last point `minutesAgo` minutes ago and its windows. */
+function longShortOf(
+  minutesAgo: number | null,
+  changes: (number | null)[] = Array<number | null>(10).fill(0.021),
+) {
+  return {
+    symbol: 'SOLUSDT',
+    loading: false,
+    ...(minutesAgo === null
+      ? {}
+      : { last: { time: Date.now() - minutesAgo * 60_000, long: 0.5812, short: 0.4188 } }),
+    windows: [5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440].map((minutes, index) => ({
+      minutes,
+      change: changes[index] ?? null,
+    })),
+  };
+}
+
 function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
@@ -85,6 +124,8 @@ function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = 
       ),
     'GET /api/market/pairs/SOLUSDT/chart': chartRoute(),
     'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestRoute(),
+    'GET /api/market/pairs/SOLUSDT/chart/long-short': longShortChartRoute(),
+    'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(4)),
     'GET /api/market/pairs/SOLUSDT/ideas': () =>
       json({ items: ideas, total: ideas.length, page: 1, pageSize: 50, filterGone: false }),
     ...extra,
@@ -2725,5 +2766,210 @@ describe('the summary of 24 hours of a pair', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// Change redesign-pair-page, task 6.5: spec pair-long-short «Плитка «Лонги / шорты»», «Источник доли лонгов», «Доля лонгов
+// по свечам», «Пара без доли лонгов»; the row of the windows and of the summary.
+describe('the long/short ratio of a pair', () => {
+  const tile = () =>
+    within(screen.getByLabelText('Шапка пары'))
+      .getAllByRole('group')
+      .find((group) => group.firstElementChild?.textContent === 'Лонги / шорты')!;
+
+  // Scenario «Перевес лонгов».
+  it('shows 58 / 42 % in its tile and a bar whose green part is 58 % of it', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('58 / 42 %'),
+    );
+    expect(within(tile()).getByTestId('long-bar')).toHaveStyle({ width: '58.12%' });
+  });
+
+  // Scenario «Подсказка».
+  it('says in the tip of the tile that it counts the accounts of Bybit, not the size of their positions', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('58 / 42 %'),
+    );
+    expect(tile()).toHaveAccessibleDescription(
+      'Доля аккаунтов Bybit с позицией в лонге и в шорте, без учёта размера позиций',
+    );
+  });
+
+  // Scenario «Точка устарела».
+  it('puts a dash in the tile when the last point came 40 minutes ago', async () => {
+    routes([], { 'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(40)) });
+    renderApp('/market/SOLUSDT');
+
+    expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
+    await waitFor(() => expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—'));
+  });
+
+  it('shows the tile after «До выплаты»', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByLabelText('Цена');
+    expect(
+      within(screen.getByLabelText('Шапка пары'))
+        .getAllByRole('group')
+        .map((group) => group.firstElementChild?.textContent),
+    ).toEqual(['Цена', 'Оборот 24 ч', 'OI', 'Фандинг', 'До выплаты', 'Лонги / шорты']);
+  });
+
+  it.todo('shows seven tiles with «Ликвидации 24 ч» before «Лонги / шорты» (task 5.7)');
+
+  // Scenario «Час» of «Доля лонгов по свечам», and the mark of 50 %.
+  it('draws the panel «Лонги, аккаунты» in percent with a mark of 50 %', async () => {
+    putIndicators('volume', 'longs');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+    expect((drawn.series.longs as { value: number }[]).at(-1)!.value).toBeCloseTo(57.31, 9);
+    expect(drawn.paneLabels[2]).toBe('Лонги, аккаунты · 57.3 %');
+    expect(drawn.lines.map((line) => line.price)).toEqual([50]);
+  });
+
+  // Scenario «Ранние страницы» for the panel of the ratio.
+  it('reads the ratio of an earlier page of candles with the same end', async () => {
+    putIndicators('volume', 'longs');
+    const requests = routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    await waitFor(() => expect(drawn.series.longs).toHaveLength(1000));
+    const before = requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname.endsWith('/chart/long-short'))
+      .map((url) => url.searchParams.get('before'));
+    expect(before).toContain(String(fourteen - 500 * hour));
+  });
+
+  // Scenario «Контракт на акцию» of «Пара без доли лонгов».
+  it('says in the panel that the exchange does not tell the ratio of a pair without points, and puts dashes', async () => {
+    putIndicators('volume', 'longs');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/long-short': () =>
+        json(longShortOf(null, Array<number | null>(10).fill(null))),
+      'GET /api/market/pairs/SOLUSDT/chart/long-short': (request) =>
+        json({
+          symbol: 'SOLUSDT',
+          timeframe: new URL(request.url).searchParams.get('timeframe'),
+          loading: false,
+          points: [],
+        }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «Лонги, аккаунты»' });
+    await waitFor(() =>
+      expect(panel).toHaveTextContent('Биржа не сообщает долю лонгов по этой паре'),
+    );
+    expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—');
+  });
+
+  // Spec pair-indicators «Панель без данных» for the panel of the ratio.
+  it('keeps the panel in its place with the failure and «Повторить» when the ratio of the chart fails', async () => {
+    let fail = true;
+    putIndicators('volume', 'longs');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/long-short': (request) =>
+        fail ? json({ title: 'сервис данных не ответил' }, 502) : longShortChartRoute()(request),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «Лонги, аккаунты»' });
+    const alert = await within(panel).findByRole('alert', {}, { timeout: 3_000 });
+    expect(alert).toHaveTextContent('Стенд не отдал долю лонгов');
+    expect(drawn.candles).toHaveLength(500);
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+    await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+    expect(within(panel).queryByRole('alert')).toBeNull();
+  });
+
+  // The row of the windows: the change of the share of longs in percentage points.
+  it('shows the change of the share of longs of every window in points', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
+      'GET /api/market/pairs/SOLUSDT/long-short': () =>
+        json(longShortOf(4, [0, 0.001, -0.002, 0.004, 0.013, 0.021, null, 0.03, -0.011, 0.021])),
+    });
+    renderApp('/market/SOLUSDT?tab=windows');
+
+    await screen.findByRole('table', { name: 'Окна пары' });
+    await waitFor(() =>
+      expect(windowRow('Лонги, аккаунты')).toEqual([
+        '+0.0 п.п.',
+        '+0.1 п.п.',
+        '-0.2 п.п.',
+        '+0.4 п.п.',
+        '+1.3 п.п.',
+        '+2.1 п.п.',
+        '—',
+        '+3.0 п.п.',
+        '-1.1 п.п.',
+        '+2.1 п.п.',
+      ]),
+    );
+  });
+
+  // Spec pair-summary «Сводка за 24 часа»: the share of longs of the accounts with its change of the day.
+  it('shows the share of longs with its change of a day in the summary', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
+    });
+    renderApp('/market/SOLUSDT');
+
+    const summary = () =>
+      within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+        name: 'Сводка за 24 ч',
+      });
+    await waitFor(() =>
+      expect(
+        within(summary())
+          .getAllByRole('term')
+          .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
+      ).toEqual([
+        ['Цена', '+4.37 %'],
+        ['OI', '-1.2 %'],
+        ['Чистые покупки', '+124 млн $'],
+        ['Лонги', '58 % (+2.1 п.п.)'],
+        ['Фандинг, выплаты', '+0.0412 %'],
+      ]),
+    );
+  });
+
+  it('shows no row of the longs in the summary when the last point is stale', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
+      'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(40)),
+    });
+    renderApp('/market/SOLUSDT');
+
+    const summary = () =>
+      within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+        name: 'Сводка за 24 ч',
+      });
+    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
+    expect(
+      within(summary())
+        .getAllByRole('term')
+        .map((term) => term.textContent),
+    ).not.toContain('Лонги');
   });
 });
