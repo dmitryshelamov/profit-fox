@@ -10,7 +10,10 @@ import {
   countText,
   currencySign,
   fundingSumText,
+  netBuysText,
   signTone,
+  statusTone,
+  statusWords,
 } from '../format';
 import { NoData } from './NoData';
 
@@ -23,11 +26,18 @@ interface WindowRow {
   readonly tone: (window: PairWindow) => string;
 }
 
+/** The caption of a window: `5 мин` under an hour, `4 ч` from it. */
+function lengthText(minutes: number): string {
+  return minutes < 60 ? `${minutes} мин` : `${minutes / 60} ч`;
+}
+
 /**
- * The windows of 1 to 24 hours of a pair (change add-pair-window-stats, spec pair-windows «Таблица окон на странице
- * пары», mockup `32 Пара · окна`): the price, the turnover, the volume, the share of buys, the open interest and the
- * funding paid, from the same answer as the header. A share of MOEX has no rows of open interest and funding; a snapshot
- * without windows has no table.
+ * The ten windows of 5 minutes to 24 hours of a pair (change redesign-pair-page, spec pair-windows «Таблица окон на
+ * странице пары», mockup 34): the price, the turnover, the volume, the share of buys, the net buys, the open interest, the
+ * liquidations, the longs, the funding paid and the status, from the same answer as the header. The liquidations and the
+ * longs of the windows come with their data (groups 5 and 6) and stand with dashes until then. A share of MOEX has the
+ * rows of the price, the turnover, the volume, the share of buys and the net buys only; a snapshot without windows has no
+ * table.
  */
 export function PairWindows({
   symbol,
@@ -43,6 +53,13 @@ export function PairWindows({
 
   const share = pair.exchange === 'tinvest';
   const plain = () => 'text-text';
+  const currency = share ? currencySign(pair.currency).trim() : '$';
+  // The rows of data the page does not have yet: a dash in every window.
+  const pending = (caption: string): WindowRow => ({
+    caption,
+    text: () => '—',
+    tone: () => 'text-faint',
+  });
   const rows: readonly WindowRow[] = [
     {
       caption: 'Цена',
@@ -50,7 +67,7 @@ export function PairWindows({
       tone: (window) => signTone(window.change),
     },
     {
-      caption: `Оборот, ${share ? currencySign(pair.currency).trim() : '$'}`,
+      caption: `Оборот, ${currency}`,
       text: (window) => amountText(window.turnover),
       tone: plain,
     },
@@ -64,6 +81,11 @@ export function PairWindows({
       text: (window) => buyShareText(window.buyShare),
       tone: (window) => buyShareTone(window.buyShare),
     },
+    {
+      caption: `Чистые покупки, ${currency}`,
+      text: (window) => netBuysText(window.netBuys),
+      tone: (window) => signTone(window.netBuys),
+    },
     ...(share
       ? []
       : [
@@ -72,11 +94,20 @@ export function PairWindows({
             text: (window: PairWindow) => changeText(window.openInterestChange, 1),
             tone: (window: PairWindow) => signTone(window.openInterestChange),
           },
+          pending('Ликвидации лонгов, $'),
+          pending('Ликвидации шортов, $'),
+          pending('Лонги, аккаунты'),
           {
             caption: 'Фандинг, выплаты',
             text: (window: PairWindow) => fundingSumText(window.fundingSum),
             tone: (window: PairWindow) =>
               fundingSumText(window.fundingSum) === '0' ? 'text-faint' : 'text-warn',
+          },
+          {
+            caption: 'Статус',
+            text: (window: PairWindow) =>
+              window.status === null ? '—' : (statusWords[window.status] ?? '—'),
+            tone: (window: PairWindow) => `font-sans text-[12px] ${statusTone(window.status)}`,
           },
         ]),
   ];
@@ -88,9 +119,9 @@ export function PairWindows({
           <tr>
             <Th>Окно</Th>
             {windows.map((window) => (
-              <Th key={window.hours} className="text-right">
-                {/* The hours in lower case, as the mockup writes «1 ч»; the captions of a table are upper case. */}
-                <span className="normal-case">{`${Number(window.hours)} ч`}</span>
+              <Th key={window.minutes} className="text-right">
+                {/* The lengths in lower case, as the mockup writes «5 мин»; the captions of a table are upper case. */}
+                <span className="normal-case">{lengthText(Number(window.minutes))}</span>
               </Th>
             ))}
           </tr>
@@ -103,7 +134,7 @@ export function PairWindows({
               </th>
               {windows.map((window) => (
                 <Td
-                  key={window.hours}
+                  key={window.minutes}
                   className={`text-right font-mono whitespace-nowrap ${row.tone(window)}`}
                 >
                   {row.text(window)}
@@ -113,10 +144,16 @@ export function PairWindows({
           ))}
         </tbody>
       </Table>
+      {!share && (
+        <p className="text-[11px] text-faint">
+          Статус: цена ↑ и OI ↑ — набор лонгов · цена ↓ и OI ↑ — набор шортов · цена ↑ и OI ↓ —
+          закрытие шортов · цена ↓ и OI ↓ — закрытие лонгов
+        </p>
+      )}
       <p className="text-[11px] text-faint">
         {share
-          ? 'Окна скользят поминутно до последней закрытой минуты · оборот и объём — по минутам со сделками'
-          : 'Окна скользят поминутно до последней закрытой минуты · фандинг — сумма выплат в окне · OI — от точки на начало окна'}
+          ? 'Окна скользят поминутно до последней закрытой минуты · оборот и объём — по минутам со сделками · чистые покупки — покупки по рынку минус продажи'
+          : 'Окна скользят поминутно до последней закрытой минуты · чистые покупки — покупки по рынку минус продажи · фандинг — сумма выплат в окне · OI — от точки на начало окна'}
       </p>
     </section>
   );

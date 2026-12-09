@@ -43,6 +43,43 @@ export function amountText(value: Value): string {
     : `${(amount / 1e3).toFixed(0)} тыс`;
 }
 
+/**
+ * The net buys of a window with their sign (change redesign-pair-page, mockup 34): in millions with one decimal, without
+ * a trailing `.0` — `-0.8 млн`, `+28.8 млн`, `+62 млн`, `+124 млн` — and in billions past a billion.
+ */
+export function netBuysText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const amount = Number(value);
+  const sign = amount > 0 ? '+' : amount < 0 ? '-' : '';
+  const size = Math.abs(amount);
+  if (size >= 1e9) {
+    return `${sign}${(size / 1e9).toFixed(2)} млрд`;
+  }
+
+  const millions = Math.round(size / 1e5) / 10;
+  return millions === 0 ? '0' : `${sign}${millions >= 100 ? Math.round(millions) : millions} млн`;
+}
+
+/** The words of the status of a window or of a day (change redesign-pair-page, spec pair-summary «Статус по цене и OI»). */
+export const statusWords: Readonly<Record<string, string>> = {
+  longsOpening: 'набор лонгов',
+  shortsOpening: 'набор шортов',
+  shortsClosing: 'закрытие шортов',
+  longsClosing: 'закрытие лонгов',
+};
+
+/** The tone of a status: by the side of the price — green as it rose, red as it fell. */
+export function statusTone(status: string | null | undefined): string {
+  return status === 'longsOpening' || status === 'shortsClosing'
+    ? 'text-ok'
+    : status === 'shortsOpening' || status === 'longsClosing'
+      ? 'text-err'
+      : 'text-faint';
+}
+
 /** The sign of the currency of a share (change add-moex-shares): `₽` for roubles; nothing for USDT, as before. */
 export function currencySign(currency: string | null | undefined): string {
   return currency === 'RUB' ? ' ₽' : '';
