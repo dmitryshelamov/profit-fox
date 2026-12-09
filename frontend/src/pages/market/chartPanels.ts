@@ -53,20 +53,26 @@ export const liquidationColors = {
   paleLongs: `${chartColors.down}55`,
 } as const;
 
-/** The sums of the last candle of the liquidations: its longs, the second series, and its shorts, the first. */
-function liquidationCaption(
-  points: readonly (readonly { readonly value?: number }[])[],
-): string | undefined {
-  const shorts = points[0]?.at(-1);
-  const longs = points[1]?.at(-1);
-  return shorts === undefined || longs === undefined
-    ? undefined
-    : `лонги ${liquidationText(-(longs.value ?? 0))} · шорты ${liquidationText(shorts.value ?? 0)}`;
+/** The open time of the last candle of the chart: the live one, or the last closed one without it. */
+const lastCandleOf = (data: ChartData) => data.live?.openTime ?? data.candles.at(-1)?.openTime;
+
+/**
+ * The sums of the last candle of the chart (spec pair-liquidations «Панель «Ликвидации»», review of group 5): `0` for a
+ * candle without liquidations, not those of an older candle.
+ */
+function liquidationCaption(data: ChartData): string | undefined {
+  const last = lastCandleOf(data);
+  if (last === undefined) {
+    return undefined;
+  }
+
+  const candle = data.liquidations.find((item) => Number(item.time) === Number(last));
+  return `лонги ${liquidationText(candle?.longs ?? 0)} · шорты ${liquidationText(candle?.shorts ?? 0)}`;
 }
 
 /** The liquidations of the candles on the chart: none past the live candle, or past the last closed one without it. */
 function onCandles(data: ChartData): ChartData['liquidations'] {
-  const last = data.live?.openTime ?? data.candles.at(-1)?.openTime;
+  const last = lastCandleOf(data);
   return last === undefined
     ? data.liquidations
     : data.liquidations.filter((candle) => Number(candle.time) <= Number(last));
@@ -214,7 +220,11 @@ export interface MadePanel {
 }
 
 /** Writes the name of the panel with the last value of its series in its corner. */
-function writeLabel(panel: MadePanel, points: readonly (readonly { value?: number }[])[]): void {
+function writeLabel(
+  panel: MadePanel,
+  points: readonly (readonly { value?: number }[])[],
+  data: ChartData,
+): void {
   if (panel.label === null) {
     return;
   }
@@ -225,7 +235,7 @@ function writeLabel(panel: MadePanel, points: readonly (readonly { value?: numbe
   const name = panelName(panel.item);
   const value =
     panel.drawing.caption !== undefined
-      ? panel.drawing.caption(points)
+      ? panel.drawing.caption(data)
       : last?.value === undefined
         ? undefined
         : panel.drawing.format(last.value);
@@ -368,7 +378,7 @@ function give(panel: MadePanel, data: ChartData): void {
     (series as ISeriesApi<SeriesType>).setData(points[index] ?? []),
   );
   panel.made.give?.(points);
-  writeLabel(panel, points);
+  writeLabel(panel, points, data);
 }
 
 /** Whether the live candle comes later than a timeframe after the last closed one: a share after the night. */
@@ -405,7 +415,7 @@ export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: Cha
       case 'volume': {
         const bar = volumeBar(live);
         panel.made.series[0]!.update(bar);
-        writeLabel(panel, [[bar]]);
+        writeLabel(panel, [[bar]], data);
         return;
       }
       case 'last': {
@@ -428,7 +438,7 @@ export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: Cha
           tail.forEach((point, at) => series.update(point, at < tail.length - 1));
         });
         panel.made.give?.(points);
-        writeLabel(panel, points);
+        writeLabel(panel, points, data);
         return;
       }
       case undefined:

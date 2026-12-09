@@ -77,12 +77,11 @@ export interface Drawing {
   /** Which series tells the last value written in the corner of a panel; the first when not given. */
   readonly valueSeries?: number;
   /**
-   * The words written after the name in the corner of a panel from the points of its series, in place of the last value of
-   * one series: the liquidations write the longs and the shorts of the last candle. Undefined writes the name alone.
+   * The words written after the name in the corner of a panel from the data of the chart, in place of the last value of one
+   * series: the liquidations write the longs and the shorts of the last candle of the chart. Undefined writes the name
+   * alone.
    */
-  readonly caption?: (
-    points: readonly (readonly { readonly value?: number }[])[],
-  ) => string | undefined;
+  readonly caption?: (data: ChartData) => string | undefined;
   readonly format: (value: number) => string;
 }
 
