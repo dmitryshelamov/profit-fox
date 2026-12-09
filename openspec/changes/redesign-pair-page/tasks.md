@@ -58,7 +58,7 @@
 
 ## 3. Технические индикаторы
 
-- [ ] 3.1 Тесты функций в `frontend/src/pages/market/indicators/technical.test.ts` на известных значениях: сценарии
+- [x] 3.1 Тесты функций в `frontend/src/pages/market/indicators/technical.test.ts` на известных значениях: сценарии
   требования «Значения технических индикаторов» и по одному примеру на каждую строку таблицы design.md, решение 8.
   Проверка: тесты падают.
 - [ ] 3.2 Девятнадцать функций по таблице решения 8 в `frontend/src/pages/market/indicators/technical.ts`. Проверка:
