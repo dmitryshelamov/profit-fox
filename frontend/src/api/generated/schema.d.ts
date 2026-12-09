@@ -2130,6 +2130,7 @@ export interface components {
             spotTurnover: null | number | string;
             periods: components["schemas"]["SpotPeriodResponse"][];
             interest: components["schemas"]["CoinInterestResponse"][];
+            coin: null | string;
         };
         PairWindowResponse: {
             /** Format: int32 */
