@@ -86,6 +86,8 @@ export function useChartPages<T extends { readonly time: number | string }>({
   const failed = pages.filter((page) => page.isError);
   return {
     items,
+    // Every page asked answered, none still loading: empty `items` then are a chart without the data.
+    read: enabled && pages.every((page) => page.data !== undefined && !page.data.loading),
     error: failed[0]?.error.message ?? null,
     retry: () => failed.forEach((page) => void page.refetch()),
   };
