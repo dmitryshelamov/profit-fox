@@ -164,7 +164,7 @@ public sealed class GetPairLongShortQueryHandlerTests
     public async Task The_ratio_of_a_candle_is_its_last_point_inside_it()
     {
         var history = new RatioHistory(Every(At(12, 0), At(15, 10), time => time == At(14, 55) ? 0.5731m : 0.55m));
-        var handler = ChartHandler(history, At(15, 12), out _);
+        GetPairChartLongShortQueryHandler handler = ChartHandler(history, At(15, 12), out _);
 
         PairChartLongShortInternal? chart = await handler.Handle(new GetPairChartLongShortQuery("SOLUSDT", "1h", null), CancellationToken.None);
 
@@ -180,12 +180,12 @@ public sealed class GetPairLongShortQueryHandlerTests
     [Test]
     public async Task A_page_before_reads_the_window_of_its_candles()
     {
-        var history = new RatioHistory([Point(At(10, 5), 0.6m)]);
-        var handler = ChartHandler(history, At(15, 12), out _);
+        var history = new RatioHistory([Point(At(10, 5).AddDays(-1), 0.6m), Point(At(10, 5), 0.7m)]);
+        GetPairChartLongShortQueryHandler handler = ChartHandler(history, At(15, 12), out _);
 
         PairChartLongShortInternal? chart = await handler.Handle(new GetPairChartLongShortQuery("SOLUSDT", "1d", At(0, 0)), CancellationToken.None);
 
-        Assert.That(chart!.Points, Has.Count.EqualTo(1));
+        Assert.That(chart!.Points, Is.EqualTo(new[] { new LongShortPoint(Today.AddDays(-1), 0.6m, 0.4m) }));
         Assert.That(history.Windows.Single().To, Is.EqualTo(At(0, 0)));
         Assert.That(history.Windows.Single().From, Is.EqualTo(At(0, 0) - (TimeSpan.FromDays(1) * GetPairChartQueryHandler.Page)));
     }
@@ -208,7 +208,7 @@ public sealed class GetPairLongShortQueryHandlerTests
     public async Task A_page_whose_ratio_is_loading_says_so_and_is_not_kept()
     {
         var history = new RatioHistory([]) { Loading = true };
-        var handler = ChartHandler(history, At(14, 37), out FakeTimeProvider clock);
+        GetPairChartLongShortQueryHandler handler = ChartHandler(history, At(14, 37), out FakeTimeProvider clock);
 
         PairChartLongShortInternal? chart = await handler.Handle(new GetPairChartLongShortQuery("SOLUSDT", "1h", null), CancellationToken.None);
         clock.Advance(TimeSpan.FromSeconds(6));
