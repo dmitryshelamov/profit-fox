@@ -51,15 +51,16 @@ export function amountText(value: Value): string {
 export function sizeText(amount: number, millionDigits = 0): string {
   const size = Math.abs(amount);
   const trimmed = (value: number, digits: number) => String(Number(value.toFixed(digits)));
-  if (size >= 1e9) {
+  // The unit is that of the rounded amount (review of group 5): 999 999 is `1 млн`, not `1000 тыс`.
+  if (Number((size / 1e6).toFixed(millionDigits)) >= 1000) {
     return `${trimmed(size / 1e9, 2)} млрд`;
   }
 
-  if (size >= 1e6) {
+  if (Math.round(size / 1e3) >= 1000) {
     return `${trimmed(size / 1e6, millionDigits)} млн`;
   }
 
-  return size >= 1e3 ? `${Math.round(size / 1e3)} тыс` : `${Math.round(size)}`;
+  return Math.round(size) >= 1e3 ? `${Math.round(size / 1e3)} тыс` : `${Math.round(size)}`;
 }
 
 /**
@@ -80,13 +81,15 @@ export function netBuysText(value: Value): string {
 
   const sign = amount > 0 ? '+' : '-';
   const size = Math.abs(amount);
-  if (size >= 1e9) {
+  // The unit is that of the rounded amount (review of group 5): 999.96 million is `1.00 млрд`, not `1000 млн`.
+  const millions = Math.round(size / 1e5) / 10;
+  const shown = millions >= 100 ? Math.round(millions) : millions;
+  if (shown >= 1000) {
     return `${sign}${(size / 1e9).toFixed(2)} млрд`;
   }
 
-  if (size >= 1e5) {
-    const millions = Math.round(size / 1e5) / 10;
-    return `${sign}${millions >= 100 ? Math.round(millions) : millions} млн`;
+  if (Math.round(size / 1e3) >= 100) {
+    return `${sign}${shown} млн`;
   }
 
   return `${sign}${sizeText(size)}`;
@@ -101,16 +104,17 @@ export function liquidationText(value: Value): string {
     return '—';
   }
 
+  // The unit is that of the rounded amount (review of group 5): 999 999 is `1.0 млн`, not `1000 тыс`.
   const amount = Math.abs(Number(value));
-  if (amount >= 1e9) {
+  if (Number((amount / 1e6).toFixed(1)) >= 1000) {
     return `${(amount / 1e9).toFixed(2)} млрд`;
   }
 
-  if (amount >= 1e6) {
+  if (Math.round(amount / 1e3) >= 1000) {
     return `${(amount / 1e6).toFixed(1)} млн`;
   }
 
-  return amount >= 1e3 ? `${Math.round(amount / 1e3)} тыс` : String(Math.round(amount));
+  return Math.round(amount) >= 1e3 ? `${Math.round(amount / 1e3)} тыс` : String(Math.round(amount));
 }
 
 /** The share of longs in the liquidations, `лонги 61 %`; null when nothing was liquidated. */
