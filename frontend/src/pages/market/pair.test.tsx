@@ -3820,7 +3820,10 @@ function indicatorsOf(overrides: Record<string, unknown> = {}) {
     sma200: { value: 187.5, distance: 238.42 / 187.5 - 1 },
     order: 'rising',
     againstBtc: { change7d: 0.065, change30d: -0.038, correlation: 0.81, beta: 1.34 },
-    volatility: 0.0352,
+    // A rate of a year (change redesign-pair-page, task 11.13): a deviation of 3.87 % a day, and that of BTC.
+    volatility: 0.7394,
+    btcVolatility: 0.41,
+    rsiPlace: { share: 339 / 365, days: 365 },
     interestPlace: 0.94,
     ...overrides,
   };
@@ -3894,7 +3897,7 @@ describe('the key levels and the indicators now of a pair', () => {
 
     await waitFor(() => expect(row('RSI 1h')).toEqual(['RSI 1h', '74.2', 'перекуплен']));
     expect(row('RSI 4h')).toEqual(['RSI 4h', '51.2', 'нейтрально']);
-    expect(row('RSI 1D')).toEqual(['RSI 1D', '28.4', 'перепродан']);
+    expect(row('RSI 1D')).toEqual(['RSI 1D', '28.4', 'перепродан · выше 93 % значений за год']);
     expect(row('RSI 1W')).toEqual(['RSI 1W', '54.6', 'нейтрально']);
   });
 
@@ -3942,15 +3945,42 @@ describe('the key levels and the indicators now of a pair', () => {
     );
     expect(row('К BTC за 30 д')).toEqual(['К BTC за 30 д', '-3.8 п.п.', 'слабее BTC']);
     expect(row('Корреляция, 30 д')).toEqual(['Корреляция, 30 д', '0.81', 'бета 1.34']);
-    expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %');
+    // Scenario «Волатильность годовых».
+    expect(row('30 дней, годовых')).toEqual(['30 дней, годовых', '74 %', 'BTC 41 %']);
+  });
+
+  // Scenarios «RSI за неполный год» and «RSI меньше месяца»: the place of the daily RSI by the days it is counted over.
+  it('writes over how many days the place of the daily RSI is counted, and nothing without it', async () => {
+    withIndicators(indicatorsOf({ rsiPlace: { share: 0.8, days: 120 } }));
+    const { unmount } = renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(row('RSI 1D')).toEqual(['RSI 1D', '28.4', 'перепродан · выше 80 % значений за 120 д']),
+    );
+    expect(row('RSI 1h')).toEqual(['RSI 1h', '74.2', 'перекуплен']);
+    unmount();
+
+    withIndicators(
+      indicatorsOf({
+        rsiPlace: null,
+        rsi: [
+          { timeframe: '1h', value: 74.2 },
+          { timeframe: '4h', value: 51.24 },
+          { timeframe: '1d', value: 55 },
+          { timeframe: '1w', value: 54.6 },
+        ],
+      }),
+    );
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(row('RSI 1D')).toEqual(['RSI 1D', '55.0', 'нейтрально']));
   });
 
   // Scenario «Страница BTC».
   it('has no rows against BTC on the page of BTCUSDT and has its volatility', async () => {
-    withIndicators(indicatorsOf({ againstBtc: null }));
+    withIndicators(indicatorsOf({ againstBtc: null, btcVolatility: null }));
     renderApp('/market/SOLUSDT');
 
-    await waitFor(() => expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %'));
+    await waitFor(() => expect(row('30 дней, годовых')).toEqual(['30 дней, годовых', '74 %', '']));
     expect(indicatorRows().map((item) => item[0])).not.toContain('К BTC за 7 д');
     expect(indicatorRows().map((item) => item[0])).not.toContain('Корреляция, 30 д');
     expect(within(block('Индикаторы сейчас')).queryByText('К биткоину')).not.toBeInTheDocument();
@@ -3989,14 +4019,21 @@ describe('the key levels and the indicators now of a pair', () => {
         json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
       'GET /api/market/pairs/SBER/pumps': () => json([]),
       'GET /api/market/pairs/SBER/indicators': () =>
-        json(indicatorsOf({ symbol: 'SBER', againstBtc: null, interestPlace: null })),
+        json(
+          indicatorsOf({
+            symbol: 'SBER',
+            againstBtc: null,
+            interestPlace: null,
+            btcVolatility: null,
+          }),
+        ),
     });
     renderApp('/market/SBER');
 
     await waitFor(() => expect(levelRows()).toHaveLength(7));
     expect(row('RSI 1h')?.[1]).toBe('74.2');
     expect(row('SMA 50')?.[1]).toBe('+7.9 %');
-    expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %');
+    expect(row('30 дней, годовых')).toEqual(['30 дней, годовых', '74 %', '']);
     expect(indicatorRows().map((item) => item[0])).not.toContain('К BTC за 7 д');
   });
 
