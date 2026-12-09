@@ -72,8 +72,6 @@ vi.mock('lightweight-charts', async () => {
     factor: number | undefined;
     api: object | null;
   }
-  /** The pane behind each pane the fake chart gave out. */
-  const fakePanes = new Map<object, FakePane>();
   /** The panes of the last chart: what `drawn` tells of their stretch and names. */
   let lastPanes: FakePane[] = [];
   const syncPanes = (panes: FakePane[] | null) => {
@@ -239,6 +237,8 @@ vi.mock('lightweight-charts', async () => {
       const paneOf = (pane: FakePane) =>
         guarded(
           {
+            // The pane behind the pane given out: the chart gives it out wrapped once more.
+            fake: pane,
             paneIndex: () => paneList.indexOf(pane),
             setHeight: vi.fn(),
             setStretchFactor: vi.fn((factor: number) => {
@@ -252,7 +252,6 @@ vi.mock('lightweight-charts', async () => {
       const addPane = () => {
         const pane: FakePane = { name: null, label: undefined, factor: undefined, api: null };
         pane.api = paneOf(pane);
-        fakePanes.set(pane.api, pane);
         paneList.push(pane);
         syncPanes(paneList);
         return pane;
@@ -479,16 +478,18 @@ vi.mock('lightweight-charts', async () => {
       return guarded(chart, isRemoved);
     }),
     // The names written on the panes, kept on the pane: the first name gives the pane the name its series are kept by.
-    createTextWatermark: vi.fn((api: object, options: { lines?: { text: string }[] }) => {
-      const pane = fakePanes.get(api)!;
-      const write = (next: { lines?: { text: string }[] }) => {
-        pane.label = (next.lines ?? []).map((line) => line.text).join(' ');
-        pane.name ??= panelNameOf(pane.label);
-        syncPanes(null);
-      };
-      write(options);
-      return { applyOptions: vi.fn(write), detach: vi.fn() };
-    }),
+    createTextWatermark: vi.fn(
+      (api: { fake: FakePane }, options: { lines?: { text: string }[] }) => {
+        const pane = api.fake;
+        const write = (next: { lines?: { text: string }[] }) => {
+          pane.label = (next.lines ?? []).map((line) => line.text).join(' ');
+          pane.name ??= panelNameOf(pane.label);
+          syncPanes(null);
+        };
+        write(options);
+        return { applyOptions: vi.fn(write), detach: vi.fn() };
+      },
+    ),
     createSeriesMarkers: vi.fn(
       (
         series: { segment?: unknown; owner?: { isRemoved: () => boolean } },

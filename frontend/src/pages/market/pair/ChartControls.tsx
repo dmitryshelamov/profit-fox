@@ -4,7 +4,6 @@ import { Button } from '@/shared/ui/Button';
 import { Segmented } from '@/shared/ui/Segmented';
 
 import { clockText } from '../format';
-import { paneLabels } from '../PairChart';
 import type { LiveState } from '../useLiveCandle';
 
 /**
@@ -12,9 +11,6 @@ import type { LiveState } from '../useLiveCandle';
  * the left; on the right the entry by hand of a pair of Bybit, «Индикаторы» with the number of the indicators on, and the
  * timeframe. A share out of its main session (change add-moex-shares, spec «Живая свеча акции») tells that the trading is
  * closed, not that the update stopped.
- *
- * Until the catalog of indicators (task 2.7) the chart draws its fixed panels — four under the candles of a pair, the
- * volume under those of a share — and the button counts them; it opens nothing yet.
  */
 export function ChartControls({
   symbol,
@@ -23,6 +19,7 @@ export function ChartControls({
   share,
   closed,
   live,
+  count,
   className = '',
   onTimeframe,
 }: {
@@ -33,6 +30,8 @@ export function ChartControls({
   readonly share: boolean;
   readonly closed: boolean;
   readonly live: LiveState;
+  /** The number of the indicators on the chart. */
+  readonly count: number;
   readonly onTimeframe: (timeframe: string) => void;
 }) {
   return (
@@ -61,7 +60,7 @@ export function ChartControls({
       <span className="flex flex-1 items-center justify-end gap-6">
         {/* The entry by hand without an idea: a pair of Bybit only (change add-manual-trades, design.md, decision 6). */}
         {known && !share && <ManualEntryButtons symbol={symbol} />}
-        <Button disabled>Индикаторы · {share ? 1 : paneLabels.length}</Button>
+        <Button disabled>Индикаторы · {count}</Button>
       </span>
       <Segmented
         label="Таймфрейм"

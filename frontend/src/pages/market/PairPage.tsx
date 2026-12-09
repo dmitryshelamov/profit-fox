@@ -7,6 +7,8 @@ import { getMarketPair, type MarketPair, pairPumps, pairPumpsKey } from '@/api/m
 import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
+import { removeIndicator, shownOn } from './indicators/catalog';
+import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
@@ -187,6 +189,10 @@ function PairBody({
   // A share out of its main session has no live candle (change add-moex-shares, spec «Живая свеча акции»): the page tells
   // that the trading is closed, not that the update stopped; the last candle of the session stands closed.
   const closed = share && (!tradingOpen || (live.candle?.closed ?? false));
+  // The set of indicators, one for every pair (spec pair-indicators «Набор помнится в браузере»): a share draws and counts
+  // only those it has («Каталог акции»).
+  const [set, setSet] = useIndicatorSet();
+  const indicators = useMemo(() => shownOn(set, share), [set, share]);
 
   return (
     <>
@@ -201,6 +207,7 @@ function PairBody({
           share={share}
           closed={closed}
           live={live}
+          count={indicators.length}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
         />
         <ChartBlock
@@ -210,6 +217,8 @@ function PairBody({
           share={share}
           live={live.candle}
           funding={fundingBars}
+          indicators={indicators}
+          onRemove={(key) => setSet(removeIndicator(set, key))}
           marks={marks}
           lines={lines}
           idea={idea}

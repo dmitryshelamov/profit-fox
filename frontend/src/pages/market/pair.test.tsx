@@ -10,6 +10,7 @@ import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { idea, ideaPage, scannerState } from '@/test/ideas';
+import { putIndicators } from '@/test/indicators';
 import { pair, share, windowsOfSol } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -1464,17 +1465,18 @@ describe('the ideas, the open interest and the funding on the chart', () => {
 
   // Task 19.14: the chart against the mockup 09-pair.  // Task 19.14: the chart against the mockup 09-pair.
   it('lays the chart out as the mockup: panels of about 90 pixels, scales with a point and labels right of the lines', async () => {
+    putIndicators('volume', 'delta', 'interest', 'funding');
     routes([longOpen]);
     renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
     await waitFor(() => expect(drawn.segments).toHaveLength(3));
 
     expect(drawn.paneFactors).toEqual([4.5, 1, 1, 1, 1]);
-    expect(drawn.paneLabels).toEqual([
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
       undefined,
       'Объём',
       'Покупки − продажи',
-      'Открытый интерес, USDT',
-      'Фандинг, %',
+      'OI',
+      'Фандинг, выплаты',
     ]);
     const margins = { top: 0.25, bottom: 0.15 };
     expect(drawn.scaleMargins).toEqual({
@@ -1692,6 +1694,7 @@ describe('the ideas, the open interest and the funding on the chart', () => {
 
   // Scenarios «Панели под графиком» and «Отрицательная выплата».
   it('draws the open interest in USDT and the payments, a negative one red and downwards', async () => {
+    putIndicators('volume', 'interest', 'funding');
     routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
 
@@ -1704,12 +1707,12 @@ describe('the ideas, the open interest and the funding on the chart', () => {
       { time: (fourteen - 16 * hour) / 1000, value: 0.0001, color: '#3FB37F' },
       { time: (fourteen - 8 * hour) / 1000, value: -0.00004, color: '#E5484D' },
     ]);
-    expect(screen.getByLabelText('OI под графиком')).toHaveTextContent('OI 6 млн');
-    expect(screen.getByLabelText('Фандинг под графиком')).toHaveTextContent('Фандинг -0.0040 %');
+    expect(drawn.paneLabels.slice(2)).toEqual(['OI · 5.66 млн', 'Фандинг, выплаты · -0.0040 %']);
   });
 
   // Task 19.7: the open interest comes by its own request; the candles and the payments do not wait for it.
   it('draws the candles and the payments before the open interest comes', async () => {
+    putIndicators('volume', 'interest', 'funding');
     let answer: (response: Response) => void = () => undefined;
     routes([], {
       'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
@@ -1836,6 +1839,7 @@ describe('the rows of the panels under the chart', () => {
   const midnight = Date.UTC(2026, 10, 22);
 
   it('puts the payments of a day on its candle of 1d, summed, and every point on the time of a candle', async () => {
+    putIndicators('volume', 'interest', 'funding');
     routes([], {
       'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
         json({
@@ -1879,7 +1883,8 @@ describe('the rows of the panels under the chart', () => {
     expect(
       (drawn.series.interest as { time: number }[]).every((point) => candleTimes.has(point.time)),
     ).toBe(true);
-    expect(screen.getByLabelText('Фандинг под графиком')).toHaveTextContent('Фандинг 0.0050 %');
+    // The label tells the last bar of the panel: the payments of the last day summed.
+    expect(drawn.paneLabels.at(-1)).toBe('Фандинг, выплаты · -0.0050 %');
   });
 });
 
