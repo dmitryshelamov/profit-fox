@@ -73,6 +73,7 @@ public sealed class GetPairLongShortQueryHandlerTests
     [TestCase("14:38", 5, new[] { "14:20", "14:25", "14:30" }, null, TestName = "5 minutes at 14:38, the newest point of 14:30 out of the window")]
     [TestCase("14:37", 15, new[] { "14:20", "14:24" }, null, TestName = "15 minutes, points 4 minutes apart")]
     [TestCase("14:37", 15, new[] { "14:20", "14:35" }, 0.01, TestName = "15 minutes, points of 14:20 and 14:35")]
+    [TestCase("14:37", 5, new[] { "13:30", "14:35" }, null, TestName = "5 minutes at 14:37, the point at the start of 13:30 older than the start by more than 15 minutes")]
     public async Task The_change_of_a_window_needs_a_point_inside_it_and_half_the_window_covered(string now, int minutes, string[] times, double? change)
     {
         static DateTimeOffset Time(string clock) => At(int.Parse(clock[..2], System.Globalization.CultureInfo.InvariantCulture), int.Parse(clock[3..], System.Globalization.CultureInfo.InvariantCulture));

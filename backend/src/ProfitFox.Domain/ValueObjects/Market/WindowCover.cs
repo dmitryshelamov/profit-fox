@@ -18,6 +18,12 @@ public static class WindowCover
     ///     Whether the points <paramref name="first" /> and <paramref name="newest" /> cover the window of
     ///     <paramref name="length" /> that starts at <paramref name="start" />.
     /// </summary>
+    public static T? StartPoint<T>(DateTimeOffset start, T? atOrBefore, T? firstAfter, Func<T, DateTimeOffset> time)
+        where T : class
+    {
+        throw new NotImplementedException();
+    }
+
     public static bool Covers(DateTimeOffset start, TimeSpan length, DateTimeOffset first, DateTimeOffset newest)
     {
         return newest > start && newest - first >= length * Least;
