@@ -217,6 +217,93 @@ describe('the ideas of a share on its page', () => {
   });
 });
 
+/** The names of the tabs of the page, without the count of the ideas. */
+function tabNames(): string[] {
+  return within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+    .getAllByRole('tab')
+    .map((tab) => (tab.textContent ?? '').replace(/\s*\d+$/, '').trim());
+}
+
+/** The name of the tab open now. */
+function openTab(): string {
+  return (
+    within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+      .getAllByRole('tab')
+      .find((item) => item.getAttribute('aria-selected') === 'true')
+      ?.textContent?.replace(/\s*\d+$/, '')
+      .trim() ?? ''
+  );
+}
+
+// Change redesign-pair-page, task 1.1: spec pair-page-layout «Раскладка страницы акции» and «Строка управления графиком».
+describe('the layout of the page of a share of MOEX', () => {
+  // Scenario «Вкладки акции».
+  it('has two tabs, «Идеи» and «Окна», under the chart', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await screen.findByLabelText('Название');
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(tabNames()).toEqual(['Идеи', 'Окна']);
+    expect(follows(screen.getByRole('region', { name: 'График' }), tablist())).toBe(true);
+  });
+
+  // Scenario «Адрес с вкладкой пары».
+  it('opens «Идеи» when the address names the tab «Фандинг» of a pair', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    const { history } = renderApp('/market/SBER?timeframe=4h&tab=funding');
+
+    await screen.findByLabelText('Название');
+    await waitFor(() => expect(openTab()).toBe('Идеи'));
+    expect(screen.getByRole('tabpanel', { name: 'Идеи' })).toBeInTheDocument();
+    await waitFor(() => expect(history.location.search).not.toContain('tab='));
+  });
+
+  it('opens «Окна» of the address', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h&tab=windows');
+
+    await screen.findByLabelText('Название');
+    await waitFor(() => expect(openTab()).toBe('Окна'));
+  });
+
+  // Scenario «Акция» of «Строка управления графиком».
+  it('has «Индикаторы» and the timeframe in the row of the chart, and no «Лонг» and «Шорт»', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await screen.findByLabelText('Название');
+    const controls = within(screen.getByRole('toolbar', { name: 'Управление графиком' }));
+    expect(controls.getByRole('button', { name: /^Индикаторы/ })).toBeInTheDocument();
+    expect(controls.getByRole('radiogroup', { name: 'Таймфрейм' })).toBeInTheDocument();
+    expect(controls.queryByRole('button', { name: 'Лонг' })).toBeNull();
+    expect(controls.queryByRole('button', { name: 'Шорт' })).toBeNull();
+  });
+
+  it('has the same three blocks in the column, and no tiles of liquidations and longs', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await screen.findByLabelText('Название');
+    const column = screen.getByRole('complementary', { name: 'Колонка пары' });
+    expect(
+      within(column)
+        .getAllByRole('region')
+        .map((block) => block.getAttribute('aria-label')),
+    ).toEqual(['Сводка за 24 ч', 'Ключевые уровни', 'Индикаторы сейчас']);
+    expect(screen.queryByLabelText('Ликвидации 24 ч')).toBeNull();
+    expect(screen.queryByLabelText('Лонги / шорты')).toBeNull();
+  });
+
+  function tablist() {
+    return screen.getByRole('tablist', { name: 'Вкладки пары' });
+  }
+
+  function follows(first: Element, second: Element): boolean {
+    return Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+});
+
 describe('the words of the state of the trading', () => {
   it('names the day and the time of the next open in the zone of the browser', () => {
     expect(tradingText({ open: true })).toBe('идут торги');

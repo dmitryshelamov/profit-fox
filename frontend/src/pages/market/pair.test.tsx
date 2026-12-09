@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createChart } from 'lightweight-charts';
 
 import type { Idea } from '@/api/ideas';
 import type { ChartCandle } from '@/api/market';
@@ -8,7 +9,7 @@ import type { Trade } from '@/api/trades';
 import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
-import { idea } from '@/test/ideas';
+import { idea, ideaPage, scannerState } from '@/test/ideas';
 import { pair, share, windowsOfSol } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -182,6 +183,277 @@ describe('the page of a pair', () => {
     expect(await screen.findByRole('heading', { name: 'Пары NOSUCHUSDT нет' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '← Рынок' })).toHaveAttribute('href', '/market');
     expect(screen.queryByTestId('chart')).toBeNull();
+  });
+
+  // Change redesign-pair-page, task 1.4: the tiles of the header as the mockup 34 lays them out.
+  it('shows the tiles «Цена», «Оборот 24 ч», «OI», «Фандинг» and «До выплаты» in the header, in this order', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const header = await screen.findByLabelText('Шапка пары');
+    const tiles = await within(header).findAllByRole('group');
+    expect(tiles.map((tile) => tile.firstElementChild?.textContent)).toEqual([
+      'Цена',
+      'Оборот 24 ч',
+      'OI',
+      'Фандинг',
+      'До выплаты',
+    ]);
+    expect(within(tiles[2]!).getByLabelText('OI')).toBeInTheDocument();
+  });
+
+  // Scenario «Значение не посчитано».
+  it('puts a dash in the tile «OI» while the scanner has not counted it, and shows the other tiles', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(pair('SOLUSDT', { openInterest: null, openInterestUsdt: null })),
+    });
+    renderApp('/market/SOLUSDT');
+
+    expect(await screen.findByLabelText('OI')).toHaveTextContent(/^—$/);
+    expect(screen.getByLabelText('Цена')).toHaveTextContent('100.00');
+    expect(screen.getByLabelText('Оборот 24 ч')).toHaveTextContent('1.00 млрд');
+    expect(screen.getByLabelText('Фандинг')).toHaveTextContent('0.0100 %');
+    expect(screen.getByLabelText('До выплаты')).toHaveTextContent('—');
+  });
+});
+
+/** Whether `second` stands after `first` in the page, from the top. */
+function follows(first: Element, second: Element): boolean {
+  return Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+/** The names of the tabs of the page, without the count of the ideas. */
+function tabNames(): string[] {
+  return within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+    .getAllByRole('tab')
+    .map((tab) => (tab.textContent ?? '').replace(/\s*\d+$/, '').trim());
+}
+
+/** The tab open now. */
+function openTab(): HTMLElement {
+  const tab = within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+    .getAllByRole('tab')
+    .find((item) => item.getAttribute('aria-selected') === 'true');
+  if (tab === undefined) {
+    throw new Error('No tab is open.');
+  }
+
+  return tab;
+}
+
+// Change redesign-pair-page, task 1.1: spec pair-page-layout «Части страницы пары», «Узкий экран», «Блоки правой колонки».
+describe('the layout of the page of a pair', () => {
+  // Scenario «Страница SOLUSDT».
+  it('puts under the header the chart with the column of 300 pixels right of it, and the tabs under them', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const chart = await screen.findByRole('region', { name: 'График' });
+    const header = screen.getByLabelText('Шапка пары');
+    const controls = screen.getByRole('toolbar', { name: 'Управление графиком' });
+    const column = screen.getByRole('complementary', { name: 'Колонка пары' });
+    const tabs = screen.getByRole('tablist', { name: 'Вкладки пары' });
+    const grid = chart.parentElement!;
+
+    expect(column.parentElement).toBe(grid);
+    expect(grid).toHaveClass('min-[1200px]:grid-cols-[minmax(0,1fr)_300px]');
+    expect(column).toHaveClass('min-[1200px]:col-start-2');
+    expect(chart).toHaveClass('min-[1200px]:col-start-1');
+    expect(follows(header, controls)).toBe(true);
+    expect(follows(controls, chart)).toBe(true);
+    expect(follows(chart, column)).toBe(true);
+    expect(follows(column, tabs)).toBe(true);
+    expect(grid.contains(tabs)).toBe(false);
+  });
+
+  // Scenario «Высота графика растёт с панелями»: the panels come with the catalog of indicators (tasks 2.3, 2.4).
+  it.todo(
+    'keeps the height of the candles and makes the page longer when a sixth panel is put under the chart',
+  );
+
+  // Scenario «Экран 1024 пикселя».
+  it('puts the column under the chart on a screen narrower than 1200 pixels, its blocks in a row, the tabs under them', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const chart = await screen.findByRole('region', { name: 'График' });
+    const column = screen.getByRole('complementary', { name: 'Колонка пары' });
+    const grid = chart.parentElement!;
+
+    // Below 1200 pixels the grid has one column: the chart takes the whole width and the column stands under it.
+    expect(grid).toHaveClass('grid', 'grid-cols-1');
+    expect(column).toHaveClass('grid', 'grid-cols-3', 'min-[1200px]:grid-cols-1');
+    expect(follows(column, screen.getByRole('tablist', { name: 'Вкладки пары' }))).toBe(true);
+  });
+
+  // Scenario «Три блока».
+  it('has «Сводка за 24 ч», «Ключевые уровни» and «Индикаторы сейчас» in the column, from the top', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const column = await screen.findByRole('complementary', { name: 'Колонка пары' });
+    expect(
+      within(column)
+        .getAllByRole('region')
+        .map((block) => block.getAttribute('aria-label')),
+    ).toEqual(['Сводка за 24 ч', 'Ключевые уровни', 'Индикаторы сейчас']);
+    expect(within(column).getByRole('heading', { name: 'Сводка за 24 ч' })).toBeInTheDocument();
+  });
+
+  // Scenario «Один блок без данных».
+  it('says in a block that has no data that there is none, and shows the other blocks', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const column = await screen.findByRole('complementary', { name: 'Колонка пары' });
+    expect(within(column).getByRole('region', { name: 'Индикаторы сейчас' })).toHaveTextContent(
+      'данных нет',
+    );
+    expect(within(column).getByRole('region', { name: 'Сводка за 24 ч' })).toBeVisible();
+    expect(within(column).getByRole('region', { name: 'Ключевые уровни' })).toBeVisible();
+  });
+});
+
+// Change redesign-pair-page, task 1.1: spec pair-page-layout «Строка управления графиком».
+describe('the row of the controls of the chart', () => {
+  it('has the live candle on the left, then «Лонг», «Шорт», «Индикаторы» and the timeframe', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const controls = await screen.findByRole('toolbar', { name: 'Управление графиком' });
+    const row = within(controls);
+    const live = row.getByRole('status', { name: 'Живая свеча' });
+    const long = await row.findByRole('button', { name: 'Лонг' });
+    const short = row.getByRole('button', { name: 'Шорт' });
+    const indicators = row.getByRole('button', { name: /^Индикаторы/ });
+    const timeframe = row.getByRole('radiogroup', { name: 'Таймфрейм' });
+
+    expect(follows(live, long)).toBe(true);
+    expect(follows(long, short)).toBe(true);
+    expect(follows(short, indicators)).toBe(true);
+    expect(follows(indicators, timeframe)).toBe(true);
+  });
+
+  // Scenario «Пять индикаторов»: the set of indicators comes with the catalog (task 2.7).
+  it.todo('writes «Индикаторы · 5» on the button when five indicators are on');
+});
+
+// Change redesign-pair-page, task 1.1: spec pair-page-layout «Вкладки страницы пары», «Вкладка в адресе».
+describe('the tabs of the page of a pair', () => {
+  it('has «Идеи», «Окна», «Ликвидации», «Фандинг» and «Спот и монета», in this order', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(tabNames()).toEqual(['Идеи', 'Окна', 'Ликвидации', 'Фандинг', 'Спот и монета']);
+  });
+
+  // Scenario «Вкладка по умолчанию».
+  it('opens «Идеи» with the table of the ideas of the pair when the address has no tab', async () => {
+    routes([idea({ id: 'long-1' })]);
+    const { history } = renderApp('/market/SOLUSDT');
+
+    const panel = await screen.findByRole('tabpanel', { name: 'Идеи' });
+    expect(await within(panel).findByRole('table', { name: 'Идеи пары' })).toBeInTheDocument();
+    expect(openTab()).toHaveTextContent('Идеи');
+    expect(history.location.search).not.toContain('tab=');
+  });
+
+  // Scenario «Число на вкладке» (spec market-overview «Идеи пары»).
+  it('writes the number of the ideas of the pair on «Идеи»', async () => {
+    routes(['a', 'b', 'c', 'd'].map((id) => idea({ id })));
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByRole('table', { name: 'Идеи пары' });
+    await waitFor(() => expect(openTab()).toHaveTextContent(/^Идеи\s*4$/));
+  });
+
+  // Scenario «Смена вкладки».
+  it('opens «Фандинг» under the chart without drawing the chart again or moving it', async () => {
+    const requests = routes();
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    await scrollChart({ from: 300, to: 340 });
+    const charts = vi.mocked(createChart).mock.calls.length;
+    const asked = chartQueries(requests).length;
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Фандинг' }));
+
+    expect(openTab()).toHaveTextContent('Фандинг');
+    expect(screen.getByRole('tabpanel', { name: 'Фандинг' })).toBeInTheDocument();
+    expect(history.location.search).toContain('tab=funding');
+    await nextFrame();
+    expect(vi.mocked(createChart).mock.calls.length).toBe(charts);
+    expect(chartQueries(requests)).toHaveLength(asked);
+    expect(drawn.logicalRange).toEqual({ from: 300, to: 340 });
+    expect(drawn.candles).toHaveLength(500);
+  });
+
+  // Scenario «Ссылка на вкладку».
+  it('opens the tab of the address', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(openTab()).toHaveTextContent('Ликвидации');
+    expect(screen.getByRole('tabpanel', { name: 'Ликвидации' })).toBeInTheDocument();
+  });
+
+  // Scenario «Неизвестная вкладка».
+  it('opens «Идеи» when the address has a tab the page does not have', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=orderbook');
+
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(openTab()).toHaveTextContent('Идеи');
+  });
+
+  // Scenario «Ссылка на идею».
+  it('opens «Идеи» with the row of the idea chosen when an idea of «Идеи» is clicked', async () => {
+    const sol = idea({ id: 'idea-sol' });
+    routes([sol], {
+      'GET /api/ideas/state': () => json(scannerState()),
+      'GET /api/ideas': ideaPage([sol]),
+      'GET /api/ideas/strategies': () => json({ total: 1, strategies: [], filterGone: false }),
+    });
+    renderApp('/ideas');
+
+    await userEvent.click(await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' }));
+
+    const panel = await screen.findByRole('tabpanel', { name: 'Идеи' });
+    expect(await within(panel).findByRole('row', { name: /idea-sol$/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(openTab()).toHaveTextContent('Идеи');
+  });
+
+  it('opens «Идеи» when the address has an idea, whatever tab it names', async () => {
+    routes([idea({ id: 'long-1' })]);
+    const { history } = renderApp('/market/SOLUSDT?tab=windows&idea=long-1');
+
+    const panel = await screen.findByRole('tabpanel', { name: 'Идеи' });
+    expect(await within(panel).findByRole('row', { name: /long-1$/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(openTab()).toHaveTextContent('Идеи');
+    await waitFor(() => expect(history.location.search).not.toContain('tab='));
+    expect(history.location.search).toContain('idea=long-1');
+  });
+
+  it('opens another tab by a click while an idea is chosen, and keeps the idea on the chart', async () => {
+    routes([idea({ id: 'long-1', until: Date.UTC(2026, 10, 22, 17) })]);
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
+    await waitFor(() => expect(drawn.segments).toHaveLength(3));
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Окна' }));
+
+    expect(openTab()).toHaveTextContent('Окна');
+    expect(history.location.search).toContain('tab=windows');
+    expect(history.location.search).toContain('idea=long-1');
+    expect(drawn.segments).toHaveLength(3);
   });
 });
 
