@@ -183,7 +183,9 @@ function liquidationsChartRoute(
     const end = query.get('before');
     const before = end === null ? firstEnd() : Number(end);
     const now = current();
-    const candles = candlesBefore(before, step, 500).filter((candle) => candle.openTime >= since);
+    const candles = candlesBefore(before, step, 500).filter(
+      (candle) => Number(candle.openTime) >= since,
+    );
     return json({
       symbol: 'SOLUSDT',
       timeframe: query.get('timeframe'),
