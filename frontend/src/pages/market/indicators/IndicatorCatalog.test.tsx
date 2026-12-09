@@ -257,6 +257,15 @@ describe('the templates of the catalog', () => {
 
 // Change redesign-pair-page, task 2.6: spec pair-indicators «Пункты следующих кусков».
 describe('the items of the next pieces in the catalog', () => {
+  // Defect 10 of the stand: a long name is seen whole, on a second line, not cut.
+  it('shows the whole name of «Прогнозная ставка фандинга»', () => {
+    open();
+
+    const name = within(item('Прогнозная ставка фандинга')).getByText('Прогнозная ставка фандинга');
+    expect(name).not.toHaveClass('truncate');
+    expect(name).toHaveClass('break-words');
+  });
+
   // Scenario «Карта ликвидаций».
   it('shows «Карта ликвидаций» with «после модели» and without «Добавить» in «Тепловые карты»', async () => {
     open();

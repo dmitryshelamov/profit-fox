@@ -404,6 +404,29 @@ describe('the page of a pair', () => {
   });
 
   // Scenario «Пары нет».
+  // Defect 11 of the stand: until the API says what the symbol is, the page shows that it loads, without the tabs and the
+  // layout of a pair — a share would show them wrongly.
+  it('shows that it loads, without the tabs and the chart, until the pair answers', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    renderApp('/market/SOLUSDT');
+
+    expect(await screen.findByRole('status', { name: 'Пара загружается' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Вкладки пары' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'График' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Колонка пары' })).toBeNull();
+
+    act(() => answer(json(pair('SOLUSDT', { price: 238.42 }))));
+
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(screen.queryByRole('status', { name: 'Пара загружается' })).toBeNull();
+  });
+
   it('says the pair does not exist and leads to «Рынок»', async () => {
     routes([], { 'GET /api/market/pairs/NOSUCHUSDT': () => json({ status: 404 }, 404) });
     renderApp('/market/NOSUCHUSDT');
@@ -431,6 +454,24 @@ describe('the page of a pair', () => {
       'Лонги / шорты',
     ]);
     expect(within(tiles[2]!).getByLabelText('OI')).toBeInTheDocument();
+  });
+
+  // Defect 8 of the stand: from 1200 px the symbol stands left and the seven tiles right of it in one row, as the mockup 34
+  // lays them out; narrower, the tiles stand in a grid of four columns.
+  it('lays the tiles out in a grid of four columns, in one row right of the symbol from 1200 pixels', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const header = await screen.findByLabelText('Шапка пары');
+    await screen.findByLabelText('Цена');
+    const tiles = within(header).getAllByRole('group')[0]!.parentElement!;
+    expect(header).toHaveClass('min-[1200px]:flex-row', 'min-[1200px]:justify-between');
+    expect(tiles).toHaveClass(
+      'grid',
+      'grid-cols-4',
+      'min-[1200px]:flex',
+      'min-[1200px]:flex-nowrap',
+    );
   });
 
   // Scenario «Значение не посчитано».
@@ -964,6 +1005,17 @@ describe('the windows of a pair', () => {
     ]);
     // The header keeps its own figures: «OI» and «Фандинг» there are the ones of the pair, not rows of the table.
     expect(screen.getByLabelText('Фандинг')).toHaveTextContent('0.0184 %');
+  });
+
+  // Defect 2 of the stand: «неполные» stands small on a second line under the number, so the table fits its block.
+  it('writes «неполные» on a second line under the number', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT?tab=windows');
+
+    await waitFor(() => expect(windowRow('Ликвидации лонгов, $')[3]).toBe('70 тыс неполные'));
+    const note = within(windowCell('Ликвидации лонгов, $', 60)).getByText('неполные');
+    expect(note).toHaveClass('block', 'text-[10px]');
+    expect(windowCell('Ликвидации лонгов, $', 60)).toHaveClass('align-top');
   });
 
   it('colours the price, the net buys and the open interest by their sign and the share of buys by its side of 50 %', async () => {
@@ -3641,6 +3693,20 @@ describe('the key levels and the indicators now of a pair', () => {
     expect(row('Порядок')?.[1]).toBe('восходящий');
   });
 
+  // Defect 5 of the stand: the averages are written as the price of the pair, as in the header and the levels.
+  it('writes the values of SMA 50 and SMA 200 as the price of the pair', async () => {
+    withIndicators(
+      indicatorsOf({
+        sma50: { value: 67805.822, distance: 0.01 },
+        sma200: { value: 187.5, distance: 238.42 / 187.5 - 1 },
+      }),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('SMA 50')?.[2]).toBe('SMA 50: 67 805.8'));
+    expect(row('SMA 200')?.[2]).toBe('SMA 200: 187.50');
+  });
+
   // Scenario «Истории мало».
   it('puts a dash in the rows of SMA 200 and of the order with 120 daily candles', async () => {
     withIndicators(indicatorsOf({ sma200: null, order: null }));
@@ -4187,6 +4253,23 @@ describe('the panel of the liquidations', () => {
     expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 4.2 млн · шорты 300 тыс');
   });
 
+  // Defect 4 of the stand: an amount under a thousand is a number on the scale, not «0.0069 тыс»; the scales of «Объём» and
+  // «Покупки − продажи» too.
+  it('writes amounts under a thousand on its scale as numbers, as «Объём» and «Покупки − продажи» do', async () => {
+    putIndicators('volume', 'delta', 'liquidations');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+    const formatter = (key: string) =>
+      (drawn.seriesOptions[key]?.priceFormat as { formatter: (value: number) => string }).formatter;
+    expect(formatter('liquidations')(6.9)).toBe('7');
+    expect(formatter('liquidations#2')(-6.9)).toBe('7');
+    expect(formatter('liquidations')(1360)).toBe('1.36 тыс');
+    expect(formatter('volume')(6.9)).toBe('6.9');
+    expect(formatter('delta')(-6.9)).toBe('-6.9');
+  });
+
   // Spec «Ликвидации по свечам»: a candle without liquidations has no value.
   it('has no bars for the candles without liquidations', async () => {
     putIndicators('volume', 'liquidations');
@@ -4421,6 +4504,17 @@ describe('the tab «Ликвидации»', () => {
           .getAllByRole('cell')
           .map((cell) => cell.textContent),
       );
+
+  // Defect 1 of the stand: four tiles in a row from 1200 pixels — no breakpoint of Tailwind that comes after it.
+  it('lays its four tiles in a row from 1200 pixels', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(within(tab()).getAllByRole('group')).toHaveLength(4));
+    const grid = within(tab()).getAllByRole('group')[0]!.parentElement!;
+    expect(grid).toHaveClass('min-[1200px]:grid-cols-4');
+    expect(grid.className).not.toMatch(/(^|\s)(sm|md|lg|xl):grid-cols/);
+  });
 
   it('shows the longs, the shorts and their sum of 1, 4, 12 and 24 hours', async () => {
     routes();
@@ -4815,6 +4909,24 @@ describe('the tab «Фандинг»', () => {
       .slice(1);
 
   // Scenario «Три выплаты за сутки», and the other periods.
+  // Defects 1 and 7 of the stand: five tiles in a row from 1200 pixels; the table of the cost as high as its rows, not
+  // stretched to the payments beside it.
+  it('lays its five tiles in a row and the table of the cost at the height of its rows', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('Ставка сейчас')).getByLabelText('Ставка')).toBeInTheDocument(),
+    );
+    const grid = tile('Ставка сейчас').parentElement!;
+    expect(grid).toHaveClass('min-[1200px]:grid-cols-5');
+    expect(grid.className).not.toMatch(/(^|\s)(sm|md|lg|xl):grid-cols/);
+    const cost = within(tab())
+      .getByRole('table', { name: 'Цена удержания позиции' })
+      .closest('section')!;
+    expect(cost.parentElement).toHaveClass('items-start');
+  });
+
   it('shows the sums of 24 hours, 7, 30 and 365 days with the number of payments', async () => {
     routes();
     renderApp('/market/SOLUSDT?tab=funding');
