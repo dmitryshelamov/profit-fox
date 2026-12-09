@@ -546,6 +546,59 @@ public sealed class MarketBookTests
     }
 
     /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the last minute opened at 14:36, the newest point of open interest is of
+    ///     14:24 — inside the grace of 15 minutes of the pair, but older than the start of the window of 5 minutes, 14:32. The
+    ///     window has its price, its turnover and its net buys, and no change of the open interest — not «+0.0 %» from the
+    ///     same point at both ends — and so no status.
+    /// </summary>
+    [Test]
+    public void A_window_without_a_point_of_open_interest_inside_it_has_no_change_of_it_and_no_status()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        for (DateTimeOffset minute = At(13, 30); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal close = minute < At(14, 32) ? 100 : 102;
+            book.Apply(Minute("SOLUSDT", minute, open: close, close: close, volume: 10) with { BuyVolume = 6 });
+        }
+
+        for (DateTimeOffset point = At(13, 0); point <= At(14, 24); point = point.AddMinutes(4))
+        {
+            book.Apply(Interest(point, 1_000_000 + (point - At(13, 0)).Minutes * 1_000));
+        }
+
+        PairWindow window = book.Snapshot("SOLUSDT")!.Windows.Single(item => item.Minutes == 5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(window.Change, Is.EqualTo(0.02m), "the price of the window is there");
+            Assert.That((window.Turnover, window.NetBuys), Is.EqualTo(((decimal?)5 * 10 * 102, (decimal?)5 * 10 * 102 * 0.2m)));
+            Assert.That(window.OpenInterestChange, Is.Null);
+            Assert.That(window.Status, Is.Null);
+        });
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the point at the start of a window is no older than the start by the
+    ///     grace of 15 minutes — a window of 4 hours from 10:37 whose last point before it is of 09:00 has no change of the
+    ///     open interest.
+    /// </summary>
+    [Test]
+    public void The_point_at_the_start_of_a_window_is_no_older_than_its_start_by_15_minutes()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        book.Apply(Minute("SOLUSDT", At(10, 36), open: 230, close: 230));
+        book.Apply(Minute("SOLUSDT", last, open: 238, close: 238));
+        book.Apply(Interest(At(9, 0), 4_000_000));
+        book.Apply(Interest(At(14, 35), 4_784_000));
+
+        PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 4);
+
+        Assert.That((window.Change is not null, window.OpenInterestChange, window.Status), Is.EqualTo((true, (decimal?)null, (PairStatus?)null)));
+    }
+
+    /// <summary>
     ///     Task 4.3: spec pair-windows «Статус окна» — «Статус за час»: in the window of an hour the price rose by 1.2 % and the
     ///     open interest by 0.8 %, its status opens longs; «OI окна пуст»: a window without the change of the open interest has
     ///     no status.
