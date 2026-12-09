@@ -3108,6 +3108,52 @@ describe('the panels of data after a failure', () => {
   });
 });
 
+// Change redesign-pair-page, review of group 6: the repeat of the open interest of an earlier page that failed keeps one
+// timer a page — «Повторить» pressed during a failure adds no chain of requests, and none is asked after the page went.
+describe('the repeats of the open interest of an earlier page', () => {
+  it('asks one request a renewal after three presses of «Повторить» during a failure, and none after the page went', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
+          new URL(request.url).searchParams.has('before')
+            ? json({ title: 'сервис данных не ответил' }, 502)
+            : interestRoute()(request),
+      });
+      const early = () =>
+        requests.filter(
+          (request) =>
+            new URL(request.url).pathname === '/api/market/pairs/SOLUSDT/chart/open-interest' &&
+            new URL(request.url).searchParams.has('before'),
+        ).length;
+      const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+      await scrollChart({ from: 3, to: 120 });
+      act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+      for (let press = 0; press < 3; press++) {
+        const alert = await screen.findByRole('alert', { name: 'OI графика' });
+        const asked = early();
+        await act(() => within(alert).getByRole('button', { name: 'Повторить' }).click());
+        await waitFor(() => expect(early()).toBe(asked + 1));
+      }
+      await screen.findByRole('alert', { name: 'OI графика' });
+
+      const before = early();
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(early()).toBe(before + 1);
+
+      act(() => history.push('/market'));
+      const gone = early();
+      await act(() => vi.advanceTimersByTimeAsync(45_000));
+      expect(early()).toBe(gone);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 // Change redesign-pair-page, review of group 6: spec pair-page-layout «Сбой одного источника» — a ratio of the pair that
 // failed shows nothing of before.
 describe('the long/short ratio of a pair that failed', () => {

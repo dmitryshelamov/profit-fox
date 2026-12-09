@@ -27,9 +27,9 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // How late after the moment a window ago the book of a pair may begin to count the window from its first minute.
     private static readonly TimeSpan BookStartGrace = TimeSpan.FromMinutes(5);
 
-    // How late after the start of a window its first point of open interest may be (change add-pair-window-stats, design.md,
-    // decision 3): the points come less often than the minutes.
-    private static readonly TimeSpan InterestStartGrace = TimeSpan.FromMinutes(15);
+    // How old the newest point of open interest may be (change add-pair-window-stats, design.md, decision 3): the points come
+    // less often than the minutes. The point a window starts from takes the rule of WindowCover.StartPoint.
+    private static readonly TimeSpan InterestStartGrace = WindowCover.Grace;
 
     // The least part of the volume of a window whose buy volume must be known for its share of buys (change
     // add-pair-window-stats, design.md, decision 2): the minutes of the catch-up older than 4–8 hours come without it.
@@ -372,8 +372,7 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             // one of 5 minutes after a point 12 minutes old, one of 15 minutes whose points are 4 minutes apart — and so no
             // status.
             DateTimeOffset start = end - length;
-            OpenInterestPoint? atStart = pair.InterestAtOrBefore(start) is { } earlier && earlier.Time >= start - InterestStartGrace ? earlier : null;
-            OpenInterestPoint? first = atStart ?? pair.InterestFirstAfter(start, InterestStartGrace);
+            OpenInterestPoint? first = WindowCover.StartPoint(start, pair.InterestAtOrBefore(start), pair.InterestFirstAfter(start, WindowCover.Grace), point => point.Time);
             bool covered = newest is not null && first is not null && WindowCover.Covers(start, length, first.Time, newest.Time);
             decimal? interest = covered && first is { Value: > 0 } ? newest!.Value / first.Value - 1 : null;
             decimal funding = pair.Payments.Where(payment => payment.Time > start && payment.Time <= end).Sum(payment => payment.Rate);
