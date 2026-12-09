@@ -94,6 +94,7 @@ describe('the window of the catalog of indicators', () => {
       'volume',
       'delta',
       'interest',
+      'liquidations',
       'longs',
       'cvd',
     ]);

@@ -709,8 +709,6 @@ function windowRoutes(
 // Change add-pair-window-stats, task 4.1; change redesign-pair-page, task 4.7: spec pair-windows «Таблица окон на странице
 // пары».
 describe('the windows of a pair', () => {
-  const dashes = Array<string>(10).fill('—');
-
   // Scenario «Таблица пары».
   it('shows a table of eleven rows and ten windows, its 24 hours as the header', async () => {
     windowRoutes(windowsOfSol());
@@ -825,8 +823,8 @@ describe('the windows of a pair', () => {
       '+1.0 %',
       '-1.2 %',
     ]);
-    // Task 5.7: the liquidations of the windows from their own request; the hour has minutes heard not wholly. The longs of
-    // the windows come with their data (task 6.6).
+    // Task 5.7: the liquidations of the windows from their own request; the hour has minutes heard not wholly. Task 6.6: the
+    // change of the share of longs of the windows, from its own request too.
     await waitFor(() =>
       expect(windowRow('Ликвидации лонгов, $')).toEqual([
         '12 тыс',
@@ -853,7 +851,7 @@ describe('the windows of a pair', () => {
       '2.0 млн',
       '3.9 млн',
     ]);
-    expect(windowRow('Лонги, аккаунты')).toEqual(dashes);
+    expect(windowRow('Лонги, аккаунты')).toEqual(Array<string>(10).fill('+2.1 п.п.'));
     expect(windowRow('Фандинг, выплаты')).toEqual([
       '0',
       '0',
@@ -2580,12 +2578,19 @@ describe('the catalog of indicators on the page of a pair', () => {
       }),
     );
 
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты', 'CVD']);
+    expect(panelNames()).toEqual([
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+      'Ликвидации',
+      'Лонги, аккаунты',
+      'CVD',
+    ]);
     expect(drawn.series.cvd).toHaveLength(500);
     expect(within(catalog).getByRole('listitem', { name: 'CVD' })).toHaveTextContent('включён');
     expect(screen.getByRole('dialog', { name: 'Индикаторы' })).toBeInTheDocument();
     expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
-      'Индикаторы · 5',
+      'Индикаторы · 6',
     );
     expect(vi.mocked(createChart).mock.calls.length).toBe(charts);
   });
@@ -2676,7 +2681,14 @@ describe('the catalog of indicators on the page of a pair', () => {
     renderApp('/market/ETHUSDT');
 
     await waitFor(() => expect(drawn.series.cvd).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты', 'CVD']);
+    expect(panelNames()).toEqual([
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+      'Ликвидации',
+      'Лонги, аккаунты',
+      'CVD',
+    ]);
   });
 
   // Scenario «Применить шаблон» on the page.
@@ -3162,6 +3174,7 @@ describe('the long/short ratio of a pair', () => {
         ['Цена', '+4.37 %'],
         ['OI', '-1.2 %'],
         ['Чистые покупки', '+124 млн $'],
+        ['Ликвидации', '10.0 млн $ · лонги 61 %'],
         ['Лонги', '58 % (+2.1 п.п.)'],
         ['Фандинг, выплаты', '+0.0412 %'],
       ]),
@@ -3983,6 +3996,20 @@ describe('the liquidations of a pair that failed', () => {
 // pair-indicators «Панель без данных», scenario «Ликвидации не пришли», and «Ранние страницы».
 describe('the panel of the liquidations', () => {
   const values = (key: string) => (drawn.series[key] as { time: number; value: number }[]) ?? [];
+  // The live candle of 14:00: the bars of the current candle stand on the chart with it, not before it.
+  const sendLive = () =>
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        openTime: fourteen,
+        open: 236,
+        high: 237,
+        low: 235,
+        close: 236.5,
+        volume: 12,
+        closed: false,
+        updatedAt: fourteen + 60_000,
+      }),
+    );
   const colors = (key: string) => (drawn.series[key] as { color?: string }[]) ?? [];
 
   // Scenario «Каскад лонгов»: the shorts up in green, the longs down in red, the sums of the last candle in the caption.
@@ -3990,6 +4017,9 @@ describe('the panel of the liquidations', () => {
     putIndicators('volume', 'liquidations');
     routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+    sendLive();
 
     await waitFor(() => expect(values('liquidations')).toHaveLength(251));
     expect(values('liquidations').at(-1)).toMatchObject({ time: fourteen / 1000, value: 300_000 });
@@ -3999,7 +4029,7 @@ describe('the panel of the liquidations', () => {
     });
     expect(colors('liquidations').at(-1)!.color).toBe(liquidationColors.shorts);
     expect(colors('liquidations#2').at(-1)!.color).toBe(liquidationColors.longs);
-    expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 4.2 млн · шорты 0.3 млн');
+    expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 4.2 млн · шорты 300 тыс');
   });
 
   // Spec «Ликвидации по свечам»: a candle without liquidations has no value.
@@ -4008,7 +4038,7 @@ describe('the panel of the liquidations', () => {
     routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
 
-    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
     const times = new Set(values('liquidations').map((point) => point.time));
     expect(times.has((fourteen - 500 * hour) / 1000)).toBe(false);
     expect(times.has((fourteen - 499 * hour) / 1000)).toBe(true);
@@ -4020,10 +4050,10 @@ describe('the panel of the liquidations', () => {
     routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
 
-    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
-    expect(colors('liquidations').at(-2)!.color).toBe(liquidationColors.paleShorts);
-    expect(colors('liquidations#2').at(-2)!.color).toBe(liquidationColors.paleLongs);
-    expect(colors('liquidations').at(-3)!.color).toBe(liquidationColors.shorts);
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+    expect(colors('liquidations').at(-1)!.color).toBe(liquidationColors.paleShorts);
+    expect(colors('liquidations#2').at(-1)!.color).toBe(liquidationColors.paleLongs);
+    expect(colors('liquidations').at(-2)!.color).toBe(liquidationColors.shorts);
     expect(liquidationColors.paleShorts).not.toBe(liquidationColors.shorts);
   });
 
@@ -4040,6 +4070,8 @@ describe('the panel of the liquidations', () => {
         ),
       });
       renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+      sendLive();
       await waitFor(() => expect(values('liquidations#2').at(-1)?.value).toBe(-4_200_000));
 
       longs = 5_000_000;
@@ -4057,12 +4089,12 @@ describe('the panel of the liquidations', () => {
     putIndicators('volume', 'liquidations');
     const requests = routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
-    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
 
     await scrollChart({ from: 3, to: 120 });
     act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
 
-    await waitFor(() => expect(values('liquidations')).toHaveLength(501));
+    await waitFor(() => expect(values('liquidations')).toHaveLength(500));
     const before = requests
       .map((request) => new URL(request.url))
       .filter((url) => url.pathname.endsWith('/chart/liquidations'))
@@ -4093,7 +4125,7 @@ describe('the panel of the liquidations', () => {
     fail = false;
     await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
 
-    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
     expect(within(panel).queryByRole('alert')).toBeNull();
   });
 
