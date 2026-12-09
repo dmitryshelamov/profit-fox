@@ -109,6 +109,42 @@ describe('the set of indicators kept in the browser', () => {
     expect(readSet({ version: 1, items: 'volume' })).toBeUndefined();
   });
 
+  it('reads nothing from a record with «Объём» twice', () => {
+    expect(
+      readSet({
+        version: 1,
+        items: [
+          { key: 'volume', id: 'volume' },
+          { key: 'volume#2', id: 'volume' },
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
+  it('reads nothing from a record with more copies of an indicator than it may have', () => {
+    const from = entries('chart', 1, 3);
+    const items = ['c1', 'c1#2', 'c1#3', 'c1#4'].map((key) => ({ key, id: 'c1' }));
+
+    expect(readSet({ version: 1, items: items.slice(0, 3) }, from)).toHaveLength(3);
+    expect(readSet({ version: 1, items }, from)).toBeUndefined();
+  });
+
+  it('reads nothing from a record with nine panels', () => {
+    const from = entries('panel', 9);
+    const items = from.map((entry) => ({ key: entry.id, id: entry.id }));
+
+    expect(readSet({ version: 1, items: items.slice(0, 8) }, from)).toHaveLength(8);
+    expect(readSet({ version: 1, items }, from)).toBeUndefined();
+  });
+
+  it('reads nothing from a record with eleven lines', () => {
+    const from = entries('chart', 11);
+    const items = from.map((entry) => ({ key: entry.id, id: entry.id }));
+
+    expect(readSet({ version: 1, items: items.slice(0, 10) }, from)).toHaveLength(10);
+    expect(readSet({ version: 1, items }, from)).toBeUndefined();
+  });
+
   it('keeps the order in which the indicators were put on, and takes one off by its key', () => {
     const set = addAll(defaultSet(), ['funding', 'cvd'], registry);
 

@@ -37,7 +37,10 @@ export function storedSet(set: readonly SetItem[]): { version: number; items: re
   return { version: setVersion, items: set };
 }
 
-/** The set of a record kept in the browser, or `undefined` for one that is broken, of another form or names an unknown indicator. */
+/**
+ * The set of a record kept in the browser, or `undefined` for one that is broken, of another form, names an unknown
+ * indicator or goes over the copies of an indicator or the limits of the panels and the lines.
+ */
 export function readSet(
   stored: unknown,
   from: readonly IndicatorEntry[] = registry,
@@ -81,6 +84,20 @@ export function readSet(
     } else {
       items.push({ key, id: entry.id });
     }
+  }
+
+  // A set the catalog could not have made is broken too: more copies of an indicator than it may have, more panels or
+  // lines than the limits.
+  const overRepeat = items.some(
+    (item) =>
+      items.filter((other) => other.id === item.id).length > (entryOf(item.id, from)!.repeat ?? 1),
+  );
+  if (
+    overRepeat ||
+    countOf(items, 'panel', from) > panelLimit ||
+    countOf(items, 'chart', from) > lineLimit
+  ) {
+    return undefined;
   }
 
   return items;
