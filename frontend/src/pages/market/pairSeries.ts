@@ -324,26 +324,36 @@ export function interestInUsdt(
   points: readonly InterestPoint[],
   candles: readonly ChartCandle[],
 ): InterestPoint[] {
-  const closes = new Map(candles.map((candle) => [Number(candle.openTime), Number(candle.close)]));
+  const prices = new Map(
+    candles.map((candle) => [
+      Number(candle.openTime),
+      { open: Number(candle.open), close: Number(candle.close) },
+    ]),
+  );
   return points.flatMap((point) => {
-    const close = closes.get(Number(point.time));
-    // The candles of open interest (change redesign-pair-page) are in USDT on the same close: the price of every point
-    // inside the candle is not on the page.
-    return close === undefined
-      ? []
-      : [
-          {
-            time: point.time,
-            value: Number(point.value) * close,
-            ...(point.open == null || point.high == null || point.low == null
-              ? {}
-              : {
-                  open: Number(point.open) * close,
-                  high: Number(point.high) * close,
-                  low: Number(point.low) * close,
-                }),
-          },
-        ];
+    const price = prices.get(Number(point.time));
+    if (price === undefined) {
+      return [];
+    }
+
+    const close = Number(point.value) * price.close;
+    if (point.open == null || point.high == null || point.low == null) {
+      return [{ time: point.time, value: close }];
+    }
+
+    // The candles of open interest (change redesign-pair-page, review of group 7): the coins of the open on the open of the
+    // candle, those of the close on its close; the high and the low, whose moments are not on the page, on the close and
+    // never inside the open and the close.
+    const open = Number(point.open) * price.open;
+    return [
+      {
+        time: point.time,
+        value: close,
+        open,
+        high: Math.max(open, close, Number(point.high) * price.close),
+        low: Math.min(open, close, Number(point.low) * price.close),
+      },
+    ];
   });
 }
 
