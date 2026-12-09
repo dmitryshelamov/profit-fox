@@ -106,14 +106,14 @@
     где есть минуты `isValid: false` (`02:06`, `02:07`, `06:23`–`06:26`). Без `interval` приходят только минуты с
     записью; минуты без ликвидаций нет. `continueFrom` у `5m` за 8 суток — после 1000 строк. `interval=1m` и окно не по
     началу интервала — `400`. Конец окна в будущем принимается. На `1d` строки с `2026-11-15`, начала сбора.
-- [ ] 5.2 Тесты клиента в `backend/tests/ProfitFox.Tests.Unit/Infrastructure`: чтение минут за окно с `continueFrom`,
+- [x] 5.2 Тесты клиента в `backend/tests/ProfitFox.Tests.Unit/Infrastructure`: чтение минут за окно с `continueFrom`,
   чтение сумм по интервалу, минута с `isValid: false`, отказ сервиса. Проверка: тесты падают.
-- [ ] 5.3 `IRecentHistory`: чтение минут ликвидаций за окно и сумм по интервалу; `RestRecentHistory`. Проверка: тесты
+- [x] 5.3 `IRecentHistory`: чтение минут ликвидаций за окно и сумм по интервалу; `RestRecentHistory`. Проверка: тесты
   5.2 зелёные.
-- [ ] 5.4 Тесты обработчиков в `backend/tests/ProfitFox.Tests.Unit/Application/Queries/Market`: сценарии требований
+- [x] 5.4 Тесты обработчиков в `backend/tests/ProfitFox.Tests.Unit/Application/Queries/Market`: сценарии требований
   «Ликвидации в окне», «Неполные минуты», «Ликвидации по свечам», двадцать крупнейших минут, акция, пара вне набора,
   память ответа на 10 секунд (решение 6). Проверка: тесты падают.
-- [ ] 5.5 Запросы `GetPairLiquidationsQuery` и `GetPairChartLiquidationsQuery` с обработчиками и памятью ответа;
+- [x] 5.5 Запросы `GetPairLiquidationsQuery` и `GetPairChartLiquidationsQuery` с обработчиками и памятью ответа;
   действия `MarketController` и ответы в `Contracts/Market`. Проверка: тесты 5.4 зелёные; сценарии «Окна ликвидаций» и
   «Пары нет» зелёные в тестах API; `schema.d.ts` пересобран.
 - [ ] 5.6 Тесты фронтенда: сценарии требований «Плитка «Ликвидации 24 ч»», «Панель «Ликвидации»», «Вкладка
