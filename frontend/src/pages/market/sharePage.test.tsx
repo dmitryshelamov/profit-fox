@@ -1,10 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import type { ChartCandle, MarketPair } from '@/api/market';
 import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { shareIdea } from '@/test/ideas';
+import { putIndicators } from '@/test/indicators';
 import { share, windowsOfSol } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
@@ -338,5 +340,52 @@ describe('the windows of a share of MOEX', () => {
     ).toEqual(['Цена', 'Оборот, ₽', 'Объём', 'Доля покупок']);
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8);
     expect(screen.queryByLabelText('OI')).toBeNull();
+  });
+});
+
+// Change redesign-pair-page, task 2.7: spec pair-indicators «Каталог акции», «Шаблоны».
+describe('the indicators of the chart of a share', () => {
+  const panelNames = () => drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0]);
+
+  // Scenario «Набор пары на акции», with «CVD» in place of RSI, which comes with the technical indicators (task 3.4).
+  it('draws of the set of a pair only what a share has, and counts that on the button', async () => {
+    putIndicators('volume', 'interest', 'cvd');
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    expect(panelNames()).toEqual(['Объём']);
+    expect(drawn.series.interest).toBeUndefined();
+    expect(drawn.series.cvd).toBeUndefined();
+    expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
+      'Индикаторы · 1',
+    );
+  });
+
+  it.todo('draws «Объём» and RSI of «Объём», «OI» and RSI on a share, «Индикаторы · 2» (task 3.4)');
+
+  // Scenario «Шаблон на акции».
+  it('puts on only «Объём» of «Охота за ликвидациями»', async () => {
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+
+    await userEvent.click(
+      within(screen.getByRole('toolbar', { name: 'Управление графиком' })).getByRole('button', {
+        name: /^Индикаторы/,
+      }),
+    );
+    const catalog = screen.getByRole('dialog', { name: 'Индикаторы' });
+    await userEvent.click(
+      within(within(catalog).getByRole('region', { name: 'Шаблоны' })).getByRole('button', {
+        name: /^Охота за ликвидациями/,
+      }),
+    );
+
+    expect(panelNames()).toEqual(['Объём']);
+    expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
+      'Индикаторы · 1',
+    );
+    expect(within(catalog).queryByRole('listitem', { name: 'OI' })).toBeNull();
   });
 });

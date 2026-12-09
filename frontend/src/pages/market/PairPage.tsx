@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { listPairIdeas } from '@/api/ideas';
 import { getMarketPair, type MarketPair, pairPumps, pairPumpsKey } from '@/api/market';
@@ -8,6 +8,7 @@ import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
 import { removeIndicator, shownOn } from './indicators/catalog';
+import { Catalog } from './indicators/IndicatorCatalog';
 import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
@@ -193,6 +194,7 @@ function PairBody({
   // only those it has («Каталог акции»).
   const [set, setSet] = useIndicatorSet();
   const indicators = useMemo(() => shownOn(set, share), [set, share]);
+  const [catalog, setCatalog] = useState(false);
 
   return (
     <>
@@ -208,6 +210,7 @@ function PairBody({
           closed={closed}
           live={live}
           count={indicators.length}
+          onIndicators={() => setCatalog(true)}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
         />
         <ChartBlock
@@ -229,6 +232,9 @@ function PairBody({
         />
         <PairColumn className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0" />
       </div>
+      {catalog && (
+        <Catalog set={set} share={share} onChange={setSet} onClose={() => setCatalog(false)} />
+      )}
       {/* The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so the
           chart stays as it is. Until the page of the instrument answers they are those of a pair. */}
       <section className="flex flex-col gap-4">

@@ -21,6 +21,7 @@ export function ChartControls({
   live,
   count,
   className = '',
+  onIndicators,
   onTimeframe,
 }: {
   readonly className?: string;
@@ -32,6 +33,8 @@ export function ChartControls({
   readonly live: LiveState;
   /** The number of the indicators on the chart. */
   readonly count: number;
+  /** Opens the catalog of indicators. */
+  readonly onIndicators: () => void;
   readonly onTimeframe: (timeframe: string) => void;
 }) {
   return (
@@ -60,7 +63,7 @@ export function ChartControls({
       <span className="flex flex-1 items-center justify-end gap-6">
         {/* The entry by hand without an idea: a pair of Bybit only (change add-manual-trades, design.md, decision 6). */}
         {known && !share && <ManualEntryButtons symbol={symbol} />}
-        <Button disabled>Индикаторы · {count}</Button>
+        <Button onClick={onIndicators}>Индикаторы · {count}</Button>
       </span>
       <Segmented
         label="Таймфрейм"

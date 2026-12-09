@@ -2,8 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 
-import { Catalog } from './Catalog';
 import { defaultSet, type SetItem } from './catalog';
+import { Catalog } from './IndicatorCatalog';
 import { type IndicatorEntry, registry } from './registry';
 
 const on = (...ids: string[]): SetItem[] => ids.map((id) => ({ key: id, id }));

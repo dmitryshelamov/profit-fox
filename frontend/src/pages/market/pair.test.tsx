@@ -91,6 +91,16 @@ function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = 
   });
 }
 
+/** Opens the catalog of indicators by the button over the chart. */
+async function openCatalog(): Promise<HTMLElement> {
+  const controls = await screen.findByRole('toolbar', { name: 'Управление графиком' });
+  await userEvent.click(within(controls).getByRole('button', { name: /^Индикаторы/ }));
+  return screen.getByRole('dialog', { name: 'Индикаторы' });
+}
+
+/** The names of the panels under the candles, from the top, without their values. */
+const panelNames = () => drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0]);
+
 /** The open times of the candles at the left and the right edge of the visible logical range of the fake chart. */
 function candlesInView(): [number | undefined, number | undefined] {
   const range = drawn.logicalRange;
@@ -268,9 +278,29 @@ describe('the layout of the page of a pair', () => {
     expect(grid.contains(tabs)).toBe(false);
   });
 
-  // Scenario «Высота графика растёт с панелями»: the panels come with the catalog of indicators (tasks 2.3, 2.4).
+  // Scenario «Высота графика растёт с панелями», with the panels there are now: the fourth after the three by default.
+  it('keeps the height of the candles and makes the chart longer when a panel is put under it', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+    const chart = await screen.findByTestId('chart');
+    const height = () => parseFloat(chart.style.height);
+    const before = height();
+
+    await openCatalog();
+    await userEvent.click(
+      within(screen.getByRole('listitem', { name: 'CVD' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    );
+
+    expect(height()).toBe(before + 88);
+    expect(drawn.paneFactors[0]).toBe(4.5);
+    expect(follows(chart, screen.getByRole('tablist', { name: 'Вкладки пары' }))).toBe(true);
+  });
+
+  // The sixth panel itself: «Ликвидации» and «Лонги, аккаунты» come with their panels (tasks 5.7, 6.6).
   it.todo(
-    'keeps the height of the candles and makes the page longer when a sixth panel is put under the chart',
+    'keeps the height of the candles when the sixth panel is put under the chart (tasks 5.7, 6.6)',
   );
 
   // Scenario «Экран 1024 пикселя».
@@ -337,8 +367,17 @@ describe('the row of the controls of the chart', () => {
     expect(follows(indicators, timeframe)).toBe(true);
   });
 
-  // Scenario «Пять индикаторов»: the set of indicators comes with the catalog (task 2.7).
-  it.todo('writes «Индикаторы · 5» on the button when five indicators are on');
+  // Scenario «Пять индикаторов».
+  it('writes «Индикаторы · 5» on the button when five indicators are on', async () => {
+    putIndicators('volume', 'delta', 'cvd', 'interest', 'funding');
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    const controls = await screen.findByRole('toolbar', { name: 'Управление графиком' });
+    expect(within(controls).getByRole('button', { name: /^Индикаторы/ })).toHaveTextContent(
+      'Индикаторы · 5',
+    );
+  });
 });
 
 // Change redesign-pair-page, task 1.1: spec pair-page-layout «Вкладки страницы пары», «Вкладка в адресе».
@@ -2182,5 +2221,171 @@ describe('the entry by hand on the page of a pair', () => {
     await waitFor(() => expect(drawn.candles).toHaveLength(500));
     expect(screen.queryByRole('button', { name: 'Лонг' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Шорт' })).toBeNull();
+  });
+});
+
+// Change redesign-pair-page, task 2.7: spec pair-indicators «Окно каталога», «Подпись и снятие панели», «Набор помнится в
+// браузере»; spec market-overview «OI и фандинг под графиком».
+describe('the catalog of indicators on the page of a pair', () => {
+  // Scenario «Первый вход», as far as this group goes: «Ликвидации» and «Лонги, аккаунты» join it (tasks 5.7, 6.6).
+  it('draws «Объём», «Покупки − продажи» and «OI» in a browser where the set was never changed', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI']);
+  });
+
+  it.todo(
+    'draws five panels with «Ликвидации» and «Лонги, аккаунты» on the first visit (tasks 5.7, 6.6)',
+  );
+
+  // Scenario «Испорченная запись».
+  it('draws the set by default when the record of the set cannot be read', async () => {
+    localStorage.setItem('profit-fox.pair-indicators', '{broken');
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI']);
+  });
+
+  // Scenario «Добавить панель».
+  it('puts the panel «CVD» under the chart by «Добавить», the catalog staying open', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    const charts = vi.mocked(createChart).mock.calls.length;
+
+    const catalog = await openCatalog();
+    await userEvent.click(
+      within(within(catalog).getByRole('listitem', { name: 'CVD' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    );
+
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'CVD']);
+    expect(drawn.series.cvd).toHaveLength(500);
+    expect(within(catalog).getByRole('listitem', { name: 'CVD' })).toHaveTextContent('включён');
+    expect(screen.getByRole('dialog', { name: 'Индикаторы' })).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
+      'Индикаторы · 4',
+    );
+    expect(vi.mocked(createChart).mock.calls.length).toBe(charts);
+  });
+
+  // Scenarios «Панели под графиком» and «Отрицательная выплата» by the catalog.
+  it('draws the line of OI and the bars of the payments put on in the catalog, a negative one red', async () => {
+    putIndicators('volume');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+
+    const catalog = await openCatalog();
+    for (const name of ['OI', 'Фандинг, выплаты']) {
+      await userEvent.click(
+        within(within(catalog).getByRole('listitem', { name })).getByRole('button', {
+          name: 'Добавить',
+        }),
+      );
+    }
+
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect(drawn.series.funding).toEqual([
+      { time: (fourteen - 16 * hour) / 1000, value: 0.0001, color: '#3FB37F' },
+      { time: (fourteen - 8 * hour) / 1000, value: -0.00004, color: '#E5484D' },
+    ]);
+    expect(panelNames()).toEqual(['Объём', 'OI', 'Фандинг, выплаты']);
+  });
+
+  // Scenario «Панель выключена» and «Убрать индикатор».
+  it('takes the bars of the payments off by the catalog, the other panels staying', async () => {
+    putIndicators('volume', 'funding', 'interest');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.series.funding).toHaveLength(2));
+
+    const catalog = await openCatalog();
+    await userEvent.click(
+      within(within(catalog).getByRole('listitem', { name: 'Фандинг, выплаты' })).getByRole(
+        'button',
+        { name: 'Убрать «Фандинг, выплаты»' },
+      ),
+    );
+
+    expect(drawn.series.funding).toBeUndefined();
+    expect(panelNames()).toEqual(['Объём', 'OI']);
+    expect(drawn.series.interest).toHaveLength(500);
+  });
+
+  // Scenario «Убрать с панели».
+  it('takes «CVD» off by the button of its panel, and the catalog offers it again', async () => {
+    putIndicators('volume', 'cvd');
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.series.cvd).toHaveLength(500));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Убрать панель «CVD»' }));
+
+    expect(panelNames()).toEqual(['Объём']);
+    const catalog = await openCatalog();
+    expect(
+      within(within(catalog).getByRole('listitem', { name: 'CVD' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  // Scenario «Другая пара», with «CVD» for RSI, which comes with the technical indicators (task 3.4).
+  it('draws the panel put on for one pair on the chart of another', async () => {
+    routes([], {
+      'GET /api/market/pairs/ETHUSDT': () => json(pair('ETHUSDT')),
+      'GET /api/market/pairs/ETHUSDT/chart': chartRoute(),
+      'GET /api/market/pairs/ETHUSDT/chart/open-interest': interestRoute(),
+      'GET /api/market/pairs/ETHUSDT/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    });
+    const { unmount } = renderApp('/market/SOLUSDT');
+    const catalog = await openCatalog();
+    await userEvent.click(
+      within(within(catalog).getByRole('listitem', { name: 'CVD' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    );
+    unmount();
+    resetDrawn();
+
+    renderApp('/market/ETHUSDT');
+
+    await waitFor(() => expect(drawn.series.cvd).toHaveLength(500));
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'CVD']);
+  });
+
+  // Scenario «Применить шаблон» on the page.
+  it('puts the panels of «Поток заявок» in place of the set', async () => {
+    putIndicators('volume', 'funding');
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+
+    const catalog = await openCatalog();
+    await userEvent.click(
+      within(within(catalog).getByRole('region', { name: 'Шаблоны' })).getByRole('button', {
+        name: /^Поток заявок/,
+      }),
+    );
+
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'CVD', 'OI']);
+    expect(drawn.series.funding).toBeUndefined();
+  });
+
+  it('closes the catalog by Escape', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+    await openCatalog();
+
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Индикаторы' })).toBeNull();
   });
 });
