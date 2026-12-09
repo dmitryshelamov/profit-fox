@@ -5030,7 +5030,7 @@ describe('the panel «OI свечами»', () => {
     await waitFor(() => expect(bars()).toHaveLength(499));
     expect(bars().at(-1)!.value).toBeCloseTo(-1.754, 2);
     expect(bars().at(-1)!.color).toBe(chartColors.down);
-    expect(drawn.paneLabels[2]).toBe('Изменение OI · −1.8 %');
+    expect(drawn.paneLabels[2]).toBe('Изменение OI · -1.8 %');
   });
 
   // Spec «Изменение OI»: the panel counts in the limit of eight.
