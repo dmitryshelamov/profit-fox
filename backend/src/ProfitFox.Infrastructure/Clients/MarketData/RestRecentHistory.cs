@@ -28,6 +28,12 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             <c>GET api/instruments/{id}/funding-payments?from=&amp;to=</c> and <c>GET api/instruments/{id}/open-interest?from=&amp;to=</c>
 ///             — at most 1000 points an answer, read on from <c>continueFrom</c>; the open interest is a point every 5 minutes.
 ///         </item>
+///         <item>
+///             <c>GET api/instruments/{id}/liquidations?from=&amp;to=[&amp;interval=]</c> — the stored minutes, or with
+///             <c>interval</c> (<c>5m</c> to <c>1d</c>) their sums by interval, in <c>minutes</c>, each with
+///             <c>longs</c>, <c>shorts</c> and <c>isValid</c>; at most 1000 rows, read on from <c>continueFrom</c> (change
+///             redesign-pair-page, design.md, decision 3).
+///         </item>
 ///     </list>
 ///     The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
 ///     strings are read too. An answer <c>202</c> or <c>"loading": true</c> says the service is still loading the history
@@ -243,6 +249,40 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
         return RawPoints(LongShortSeries, instrumentId, from, to, steps, cancellation);
+    }
+
+    /// <inheritdoc />
+    public Task<RecentRead<LiquidationSum>> LiquidationMinutes(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        return Liquidations($"api/instruments/{Uri.EscapeDataString(instrumentId)}/liquidations", from, to, steps, cancellation);
+    }
+
+    /// <inheritdoc />
+    public Task<RecentRead<LiquidationSum>> LiquidationSums(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        return Liquidations($"api/instruments/{Uri.EscapeDataString(instrumentId)}/liquidations?interval={Interval(interval)}", from, to, steps, cancellation);
+    }
+
+    // The rows of the liquidations of a window, read on from continueFrom (change redesign-pair-page, task 5.1): a minute or
+    // an interval with the longs and shorts apart and isValid; the whole read is one step of the page.
+    private async Task<RecentRead<LiquidationSum>> Liquidations(string path, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    {
+        return steps is null
+            ? await Read(path, "minutes", from, to, Liquidation, cancellation)
+            : await steps.Run("liquidations", token => Read(path, "minutes", from, to, Liquidation, token), cancellation);
+    }
+
+    private static LiquidationSum Liquidation(JsonElement item)
+    {
+        return new LiquidationSum(Time(item, "time"), Side(item.GetProperty("longs")), Side(item.GetProperty("shorts")), !item.TryGetProperty("isValid", out JsonElement valid) || valid.ValueKind != JsonValueKind.False);
+    }
+
+    private static LiquidationSide Side(JsonElement side)
+    {
+        return new LiquidationSide(
+            Fraction(Number(side, "volume") ?? "0"),
+            Fraction(Number(side, "turnover") ?? "0"),
+            side.TryGetProperty("count", out JsonElement count) && count.ValueKind == JsonValueKind.Number ? count.GetInt32() : 0);
     }
 
     // The open interest as a series of points of 5 minutes.
