@@ -282,3 +282,101 @@ describe('the catalog of a share', () => {
     ).toEqual(['Все', 'Шаблоны', 'На графике', 'Поток заявок', 'Технические']);
   });
 });
+
+// Change redesign-pair-page, task 3.5: spec pair-indicators «Параметры индикатора», «Технические индикаторы поверх
+// свечей».
+describe('the parameters of the indicators in the catalog', () => {
+  const field = (title: string, label = 'Период') =>
+    within(within(dialog()).getByRole('group', { name: title })).getByRole('spinbutton', {
+      name: label,
+    });
+  const enter = async (input: HTMLElement, value: string) => {
+    await userEvent.clear(input);
+    await userEvent.type(input, `${value}{Enter}`);
+  };
+
+  // Scenario «Период RSI» in the catalog.
+  it('changes the period of RSI from 14 to 7', async () => {
+    const { sets } = open({ set: on('volume', 'rsi') });
+
+    await enter(field('RSI 14'), '7');
+
+    expect(sets.at(-1)).toEqual([
+      { key: 'volume', id: 'volume' },
+      { key: 'rsi', id: 'rsi', params: { period: 7 } },
+    ]);
+    expect(field('RSI 7')).toHaveValue(7);
+  });
+
+  // Scenario «Период вне границ».
+  it('keeps the period of SMA when 1000 is given, and says at the field that it is from 2 to 500', async () => {
+    const { sets } = open({ set: on('sma') });
+
+    await enter(field('SMA 20'), '1000');
+
+    expect(sets).toEqual([]);
+    const group = within(dialog()).getByRole('group', { name: 'SMA 20' });
+    expect(within(group).getByRole('alert')).toHaveTextContent('Период — целое число от 2 до 500');
+    expect(field('SMA 20')).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('keeps a period that is not a whole number', async () => {
+    const { sets } = open({ set: on('sma') });
+
+    await enter(field('SMA 20'), '20.5');
+
+    expect(sets).toEqual([]);
+  });
+
+  it('takes a share of a parameter within its bounds', async () => {
+    const { sets } = open({ set: on('sar') });
+
+    await enter(field('Parabolic SAR 0.02 0.2', 'Шаг'), '0.03');
+
+    expect(sets.at(-1)).toEqual([{ key: 'sar', id: 'sar', params: { step: 0.03, most: 0.2 } }]);
+  });
+
+  // Scenario «Две средние».
+  it('adds SMA with the period 50 and another with the period 200', async () => {
+    const { sets } = open({ set: [] });
+
+    await userEvent.click(within(item('SMA')).getByRole('button', { name: 'Добавить' }));
+    await enter(field('SMA 20'), '50');
+    await userEvent.click(within(item('SMA')).getByRole('button', { name: 'Добавить' }));
+    await enter(field('SMA 20'), '200');
+
+    expect(sets.at(-1)).toEqual([
+      { key: 'sma', id: 'sma', params: { period: 50 } },
+      { key: 'sma#2', id: 'sma', params: { period: 200 } },
+    ]);
+  });
+
+  // Scenario «Четвёртая SMA».
+  it('does not add a fourth SMA and says that there are no more than three', async () => {
+    const { sets } = open({
+      set: [
+        { key: 'sma', id: 'sma', params: { period: 20 } },
+        { key: 'sma#2', id: 'sma', params: { period: 50 } },
+        { key: 'sma#3', id: 'sma', params: { period: 200 } },
+      ],
+    });
+
+    await userEvent.click(within(item('SMA')).getByRole('button', { name: 'Добавить' }));
+
+    expect(sets).toEqual([]);
+    expect(within(dialog()).getByRole('status')).toHaveTextContent('SMA не больше трёх');
+  });
+
+  it('takes one copy of SMA off by its own button', async () => {
+    const { sets } = open({
+      set: [
+        { key: 'sma', id: 'sma', params: { period: 50 } },
+        { key: 'sma#2', id: 'sma', params: { period: 200 } },
+      ],
+    });
+
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Убрать «SMA 50»' }));
+
+    expect(sets.at(-1)).toEqual([{ key: 'sma#2', id: 'sma', params: { period: 200 } }]);
+  });
+});

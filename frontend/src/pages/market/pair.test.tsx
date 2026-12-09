@@ -2423,6 +2423,52 @@ describe('the catalog of indicators on the page of a pair', () => {
     expect(panelNames()).toEqual(['Объём']);
   });
 
+  // Change redesign-pair-page, task 3.5: scenario «Период RSI» on the page.
+  it('counts RSI again with the period 7 given in the catalog, its panel «RSI 7»', async () => {
+    putIndicators('volume', 'rsi');
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.series['RSI 14']).toHaveLength(486));
+
+    const catalog = await openCatalog();
+    const period = within(within(catalog).getByRole('group', { name: 'RSI 14' })).getByRole(
+      'spinbutton',
+      { name: 'Период' },
+    );
+    await userEvent.clear(period);
+    await userEvent.type(period, '7{Enter}');
+
+    expect(panelNames()).toEqual(['Объём', 'RSI 7']);
+    expect(drawn.series['RSI 7']).toHaveLength(493);
+  });
+
+  // Change redesign-pair-page, task 3.5: scenario «Две средние» on the page.
+  it('draws two lines «SMA 50» and «SMA 200» put on in the catalog', async () => {
+    putIndicators('volume');
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+
+    const catalog = await openCatalog();
+    for (const period of ['50', '200']) {
+      await userEvent.click(
+        within(within(catalog).getByRole('listitem', { name: 'SMA' })).getByRole('button', {
+          name: 'Добавить',
+        }),
+      );
+      const field = within(within(catalog).getByRole('group', { name: 'SMA 20' })).getByRole(
+        'spinbutton',
+        { name: 'Период' },
+      );
+      await userEvent.clear(field);
+      await userEvent.type(field, `${period}{Enter}`);
+    }
+
+    expect(drawn.series['SMA 50']).toHaveLength(451);
+    expect(drawn.series['SMA 200']).toHaveLength(301);
+    expect(panelNames()).toEqual(['Объём']);
+  });
+
   it('closes the catalog by Escape', async () => {
     routes();
     renderApp('/market/SOLUSDT');

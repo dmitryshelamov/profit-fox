@@ -145,6 +145,41 @@ describe('the set of indicators kept in the browser', () => {
     expect(readSet({ version: 1, items }, from)).toBeUndefined();
   });
 
+  // Change redesign-pair-page, task 3.5: spec pair-indicators «Параметры индикатора».
+  it('reads the parameters within their bounds, and nothing from a record with one outside them or unknown', () => {
+    const sma = (params: Record<string, number>) => ({
+      version: 1,
+      items: [{ key: 'sma', id: 'sma', params }],
+    });
+
+    expect(readSet(sma({ period: 50 }))).toEqual([
+      { key: 'sma', id: 'sma', params: { period: 50 } },
+    ]);
+    expect(readSet(sma({ period: 1000 }))).toBeUndefined();
+    expect(readSet(sma({ period: 1 }))).toBeUndefined();
+    expect(readSet(sma({ period: 20.5 }))).toBeUndefined();
+    expect(readSet(sma({ length: 20 }))).toBeUndefined();
+    expect(
+      readSet({
+        version: 1,
+        items: [{ key: 'sar', id: 'sar', params: { step: 0.03, most: 0.3 } }],
+      }),
+    ).toHaveLength(1);
+  });
+
+  // Scenario «Четвёртая SMA».
+  it('adds SMA three times and refuses the fourth, saying that there are no more than three', () => {
+    const three = addAll([], ['sma', 'sma', 'sma'], registry);
+
+    expect(addIndicator(three, 'sma')).toEqual({ refused: 'repeat' });
+    expect(
+      refusalText(
+        'repeat',
+        registry.find((entry) => entry.id === 'sma')!,
+      ),
+    ).toBe('SMA не больше трёх');
+  });
+
   it('keeps the order in which the indicators were put on, and takes one off by its key', () => {
     const set = addAll(defaultSet(), ['funding', 'cvd'], registry);
 
