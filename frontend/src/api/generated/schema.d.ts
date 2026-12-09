@@ -1862,6 +1862,12 @@ export interface components {
             time: number | string;
             /** Format: double */
             rate: number | string;
+            /** Format: double */
+            annual: null | number | string;
+            /** Format: double */
+            accumulated7d: number | string;
+            /** Format: double */
+            price: null | number | string;
         };
         FundingPeriodResponse: {
             /** Format: int32 */
@@ -1872,6 +1878,14 @@ export interface components {
             count: number | string;
             /** Format: int32 */
             coveredDays: number | string;
+        };
+        FundingRecentResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            rate: number | string;
+            /** Format: double */
+            accumulated7d: number | string;
         };
         HaltResponse: {
             /** Format: int64 */
@@ -2216,6 +2230,7 @@ export interface components {
             timeframe: string;
             loading: boolean;
             points: components["schemas"]["ChartPoint"][];
+            payments?: (number | string)[];
         };
         PairChartLiquidationsResponse: {
             symbol: string;
@@ -2259,6 +2274,7 @@ export interface components {
             periods: components["schemas"]["FundingPeriodResponse"][];
             /** Format: double */
             annual: null | number | string;
+            recent: components["schemas"]["FundingRecentResponse"][];
         };
         PairIndicatorsResponse: {
             symbol: string;
@@ -2275,6 +2291,9 @@ export interface components {
             volatility: null | number | string;
             /** Format: double */
             interestPlace: null | number | string;
+            rsiPlace?: null | components["schemas"]["RsiPlaceResponse"];
+            /** Format: double */
+            btcVolatility?: null | number | string;
         };
         PairLiquidationsResponse: {
             symbol: string;
@@ -2620,6 +2639,12 @@ export interface components {
             /** Format: double */
             value: null | number | string;
         };
+        RsiPlaceResponse: {
+            /** Format: double */
+            share: number | string;
+            /** Format: int32 */
+            days: number | string;
+        };
         SaveFilterRequest: {
             name: null | string;
             place: null | string;
@@ -2789,11 +2814,15 @@ export interface components {
         };
         SpotPeriodResponse: {
             /** Format: int32 */
-            hours: number | string;
+            minutes: number | string;
             /** Format: double */
             contractNetBuys: null | number | string;
             /** Format: double */
+            contractChange: null | number | string;
+            /** Format: double */
             spotNetBuys: null | number | string;
+            /** Format: double */
+            spotChange: null | number | string;
             leader: null | string;
         };
         StrategyIdeasRequest: {
