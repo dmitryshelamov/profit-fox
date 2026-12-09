@@ -10,7 +10,8 @@ namespace ProfitFox.Application.Queries.Market;
 
 /// <summary>
 ///     The open interest of the window of a page of the chart: <see cref="GetPairChartQueryHandler.Page" /> intervals before
-///     the end of the page, one point a candle. The pair is found in the list of instruments kept for a minute (task 21.5).
+///     the end of the page, a candle of open interest a candle with a point inside (change redesign-pair-page, spec
+///     pair-indicators «OI свечами»); the line of OI draws their closes. The pair is found in the list of instruments kept for a minute (task 21.5).
 ///     Each attempt of the read — History, the REST — runs under the limit of the page (task 23.2): one out of time answers
 ///     that the open interest loads, and the page asks again by its own timer.
 /// </summary>
@@ -37,17 +38,17 @@ internal sealed class GetPairOpenInterestQueryHandler(ChartPairs pairs, IRecentH
             return new PairOpenInterestInternal(timeframe, Loading: false, []);
         }
 
-        RecentRead<OpenInterestPoint> interest;
+        RecentRead<OpenInterestCandle> interest;
         try
         {
             IReadSteps steps = (reads ?? new PageReads(time)).Of(request.Symbol);
-            interest = await history.OpenInterest(pair.Id, timeframe, request.Before ?? time.GetUtcNow(), GetPairChartQueryHandler.Page, cancellationToken, steps);
+            interest = await history.OpenInterestCandles(pair.Id, timeframe, request.Before ?? time.GetUtcNow(), GetPairChartQueryHandler.Page, cancellationToken, steps);
         }
         catch (ReadTimedOutException)
         {
-            interest = RecentRead<OpenInterestPoint>.StillLoading;
+            interest = RecentRead<OpenInterestCandle>.StillLoading;
         }
 
-        return new PairOpenInterestInternal(timeframe, interest.Loading, [.. interest.Items.Select(point => new OpenInterestCandle(point.Time, point.Value, point.Value, point.Value, point.Value))]);
+        return new PairOpenInterestInternal(timeframe, interest.Loading, interest.Items);
     }
 }

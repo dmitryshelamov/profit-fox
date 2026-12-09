@@ -16,10 +16,16 @@ public sealed record PairChartResponse(
     bool HistoryEnd);
 
 /// <summary>
-///     The open interest of a page of the chart of a pair (task 19.7): in coins, one point a candle at its open, in
-///     milliseconds; <see cref="Loading" /> while the service loads it.
+///     The open interest of a page of the chart of a pair (task 19.7): in coins, one candle of open interest a candle of the
+///     chart with a point inside, at its open, in milliseconds; <see cref="Loading" /> while the service loads it.
 /// </summary>
-public sealed record PairOpenInterestResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> OpenInterest);
+public sealed record PairOpenInterestResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<InterestCandle> OpenInterest);
+
+/// <summary>
+///     The open interest of a candle in coins (change redesign-pair-page, spec pair-indicators «OI свечами»): its close as
+///     <see cref="Value" /> — what the line of OI draws —, its open at the last point before the candle, its high and low.
+/// </summary>
+public sealed record InterestCandle(long Time, double Value, double Open, double High, double Low);
 
 /// <summary>
 ///     The long/short ratio of a page of the chart of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов по

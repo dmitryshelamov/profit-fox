@@ -219,13 +219,45 @@ public static class MarketResponses
             [.. ratio.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Long))]);
     }
 
+    public static PairFundingResponse Of(string symbol, PairFundingInternal funding)
+    {
+        return new PairFundingResponse(
+            symbol,
+            funding.Loading,
+            (double?)funding.Rate,
+            funding.NextPayment?.ToUnixTimeMilliseconds(),
+            funding.Step?.TotalHours,
+            [.. funding.Periods.Select(period => new FundingPeriodResponse(period.Days, (double)period.Sum, period.Count, period.CoveredDays))],
+            (double?)funding.Annual);
+    }
+
+    public static PairFundingPaymentsResponse Of(string symbol, PairFundingPaymentsInternal payments)
+    {
+        return new PairFundingPaymentsResponse(
+            symbol,
+            payments.Loading,
+            payments.Page,
+            GetPairFundingPaymentsQuery.PageSize,
+            [.. payments.Items.Select(payment => new FundingPaymentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate))],
+            payments.HasMore);
+    }
+
+    public static PairChartFundingRateResponse Of(string symbol, PairChartFundingRateInternal rates)
+    {
+        return new PairChartFundingRateResponse(
+            symbol,
+            Timeframes.Name(rates.Timeframe),
+            rates.Loading,
+            [.. rates.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Rate))]);
+    }
+
     public static PairOpenInterestResponse Of(string symbol, PairOpenInterestInternal interest)
     {
         return new PairOpenInterestResponse(
             symbol,
             Timeframes.Name(interest.Timeframe),
             interest.Loading,
-            [.. interest.OpenInterest.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Close))]);
+            [.. interest.OpenInterest.Select(candle => new InterestCandle(candle.Time.ToUnixTimeMilliseconds(), (double)candle.Close, (double)candle.Open, (double)candle.High, (double)candle.Low))]);
     }
 
     public static LiveCandleResponse Of(LiveCandle candle)

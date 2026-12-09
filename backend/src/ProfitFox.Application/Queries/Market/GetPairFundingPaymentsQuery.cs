@@ -8,7 +8,13 @@ namespace ProfitFox.Application.Queries.Market;
 ///     A page of the funding payments of a pair, the newest first, 50 a page (change redesign-pair-page, spec
 ///     pair-funding-costs «Таблица выплат»).
 /// </summary>
-public sealed record GetPairFundingPaymentsQuery(string Symbol, int Page) : IRequest<PairFundingPaymentsInternal?>;
+public sealed record GetPairFundingPaymentsQuery(string Symbol, int Page) : IRequest<PairFundingPaymentsInternal?>
+{
+    /// <summary>
+    ///     How many payments a page has.
+    /// </summary>
+    public const int PageSize = 50;
+}
 
 /// <summary>
 ///     The payments of the page, the newest first, with their rates as fractions, and whether older ones are there for the

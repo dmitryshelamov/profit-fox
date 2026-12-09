@@ -241,6 +241,62 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     }
 
     /// <summary>
+    ///     The funding of the pair (change redesign-pair-page, spec pair-funding-costs «Фандинг в ответе API»): the rate of the
+    ///     next payment, the next payment and the step, the sums of four periods and the rate of a year; for a share nothing.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/funding", Name = "GetPairFunding")]
+    [ProducesResponseType<PairFundingResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairFundingResponse>> Funding(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<PairFundingResponse>(async () => await sender.Send(new GetPairFundingQuery(symbol), cancellation) is { } funding
+            ? MarketResponses.Of(symbol, funding)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
+    ///     A page of the funding payments of the pair, the newest first, 50 a page (spec pair-funding-costs «Таблица выплат»).
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="page">The page, from 1.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/funding/payments", Name = "GetPairFundingPayments")]
+    [ProducesResponseType<PairFundingPaymentsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairFundingPaymentsResponse>> FundingPayments(string symbol, [FromQuery] int? page, CancellationToken cancellation)
+    {
+        return await Answer<PairFundingPaymentsResponse>(async () => await sender.Send(new GetPairFundingPaymentsQuery(symbol, page ?? 1), cancellation) is { } payments
+            ? MarketResponses.Of(symbol, payments)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
+    ///     The predicted funding rate of the page of the chart with the same <paramref name="before" /> (change
+    ///     redesign-pair-page, spec pair-indicators «Прогнозная ставка фандинга»): the last rate of every candle of the page;
+    ///     the first page has the current candle too.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/funding-rate", Name = "GetPairChartFundingRate")]
+    [ProducesResponseType<PairChartFundingRateResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartFundingRateResponse>> ChartFundingRate(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Answer<PairChartFundingRateResponse>(async () => await sender.Send(new GetPairChartFundingRateQuery(symbol, timeframe, end), cancellation) is { } rates
+            ? MarketResponses.Of(symbol, rates)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
     ///     The liquidations of the pair (change redesign-pair-page, spec pair-liquidations «Ликвидации в ответе API»): the ten
     ///     windows that end now and the twenty largest minutes of the day; for a share nothing. Its own request: a failure of
     ///     the market-data service is a failure of its blocks.

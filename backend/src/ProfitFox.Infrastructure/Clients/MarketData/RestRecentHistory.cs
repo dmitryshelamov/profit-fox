@@ -34,6 +34,10 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             <c>longs</c>, <c>shorts</c> and <c>isValid</c>; at most 1000 rows, read on from <c>continueFrom</c> (change
 ///             redesign-pair-page, design.md, decision 3).
 ///         </item>
+///         <item>
+///             <c>GET api/instruments/{id}/funding-rate?from=&amp;to=&amp;interval=</c> — the rate of the next payment, the last
+///             point of each interval at its open, in <c>points</c>; at most 1000, read on from <c>continueFrom</c>.
+///         </item>
 ///     </list>
 ///     The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
 ///     strings are read too. An answer <c>202</c> or <c>"loading": true</c> says the service is still loading the history
@@ -249,6 +253,32 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
         return RawPoints(LongShortSeries, instrumentId, from, to, steps, cancellation);
+    }
+
+    /// <summary>
+    ///     The points of 5 minutes of the window of <paramref name="limit" /> intervals before <paramref name="before" /> and of
+    ///     the interval before it, as candles (change redesign-pair-page, spec pair-indicators «OI свечами»): the interval
+    ///     before opens the first candle. Read as <see cref="OpenInterest" />: the past days from History, today from the REST.
+    /// </summary>
+    public async Task<RecentRead<OpenInterestCandle>> OpenInterestCandles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        (DateTimeOffset from, DateTimeOffset to) = Window(interval, before, limit);
+        RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, from - interval, to, steps, cancellation);
+        return read.Loading
+            ? RecentRead<OpenInterestCandle>.StillLoading
+            : new RecentRead<OpenInterestCandle>(Loading: false, Application.Services.Market.OpenInterestCandles.Of(read.Items, interval, from));
+    }
+
+    /// <inheritdoc />
+    public async Task<RecentRead<FundingRatePoint>> FundingRates(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/funding-rate?interval={Interval(interval)}";
+        Task<RecentRead<FundingRatePoint>> Rates(CancellationToken token)
+        {
+            return Read(path, "points", from, to, item => new FundingRatePoint(Time(item, "time"), Fraction(Number(item, "fundingRate")!)), token);
+        }
+
+        return steps is null ? await Rates(cancellation) : await steps.Run("funding-rate", Rates, cancellation);
     }
 
     /// <inheritdoc />
