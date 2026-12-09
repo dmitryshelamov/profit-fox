@@ -1,0 +1,254 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+
+import { Catalog } from './Catalog';
+import { defaultSet, type SetItem } from './catalog';
+import { type IndicatorEntry, registry } from './registry';
+
+const on = (...ids: string[]): SetItem[] => ids.map((id) => ({ key: id, id }));
+
+/** The catalog over a set kept here, as the page keeps it: what it was last changed to is in `sets`. */
+function open({
+  set = defaultSet(),
+  share = false,
+  from = registry,
+}: { set?: SetItem[]; share?: boolean; from?: readonly IndicatorEntry[] } = {}) {
+  const sets: (readonly SetItem[])[] = [];
+  let closed = 0;
+  function Page() {
+    const [current, setCurrent] = useState<readonly SetItem[]>(set);
+    return (
+      <Catalog
+        set={current}
+        share={share}
+        from={from}
+        onChange={(next) => {
+          sets.push(next);
+          setCurrent(next);
+        }}
+        onClose={() => (closed += 1)}
+      />
+    );
+  }
+
+  render(<Page />);
+  return { sets, closed: () => closed };
+}
+
+const dialog = () => screen.getByRole('dialog', { name: 'Индикаторы' });
+const item = (name: string) => within(dialog()).getByRole('listitem', { name });
+const names = () =>
+  within(screen.getByRole('list', { name: 'Пункты каталога' }))
+    .getAllByRole('listitem')
+    .map((row) => row.getAttribute('aria-label'));
+const template = (name: string) =>
+  userEvent.click(
+    within(screen.getByRole('region', { name: 'Шаблоны' })).getByRole('button', {
+      name: new RegExp(`^${name}`),
+    }),
+  );
+const group = (name: RegExp) =>
+  userEvent.click(
+    within(screen.getByRole('navigation', { name: 'Группы каталога' })).getByRole('button', {
+      name,
+    }),
+  );
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Окно каталога».
+describe('the window of the catalog of indicators', () => {
+  it('has the search, the groups and the items with their place and state', () => {
+    open();
+
+    expect(
+      within(dialog()).getByRole('searchbox', { name: 'Поиск по названию' }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Группы каталога' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent?.replace(/\d+$/, '')),
+    ).toEqual([
+      'Все',
+      'Шаблоны',
+      'На графике',
+      'Поток заявок',
+      'Открытый интерес',
+      'Фандинг',
+      'Лонги / шорты',
+      'Ликвидации',
+      'Технические',
+      'Тепловые карты',
+    ]);
+    expect(item('Объём')).toHaveTextContent('панель');
+    expect(item('Объём')).toHaveTextContent('включён');
+    expect(within(item('CVD')).getByRole('button', { name: 'Добавить' })).toBeInTheDocument();
+  });
+
+  // Scenario «Добавить панель».
+  it('puts «CVD» on by «Добавить» and stays open', async () => {
+    const { sets, closed } = open();
+
+    await userEvent.click(within(item('CVD')).getByRole('button', { name: 'Добавить' }));
+
+    expect(sets.at(-1)!.map((indicator) => indicator.id)).toEqual([
+      'volume',
+      'delta',
+      'interest',
+      'cvd',
+    ]);
+    expect(item('CVD')).toHaveTextContent('включён');
+    expect(dialog()).toBeInTheDocument();
+    expect(closed()).toBe(0);
+  });
+
+  // Scenario «Поиск» names RSI and Stoch RSI: they come with the technical indicators (task 3.6).
+  it.todo('leaves «RSI» and «Stoch RSI» for the search «rsi» (task 3.6)');
+
+  it('leaves the items whose name has the text searched, whatever its case', async () => {
+    open();
+
+    await userEvent.type(within(dialog()).getByRole('searchbox'), 'фанд');
+
+    expect(names()).toEqual(['Фандинг, выплаты']);
+  });
+
+  // Scenario «Убрать индикатор».
+  it('takes «Фандинг, выплаты» off by its button', async () => {
+    const { sets } = open({ set: on('volume', 'funding') });
+
+    await userEvent.click(
+      within(item('Фандинг, выплаты')).getByRole('button', { name: 'Убрать «Фандинг, выплаты»' }),
+    );
+
+    expect(sets.at(-1)).toEqual(on('volume'));
+    expect(
+      within(item('Фандинг, выплаты')).getByRole('button', { name: 'Добавить' }),
+    ).toBeInTheDocument();
+  });
+
+  it('closes by its cross', async () => {
+    const { closed } = open();
+
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Закрыть' }));
+
+    expect(closed()).toBe(1);
+  });
+});
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Группы каталога».
+describe('the groups of the catalog', () => {
+  // Scenario «Группа «Поток заявок»».
+  it('lists «Объём», «Покупки − продажи» and «CVD», then the items of the next pieces, in «Поток заявок»', async () => {
+    open();
+
+    await group(/^Поток заявок/);
+
+    expect(names()).toEqual([
+      'Объём',
+      'Покупки − продажи',
+      'CVD',
+      'Стены стакана',
+      'Крупные сделки',
+      'Footprint',
+      'VPVR',
+    ]);
+  });
+
+  // Scenario «На графике».
+  it('lists only the items drawn over the candles in «На графике»', async () => {
+    open();
+
+    await group(/^На графике/);
+
+    expect(names()).toEqual(
+      registry.filter((entry) => entry.place === 'chart').map((entry) => entry.name),
+    );
+    names().forEach((name) => expect(item(name!)).toHaveTextContent('график'));
+  });
+
+  it('counts the items of every group', () => {
+    open();
+
+    expect(
+      within(screen.getByRole('navigation', { name: 'Группы каталога' })).getByRole('button', {
+        name: /^Поток заявок/,
+      }),
+    ).toHaveTextContent('7');
+  });
+});
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Предел числа индикаторов».
+describe('the limits of the catalog', () => {
+  // Scenario «Девятая панель» with nine panels of a registry of the test: «ATR» comes with the technical ones (task 3.4).
+  it('does not put a ninth panel on and says that there are no more than eight', async () => {
+    const from: IndicatorEntry[] = Array.from({ length: 9 }, (_, index) => ({
+      id: `p${index + 1}`,
+      name: `Панель ${index + 1}`,
+      group: 'technical',
+      place: 'panel',
+      share: true,
+    }));
+    const { sets } = open({ set: on('p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'), from });
+
+    await userEvent.click(within(item('Панель 9')).getByRole('button', { name: 'Добавить' }));
+
+    expect(sets).toEqual([]);
+    expect(within(dialog()).getByRole('status')).toHaveTextContent(
+      'Панелей под графиком не больше восьми',
+    );
+  });
+
+  it.todo('says that there are no more than eight panels when «ATR» is the ninth (task 3.4)');
+});
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Шаблоны».
+describe('the templates of the catalog', () => {
+  // Scenario «Применить шаблон» with the panels there are now: «ATR» comes with the technical ones (task 3.4).
+  it('puts the set of «Поток заявок» in place of the set on', async () => {
+    const { sets } = open({ set: on('volume', 'funding') });
+
+    await template('Поток заявок');
+
+    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+  });
+
+  it.todo('puts «Поток заявок» in place of «Объём» and «ATR» (task 3.4)');
+
+  // Scenario «Шаблон на акции».
+  it('shows only «Объём» on of «Охота за ликвидациями» on a share', async () => {
+    open({ share: true });
+
+    await template('Охота за ликвидациями');
+    await group(/^Поток заявок/);
+
+    expect(item('Объём')).toHaveTextContent('включён');
+    expect(names()).toEqual(['Объём']);
+  });
+});
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Пункты следующих кусков».
+describe('the items of the next pieces in the catalog', () => {
+  // Scenario «Карта ликвидаций».
+  it('shows «Карта ликвидаций» with «после модели» and without «Добавить» in «Тепловые карты»', async () => {
+    open();
+
+    await group(/^Тепловые карты/);
+
+    expect(item('Карта ликвидаций')).toHaveTextContent('после модели');
+    expect(within(item('Карта ликвидаций')).queryByRole('button')).toBeNull();
+  });
+});
+
+// Change redesign-pair-page, task 2.6: spec pair-indicators «Каталог акции».
+describe('the catalog of a share', () => {
+  it('offers «Объём» and none of the buys, the open interest, the funding, the liquidations and the longs', () => {
+    open({ share: true, set: on('volume', 'interest') });
+
+    expect(names()).toEqual(['Объём']);
+    expect(
+      within(screen.getByRole('navigation', { name: 'Группы каталога' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent?.replace(/\d+$/, '')),
+    ).toEqual(['Все', 'Шаблоны', 'На графике', 'Поток заявок', 'Технические']);
+  });
+});
