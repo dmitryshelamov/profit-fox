@@ -77,6 +77,7 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
         }
 
         Listed listed;
+        HistoryUnavailableException? standIn = null;
         try
         {
             listed = await _pairs.After(kept, () => Read("catalog", symbol, async token => await catalog.LinearUsdtPerpetuals(token))).WaitAsync(cancellation);
@@ -87,6 +88,7 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
             // pair down — the list read last stands in, however old; only a process that never read it refuses.
             Warn(exception, last.Read);
             listed = last;
+            standIn = exception;
         }
 
         if (listed.Instruments.TryGetValue(symbol, out Instrument? found))
@@ -94,7 +96,15 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
             return found;
         }
 
-        return await Share(symbol, listed, cancellation);
+        Instrument? listedShare = await Share(symbol, listed, cancellation);
+        if (listedShare is null && standIn is not null)
+        {
+            // Review of the stand: the list read last stands in, and the symbol is not in it — listed since, perhaps. The pair
+            // is not known to be absent: the service does not answer.
+            throw new HistoryUnavailableException($"The instrument catalog did not answer, and the list read last has no {symbol}.", standIn);
+        }
+
+        return listedShare;
     }
 
     // The share of a symbol that is not a pair of the list read now: the set of shares read again (the share kept a minute
