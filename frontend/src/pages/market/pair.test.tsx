@@ -2628,3 +2628,102 @@ describe('the catalog of indicators on the page of a pair', () => {
     expect(screen.queryByRole('dialog', { name: 'Индикаторы' })).toBeNull();
   });
 });
+
+// Change redesign-pair-page, task 4.9: spec pair-summary «Сводка за 24 часа».
+describe('the summary of 24 hours of a pair', () => {
+  const summary = () =>
+    within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+      name: 'Сводка за 24 ч',
+    });
+  const rows = () =>
+    within(summary())
+      .getAllByRole('term')
+      .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+
+  // Scenario «Полная сводка», without the liquidations and the longs, which come in groups 5 and 6.
+  it('shows the status of 24 hours and the rows of the price, the open interest, the net buys and the funding', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
+    expect(within(summary()).getByLabelText('Статус за 24 ч')).toHaveTextContent('закрытие шортов');
+    expect(rows()).toEqual([
+      ['Цена', '+4.37 %'],
+      ['OI', '-1.2 %'],
+      ['Чистые покупки', '+124 млн $'],
+      ['Фандинг, выплаты', '+0.0412 %'],
+    ]);
+  });
+
+  it.todo(
+    'shows the liquidations with the share of longs and the longs of the accounts (tasks 5.8, 6.7)',
+  );
+
+  // Scenario «Статуса нет».
+  it('says «без явного движения» in place of the status, the rows with numbers shown', async () => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 1440 ? { ...window, change: 0.0005, status: null } : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
+    expect(within(summary()).getByLabelText('Статус за 24 ч')).toHaveTextContent(
+      'без явного движения',
+    );
+    expect(rows()[0]).toEqual(['Цена', '+0.05 %']);
+  });
+
+  it('shows no row whose value is empty', async () => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 1440
+          ? { ...window, openInterestChange: null, netBuys: null, status: null }
+          : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
+    expect(rows().map(([term]) => term)).toEqual(['Цена', 'Фандинг, выплаты']);
+  });
+
+  it('says that it has no data while the snapshot has no windows', async () => {
+    windowRoutes(null);
+    renderApp('/market/SOLUSDT');
+
+    expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
+    expect(summary()).toHaveTextContent('данных нет');
+  });
+
+  // Spec pair-summary «Сводка за 24 часа»: the block is renewed with the header, from the same answer.
+  it('is renewed with the header', async () => {
+    let change = 0.0437;
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(
+          pair('SOLUSDT', {
+            price: 238.42,
+            change24h: change,
+            windows: windowsOfSol().map((window) =>
+              window.minutes === 1440 ? { ...window, change } : window,
+            ),
+          }),
+        ),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp('/market/SOLUSDT');
+      await waitFor(() => expect(rows()[0]).toEqual(['Цена', '+4.37 %']));
+
+      change = 0.051;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      await waitFor(() => expect(rows()[0]).toEqual(['Цена', '+5.10 %']));
+      expect(screen.getByLabelText('Цена')).toHaveTextContent('+5.10 % за 24 ч');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

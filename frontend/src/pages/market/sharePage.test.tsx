@@ -345,6 +345,35 @@ describe('the windows of a share of MOEX', () => {
   });
 });
 
+// Change redesign-pair-page, task 4.9: spec pair-page-layout «Раскладка страницы акции» — the summary of a share has no
+// rows about the open interest and the funding, and no status, which is by the open interest.
+describe('the summary of 24 hours of a share of MOEX', () => {
+  it('shows the price and the net buys of the day, without a status', async () => {
+    const windows = windowsOfSol().map((window) => ({
+      ...window,
+      openInterestChange: null,
+      fundingSum: null,
+      status: null,
+    }));
+    routes(share('SBER', 'Сбер Банк', { price: 301.5, turnover24h: 12.4e9, windows }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    const summary = within(
+      await screen.findByRole('complementary', { name: 'Колонка пары' }),
+    ).getByRole('region', { name: 'Сводка за 24 ч' });
+    await waitFor(() => expect(within(summary).queryAllByRole('term')).not.toHaveLength(0));
+    expect(
+      within(summary)
+        .getAllByRole('term')
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
+    ).toEqual([
+      ['Цена', '+4.37 %'],
+      ['Чистые покупки', '+124 млн ₽'],
+    ]);
+    expect(within(summary).queryByLabelText('Статус за 24 ч')).toBeNull();
+  });
+});
+
 // Change redesign-pair-page, task 2.7: spec pair-indicators «Каталог акции», «Шаблоны».
 describe('the indicators of the chart of a share', () => {
   const panelNames = () => drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0]);
