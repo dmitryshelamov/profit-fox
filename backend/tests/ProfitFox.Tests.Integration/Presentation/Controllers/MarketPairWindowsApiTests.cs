@@ -54,22 +54,25 @@ public sealed class MarketPairWindowsApiTests
     }
 
     /// <summary>
-    ///     «Окна пары»: seven windows of 1 to 24 hours in order, an empty value null; the share of buys as the book counted it
-    ///     (task 7.2).
+    ///     «Окна пары» (change redesign-pair-page, task 4.6): ten windows of 5 minutes to 24 hours in order with their length in
+    ///     minutes, their net buys and their status, an empty value null; the share of buys as the book counted it (task 7.2).
     /// </summary>
     [Test]
-    public async Task The_page_of_a_pair_carries_its_seven_windows()
+    public async Task The_page_of_a_pair_carries_its_ten_windows()
     {
         await using BenchTestApplication api = Api();
 
         MarketPairResponse sol = await Page(api, "SOLUSDT");
 
-        Assert.That(sol.Windows!.Select(window => window.Hours), Is.EqualTo(new[] { 1, 4, 8, 12, 16, 20, 24 }));
-        Assert.That(sol.Windows![0], Is.EqualTo(new PairWindowResponse(1, 0.0062, 180_000_000, 756_000, 0.58, 0.004, 0)));
-        Assert.That(sol.Windows![1].BuyShare, Is.EqualTo(0.55).Within(1e-12), "1 441 000 of 2 620 000");
-        Assert.That(sol.Windows![2].BuyShare, Is.Null, "too little of the buy volume is known");
-        Assert.That(sol.Windows![3].BuyShare, Is.Null, "a volume of 0");
-        Assert.That(sol.Windows![6], Is.EqualTo(new PairWindowResponse(24, null, null, null, null, null, null)));
+        Assert.That(sol.Windows!.Select(window => window.Minutes), Is.EqualTo(new[] { 5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440 }));
+        Assert.That(sol.Windows![3], Is.EqualTo(new PairWindowResponse(60, 0.0062, 180_000_000, 756_000, 0.58, 28_800_000, 0.004, 0, "longsOpening")));
+        Assert.That(sol.Windows![4].BuyShare, Is.EqualTo(0.55).Within(1e-12), "1 441 000 of 2 620 000");
+        Assert.That(sol.Windows![5].BuyShare, Is.Null, "too little of the buy volume is known");
+        Assert.That(sol.Windows![5].NetBuys, Is.Null, "empty with the share of buys");
+        Assert.That(sol.Windows![6].BuyShare, Is.Null, "a volume of 0");
+        Assert.That(sol.Windows!.Take(3).Select(window => window.Status), Is.EqualTo(new[] { null, "shortsOpening", "shortsClosing" }));
+        Assert.That(sol.Windows![8].Status, Is.EqualTo("longsClosing"));
+        Assert.That(sol.Windows![9], Is.EqualTo(new PairWindowResponse(1440, null, null, null, null, null, null, null, null)));
     }
 
     [Test]
@@ -108,9 +111,9 @@ public sealed class MarketPairWindowsApiTests
 
         MarketPairResponse sber = await Page(api, "SBER");
 
-        Assert.That(sber.Windows, Has.Count.EqualTo(7));
-        Assert.That(sber.Windows!.Select(window => (window.OpenInterestChange, window.FundingSum)), Is.All.EqualTo(((double?)null, (double?)null)));
-        Assert.That(sber.Windows![0].Change, Is.EqualTo(0.0062));
+        Assert.That(sber.Windows, Has.Count.EqualTo(10));
+        Assert.That(sber.Windows!.Select(window => (window.OpenInterestChange, window.FundingSum, window.Status)), Is.All.EqualTo(((double?)null, (double?)null, (string?)null)));
+        Assert.That((sber.Windows![3].Change, sber.Windows![3].NetBuys), Is.EqualTo(((double?)0.0062, (double?)28_800_000)));
     }
 
     private BenchTestApplication Api()
@@ -125,18 +128,23 @@ public sealed class MarketPairWindowsApiTests
         return (await response.Content.ReadFromJsonAsync<MarketPairResponse>(Json))!;
     }
 
-    // The windows of SOLUSDT of the mockup: the buy volume of 8 hours is not known and the volume of 12 hours is 0.
+    // The windows of SOLUSDT of the mockup: the buy volume of 8 hours is not known and the volume of 12 hours is 0. The
+    // statuses: none for 5 minutes (a price of +0.04 %), shorts opening for 15, shorts closing for 30, longs opening for an
+    // hour, longs closing for 20 hours.
     private static IReadOnlyList<PairWindow> Windows()
     {
         return
         [
-            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
-            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m),
-            new PairWindow(8, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
-            new PairWindow(12, 0.0204m, 0m, 0m, null, 0.035m, 0.000184m),
-            new PairWindow(16, 0.0112m, 2_080_000_000m, 8_880_000m, 0.51m, 0.022m, 0.00031m),
-            new PairWindow(20, 0.0296m, 2_570_000_000m, 10_900_000m, 0.51m, 0.01m, 0.00031m),
-            new PairWindow(24, null, null, null, null, null, null)
+            new PairWindow(5, 0.0004m, 3_100_000m, 13_000m, 0.61m, 0.0002m, 0m) { NetBuys = 682_000m },
+            new PairWindow(15, -0.0021m, 9_400_000m, 39_400m, 0.47m, 0.0011m, 0m) { NetBuys = -564_000m },
+            new PairWindow(30, 0.0033m, 21_000_000m, 88_000m, 0.52m, -0.0012m, 0m) { NetBuys = 840_000m },
+            new PairWindow(60, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m) { NetBuys = 28_800_000m },
+            new PairWindow(240, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m) { NetBuys = 62_000_000m },
+            new PairWindow(480, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
+            new PairWindow(720, 0.0204m, 0m, 0m, null, 0.035m, 0.000184m),
+            new PairWindow(960, 0.0112m, 2_080_000_000m, 8_880_000m, 0.51m, 0.022m, 0.00031m) { NetBuys = 41_600_000m },
+            new PairWindow(1200, -0.0296m, 2_570_000_000m, 10_900_000m, 0.51m, -0.01m, 0.00031m) { NetBuys = 51_400_000m },
+            new PairWindow(1440, null, null, null, null, null, null)
         ];
     }
 
