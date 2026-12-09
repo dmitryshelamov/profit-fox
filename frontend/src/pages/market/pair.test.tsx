@@ -2834,11 +2834,17 @@ describe('the long/short ratio of a pair', () => {
 
   // Scenario «Точка устарела».
   it('puts a dash in the tile when the last point came 40 minutes ago', async () => {
-    routes([], { 'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(40)) });
-    renderApp('/market/SOLUSDT');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT': () =>
+        json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
+      'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(40)),
+    });
+    renderApp('/market/SOLUSDT?tab=windows');
 
-    expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
-    await waitFor(() => expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—'));
+    // The answer of the ratio came: the row of its windows shows it. Before it the tile has a dash too.
+    await screen.findByRole('table', { name: 'Окна пары' });
+    await waitFor(() => expect(windowRow('Лонги, аккаунты')[0]).toBe('+2.1 п.п.'));
+    expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—');
   });
 
   it('shows the tile after «До выплаты»', async () => {
@@ -2990,12 +2996,15 @@ describe('the long/short ratio of a pair', () => {
         json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
       'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(40)),
     });
-    renderApp('/market/SOLUSDT');
+    renderApp('/market/SOLUSDT?tab=windows');
 
     const summary = () =>
       within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
         name: 'Сводка за 24 ч',
       });
+    // The answer of the ratio came: the row of its windows shows it.
+    await screen.findByRole('table', { name: 'Окна пары' });
+    await waitFor(() => expect(windowRow('Лонги, аккаунты')[0]).toBe('+2.1 п.п.'));
     await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
     expect(
       within(summary())
