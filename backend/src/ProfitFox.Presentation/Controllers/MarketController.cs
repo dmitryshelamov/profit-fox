@@ -241,6 +241,46 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     }
 
     /// <summary>
+    ///     The liquidations of the pair (change redesign-pair-page, spec pair-liquidations «Ликвидации в ответе API»): the ten
+    ///     windows that end now and the twenty largest minutes of the day; for a share nothing. Its own request: a failure of
+    ///     the market-data service is a failure of its blocks.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/liquidations", Name = "GetPairLiquidations")]
+    [ProducesResponseType<PairLiquidationsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairLiquidationsResponse>> Liquidations(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<PairLiquidationsResponse>(async () => await sender.Send(new GetPairLiquidationsQuery(symbol), cancellation) is { } liquidations
+            ? MarketResponses.Of(symbol, liquidations)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
+    ///     The liquidations of the page of the chart with the same <paramref name="before" /> (change redesign-pair-page, spec
+    ///     pair-liquidations «Ликвидации по свечам»): the liquidations of longs and of shorts of every candle of the page; the
+    ///     first page has the current candle too.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/liquidations", Name = "GetPairChartLiquidations")]
+    [ProducesResponseType<PairChartLiquidationsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartLiquidationsResponse>> ChartLiquidations(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Answer<PairChartLiquidationsResponse>(async () => await sender.Send(new GetPairChartLiquidationsQuery(symbol, timeframe, end), cancellation) is { } liquidations
+            ? MarketResponses.Of(symbol, liquidations)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
     ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
     ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
     ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.

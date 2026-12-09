@@ -192,6 +192,24 @@ public static class MarketResponses
             [.. ratio.Windows.Select(window => new LongShortWindowResponse(window.Minutes, (double?)window.Change))]);
     }
 
+    public static PairLiquidationsResponse Of(string symbol, PairLiquidationsInternal liquidations)
+    {
+        return new PairLiquidationsResponse(
+            symbol,
+            liquidations.Loading,
+            [.. liquidations.Windows.Select(window => new LiquidationWindowResponse(window.Minutes, (double)window.Longs, (double)window.Shorts, window.Incomplete))],
+            [.. liquidations.Largest.Select(minute => new LiquidationMinuteResponse(minute.Time.ToUnixTimeMilliseconds(), (double)minute.Longs, (double)minute.Shorts, minute.Count, minute.Incomplete))]);
+    }
+
+    public static PairChartLiquidationsResponse Of(string symbol, PairChartLiquidationsInternal liquidations)
+    {
+        return new PairChartLiquidationsResponse(
+            symbol,
+            Timeframes.Name(liquidations.Timeframe),
+            liquidations.Loading,
+            [.. liquidations.Candles.Select(candle => new LiquidationCandleResponse(candle.Time.ToUnixTimeMilliseconds(), (double)candle.Longs, (double)candle.Shorts, candle.Incomplete))]);
+    }
+
     public static PairChartLongShortResponse Of(string symbol, PairChartLongShortInternal ratio)
     {
         return new PairChartLongShortResponse(
