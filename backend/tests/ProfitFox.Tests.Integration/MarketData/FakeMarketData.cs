@@ -34,6 +34,11 @@ public sealed class FakeMarketData
     /// </summary>
     public HashSet<string> NoLongShort { get; } = [];
 
+    /// <summary>
+    ///     Whether the REST of the long/short ratio answers 500 (change redesign-pair-page, task 6.4).
+    /// </summary>
+    public bool LongShortRestFailure { get; set; }
+
     public StatusCode? Failure { get; set; }
 
     /// <summary>

@@ -146,6 +146,11 @@ internal static class FakeRecentHistory
     public static IResult LongShortRatio(FakeMarketData data, HttpRequest request, string id)
     {
         Record(data, request, $"long-short-ratio {id}");
+        if (data.LongShortRestFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
         if (data.NoLongShort.Contains(id))
         {
             return Results.Json(new { points = Array.Empty<object>(), coveredFrom = (string?)null, coveredUntil = (string?)null, continueFrom = (string?)null });
