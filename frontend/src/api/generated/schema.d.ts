@@ -516,6 +516,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/liquidations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairLiquidations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/liquidations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartLiquidations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1949,6 +1981,35 @@ export interface components {
             /** Format: int32 */
             days: number | string;
         };
+        LiquidationCandleResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            longs: number | string;
+            /** Format: double */
+            shorts: number | string;
+            incomplete: boolean;
+        };
+        LiquidationMinuteResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            longs: number | string;
+            /** Format: double */
+            shorts: number | string;
+            /** Format: int32 */
+            count: number | string;
+            incomplete: boolean;
+        };
+        LiquidationWindowResponse: {
+            /** Format: int32 */
+            minutes: number | string;
+            /** Format: double */
+            longs: number | string;
+            /** Format: double */
+            shorts: number | string;
+            incomplete: boolean;
+        };
         LiveCandleResponse: {
             /** Format: int64 */
             openTime: number | string;
@@ -2074,6 +2135,12 @@ export interface components {
             /** Format: double */
             y: number | string;
         };
+        PairChartLiquidationsResponse: {
+            symbol: string;
+            timeframe: string;
+            loading: boolean;
+            candles: components["schemas"]["LiquidationCandleResponse"][];
+        };
         PairChartLongShortResponse: {
             symbol: string;
             timeframe: string;
@@ -2103,6 +2170,12 @@ export interface components {
             volatility: null | number | string;
             /** Format: double */
             interestPlace: null | number | string;
+        };
+        PairLiquidationsResponse: {
+            symbol: string;
+            loading: boolean;
+            windows: components["schemas"]["LiquidationWindowResponse"][];
+            largest: components["schemas"]["LiquidationMinuteResponse"][];
         };
         PairLongShortResponse: {
             symbol: string;
@@ -4701,6 +4774,112 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairLiquidations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairLiquidationsResponse"];
+                    "application/json": components["schemas"]["PairLiquidationsResponse"];
+                    "text/json": components["schemas"]["PairLiquidationsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartLiquidations: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartLiquidationsResponse"];
+                    "application/json": components["schemas"]["PairChartLiquidationsResponse"];
+                    "text/json": components["schemas"]["PairChartLiquidationsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Bad Gateway */
