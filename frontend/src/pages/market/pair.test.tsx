@@ -3151,3 +3151,253 @@ describe('the long/short ratio of a pair that failed', () => {
     }
   });
 });
+
+/**
+ * The answer of the indicators of SOLUSDT at 238.42 (change redesign-pair-page, spec pair-summary): the six levels of
+ * scenario «Шесть уровней», RSI of four timeframes, the averages of scenario «Восходящий порядок», the pair against BTC
+ * of scenario «Сильнее BTC» and the place of its open interest of scenario «Высокий OI».
+ */
+function indicatorsOf(overrides: Record<string, unknown> = {}) {
+  const level = (price: number, side: string, ...days: number[]) => ({
+    price,
+    distance: price / 238.42 - 1,
+    marks: days.map((term) => ({ side, days: term })),
+  });
+  return {
+    symbol: 'SOLUSDT',
+    loading: false,
+    price: 238.42,
+    levels: [
+      level(264, 'high', 30),
+      level(252.8, 'high', 7),
+      level(241.1, 'high', 1),
+      level(229.3, 'low', 1),
+      level(221.75, 'low', 7),
+      level(198.4, 'low', 30),
+    ],
+    rsi: [
+      { timeframe: '1h', value: 74.2 },
+      { timeframe: '4h', value: 51.24 },
+      { timeframe: '1d', value: 28.4 },
+      { timeframe: '1w', value: 54.6 },
+    ],
+    sma50: { value: 221, distance: 238.42 / 221 - 1 },
+    sma200: { value: 187.5, distance: 238.42 / 187.5 - 1 },
+    order: 'rising',
+    againstBtc: { change7d: 0.065, change30d: -0.038, correlation: 0.81, beta: 1.34 },
+    volatility: 0.0352,
+    interestPlace: 0.94,
+    ...overrides,
+  };
+}
+
+describe('the key levels and the indicators now of a pair', () => {
+  const block = (name: string) =>
+    within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+      name,
+    });
+  const levelRows = () =>
+    within(block('Ключевые уровни'))
+      .getAllByRole('listitem')
+      .map((item) => [...item.children].map((cell) => cell.textContent));
+  const indicatorRows = () =>
+    within(block('Индикаторы сейчас'))
+      .getAllByRole('term')
+      .map((term) => [
+        term.textContent,
+        term.nextElementSibling?.textContent,
+        term.nextElementSibling?.nextElementSibling?.textContent,
+      ]);
+  const row = (caption: string) => indicatorRows().find((item) => item[0] === caption);
+  const withIndicators = (answer: unknown, extra: Record<string, FakeRoute> = {}) =>
+    routes([], { 'GET /api/market/pairs/SOLUSDT/indicators': () => json(answer), ...extra });
+
+  // Scenario «Шесть уровней».
+  it('stands the six levels from the highest down with the price now between them and their distance from it', async () => {
+    withIndicators(indicatorsOf());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(levelRows()).toEqual([
+        ['+10.7 %', 'макс 30 д', '264.00'],
+        ['+6.0 %', 'макс 7 д', '252.80'],
+        ['+1.1 %', 'макс 24 ч', '241.10'],
+        ['сейчас', 'Текущая цена', '238.42'],
+        ['-3.8 %', 'мин 24 ч', '229.30'],
+        ['-7.0 %', 'мин 7 д', '221.75'],
+        ['-16.8 %', 'мин 30 д', '198.40'],
+      ]),
+    );
+  });
+
+  // Scenario «Один максимум на два срока».
+  it('names one price that is the high of 7 and 30 days «макс 7 д · 30 д»', async () => {
+    const answer = indicatorsOf();
+    withIndicators({
+      ...answer,
+      levels: [
+        {
+          price: 264,
+          distance: 264 / 238.42 - 1,
+          marks: [
+            { side: 'high', days: 7 },
+            { side: 'high', days: 30 },
+          ],
+        },
+        ...answer.levels.slice(2),
+      ],
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(levelRows()[0]).toEqual(['+10.7 %', 'макс 7 д · 30 д', '264.00']));
+  });
+
+  // Scenario «Перекуплен на часе», and the other marks of RSI.
+  it('marks RSI of 70 and more «перекуплен», of 30 and less «перепродан», and between them «нейтрально»', async () => {
+    withIndicators(indicatorsOf());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('RSI 1h')).toEqual(['RSI 1h', '74.2', 'перекуплен']));
+    expect(row('RSI 4h')).toEqual(['RSI 4h', '51.2', 'нейтрально']);
+    expect(row('RSI 1D')).toEqual(['RSI 1D', '28.4', 'перепродан']);
+    expect(row('RSI 1W')).toEqual(['RSI 1W', '54.6', 'нейтрально']);
+  });
+
+  // Scenario «Восходящий порядок».
+  it('shows the distance of the price from SMA 50 and SMA 200 and the order «восходящий»', async () => {
+    withIndicators(indicatorsOf());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('SMA 50')?.[1]).toBe('+7.9 %'));
+    expect(row('SMA 200')?.[1]).toBe('+27.2 %');
+    expect(row('Порядок')?.[1]).toBe('восходящий');
+  });
+
+  // Scenario «Истории мало».
+  it('puts a dash in the rows of SMA 200 and of the order with 120 daily candles', async () => {
+    withIndicators(indicatorsOf({ sma200: null, order: null }));
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('SMA 50')?.[1]).toBe('+7.9 %'));
+    expect(row('SMA 200')?.[1]).toBe('—');
+    expect(row('Порядок')?.[1]).toBe('—');
+  });
+
+  // Scenarios «Сильнее BTC» and «Бета».
+  it('shows the pair against BTC in points, its correlation and its beta', async () => {
+    withIndicators(indicatorsOf());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(row('К BTC за 7 д')).toEqual(['К BTC за 7 д', '+6.5 п.п.', 'сильнее BTC']),
+    );
+    expect(row('К BTC за 30 д')).toEqual(['К BTC за 30 д', '-3.8 п.п.', 'слабее BTC']);
+    expect(row('Корреляция, 30 д')).toEqual(['Корреляция, 30 д', '0.81', 'бета 1.34']);
+    expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %');
+  });
+
+  // Scenario «Страница BTC».
+  it('has no rows against BTC on the page of BTCUSDT and has its volatility', async () => {
+    withIndicators(indicatorsOf({ againstBtc: null }));
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %'));
+    expect(indicatorRows().map((item) => item[0])).not.toContain('К BTC за 7 д');
+    expect(indicatorRows().map((item) => item[0])).not.toContain('Корреляция, 30 д');
+    expect(within(block('Индикаторы сейчас')).queryByText('К биткоину')).not.toBeInTheDocument();
+  });
+
+  // Scenario «Высокий OI».
+  it('writes «выше 94 % за год» under the open interest in the header', async () => {
+    withIndicators(indicatorsOf());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Место OI за год')).toHaveTextContent('выше 94 % за год'),
+    );
+  });
+
+  // Scenario «Молодая пара».
+  it('has no line under the open interest without its place', async () => {
+    withIndicators(indicatorsOf({ interestPlace: null }));
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('RSI 1h')?.[1]).toBe('74.2'));
+    expect(screen.queryByLabelText('Место OI за год')).not.toBeInTheDocument();
+  });
+
+  // Spec «Обновление и ответ «Индикаторов сейчас»»: a share has the levels, RSI, the averages and the volatility, and no
+  // rows against BTC.
+  it('shows the blocks of a share without the rows against BTC', async () => {
+    routes([], {
+      'GET /api/market/pairs/SBER': () =>
+        json(
+          share('SBER', 'Сбер Банк', { price: 238.42, trading: { open: true, nextOpen: null } }),
+        ),
+      'GET /api/market/pairs/SBER/chart': (request) =>
+        json({ ...chartPage(request), symbol: 'SBER' }),
+      'GET /api/market/pairs/SBER/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+      'GET /api/market/pairs/SBER/pumps': () => json([]),
+      'GET /api/market/pairs/SBER/indicators': () =>
+        json(indicatorsOf({ symbol: 'SBER', againstBtc: null, interestPlace: null })),
+    });
+    renderApp('/market/SBER');
+
+    await waitFor(() => expect(levelRows()).toHaveLength(7));
+    expect(row('RSI 1h')?.[1]).toBe('74.2');
+    expect(row('SMA 50')?.[1]).toBe('+7.9 %');
+    expect(row('Волатильность, 30 д')?.[1]).toBe('3.5 %');
+    expect(indicatorRows().map((item) => item[0])).not.toContain('К BTC за 7 д');
+  });
+
+  // Spec pair-page-layout «Сбой одного источника».
+  it('says that the two blocks have no data when their request fails, and the summary stays', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(block('Сводка за 24 ч')).toHaveTextContent('+4.37 %'));
+    await waitFor(() => expect(block('Ключевые уровни')).toHaveTextContent('данных нет'));
+    expect(block('Индикаторы сейчас')).toHaveTextContent('данных нет');
+  });
+
+  // The common rule of the panels: a request that failed is asked again at the next renewal.
+  it('asks again after a failure and shows the blocks when the request answers', async () => {
+    let fail = true;
+    withIndicators(undefined, {
+      'GET /api/market/pairs/SOLUSDT/indicators': () =>
+        fail ? json({ status: 502 }, 502) : json(indicatorsOf()),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp('/market/SOLUSDT');
+      await waitFor(() => expect(block('Ключевые уровни')).toHaveTextContent('данных нет'));
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      await waitFor(() => expect(levelRows()).toHaveLength(7));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows no figures of before when the request fails after an answer', async () => {
+    let fail = false;
+    withIndicators(undefined, {
+      'GET /api/market/pairs/SOLUSDT/indicators': () =>
+        fail ? json({ status: 502 }, 502) : json(indicatorsOf()),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderApp('/market/SOLUSDT');
+      await waitFor(() => expect(levelRows()).toHaveLength(7));
+      fail = true;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      await waitFor(() => expect(block('Ключевые уровни')).toHaveTextContent('данных нет'));
+      expect(block('Индикаторы сейчас')).toHaveTextContent('данных нет');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
