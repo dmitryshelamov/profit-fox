@@ -195,6 +195,28 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(spot.Periods.Skip(4).Select(period => period.SpotNetBuys), Has.All.Null);
     }
 
+    // Review of group 11: a read that fails or runs out of time leaves dashes in its own cells and a partial answer, kept
+    // briefly; the rest of the tab comes, not a failure of the whole tab.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task A_read_that_fails_leaves_dashes_in_its_cells_and_a_partial_answer(bool fails)
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, FailHours = fails, HoursLoading = !fails };
+        var clock = new FakeTimeProvider(Now);
+        GetPairSpotQueryHandler handler = Handler(history, clock: clock);
+
+        PairSpotInternal? spot = await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Loading, Is.True, "a partial answer");
+        Assert.That(spot.Periods.Where(period => period.Minutes is 4320 or 10080).Select(period => (period.ContractNetBuys, period.SpotNetBuys)), Has.All.EqualTo(((decimal?)null, (decimal?)null)));
+        Assert.That(spot.Periods.Where(period => period.Minutes is not (4320 or 10080)).Select(period => period.SpotNetBuys), Has.All.Not.Null);
+        Assert.That(spot.SpotTurnover, Is.Not.Null);
+        int asked = history.Reads.Count;
+        clock.Advance(AnswerMemory.BriefKeep);
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        Assert.That(history.Reads, Has.Count.GreaterThan(asked), "asked again in seconds");
+    }
+
     // Design.md, decision 13: the daily reads are kept until the day changes, the closed days not changing.
     [Test]
     public async Task The_daily_reads_are_kept_until_the_day_changes()
@@ -521,6 +543,11 @@ public sealed class GetPairSpotQueryHandlerTests
 
         public Func<string, DateTimeOffset, decimal>? BuyShareOf { get; init; }
 
+        // The hourly reads fail as a service that did not answer, or stay loading.
+        public bool FailHours { get; init; }
+
+        public bool HoursLoading { get; init; }
+
         public Dictionary<string, List<(DateTimeOffset Open, decimal Close)>> Minutes { get; } = [];
 
         public decimal SpotTurnover { get; init; } = 1_000_000m;
@@ -541,6 +568,16 @@ public sealed class GetPairSpotQueryHandlerTests
             {
                 Asked.Add($"candles {instrumentId} {interval.TotalMinutes}m {limit}");
                 Reads.Add((instrumentId, interval, before, limit));
+            }
+
+            if (interval == TimeSpan.FromHours(1) && FailHours)
+            {
+                throw new HistoryUnavailableException("the fake service failed");
+            }
+
+            if (interval == TimeSpan.FromHours(1) && HoursLoading)
+            {
+                return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
             }
 
             if (interval == TimeSpan.FromMinutes(1) && MinutesLoading)
