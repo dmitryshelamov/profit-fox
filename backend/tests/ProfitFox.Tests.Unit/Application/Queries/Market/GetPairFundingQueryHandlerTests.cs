@@ -439,7 +439,7 @@ public sealed class GetPairFundingQueryHandlerTests
 
         Assert.That(hours!.Payments, Is.EqualTo(history.Payments.Select(payment => payment.Time)));
         Assert.That(hours.Payments[^1], Is.EqualTo(Now.AddHours(-2)));
-        DateTimeOffset today = Now.Date;
+        var today = new DateTimeOffset(Now.Date, TimeSpan.Zero);
         // The payments from 00:00 three days back: three a day, one mark a day.
         Assert.That(days!.Payments, Is.EqualTo(new[] { today.AddDays(-2), today.AddDays(-1), today }));
         Assert.That(history.Reads.Where(read => read.Kind == "payments").First(), Is.EqualTo(("payments", Now - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), Now.AddHours(1))), "the payments of the window of the page");
