@@ -423,7 +423,26 @@ public sealed class GetPairFundingQueryHandlerTests
             new FundingRatePoint(Now.AddHours(-4), 0.000081m),
             new FundingRatePoint(Now, 0.000100m)
         }));
-        Assert.That(history.Reads.Single(), Is.EqualTo(("rates", Now - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), Now.AddHours(1))));
+        Assert.That(history.Reads.Single(read => read.Kind == "rates"), Is.EqualTo(("rates", Now - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), Now.AddHours(1))));
+    }
+
+    // Change redesign-pair-page, task 11.7: scenario «Точка выплаты» — the candles a payment fell in, one for a day of three.
+    [Test]
+    public async Task The_candles_a_payment_fell_in_are_marked_once()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-3), 0.0001m));
+        var clock = new FakeTimeProvider(Now.AddMinutes(12));
+        GetPairChartFundingRateQueryHandler handler = ChartHandler(history, clock);
+
+        PairChartFundingRateInternal? hours = await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", null), CancellationToken.None);
+        PairChartFundingRateInternal? days = await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1d", null), CancellationToken.None);
+
+        Assert.That(hours!.Payments, Is.EqualTo(history.Payments.Select(payment => payment.Time)));
+        Assert.That(hours.Payments[^1], Is.EqualTo(Now.AddHours(-2)));
+        DateTimeOffset today = Now.Date;
+        // The payments from 00:00 three days back: three a day, one mark a day.
+        Assert.That(days!.Payments, Is.EqualTo(new[] { today.AddDays(-2), today.AddDays(-1), today }));
+        Assert.That(history.Reads.Where(read => read.Kind == "payments").First(), Is.EqualTo(("payments", Now - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), Now.AddHours(1))), "the payments of the window of the page");
     }
 
     [Test]
@@ -438,7 +457,8 @@ public sealed class GetPairFundingQueryHandlerTests
         clock.Advance(TimeSpan.FromSeconds(59));
         await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", before), CancellationToken.None);
 
-        Assert.That(history.Reads, Is.EqualTo(new[] { ("rates", before - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), before) }));
+        Assert.That(history.Reads.Where(read => read.Kind == "rates"), Is.EqualTo(new[] { ("rates", before - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), before) }));
+        Assert.That(history.Reads.Where(read => read.Kind == "payments"), Is.EqualTo(new[] { ("payments", before - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), before) }));
         Assert.That(async () => await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1m", null), CancellationToken.None), Throws.InstanceOf<IdeasRequestException>());
     }
 

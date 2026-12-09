@@ -120,6 +120,10 @@ public sealed class MarketFundingApiTests
         Assert.That(points, Has.Length.EqualTo(501));
         Assert.That(points[^1].GetProperty("time").GetInt64(), Is.EqualTo(new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()));
         Assert.That(points[^2].GetProperty("value").GetDouble(), Is.EqualTo(0.0001).Within(1e-12), "the point of :55");
+        // Change redesign-pair-page, task 11.7: the candles the payments of every 8 hours fell in.
+        long[] payments = [.. answer.GetProperty("payments").EnumerateArray().Select(payment => payment.GetInt64())];
+        Assert.That(payments[^1], Is.EqualTo(new DateTimeOffset(2026, 11, 30, 8, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()));
+        Assert.That(payments.Zip(payments.Skip(1), (earlier, later) => later - earlier), Is.All.EqualTo((long)TimeSpan.FromHours(8).TotalMilliseconds));
     }
 
     // Spec pair-indicators «OI свечами» over the API: the open, the high and the low by the close, which the line draws.
