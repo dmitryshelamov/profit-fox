@@ -16,14 +16,15 @@ using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 namespace ProfitFox.Application.Queries.Market;
 
 /// <summary>
-///     The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot; design.md, decisions 6 and 10). The
-///     contract is that of the snapshot of the header — its turnover of 24 hours, the net buys of its windows of 1, 4 and 24
-///     hours and its open interest —, so that the tab tells the figures the header does. The catalog finds the spot pair and
-///     the USDC perpetual of the coin — the catalog read under the limit of the page and kept 5 minutes for all pairs —; the
-///     spot is read as 288 candles of <c>5m</c> with their buy volume, the basis from the
-///     last 10 closed minutes of both markets, the USDC perpetual by its last point of open interest. The answer is kept 60
-///     seconds, one that still loads 5 seconds; a failure of the service is that of the request. A share of MOEX has an
-///     empty answer and nothing is asked (decision 12).
+///     The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot; design.md, decisions 6, 10 and 13). The
+///     turnover and the open interest of the contract are those of the snapshot of the header. The catalog finds the spot pair
+///     and the USDC perpetual of the coin — the catalog read under the limit of the page and kept 5 minutes for all pairs —.
+///     With a spot pair both markets are read by six reads of candles with their buy volume — 1m, 5m, 1h, 4h, 1d of a year and
+///     1d of the year before —, the net buys of each period counted from the candles of its interval up to the last one
+///     closed; the daily reads are kept for their day, the closed days not changing. The basis is that of the last minutes of
+///     both markets, the USDC perpetual by its last point of open interest. The answer is kept 60 seconds, one that still
+///     loads 5 seconds; a failure of the service is that of the request. A share of MOEX has an empty answer and nothing is
+///     asked (decision 12).
 /// </summary>
 internal sealed class GetPairSpotQueryHandler(
     ChartPairs pairs,
@@ -45,14 +46,30 @@ internal sealed class GetPairSpotQueryHandler(
     /// </summary>
     public static readonly TimeSpan CatalogKeep = TimeSpan.FromMinutes(5);
 
-    private const int SpotCandles = 288;
-    private const int BasisMinutes = 10;
     private const decimal BuyCover = 0.9m;
     private const decimal Flat = 0.01m;
     private const decimal SamePrice = 0.2m;
-    private static readonly int[] PeriodHours = [1, 4, 24];
+
+    // The days of a year, read twice: the year and the year before it.
+    private const int YearDays = 365;
+
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+    private static readonly TimeSpan FourHours = TimeSpan.FromHours(4);
+    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+
+    // The periods of the table in minutes and the interval of the candles each is counted from (spec «Чистые покупки
+    // контракта и спота»; design.md, decision 13).
+    private static readonly (int Minutes, TimeSpan Interval)[] Periods =
+    [
+        (5, Minute), (15, Minute), (60, Minute), (240, FiveMinutes), (720, FiveMinutes), (1440, FiveMinutes), (4320, Hour), (10080, Hour), (43200, FourHours),
+        (129600, Day), (525600, Day)
+    ];
+
+    // The reads below a day: each holds its longest period and the one before it.
+    private static readonly (TimeSpan Interval, int Limit)[] Reads = [(Minute, 120), (FiveMinutes, 576), (Hour, 336), (FourHours, 360)];
+
     private static readonly PairSpotInternal Empty = new PairSpotInternal(false, null, null, null, null, null, [], []);
 
     /// <summary>
@@ -98,17 +115,19 @@ internal sealed class GetPairSpotQueryHandler(
         Instrument? spot = coin?.Spot;
         Instrument? usdc = coin?.UsdcPerpetual;
 
-        // The minutes of the contract serve the basis only (review of group 9): without a spot pair they are not read.
-        Task<RecentRead<HistoryCandle>> contractMinutes = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-basis-contract", token => history.Candles(pair.Id, Minute, now, BasisMinutes, token));
-        Task<RecentRead<HistoryCandle>> spotMinutes = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-basis-spot", token => history.Candles(spot.Id, Minute, now, BasisMinutes, token));
-        Task<RecentRead<HistoryCandle>> spotCandles = spot is null ? Task.FromResult(RecentRead<HistoryCandle>.StillLoading) : Within(steps, "spot-candles", token => history.Candles(spot.Id, FiveMinutes, now, SpotCandles, token));
+        // Without a spot pair the table is not shown: no candles are read (review of group 9).
+        Task<MarketCandles?> contractCandles = spot is null ? Task.FromResult<MarketCandles?>(null) : Candles(pair, steps, now);
+        Task<MarketCandles?> spotCandles = spot is null ? Task.FromResult<MarketCandles?>(null) : Candles(spot, steps, now);
         Task<RecentRead<OpenInterestPoint>> usdcInterest = usdc is null ? Task.FromResult(RecentRead<OpenInterestPoint>.StillLoading) : Within(steps, "spot-usdc-oi", token => history.OpenInterest(usdc.Id, FiveMinutes, now, 3, token, steps));
-        await Task.WhenAll(contractMinutes, spotMinutes, spotCandles, usdcInterest);
+        await Task.WhenAll(contractCandles, spotCandles, usdcInterest);
+        MarketCandles? contract = await contractCandles;
+        MarketCandles? spotRead = await spotCandles;
 
         // A spot whose price is more than 20 % off the price of a coin of the contract is no spot of the coin (review of
         // group 9): a coin of the same name, or a multiplier taken off by mistake.
         decimal multiplier = coin?.Multiplier ?? 1;
-        if (spot is not null && Apart((await contractMinutes).Items, (await spotMinutes).Items, (await spotCandles).Items, snapshot, multiplier, now) is { } apart)
+        if (spot is not null && contract is not null && spotRead is not null
+            && Apart(contract.Of(Minute).Items, spotRead.Of(Minute).Items, spotRead.Of(FiveMinutes).Items, snapshot, multiplier, now) is { } apart)
         {
             logger?.LogWarning(
                 "The spot pair {Spot} is not taken for {Symbol}: the price of a coin of the contract, {Contract}, is more than 20 % off that of the spot, {Price}.",
@@ -119,23 +138,26 @@ internal sealed class GetPairSpotQueryHandler(
             spot = null;
         }
 
-        bool loading = (spot is not null && ((await contractMinutes).Loading || (await spotMinutes).Loading || (await spotCandles).Loading))
-            || (usdc is not null && (await usdcInterest).Loading);
-
-        (decimal? basis, DateTimeOffset? minute) = spot is null ? (null, null) : Basis((await contractMinutes).Items, (await spotMinutes).Items, multiplier, now);
-        List<ClosedCandle> candles = spot is null || (await spotCandles).Loading ? [] : Closed((await spotCandles).Items, FiveMinutes, now);
-        bool spotRead = spot is not null && !(await spotCandles).Loading;
-        var end = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % FiveMinutes.Ticks), TimeSpan.Zero);
+        bool both = spot is not null && contract is not null && spotRead is not null;
+        bool loading = (both && (contract!.Loading || spotRead!.Loading)) || (usdc is not null && (await usdcInterest).Loading);
+        (decimal? basis, DateTimeOffset? minute) = !both || contract!.Of(Minute).Loading || spotRead!.Of(Minute).Loading
+            ? (null, null)
+            : Basis(contract.Of(Minute).Items, spotRead.Of(Minute).Items, multiplier, now);
         List<SpotPeriodInternal> periods = [];
-        foreach (int hours in PeriodHours)
+        foreach ((int minutes, TimeSpan interval) in Periods)
         {
-            PairWindow? window = snapshot?.Windows.FirstOrDefault(item => item.Minutes == hours * 60);
-            (decimal turnover, decimal? net) = Sums((await spotCandles).Items, candles, end - TimeSpan.FromHours(hours));
-            decimal? spotNet = spotRead ? net : null;
-            periods.Add(new SpotPeriodInternal(hours, window?.NetBuys, spotNet, LeaderOf(window?.NetBuys, window?.Turnover, spotNet, spotRead ? turnover : null)));
+            PeriodSums? contractSums = both ? contract!.Sums(interval, TimeSpan.FromMinutes(minutes), now) : null;
+            PeriodSums? spotSums = both ? spotRead!.Sums(interval, TimeSpan.FromMinutes(minutes), now) : null;
+            periods.Add(new SpotPeriodInternal(
+                minutes,
+                contractSums?.Net,
+                contractSums?.Change,
+                spotSums?.Net,
+                spotSums?.Change,
+                LeaderOf(contractSums?.Net, contractSums?.Turnover, spotSums?.Net, spotSums?.Turnover)));
         }
 
-        decimal? spotTurnover = spotRead ? Sums((await spotCandles).Items, candles, end - TimeSpan.FromHours(24)).Turnover : null;
+        decimal? spotTurnover = !both || spotRead!.Of(FiveMinutes).Loading ? null : spotRead.Sums(FiveMinutes, Day, now)?.Turnover;
         return new PairSpotInternal(
             loading,
             spot?.Symbol,
@@ -146,6 +168,58 @@ internal sealed class GetPairSpotQueryHandler(
             periods,
             Interest(symbol, snapshot, usdc, usdc is null ? null : await usdcInterest, multiplier, coin?.UsdcMultiplier ?? 1)) { Coin = coin?.BaseAsset };
     }
+
+    // The six reads of candles of a market (design.md, decision 13); the two daily reads are kept for their day.
+    private async Task<MarketCandles?> Candles(Instrument instrument, IReadSteps steps, DateTimeOffset now)
+    {
+        DateTimeOffset day = Floor(now, Day);
+        List<Task<RecentRead<HistoryCandle>>> shorter = [.. Reads.Select(read => Within(steps, $"spot-{read.Interval.TotalMinutes}m", token => history.Candles(instrument.Id, read.Interval, now, read.Limit, token)))];
+        Task<RecentRead<HistoryCandle>> year = memory.Get($"spot-days:{instrument.Id}:{day.Ticks}:year", Day, () => Within(steps, "spot-1d", token => history.Candles(instrument.Id, Day, now, YearDays, token)), read => read.Loading, CancellationToken.None);
+        Task<RecentRead<HistoryCandle>> before = memory.Get($"spot-days:{instrument.Id}:{day.Ticks}:before", Day, () => Within(steps, "spot-1d-before", token => history.Candles(instrument.Id, Day, day - (Day * YearDays), YearDays, token)), read => read.Loading, CancellationToken.None);
+        await Task.WhenAll([.. shorter, year, before]);
+        Dictionary<TimeSpan, RecentRead<HistoryCandle>> byInterval = [];
+        for (int index = 0; index < Reads.Length; index++)
+        {
+            byInterval[Reads[index].Interval] = await shorter[index];
+        }
+
+        byInterval[Day] = (await year).Loading || (await before).Loading
+            ? RecentRead<HistoryCandle>.StillLoading
+            : new RecentRead<HistoryCandle>(false, [.. (await before).Items.Concat((await year).Items).DistinctBy(candle => candle.OpenTime)]);
+        return new MarketCandles(byInterval);
+    }
+
+    // The candles of a market by interval.
+    private sealed class MarketCandles(Dictionary<TimeSpan, RecentRead<HistoryCandle>> reads)
+    {
+        public bool Loading => reads.Values.Any(read => read.Loading);
+
+        public RecentRead<HistoryCandle> Of(TimeSpan interval)
+        {
+            return reads[interval];
+        }
+
+        // The sums of the period of `length` up to the last candle of `interval` closed by now and of the period before it;
+        // nothing while the read loads.
+        public PeriodSums? Sums(TimeSpan interval, TimeSpan length, DateTimeOffset now)
+        {
+            RecentRead<HistoryCandle> read = reads[interval];
+            if (read.Loading)
+            {
+                return null;
+            }
+
+            List<ClosedCandle> candles = Closed(read.Items, interval, now);
+            DateTimeOffset end = Floor(now, interval);
+            (decimal turnover, decimal? net) = GetPairSpotQueryHandler.Sums(read.Items, candles, end - length, end);
+            (_, decimal? earlier) = GetPairSpotQueryHandler.Sums(read.Items, candles, end - length - length, end - length);
+            decimal? change = net is { } current && earlier is { } previous && previous != 0 ? (current - previous) / Math.Abs(previous) : null;
+            return new PeriodSums(turnover, net, change);
+        }
+    }
+
+    // The turnover of a period, its net buys and their change to the period before.
+    private sealed record PeriodSums(decimal Turnover, decimal? Net, decimal? Change);
 
     // The price of a coin of the contract and that of the spot when they are more than 20 % apart; null when they are not or
     // one of them is unknown. The contract by its last closed minute or the snapshot, the spot by its last closed minute or
@@ -203,17 +277,17 @@ internal sealed class GetPairSpotQueryHandler(
         return ((common.Close / multiplier / spotByMinute[common.OpenTime].Close) - 1, common.OpenTime);
     }
 
-    // The turnover of the spot candles opened from `start` and their net buys: the turnover the buyers started less that the
+    // The turnover of the candles opened in [start, end) and their net buys: the turnover the buyers started less that the
     // sellers started, the turnover of a candle split by the share of its volume the buyers started, over the candles that
     // told their buy volume; empty when they hold less than 90 % of the volume (spec «Чистые покупки контракта и спота»).
-    private static (decimal Turnover, decimal? Net) Sums(IReadOnlyList<HistoryCandle> read, List<ClosedCandle> candles, DateTimeOffset start)
+    private static (decimal Turnover, decimal? Net) Sums(IReadOnlyList<HistoryCandle> read, List<ClosedCandle> candles, DateTimeOffset start, DateTimeOffset end)
     {
-        var byOpen = read.ToDictionary(candle => candle.OpenTime);
+        var byOpen = read.DistinctBy(candle => candle.OpenTime).ToDictionary(candle => candle.OpenTime);
         decimal turnover = 0;
         decimal volume = 0;
         decimal known = 0;
         decimal net = 0;
-        foreach (ClosedCandle candle in candles.Where(candle => candle.OpenTime >= start && candle.Volume > 0))
+        foreach (ClosedCandle candle in candles.Where(candle => candle.OpenTime >= start && candle.OpenTime < end && candle.Volume > 0))
         {
             decimal candleTurnover = byOpen.TryGetValue(candle.OpenTime, out HistoryCandle? told) && told.Turnover is { } text
                 ? decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
@@ -255,6 +329,11 @@ internal sealed class GetPairSpotQueryHandler(
     private static List<ClosedCandle> Closed(IEnumerable<HistoryCandle> candles, TimeSpan interval, DateTimeOffset now)
     {
         return [.. candles.Where(candle => candle.HasTrades).Select(candle => candle.ToClosedCandle(interval)).Where(candle => candle.CloseTime <= now).OrderBy(candle => candle.OpenTime)];
+    }
+
+    private static DateTimeOffset Floor(DateTimeOffset moment, TimeSpan interval)
+    {
+        return new DateTimeOffset(moment.UtcTicks - (moment.UtcTicks % interval.Ticks), TimeSpan.Zero);
     }
 
     private static int SignOf(decimal? net, decimal? turnover)

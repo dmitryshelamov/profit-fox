@@ -149,7 +149,7 @@ public static class MarketResponses
             spot.BasisMinute?.ToUnixTimeMilliseconds(),
             (double?)spot.ContractTurnover,
             (double?)spot.SpotTurnover,
-            [.. spot.Periods.Select(period => new SpotPeriodResponse(period.Hours, (double?)period.ContractNetBuys, (double?)period.SpotNetBuys, period.Leader switch
+            [.. spot.Periods.Select(period => new SpotPeriodResponse(period.Minutes, (double?)period.ContractNetBuys, (double?)period.ContractChange, (double?)period.SpotNetBuys, (double?)period.SpotChange, period.Leader switch
             {
                 SpotLeader.BothBuy => "bothBuy",
                 SpotLeader.BothSell => "bothSell",

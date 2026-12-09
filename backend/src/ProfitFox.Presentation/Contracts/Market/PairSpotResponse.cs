@@ -24,12 +24,15 @@ public sealed record PairSpotResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Coin);
 
 /// <summary>
-///     The net buys of a period of <see cref="Hours" /> in USDT, of the contract and of the spot, and who leads the price.
+///     The net buys of a period of <see cref="Minutes" /> in USDT, of the contract and of the spot, their changes to the period
+///     before it, fractions, and who leads the price.
 /// </summary>
 public sealed record SpotPeriodResponse(
-    int Hours,
+    int Minutes,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? ContractNetBuys,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? ContractChange,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? SpotNetBuys,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? SpotChange,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Leader);
 
 /// <summary>

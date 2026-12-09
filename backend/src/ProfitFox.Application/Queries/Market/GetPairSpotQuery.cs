@@ -29,7 +29,8 @@ public enum SpotLeader
 /// <summary>
 ///     The spot of a pair: the symbol of its spot pair, null without one; the basis of the closes of the last common closed
 ///     minute and that minute, null when the last minute of one of the markets is older than 5 minutes; the turnovers of 24
-///     hours in USDT; the net buys of 1, 4 and 24 hours; the open interest of the coin by its contracts in USDT and USDC.
+///     hours in USDT; the net buys of eleven periods from 5 minutes to a year with their changes; the open interest of the
+///     coin by its contracts in USDT and USDC.
 ///     <see cref="Loading" /> while a read of the service still loads: what came is there. Null for a pair outside the set.
 /// </summary>
 public sealed record PairSpotInternal(
@@ -50,9 +51,11 @@ public sealed record PairSpotInternal(
 }
 
 /// <summary>
-///     The net buys of a period of <see cref="Hours" /> in USDT, of the contract and of the spot, and who leads the price.
+///     The net buys of a period of <see cref="Minutes" /> in USDT, of the contract and of the spot, their changes to the
+///     period before it — the difference over the size of the one before, a fraction (spec «Изменение чистых покупок») —, and
+///     who leads the price.
 /// </summary>
-public sealed record SpotPeriodInternal(int Hours, decimal? ContractNetBuys, decimal? SpotNetBuys, SpotLeader? Leader);
+public sealed record SpotPeriodInternal(int Minutes, decimal? ContractNetBuys, decimal? ContractChange, decimal? SpotNetBuys, decimal? SpotChange, SpotLeader? Leader);
 
 /// <summary>
 ///     The open interest of a contract of the coin: in coins, in dollars and its share of the sum, null with one contract.
