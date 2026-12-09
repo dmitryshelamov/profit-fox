@@ -1016,6 +1016,8 @@ describe('the windows of a pair', () => {
     const note = within(windowCell('Ликвидации лонгов, $', 60)).getByText('неполные');
     expect(note).toHaveClass('block', 'text-[10px]');
     expect(windowCell('Ликвидации лонгов, $', 60)).toHaveClass('align-top');
+    // The captions of the rows stand at the top too, on the line of the numbers.
+    expect(screen.getByRole('rowheader', { name: 'Цена' })).toHaveClass('align-top');
   });
 
   it('colours the price, the net buys and the open interest by their sign and the share of buys by its side of 50 %', async () => {
