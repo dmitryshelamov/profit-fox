@@ -66,6 +66,10 @@ public sealed class MarketIndicatorsApiTests
         Assert.That(new[] { "change7d", "change30d", "correlation", "beta" }.Select(name => btc.GetProperty(name).ValueKind), Has.All.EqualTo(JsonValueKind.Number));
         Assert.That(answer.GetProperty("volatility").ValueKind, Is.EqualTo(JsonValueKind.Number));
         Assert.That(answer.GetProperty("interestPlace").ValueKind, Is.EqualTo(JsonValueKind.Number));
+        // Change redesign-pair-page, task 11.11: the place of the daily RSI and the volatility of BTCUSDT.
+        Assert.That(answer.GetProperty("rsiPlace").GetProperty("share").ValueKind, Is.EqualTo(JsonValueKind.Number));
+        Assert.That(answer.GetProperty("rsiPlace").GetProperty("days").GetInt32(), Is.InRange(30, 365));
+        Assert.That(answer.GetProperty("btcVolatility").ValueKind, Is.EqualTo(JsonValueKind.Number));
     }
 
     // Scenario «Ответ акции»: levels, RSI, averages and volatility, and no rows against BTC and no place of OI.
