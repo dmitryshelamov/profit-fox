@@ -68,6 +68,22 @@ public sealed class GetPairLongShortQueryHandlerTests
         Assert.That(ratio!.Windows.Single(window => window.Minutes == 240).Change, Is.EqualTo((decimal?)change));
     }
 
+    // Change redesign-pair-page, review of group 6: the rule of the cover of the windows of the open interest — a window with
+    // no point inside it, or whose points cover less than half of it, has no change.
+    [TestCase("14:38", 5, new[] { "14:20", "14:25", "14:30" }, null, TestName = "5 minutes at 14:38, the newest point of 14:30 out of the window")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:24" }, null, TestName = "15 minutes, points 4 minutes apart")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:35" }, 0.01, TestName = "15 minutes, points of 14:20 and 14:35")]
+    public async Task The_change_of_a_window_needs_a_point_inside_it_and_half_the_window_covered(string now, int minutes, string[] times, double? change)
+    {
+        static DateTimeOffset Time(string clock) => At(int.Parse(clock[..2], System.Globalization.CultureInfo.InvariantCulture), int.Parse(clock[3..], System.Globalization.CultureInfo.InvariantCulture));
+        var history = new RatioHistory([.. times.Select((time, index) => Point(Time(time), 0.57m + (index == times.Length - 1 ? 0.01m : 0m)))]);
+        (GetPairLongShortQueryHandler handler, _) = Handler(history, Time(now));
+
+        PairLongShortInternal? ratio = await handler.Handle(new GetPairLongShortQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(ratio!.Windows.Single(window => window.Minutes == minutes).Change, Is.EqualTo((decimal?)change));
+    }
+
     // Scenario «Лента отстала».
     [Test]
     public async Task A_last_point_of_40_minutes_ago_leaves_every_window_empty()
