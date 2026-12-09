@@ -38,10 +38,10 @@ export const drawn = {
   options: {} as Record<string, unknown>,
   /** The options of the series of the panels by their type, as given and applied after. */
   seriesOptions: {} as Record<string, Record<string, unknown> | undefined>,
-  /** The stretch of each pane: the candles, the open interest, the funding. */
+  /** The stretch of each pane of the last chart from the top: the candles, then the panels. */
   paneFactors: [] as number[],
-  /** The names written on the panes by their index (none on the candles). */
-  paneLabels: [] as string[],
+  /** The names written on the panes of the last chart from the top (none on the candles), with their last values. */
+  paneLabels: [] as (string | undefined)[],
   /** The room to the right of the last point of the time scale, in bars. */
   rightOffset: null as number | null,
   /** The margins of the price scales of the series by their type. */
@@ -59,6 +59,23 @@ export const drawn = {
 
 /** The names the fake chart keeps the series of its panes by: the candles, then the panels under them. */
 export const paneNames = ['candles', 'volume', 'delta', 'interest', 'funding'] as const;
+
+/**
+ * The name the fake chart keeps the series of a panel by, from the name written on its pane before its value (change
+ * redesign-pair-page): the names of the panels of the tests stay those of the panes before the set of indicators.
+ */
+export function panelNameOf(label: string): string {
+  const name = label.split(' · ')[0]!;
+  return panelNames[name] ?? name;
+}
+
+const panelNames: Record<string, string> = {
+  Объём: 'volume',
+  'Покупки − продажи': 'delta',
+  CVD: 'cvd',
+  OI: 'interest',
+  'Фандинг, выплаты': 'funding',
+};
 
 /** Forgets what the fake chart was given: the state of one test does not reach the next. */
 export function resetDrawn(): void {

@@ -1,8 +1,11 @@
-import { act, render } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createChart } from 'lightweight-charts';
+import { type ComponentProps, StrictMode } from 'react';
 
 import { drawn, nextFrame, resetDrawn } from '@/test/chart';
 
+import { defaultSet, type SetItem } from './indicators/catalog';
 import { PairChart } from './PairChart';
 
 const hour = 3_600_000;
@@ -253,5 +256,133 @@ describe('the marks of the pump on the chart of a pair', () => {
     act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 15) / 1000, hoveredObjectId: id }));
 
     expect(picked).toEqual([]);
+  });
+});
+
+// Change redesign-pair-page, task 2.3: spec pair-indicators «Подпись и снятие панели», «Панели данных пары».
+describe('the panels of the chart of a pair by the set of indicators', () => {
+  const on = (...ids: string[]): SetItem[] => ids.map((id) => ({ key: id, id }));
+  const interest = candles.map((candle) => ({ time: candle.openTime, value: 1_000_000 }));
+  const funding = [
+    { time: candles[90]!.openTime, value: 0.0001 },
+    { time: candles[98]!.openTime, value: -0.00004 },
+  ];
+  const props = (
+    change: Partial<ComponentProps<typeof PairChart>> = {},
+  ): ComponentProps<typeof PairChart> => ({
+    candles,
+    live: null,
+    interest,
+    funding,
+    marks: [],
+    selected: null,
+    lines: [],
+    onEdge: () => undefined,
+    onPick: () => undefined,
+    timeframe: '1h',
+    ...change,
+  });
+  const made = () => vi.mocked(createChart).mock.calls.length;
+
+  it('draws «Объём», «Покупки − продажи» and «OI» by the set by default', () => {
+    render(<PairChart {...props()} />);
+
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+    ]);
+    expect(drawn.series.funding).toBeUndefined();
+    expect(drawn.series.interest).toHaveLength(100);
+  });
+
+  it('adds a panel and takes it off without making the chart again', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: defaultSet() })} />);
+    const before = made();
+
+    rerender(<PairChart {...props({ indicators: [...defaultSet(), ...on('cvd')] })} />);
+    expect(drawn.series.cvd).toHaveLength(100);
+    expect(drawn.paneLabels).toHaveLength(5);
+
+    rerender(<PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />);
+    expect(drawn.series.delta).toBeUndefined();
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Объём',
+      'OI',
+      'CVD',
+    ]);
+    expect(made()).toBe(before);
+  });
+
+  it('lays the panels under the candles in the order they were put on', () => {
+    render(<PairChart {...props({ indicators: on('funding', 'cvd', 'volume') })} />);
+
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Фандинг, выплаты',
+      'CVD',
+      'Объём',
+    ]);
+  });
+
+  it('writes the name of a panel with its last value in its corner', () => {
+    render(<PairChart {...props({ indicators: on('volume', 'interest', 'funding') })} />);
+
+    expect(drawn.paneLabels).toEqual([
+      undefined,
+      'Объём · 10',
+      'OI · 1 млн',
+      'Фандинг, выплаты · -0.0040 %',
+    ]);
+  });
+
+  // Scenario «Убрать с панели», on the chart: the set itself is changed by the page.
+  it('asks to take a panel off by the button in its right corner', async () => {
+    const removed: string[] = [];
+    render(
+      <PairChart
+        {...props({ indicators: on('volume', 'cvd'), onRemove: (key) => removed.push(key) })}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Убрать панель «CVD»' }));
+
+    expect(removed).toEqual(['cvd']);
+    expect(screen.getByRole('button', { name: 'Убрать панель «Объём»' })).toBeInTheDocument();
+  });
+
+  // Scenario «Ранние страницы».
+  it('gives every panel the values of an earlier page of candles', () => {
+    const earlier = Array.from({ length: 50 }, (_, index) => ({
+      ...candles[0]!,
+      openTime: candles[0]!.openTime - (50 - index) * hour,
+    }));
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume', 'cvd') })} />);
+
+    rerender(
+      <PairChart
+        {...props({ indicators: on('volume', 'cvd'), candles: [...earlier, ...candles] })}
+      />,
+    );
+
+    expect(drawn.series.volume).toHaveLength(150);
+    expect(drawn.series.cvd).toHaveLength(150);
+  });
+
+  // Scenario «Высота графика растёт с панелями»: the candles keep their height, the chart grows by a panel.
+  it('grows by a panel when a panel is put on, the candles keeping their height', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume') })} />);
+    const height = () => parseFloat(screen.getByTestId('chart').style.height);
+    const before = height();
+    const candlesShare = () => drawn.paneFactors[0]! / drawn.paneFactors.reduce((a, b) => a + b);
+    const candlesHeight = (total: number) => (total - 28) * candlesShare();
+    const candlesBefore = candlesHeight(before);
+
+    rerender(<PairChart {...props({ indicators: on('volume', 'cvd') })} />);
+
+    expect(height() - before).toBe(88);
+    expect(candlesHeight(height())).toBeCloseTo(candlesBefore, 6);
   });
 });

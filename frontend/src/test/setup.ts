@@ -64,7 +64,23 @@ HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
 // call after `remove()` (task 19.1). Like the library (task 22.1), a range, a `rightOffset` or a scroll position given
 // to the time scale is applied on the next animation frame, while new data moves the time scale at once.
 vi.mock('lightweight-charts', async () => {
-  const { drawn, paneNames } = await import('./chart');
+  const { drawn, paneNames, panelNameOf } = await import('./chart');
+  /** A pane of the fake chart: the name its series are kept by, the name written on it, its stretch. */
+  interface FakePane {
+    name: string | null;
+    label: string | undefined;
+    factor: number | undefined;
+    api: object | null;
+  }
+  /** The pane behind each pane the fake chart gave out. */
+  const fakePanes = new Map<object, FakePane>();
+  /** The panes of the last chart: what `drawn` tells of their stretch and names. */
+  let lastPanes: FakePane[] = [];
+  const syncPanes = (panes: FakePane[] | null) => {
+    lastPanes = panes ?? lastPanes;
+    drawn.paneFactors = lastPanes.map((pane) => pane.factor!);
+    drawn.paneLabels = lastPanes.map((pane) => pane.label!);
+  };
   /** The bars in view of a chart nobody scrolled or zoomed: about its width over the spacing of its bars. */
   const defaultBarsInView = 150;
   /** The width of the time scale in pixels: the bars in view of a new chart at the spacing of 6 pixels. */
@@ -215,19 +231,33 @@ vi.mock('lightweight-charts', async () => {
             empty: point.value === undefined && point.close === undefined,
           };
         });
-      // The panes of the chart, the same on every call, with the stretch each was given (task 19.14).
-      const panes = [0, 1, 2, 3, 4].map((index) =>
+      // The panes of the chart from the top, with the stretch each was given (task 19.14) and the name written on it. A
+      // panel is added and taken off as the library does (change redesign-pair-page, task 2.4): a pane by `addPane` or by
+      // a series given the index past the last pane, and `removePane` takes the pane off with its series.
+      const paneList: FakePane[] = [];
+      const series = new Set<{ self: object | null; pane: FakePane | null; key: string }>();
+      const paneOf = (pane: FakePane) =>
         guarded(
           {
-            paneIndex: index,
+            paneIndex: () => paneList.indexOf(pane),
             setHeight: vi.fn(),
             setStretchFactor: vi.fn((factor: number) => {
-              drawn.paneFactors[index] = factor;
+              pane.factor = factor;
+              syncPanes(paneList);
             }),
+            getHTMLElement: () => null,
           },
           isRemoved,
-        ),
-      );
+        );
+      const addPane = () => {
+        const pane: FakePane = { name: null, label: undefined, factor: undefined, api: null };
+        pane.api = paneOf(pane);
+        fakePanes.set(pane.api, pane);
+        paneList.push(pane);
+        syncPanes(paneList);
+        return pane;
+      };
+      addPane().name = 'candles';
       const chart = {
         addSeries: vi.fn(
           (
@@ -241,7 +271,12 @@ vi.mock('lightweight-charts', async () => {
             pane?: number,
           ) => {
             // A series of a panel under the candles is kept by the name of its pane, the others by their type.
-            const key = pane === undefined || pane === 0 ? type : paneNames[pane]!;
+            while (pane !== undefined && pane >= paneList.length) {
+              addPane();
+            }
+
+            const onPane = pane === undefined || pane === 0 ? null : paneList[pane]!;
+            const key = onPane === null ? type : (onPane.name ?? paneNames[pane!]!);
             // A series not shown holds the empty points of the time scale after the last candle (task 20.2).
             if (options?.visible === false) {
               const slots = {
@@ -270,14 +305,14 @@ vi.mock('lightweight-charts', async () => {
               drawn.seriesOptions[key] = { ...drawn.seriesOptions[key], ...options };
             }
 
-            const series = {
+            const made = {
               // The series itself, not the guarded proxy the chart gives: what the time scale keeps its points by.
               self: null as object | null,
               segment,
               // The chart of the series: marks created on it are removed with it.
               owner: { isRemoved },
               setData: vi.fn((data: unknown[]) => {
-                change(() => rows.set(series, rowOf(data)));
+                change(() => rows.set(made, rowOf(data)));
                 if (segment !== null) {
                   segment.data = data;
                   return;
@@ -302,8 +337,8 @@ vi.mock('lightweight-charts', async () => {
                 }
 
                 change(() => {
-                  const row = rows.get(series) ?? [];
-                  rows.set(series, [
+                  const row = rows.get(made) ?? [];
+                  rows.set(made, [
                     ...row.filter((point) => point.time !== bar.time),
                     ...rowOf([bar]),
                   ]);
@@ -343,8 +378,9 @@ vi.mock('lightweight-charts', async () => {
                 }
               }),
             };
-            series.self = series;
-            return series;
+            made.self = made;
+            series.add({ self: made, pane: onPane, key });
+            return made;
           },
         ),
         // The series given is the guarded proxy: its points are kept by the series itself (task 22.1).
@@ -355,7 +391,28 @@ vi.mock('lightweight-charts', async () => {
             drawn.segmentMarkers = [];
           }
         }),
-        panes: () => panes,
+        panes: () => paneList.map((pane) => pane.api!),
+        addPane: vi.fn(() => addPane().api!),
+        removePane: vi.fn((index: number) => {
+          const pane = paneList[index];
+          if (pane === undefined || index === 0) {
+            throw new Error(`No pane ${index} to remove.`);
+          }
+
+          change(() =>
+            series.forEach((item) => {
+              if (item.pane === pane) {
+                rows.delete(item.self!);
+                series.delete(item);
+                delete drawn.series[item.key];
+                delete drawn.seriesOptions[item.key];
+                delete drawn.scaleMargins[item.key];
+              }
+            }),
+          );
+          paneList.splice(index, 1);
+          syncPanes(paneList);
+        }),
         remove: vi.fn(() => {
           removed = true;
           if (frame !== null) {
@@ -421,13 +478,17 @@ vi.mock('lightweight-charts', async () => {
       };
       return guarded(chart, isRemoved);
     }),
-    // The names written on the panes: kept by the index of the pane, the text of each line.
-    createTextWatermark: vi.fn(
-      (pane: { paneIndex: number }, options: { lines?: { text: string }[] }) => {
-        drawn.paneLabels[pane.paneIndex] = (options.lines ?? []).map((line) => line.text).join(' ');
-        return { applyOptions: vi.fn(), detach: vi.fn() };
-      },
-    ),
+    // The names written on the panes, kept on the pane: the first name gives the pane the name its series are kept by.
+    createTextWatermark: vi.fn((api: object, options: { lines?: { text: string }[] }) => {
+      const pane = fakePanes.get(api)!;
+      const write = (next: { lines?: { text: string }[] }) => {
+        pane.label = (next.lines ?? []).map((line) => line.text).join(' ');
+        pane.name ??= panelNameOf(pane.label);
+        syncPanes(null);
+      };
+      write(options);
+      return { applyOptions: vi.fn(write), detach: vi.fn() };
+    }),
     createSeriesMarkers: vi.fn(
       (
         series: { segment?: unknown; owner?: { isRemoved: () => boolean } },
