@@ -236,7 +236,12 @@ vi.mock('lightweight-charts', async () => {
       // a series given the index past the last pane, and `removePane` takes the pane off with its series.
       const paneList: FakePane[] = [];
       let lastTitle: { title: string; after: number } | null = null;
-      const series = new Set<{ self: object | null; pane: FakePane | null; key: string }>();
+      const series = new Set<{
+        self: object | null;
+        pane: FakePane;
+        key: string;
+        lines: unknown[];
+      }>();
       const paneOf = (pane: FakePane) =>
         guarded(
           {
@@ -283,7 +288,8 @@ vi.mock('lightweight-charts', async () => {
               addPane();
             }
 
-            const onPane = pane === undefined || pane === 0 ? null : paneList[pane]!;
+            const target = paneList[pane ?? 0]!;
+            const onPane = target === paneList[0] ? null : target;
             // A line with a title is a technical indicator (change redesign-pair-page): over the candles kept by its title,
             // in a panel by the name of the panel and its title.
             // A line over the candles without a title, made after a titled one, is kept by that title and its number: the
@@ -294,7 +300,7 @@ vi.mock('lightweight-charts', async () => {
               lastTitle = { title: options.title!, after: 0 };
             }
 
-            const key =
+            const named =
               paneName === null
                 ? titled
                   ? options.title!
@@ -306,14 +312,23 @@ vi.mock('lightweight-charts', async () => {
                 : titled
                   ? `${paneName}:${options.title}`
                   : paneName;
+            // Two series of the same name, as two copies of «SMA 20», are kept apart: the second by «#2».
+            let key = named;
+            for (let copy = 2; [...series].some((other) => other.key === key); copy += 1) {
+              key = `${named}#${copy}`;
+            }
             // A series not shown holds the empty points of the time scale after the last candle (task 20.2).
             if (options?.visible === false) {
               const slots = {
+                self: null as object | null,
+                segment: null,
                 setData: vi.fn((data: { time: number }[]) => {
                   change(() => rows.set(slots, rowOf(data)));
                   drawn.slots = data;
                 }),
               };
+              slots.self = slots;
+              series.add({ self: slots, pane: target, key: 'slots', lines: [] });
               return slots;
             }
 
@@ -334,6 +349,7 @@ vi.mock('lightweight-charts', async () => {
               drawn.seriesOptions[key] = { ...drawn.seriesOptions[key], ...options };
             }
 
+            const priceLines: unknown[] = [];
             const made = {
               // The series itself, not the guarded proxy the chart gives: what the time scale keeps its points by.
               self: null as object | null,
@@ -375,6 +391,7 @@ vi.mock('lightweight-charts', async () => {
               }),
               createPriceLine: vi.fn((line: { price: number; title?: string }) => {
                 drawn.lines.push(line);
+                priceLines.push(line);
                 return line;
               }),
               removePriceLine: vi.fn((line: unknown) => {
@@ -411,7 +428,7 @@ vi.mock('lightweight-charts', async () => {
               }),
             };
             made.self = made;
-            series.add({ self: made, pane: onPane, key });
+            series.add({ self: made, pane: target, key, lines: priceLines });
             drawn.liveSeries = series.size;
             return made;
           },
@@ -422,18 +439,21 @@ vi.mock('lightweight-charts', async () => {
         removeSeries: vi.fn((given: { self?: object | null; segment: unknown }) => {
           const self = given.self ?? given;
           const item = [...series].find((candidate) => candidate.self === self);
+          // Like the library (`Series not found`): a series the chart does not have is an error.
+          if (item === undefined) {
+            throw new Error('Assertion failed: Series not found');
+          }
+
           change(() => rows.delete(self));
           drawn.segments = drawn.segments.filter((candidate) => candidate !== given.segment);
           if (drawn.segments.length === 0) {
             drawn.segmentMarkers = [];
           }
 
-          if (item === undefined) {
-            return;
-          }
-
           series.delete(item);
           drawn.liveSeries = series.size;
+          // Its price lines go with it.
+          drawn.lines = drawn.lines.filter((line) => !item.lines.includes(line));
           if (given.segment === null) {
             drawn.removedSeries.push(item.key);
             delete drawn.series[item.key];
@@ -442,12 +462,11 @@ vi.mock('lightweight-charts', async () => {
             delete drawn.primitives[item.key];
           }
 
-          if (item.pane !== null) {
-            const empty = ![...series].some((other) => other.pane === item.pane);
-            if (empty && !item.pane.keep && paneList.indexOf(item.pane) > 0) {
-              paneList.splice(paneList.indexOf(item.pane), 1);
-              syncPanes(paneList);
-            }
+          // A pane left empty goes, the first too, unless it was made to be kept or it is the only one.
+          const empty = ![...series].some((other) => other.pane === item.pane);
+          if (empty && !item.pane.keep && paneList.length > 1) {
+            paneList.splice(paneList.indexOf(item.pane), 1);
+            syncPanes(paneList);
           }
         }),
         panes: () => paneList.map((pane) => pane.api!),
@@ -457,9 +476,13 @@ vi.mock('lightweight-charts', async () => {
           return pane.api!;
         }),
         removePane: vi.fn((index: number) => {
-          const pane = paneList[index];
-          if (pane === undefined || index === 0) {
-            throw new Error(`No pane ${index} to remove.`);
+          // Like the library: the only pane stays, an index out of the list is an error.
+          if (paneList.length === 1) {
+            return;
+          }
+
+          if (paneList[index] === undefined) {
+            throw new Error('Assertion failed: Invalid pane index');
           }
 
           // Like the library (`_internal_removePane`): the pane is cut out of the list, its series stay on the chart.

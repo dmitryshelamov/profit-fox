@@ -659,6 +659,19 @@ describe('the technical indicators on the chart of a pair', () => {
     expect(drawn.paneLabels).toHaveLength(2);
   });
 
+  it('keeps the data of one of two SMA 20 when the other is taken off', () => {
+    const { rerender } = render(
+      <PairChart {...props([item('sma'), item('sma', undefined, 'sma#2')])} />,
+    );
+    const second = drawn.series['SMA 20#2'];
+
+    rerender(<PairChart {...props([item('sma', undefined, 'sma#2')])} />);
+
+    expect(drawn.series['SMA 20']).toBeUndefined();
+    expect(drawn.series['SMA 20#2']).toBe(second);
+    expect(drawn.series['SMA 20#2']).toHaveLength(281);
+  });
+
   it('takes a line over the candles off with its series', () => {
     const { rerender } = render(<PairChart {...props([item('bollinger'), item('sma')])} />);
     const series = drawn.liveSeries;
