@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { PairIndicators } from '@/api/market';
 
-import { changeText, pointsText, signTone } from '../format';
+import { changeText, pointsText, priceWords, signTone } from '../format';
 
 /** The captions of RSI by its timeframe (spec pair-summary «RSI и средние в «Индикаторах сейчас»»). */
 const rsiCaptions: Readonly<Record<string, string>> = {
@@ -108,7 +108,7 @@ export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicat
             caption={caption}
             value={average ? changeText(average.distance, 1) : '—'}
             tone={average ? signTone(average.distance) : 'text-text'}
-            note={average ? `${caption}: ${Number(average.value)}` : undefined}
+            note={average ? `${caption}: ${priceWords(average.value)}` : undefined}
           />
         ))}
         <Row caption="Порядок" value={order?.[0] ?? '—'} tone={order?.[2]} note={order?.[1]} />
