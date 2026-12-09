@@ -24,6 +24,8 @@ interface WindowRow {
   readonly caption: string;
   readonly text: (window: PairWindow) => string;
   readonly tone: (window: PairWindow) => string;
+  /** Words, not figures: the status is written in the font of the text, as the mockup does. */
+  readonly words?: boolean;
 }
 
 /** The caption of a window: `5 мин` under an hour, `4 ч` from it. */
@@ -107,7 +109,8 @@ export function PairWindows({
             caption: 'Статус',
             text: (window: PairWindow) =>
               window.status === null ? '—' : (statusWords[window.status] ?? '—'),
-            tone: (window: PairWindow) => `font-sans text-[12px] ${statusTone(window.status)}`,
+            tone: (window: PairWindow) => `text-[12px] ${statusTone(window.status)}`,
+            words: true,
           },
         ]),
   ];
@@ -135,7 +138,7 @@ export function PairWindows({
               {windows.map((window) => (
                 <Td
                   key={window.minutes}
-                  className={`text-right font-mono whitespace-nowrap ${row.tone(window)}`}
+                  className={`text-right whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
                 >
                   {row.text(window)}
                 </Td>
