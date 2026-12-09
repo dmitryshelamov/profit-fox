@@ -3555,7 +3555,7 @@ describe('the tab «Спот и монета» of a pair', () => {
 
     await waitFor(() => expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('×8.2'));
     expect(within(tile('Базис, фьючерс − спот')).getByLabelText('Базис')).toHaveTextContent('—');
-    expect(tile('Базис, фьючерс − спот')).not.toHaveTextContent('фьючерс');
+    expect(tile('Базис, фьючерс − спот')).not.toHaveTextContent(/фьючерс (дороже|дешевле)/);
   });
 
   // Scenario «Фьючерс в восемь раз больше».
