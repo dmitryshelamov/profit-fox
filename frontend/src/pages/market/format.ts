@@ -44,6 +44,25 @@ export function amountText(value: Value): string {
 }
 
 /**
+ * An amount without its sign (change redesign-pair-page): past a billion in billions with two decimals, past a million in
+ * millions with `millionDigits` decimals, past a thousand in whole thousands, and under a thousand whole, as it is — trailing
+ * zeros dropped: `3.1 млрд`, `98 млн`, `4.78 млн`, `412 тыс`, `477`.
+ */
+export function sizeText(amount: number, millionDigits = 0): string {
+  const size = Math.abs(amount);
+  const trimmed = (value: number, digits: number) => String(Number(value.toFixed(digits)));
+  if (size >= 1e9) {
+    return `${trimmed(size / 1e9, 2)} млрд`;
+  }
+
+  if (size >= 1e6) {
+    return `${trimmed(size / 1e6, millionDigits)} млн`;
+  }
+
+  return size >= 1e3 ? `${Math.round(size / 1e3)} тыс` : `${Math.round(size)}`;
+}
+
+/**
  * The net buys of a window with their sign (change redesign-pair-page, mockup 34): from a tenth of a million in millions
  * with one decimal, without a trailing `.0` — `-0.8 млн`, `+28.8 млн`, `+62 млн`, `+124 млн` —, in billions past a
  * billion; under a tenth of a million in thousands, as the amounts — `+17 тыс` —, and under a thousand as they are. An
@@ -70,7 +89,7 @@ export function netBuysText(value: Value): string {
     return `${sign}${millions >= 100 ? Math.round(millions) : millions} млн`;
   }
 
-  return size >= 1e3 ? `${sign}${Math.round(size / 1e3)} тыс` : `${sign}${Math.round(size)}`;
+  return `${sign}${sizeText(size)}`;
 }
 
 /** A change of a share in percentage points with its sign and one decimal: `+2.1 п.п.`; a dash for none. */

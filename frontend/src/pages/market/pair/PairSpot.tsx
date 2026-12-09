@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { getPairSpot, type PairSpot as PairSpotAnswer } from '@/api/market';
 
-import { changeText, coinOf, netBuysText, signTone } from '../format';
+import { changeText, coinOf, netBuysText, signTone, sizeText } from '../format';
 import { marketRefreshMs } from '../MarketPage';
 import { NoData } from './NoData';
 
@@ -20,39 +20,14 @@ const leaderWords: Readonly<Record<string, readonly [string, string]>> = {
 
 const periodNames: Readonly<Record<number, string>> = { 1: '1 час', 4: '4 часа', 24: '24 часа' };
 
-/** A number with at most `digits` decimals and no trailing zeros: `3.1`, `1.14`. */
-function trimmed(value: number, digits: number): string {
-  return String(Number(value.toFixed(digits)));
-}
-
-/** An amount of dollars: billions with two decimals, millions whole, thousands whole — `3.1 млрд`, `98 млн`. */
+/** An amount of dollars: `3.1 млрд`, `98 млн`, `477`. */
 function dollarsText(value: Value): string {
-  if (none(value)) {
-    return '—';
-  }
-
-  const amount = Number(value);
-  if (Math.abs(amount) >= 1e9) {
-    return `${trimmed(amount / 1e9, 2)} млрд`;
-  }
-
-  return Math.abs(amount) >= 1e6
-    ? `${Math.round(amount / 1e6)} млн`
-    : `${Math.round(amount / 1e3)} тыс`;
+  return none(value) ? '—' : sizeText(Number(value));
 }
 
-/** An amount of coins: millions with two decimals, thousands whole — `4.78 млн`, `412 тыс`. */
+/** An amount of coins, millions with two decimals: `4.78 млн`, `412 тыс`, `2`. */
 function coinsText(value: Value): string {
-  if (none(value)) {
-    return '—';
-  }
-
-  const amount = Number(value);
-  if (Math.abs(amount) >= 1e6) {
-    return `${trimmed(amount / 1e6, 2)} млн`;
-  }
-
-  return Math.abs(amount) >= 1e3 ? `${Math.round(amount / 1e3)} тыс` : trimmed(amount, 2);
+  return none(value) ? '—' : sizeText(Number(value), 2);
 }
 
 /** A tile of the tab (mockup 42): its caption, its value and a quiet line under it. */
@@ -155,7 +130,8 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
     return <NoData />;
   }
 
-  const coin = coinOf(symbol);
+  // The coin of the amounts of coins: that of the spot, PEPE for a contract of 1000 PEPE (review of group 9).
+  const coin = answer.coin ?? coinOf(symbol);
   if (none(answer.spotSymbol)) {
     return (
       <div className="flex flex-col gap-4">
@@ -180,11 +156,12 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
         <Tile
           title="Базис, фьючерс − спот"
           label="Базис"
-          value={none(basis) ? '—' : changeText(basis, 2)}
+          // A basis of exactly zero is neither dearer nor cheaper (review of group 9).
+          value={none(basis) ? '—' : Number(basis) === 0 ? '0.00 %' : changeText(basis, 2)}
           tone={none(basis) ? 'text-text' : signTone(basis)}
-          {...(none(basis)
+          {...(none(basis) || Number(basis) === 0
             ? {}
-            : { note: Number(basis) >= 0 ? 'фьючерс дороже' : 'фьючерс дешевле' })}
+            : { note: Number(basis) > 0 ? 'фьючерс дороже' : 'фьючерс дешевле' })}
         />
         <Tile
           title="Оборот, фьючерс / спот"
