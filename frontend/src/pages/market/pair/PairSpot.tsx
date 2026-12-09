@@ -18,7 +18,25 @@ const leaderWords: Readonly<Record<string, readonly [string, string]>> = {
   spotBuysFuturesSells: ['покупает спот, фьючерс продаёт', 'text-warn'],
 };
 
-const periodNames: Readonly<Record<number, string>> = { 1: '1 час', 4: '4 часа', 24: '24 часа' };
+/** The names of the eleven periods by their length in minutes (spec «Чистые покупки контракта и спота», mockup 42). */
+const periodNames: Readonly<Record<number, string>> = {
+  5: '5 минут',
+  15: '15 минут',
+  60: '1 час',
+  240: '4 часа',
+  720: '12 часов',
+  1440: '24 часа',
+  4320: '3 дня',
+  10080: '7 дней',
+  43200: '30 дней',
+  129600: '3 месяца',
+  525600: 'Год',
+};
+
+/** A change to the period before in whole percent with its sign, `0 %` for one that rounds to zero; a dash for none. */
+function periodChangeText(value: Value): string {
+  return none(value) ? '—' : changeText(value, 0);
+}
 
 /** An amount of dollars: `3.1 млрд`, `98 млн`, `477`. */
 function dollarsText(value: Value): string {
@@ -115,7 +133,8 @@ function CoinInterest({
 /**
  * The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot, mockup 42 without the spread and the depth
  * of the spot): the tiles of the basis, the turnovers and the open interest of the coin, the table of the net buys of the
- * contract and of the spot over 1, 4 and 24 hours with who leads the price, and the block of the open interest of the
+ * contract and of the spot over eleven periods from 5 minutes to a year with their changes to the period before and who
+ * leads the price, and the block of the open interest of the
  * coin. A coin without a spot pair on Bybit has that said and the block of its open interest only. Its request goes while
  * the tab is open, renewed with the header and asked again after a failure; a failure shows nothing of before.
  */
@@ -182,7 +201,7 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
         <h3 className="text-[13px] font-bold">
           Чистые покупки: фьючерс и спот
           <span className="ml-3 text-[11px] font-normal text-faint">
-            покупки по рынку минус продажи
+            покупки по рынку минус продажи · изменение — к прошлому такому же периоду
           </span>
         </h3>
         <table aria-label="Чистые покупки: фьючерс и спот" className="w-full text-[12px]">
@@ -190,7 +209,9 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
             <tr className="text-left text-muted">
               <th className="py-1.5 font-normal">Период</th>
               <th className="py-1.5 text-right font-normal">Фьючерс, $</th>
+              <th className="py-1.5 text-right font-normal">Изменение</th>
               <th className="py-1.5 text-right font-normal">Спот, $</th>
+              <th className="py-1.5 text-right font-normal">Изменение</th>
               <th className="py-1.5 text-right font-normal">Что происходит</th>
             </tr>
           </thead>
@@ -199,15 +220,21 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
               const word = none(period.leader) ? undefined : leaderWords[period.leader];
               const amount = (value: Value) => (none(value) ? '—' : `${netBuysText(value)} $`);
               return (
-                <tr key={period.hours} className="border-t border-line/60">
+                <tr key={Number(period.minutes)} className="border-t border-line/60">
                   <td className="py-1.5">
-                    {periodNames[Number(period.hours)] ?? `${period.hours} ч`}
+                    {periodNames[Number(period.minutes)] ?? `${period.minutes} мин`}
                   </td>
                   <td className={`py-1.5 text-right font-mono ${signTone(period.contractNetBuys)}`}>
                     {amount(period.contractNetBuys)}
                   </td>
+                  <td className="py-1.5 text-right font-mono text-muted">
+                    {periodChangeText(period.contractChange)}
+                  </td>
                   <td className={`py-1.5 text-right font-mono ${signTone(period.spotNetBuys)}`}>
                     {amount(period.spotNetBuys)}
+                  </td>
+                  <td className="py-1.5 text-right font-mono text-muted">
+                    {periodChangeText(period.spotChange)}
                   </td>
                   <td className={`py-1.5 text-right ${word?.[1] ?? ''}`}>{word?.[0] ?? ''}</td>
                 </tr>
