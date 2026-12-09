@@ -9,16 +9,24 @@ namespace ProfitFox.Application.Services.Market;
 /// <remarks>
 ///     The read is shared and runs without the cancellation of the request that started it: a request cancelled stops
 ///     waiting, the read goes on for the others. Its own limit — that of the reads of the page — bounds it.
+///     <para>
+///     The answers out of time leave the memory on every read that does not find its answer (review of group 6): the keys
+///     — the pairs and the pages of their charts — grow with every page, and the memory holds only those asked within their
+///     time. <see cref="Most" /> stays as a guard: past it the oldest answers go, even in time. An answer of a page of the
+///     chart is 500 points of about 72 bytes — some 36 KB —, so the most of 500 answers is some 18 MB.
+///     </para>
 /// </remarks>
-public sealed class AnswerMemory(TimeProvider time)
+public sealed class AnswerMemory(TimeProvider time, int most = AnswerMemory.DefaultMost)
 {
+    /// <summary>
+    ///     The most answers kept by default.
+    /// </summary>
+    public const int DefaultMost = 500;
+
     /// <summary>
     ///     How long a failure and an answer still loading are kept.
     /// </summary>
     public static readonly TimeSpan BriefKeep = TimeSpan.FromSeconds(5);
-
-    // Past this many keys the expired ones are dropped: the keys are the pairs and the pages of their charts.
-    private const int Pruned = 2_000;
 
     private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
     private readonly Lock _lock = new Lock();
@@ -35,16 +43,18 @@ public sealed class AnswerMemory(TimeProvider time)
             DateTimeOffset now = time.GetUtcNow();
             if (!_entries.TryGetValue(key, out Entry? kept) || kept.Expired(now))
             {
-                if (_entries.Count > Pruned)
+                foreach (string old in _entries.Where(pair => pair.Value.Expired(now)).Select(pair => pair.Key).ToList())
                 {
-                    foreach (string old in _entries.Where(pair => pair.Value.Expired(now)).Select(pair => pair.Key).ToList())
-                    {
-                        _entries.Remove(old);
-                    }
+                    _entries.Remove(old);
                 }
 
-                kept = new Entry();
+                kept = new Entry { Made = now };
                 _entries[key] = kept;
+                while (_entries.Count > most)
+                {
+                    _entries.Remove(_entries.MinBy(pair => pair.Value.Made).Key);
+                }
+
                 kept.Answer = Run(kept, keep, read, brief);
             }
 
@@ -52,6 +62,25 @@ public sealed class AnswerMemory(TimeProvider time)
         }
 
         return (T)(await entry.Answer.WaitAsync(cancellation))!;
+    }
+
+    /// <summary>
+    ///     The most answers kept.
+    /// </summary>
+    public int Most => most;
+
+    /// <summary>
+    ///     The keys of the answers kept now.
+    /// </summary>
+    internal IReadOnlyList<string> Keys
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _entries.Keys];
+            }
+        }
     }
 
     private async Task<object?> Run<T>(Entry entry, TimeSpan keep, Func<Task<T>> read, Func<T, bool>? brief)
@@ -80,6 +109,8 @@ public sealed class AnswerMemory(TimeProvider time)
     // An answer kept: the read, and once it ended, until when it holds.
     private sealed class Entry
     {
+        public DateTimeOffset Made { get; init; }
+
         public Task<object?> Answer { get; set; } = Task.FromResult<object?>(null);
 
         public DateTimeOffset? Until { get; set; }
