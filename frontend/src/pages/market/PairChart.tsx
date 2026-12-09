@@ -503,7 +503,7 @@ export function PairChart({
           key={item.key}
           role="group"
           aria-label={`Панель «${panelName(item)}»`}
-          className="pointer-events-none absolute right-16 left-2 flex items-start justify-end gap-3 pt-1"
+          className="pointer-events-none absolute right-24 left-2 z-10 flex items-start justify-end gap-3 pt-1"
           style={{ top: panelPixels * (candlesStretch + index), height: panelPixels }}
         >
           {item.id === 'interest' && interestError !== null && (
