@@ -10,6 +10,16 @@ import {
 } from 'lightweight-charts';
 
 import type { ChartCandle, ChartPoint, LiquidationCandle, LiveCandle } from '@/api/market';
+
+/**
+ * A point of the open interest in USDT on a candle: its close as `value`, and with the candles of open interest its open,
+ * high and low (change redesign-pair-page, spec pair-indicators «OI свечами»).
+ */
+export interface InterestPoint extends ChartPoint {
+  readonly open?: number | string;
+  readonly high?: number | string;
+  readonly low?: number | string;
+}
 import { chartColors } from '@/preview/CandleChart';
 
 /**
@@ -21,12 +31,14 @@ import { chartColors } from '@/preview/CandleChart';
 export interface ChartData {
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
-  readonly interest: readonly ChartPoint[];
+  readonly interest: readonly InterestPoint[];
   readonly funding: readonly ChartPoint[];
   /** The share of longs of the accounts, a fraction, one point a candle (change redesign-pair-page). */
   readonly longShort: readonly ChartPoint[];
   /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
   readonly liquidations: readonly LiquidationCandle[];
+  /** The predicted funding rate of the candles, fractions, one point a candle (change redesign-pair-page). */
+  readonly fundingRate: readonly ChartPoint[];
   readonly timeframe: string;
 }
 
@@ -38,6 +50,11 @@ export interface SeriesPoint {
   readonly time: UTCTimestamp;
   readonly value?: number;
   readonly color?: string;
+  /** The prices of a candle: the candles of open interest (change redesign-pair-page). */
+  readonly open?: number;
+  readonly high?: number;
+  readonly low?: number;
+  readonly close?: number;
 }
 
 /** The series of an indicator drawn, and what it does with its points besides giving them to its series. */
@@ -48,7 +65,8 @@ export interface Made {
 
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
-  readonly source: 'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations';
+  readonly source:
+    'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations' | 'fundingRate';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.

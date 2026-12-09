@@ -26,12 +26,14 @@ import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
 import { NoData } from './pair/NoData';
 import { PairColumn } from './pair/PairColumn';
+import { PairFunding } from './pair/PairFunding';
 import { PairHeader } from './pair/PairHeader';
 import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
 import { PairLiquidations } from './pair/PairLiquidations';
 import { PairSpot } from './pair/PairSpot';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
+import { useChartFundingRate } from './pair/useChartFundingRate';
 import { useChartHistory } from './pair/useChartHistory';
 import { useChartLiquidations } from './pair/useChartLiquidations';
 import { useChartLongShort } from './pair/useChartLongShort';
@@ -274,6 +276,13 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && indicators.some((item) => item.id === 'liquidations'),
   });
+  // The predicted funding rate of the candles of the chart, read only while its panel is on (change redesign-pair-page).
+  const chartFundingRate = useChartFundingRate({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'funding-rate'),
+  });
 
   return (
     <>
@@ -313,6 +322,7 @@ function PairBody({
               chartLongShort.points.length === 0,
           }}
           liquidations={chartLiquidations}
+          fundingRate={chartFundingRate}
           marks={marks}
           lines={lines}
           idea={idea}
@@ -365,6 +375,9 @@ function PairBody({
             )
           ) : tab === 'liquidations' && !share ? (
             <PairLiquidations liquidations={liquidations} />
+          ) : tab === 'funding' && !share ? (
+            // Its requests go only while it is open (design.md, decision 11).
+            <PairFunding symbol={symbol} />
           ) : tab === 'spot' && !share ? (
             // Its request goes only while it is open (design.md, decision 11).
             <PairSpot symbol={symbol} />

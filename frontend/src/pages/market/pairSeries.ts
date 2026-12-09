@@ -5,6 +5,7 @@ import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/marke
 import { lengthOf } from '@/preview/preview';
 import { localClock } from '@/shared/time';
 
+import type { InterestPoint } from './chartDrawing';
 import { changeText, priceWords, rateText } from './format';
 
 /** The words of the reason an idea closed, as its mark on the chart says it. */
@@ -320,13 +321,29 @@ function joinByTime<T>(earlier: readonly T[], later: readonly T[], time: (item: 
  * market-overview «OI и фандинг под графиком»).
  */
 export function interestInUsdt(
-  points: readonly ChartPoint[],
+  points: readonly InterestPoint[],
   candles: readonly ChartCandle[],
-): ChartPoint[] {
+): InterestPoint[] {
   const closes = new Map(candles.map((candle) => [Number(candle.openTime), Number(candle.close)]));
   return points.flatMap((point) => {
     const close = closes.get(Number(point.time));
-    return close === undefined ? [] : [{ time: point.time, value: Number(point.value) * close }];
+    // The candles of open interest (change redesign-pair-page) are in USDT on the same close: the price of every point
+    // inside the candle is not on the page.
+    return close === undefined
+      ? []
+      : [
+          {
+            time: point.time,
+            value: Number(point.value) * close,
+            ...(point.open == null || point.high == null || point.low == null
+              ? {}
+              : {
+                  open: Number(point.open) * close,
+                  high: Number(point.high) * close,
+                  low: Number(point.low) * close,
+                }),
+          },
+        ];
   });
 }
 

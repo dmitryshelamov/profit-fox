@@ -12,6 +12,10 @@ export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
 export type PairLiquidations = Schemas['PairLiquidationsResponse'];
 export type PairChartLiquidations = Schemas['PairChartLiquidationsResponse'];
 export type LiquidationCandle = Schemas['LiquidationCandleResponse'];
+export type PairFunding = Schemas['PairFundingResponse'];
+export type PairFundingPayments = Schemas['PairFundingPaymentsResponse'];
+export type PairChartFundingRate = Schemas['PairChartFundingRateResponse'];
+export type InterestCandle = Schemas['InterestCandle'];
 export type PairIndicators = Schemas['PairIndicatorsResponse'];
 export type PairSpot = Schemas['PairSpotResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
@@ -177,6 +181,43 @@ export async function getPairChartLiquidations(
   const query = before === undefined ? { timeframe } : { timeframe, before };
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/chart/liquidations', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The funding of a pair for its tab (change redesign-pair-page, spec pair-funding-costs «Фандинг в ответе API»): the rate of
+ * the next payment, the next payment and the step, the sums of four periods and the rate of a year.
+ */
+export async function getPairFunding(symbol: string): Promise<PairFunding> {
+  return pageOf(await api.GET('/api/market/pairs/{symbol}/funding', { params: { path: { symbol } } }));
+}
+
+/** A page of the funding payments of a pair, the newest first, 50 a page (spec pair-funding-costs «Таблица выплат»). */
+export async function getPairFundingPayments(
+  symbol: string,
+  page: number,
+): Promise<PairFundingPayments> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/funding/payments', {
+      params: { path: { symbol }, query: { page } },
+    }),
+  );
+}
+
+/**
+ * The predicted funding rate of the page of the chart with the same `before`, the last rate of each candle; the first page
+ * has the current candle too (change redesign-pair-page, spec pair-indicators «Прогнозная ставка фандинга»).
+ */
+export async function getPairChartFundingRate(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartFundingRate> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/funding-rate', {
       params: { path: { symbol }, query },
     }),
   );

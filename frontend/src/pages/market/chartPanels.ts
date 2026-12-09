@@ -1,4 +1,5 @@
 import {
+  CandlestickSeries,
   createTextWatermark,
   type IChartApi,
   type IPaneApi,
@@ -159,6 +160,67 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
     },
     format: (value) => scaleAmount(Math.abs(value)),
     caption: liquidationCaption,
+  },
+  // The open interest as candles in USDT (spec pair-indicators «OI свечами»): a candle with a point inside, none without.
+  'interest-candles': {
+    source: 'interest',
+    make: (chart, pane) => ({
+      series: [
+        chart.addSeries(
+          CandlestickSeries,
+          {
+            upColor: chartColors.up,
+            downColor: chartColors.down,
+            borderVisible: false,
+            wickUpColor: chartColors.up,
+            wickDownColor: chartColors.down,
+            priceLineVisible: false,
+            priceFormat: { type: 'custom', formatter: scaleAmount },
+          },
+          pane,
+        ),
+      ],
+    }),
+    points: (data) => [
+      data.interest.flatMap((point) =>
+        point.open == null || point.high == null || point.low == null
+          ? []
+          : [
+              {
+                time: seconds(point.time),
+                open: Number(point.open),
+                high: Number(point.high),
+                low: Number(point.low),
+                close: Number(point.value),
+              },
+            ],
+      ),
+    ],
+    format: scaleAmount,
+    caption: (data) => {
+      const last = data.interest.at(-1);
+      return last === undefined ? undefined : scaleAmount(Number(last.value));
+    },
+  },
+  // The rate of the next payment, the last point of each candle, with a line at zero (spec pair-indicators «Прогнозная
+  // ставка фандинга»); the rate of the current candle comes with the live candle.
+  'funding-rate': {
+    source: 'fundingRate',
+    live: 'last',
+    make: (chart, pane) => ({
+      series: [
+        line(chart, pane, { color: chartColors.event, format: scaleRate, width: 2, levels: [0] }),
+      ],
+    }),
+    points: (data) => {
+      const last = lastCandleOf(data);
+      return [
+        data.fundingRate
+          .filter((point) => last === undefined || Number(point.time) <= Number(last))
+          .map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
+      ];
+    },
+    format: scaleRate,
   },
   funding: {
     source: 'funding',

@@ -22,6 +22,7 @@ export function ChartBlock({
   onRemove,
   longShort,
   liquidations,
+  fundingRate,
   marks,
   lines,
   idea,
@@ -54,6 +55,12 @@ export function ChartBlock({
    */
   readonly liquidations: {
     readonly candles: readonly LiquidationCandle[];
+    readonly error: string | null;
+    readonly retry: () => void;
+  };
+  /** The predicted funding rate of the candles and that its read failed with its «Повторить» (change redesign-pair-page). */
+  readonly fundingRate: {
+    readonly points: readonly ChartPoint[];
     readonly error: string | null;
     readonly retry: () => void;
   };
@@ -109,6 +116,21 @@ export function ChartBlock({
                       label: 'OI графика',
                       retry: retryInterest,
                     },
+                    // The candles of open interest come by the same request (change redesign-pair-page).
+                    'interest-candles': {
+                      text: `Стенд не отдал OI: ${firstInterest.error?.message ?? earlyInterestError ?? ''}`,
+                      label: 'OI свечами графика',
+                      retry: retryInterest,
+                    },
+                  }
+                : {}),
+              ...(fundingRate.error !== null
+                ? {
+                    'funding-rate': {
+                      text: `Стенд не отдал ставку фандинга: ${fundingRate.error}`,
+                      label: 'Ставка фандинга графика',
+                      retry: fundingRate.retry,
+                    },
                   }
                 : {}),
               ...(longShort.error !== null
@@ -134,6 +156,7 @@ export function ChartBlock({
             }}
             longShort={longShort.points}
             liquidations={liquidations.candles}
+            fundingRate={fundingRate.points}
             candles={candles}
             live={live}
             interest={interest}

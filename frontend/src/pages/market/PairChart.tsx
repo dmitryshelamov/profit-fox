@@ -24,6 +24,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { Button } from '@/shared/ui/Button';
 
+import type { InterestPoint } from './chartDrawing';
 import { chartMarkers, drawLines, type MadeLine, redrawLines } from './chartIdeas';
 import {
   givePanels,
@@ -133,6 +134,7 @@ export function PairChart({
   panelNotes = noNotes,
   longShort = noPoints,
   liquidations = noLiquidations,
+  fundingRate = noPoints,
   candles,
   live,
   interest,
@@ -160,9 +162,11 @@ export function PairChart({
   readonly longShort?: readonly ChartPoint[];
   /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
   readonly liquidations?: readonly LiquidationCandle[];
+  /** The predicted funding rate of the candles, fractions (change redesign-pair-page). */
+  readonly fundingRate?: readonly ChartPoint[];
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
-  readonly interest: readonly ChartPoint[];
+  readonly interest: readonly InterestPoint[];
   readonly funding: readonly ChartPoint[];
   readonly marks: readonly IdeaMark[];
   readonly selected: string | null;
@@ -177,7 +181,16 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
-  const data = { candles, live, interest, funding, longShort, liquidations, timeframe };
+  const data = {
+    candles,
+    live,
+    interest,
+    funding,
+    longShort,
+    liquidations,
+    fundingRate,
+    timeframe,
+  };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
   latest.current = { marks, onEdge, onPick, indicators, data };
   const shown = useRef<{ first: number | null; count: number }>({ first: null, count: 0 });
@@ -357,7 +370,7 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding, longShort, liquidations]);
+  }, [interest, funding, longShort, liquidations, fundingRate]);
 
   // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
   // every tick of its price.
