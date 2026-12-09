@@ -94,6 +94,7 @@ describe('the window of the catalog of indicators', () => {
       'volume',
       'delta',
       'interest',
+      'longs',
       'cvd',
     ]);
     expect(item('CVD')).toHaveTextContent('включён');

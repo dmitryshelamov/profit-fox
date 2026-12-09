@@ -88,8 +88,9 @@ describe('the limits of the set of indicators', () => {
 // Change redesign-pair-page, task 2.1: spec pair-indicators «Набор помнится в браузере».
 describe('the set of indicators kept in the browser', () => {
   // Scenario «Первый вход», as far as this group goes: liquidations and longs join the set with their panels (5.7, 6.6).
-  it('starts with «Объём», «Покупки − продажи» and «OI»', () => {
-    expect(ids(defaultSet())).toEqual(['volume', 'delta', 'interest']);
+  // Change redesign-pair-page, task 6.6: «Лонги, аккаунты» joins it; «Ликвидации» joins it with its panel (task 5.7).
+  it('starts with «Объём», «Покупки − продажи», «OI» and «Лонги, аккаунты»', () => {
+    expect(ids(defaultSet())).toEqual(['volume', 'delta', 'interest', 'longs']);
   });
 
   it('keeps the set with the number of its form and reads it back', () => {
@@ -183,11 +184,18 @@ describe('the set of indicators kept in the browser', () => {
   it('keeps the order in which the indicators were put on, and takes one off by its key', () => {
     const set = addAll(defaultSet(), ['funding', 'cvd'], registry);
 
-    expect(ids(set)).toEqual(['volume', 'delta', 'interest', 'funding', 'cvd']);
-    expect(ids(removeIndicator(set, 'delta'))).toEqual(['volume', 'interest', 'funding', 'cvd']);
+    expect(ids(set)).toEqual(['volume', 'delta', 'interest', 'longs', 'funding', 'cvd']);
+    expect(ids(removeIndicator(set, 'delta'))).toEqual([
+      'volume',
+      'interest',
+      'longs',
+      'funding',
+      'cvd',
+    ]);
     expect(ids(addAll(removeIndicator(set, 'delta'), ['delta'], registry))).toEqual([
       'volume',
       'interest',
+      'longs',
       'funding',
       'cvd',
       'delta',

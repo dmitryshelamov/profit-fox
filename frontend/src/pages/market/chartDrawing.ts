@@ -23,6 +23,8 @@ export interface ChartData {
   readonly live: LiveCandle | null;
   readonly interest: readonly ChartPoint[];
   readonly funding: readonly ChartPoint[];
+  /** The share of longs of the accounts, a fraction, one point a candle (change redesign-pair-page). */
+  readonly longShort: readonly ChartPoint[];
   readonly timeframe: string;
 }
 
@@ -44,7 +46,7 @@ export interface Made {
 
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
-  readonly source: 'candles' | 'interest' | 'funding';
+  readonly source: 'candles' | 'interest' | 'funding' | 'longShort';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.

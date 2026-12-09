@@ -237,8 +237,9 @@ describe('the page of a pair', () => {
     expect(screen.queryByTestId('chart')).toBeNull();
   });
 
-  // Change redesign-pair-page, task 1.4: the tiles of the header as the mockup 34 lays them out.
-  it('shows the tiles «Цена», «Оборот 24 ч», «OI», «Фандинг» and «До выплаты» in the header, in this order', async () => {
+  // Change redesign-pair-page, task 1.4: the tiles of the header as the mockup 34 lays them out; task 6.6: «Лонги / шорты»
+  // after them. «Ликвидации 24 ч» stands before it with its data (task 5.7).
+  it('shows the tiles «Цена», «Оборот 24 ч», «OI», «Фандинг», «До выплаты» and «Лонги / шорты» in the header, in this order', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
@@ -250,6 +251,7 @@ describe('the page of a pair', () => {
       'OI',
       'Фандинг',
       'До выплаты',
+      'Лонги / шорты',
     ]);
     expect(within(tiles[2]!).getByLabelText('OI')).toBeInTheDocument();
   });
@@ -576,7 +578,10 @@ function windowCell(caption: string, minutes: number): HTMLElement {
   return within(row).getAllByRole('cell')[windowMinutes.indexOf(minutes)]!;
 }
 
-function windowRoutes(windows: ReturnType<typeof windowsOfSol> | null) {
+function windowRoutes(
+  windows: ReturnType<typeof windowsOfSol> | null,
+  extra: Record<string, FakeRoute> = {},
+) {
   return routes([], {
     'GET /api/market/pairs/SOLUSDT': () =>
       json(
@@ -588,6 +593,7 @@ function windowRoutes(windows: ReturnType<typeof windowsOfSol> | null) {
           windows,
         }),
       ),
+    ...extra,
   });
 }
 
@@ -1614,7 +1620,8 @@ describe('the ideas, the open interest and the funding on the chart', () => {
         expect.objectContaining({ time: Date.UTC(2026, 10, 22, 17), text: 'срок 20:00' }),
       ]),
     );
-    expect(drawn.lines).toEqual([]);
+    // The ideas draw no price lines: the only one is the mark of 50 % of the panel «Лонги, аккаунты» of the set by default.
+    expect(drawn.lines.map((line) => line.price)).toEqual([50]);
     // Task 20.2: the slots after the last candle of 13:00 up to the term are empty points of the time scale.
     expect(drawn.slots).toEqual(
       [14, 15, 16, 17].map((at) => ({ time: Date.UTC(2026, 10, 22, at) / 1000 })),
@@ -2394,18 +2401,16 @@ describe('the entry by hand on the page of a pair', () => {
 // Change redesign-pair-page, task 2.7: spec pair-indicators «Окно каталога», «Подпись и снятие панели», «Набор помнится в
 // браузере»; spec market-overview «OI и фандинг под графиком».
 describe('the catalog of indicators on the page of a pair', () => {
-  // Scenario «Первый вход», as far as this group goes: «Ликвидации» and «Лонги, аккаунты» join it (tasks 5.7, 6.6).
-  it('draws «Объём», «Покупки − продажи» and «OI» in a browser where the set was never changed', async () => {
+  // Scenario «Первый вход», as far as the data go: «Ликвидации» joins it with its panel (task 5.7).
+  it('draws «Объём», «Покупки − продажи», «OI» and «Лонги, аккаунты» in a browser where the set was never changed', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
     await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI']);
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты']);
   });
 
-  it.todo(
-    'draws five panels with «Ликвидации» and «Лонги, аккаунты» on the first visit (tasks 5.7, 6.6)',
-  );
+  it.todo('draws five panels with «Ликвидации» on the first visit (task 5.7)');
 
   // Scenario «Испорченная запись».
   it('draws the set by default when the record of the set cannot be read', async () => {
@@ -2414,7 +2419,7 @@ describe('the catalog of indicators on the page of a pair', () => {
     renderApp('/market/SOLUSDT');
 
     await waitFor(() => expect(drawn.candles).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI']);
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты']);
   });
 
   // Scenario «Добавить панель».
@@ -2431,12 +2436,12 @@ describe('the catalog of indicators on the page of a pair', () => {
       }),
     );
 
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'CVD']);
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты', 'CVD']);
     expect(drawn.series.cvd).toHaveLength(500);
     expect(within(catalog).getByRole('listitem', { name: 'CVD' })).toHaveTextContent('включён');
     expect(screen.getByRole('dialog', { name: 'Индикаторы' })).toBeInTheDocument();
     expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
-      'Индикаторы · 4',
+      'Индикаторы · 5',
     );
     expect(vi.mocked(createChart).mock.calls.length).toBe(charts);
   });
@@ -2509,6 +2514,8 @@ describe('the catalog of indicators on the page of a pair', () => {
       'GET /api/market/pairs/ETHUSDT': () => json(pair('ETHUSDT')),
       'GET /api/market/pairs/ETHUSDT/chart': chartRoute(),
       'GET /api/market/pairs/ETHUSDT/chart/open-interest': interestRoute(),
+      'GET /api/market/pairs/ETHUSDT/chart/long-short': longShortChartRoute(),
+      'GET /api/market/pairs/ETHUSDT/long-short': () => json(longShortOf(4)),
       'GET /api/market/pairs/ETHUSDT/ideas': () =>
         json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
     });
@@ -2525,7 +2532,7 @@ describe('the catalog of indicators on the page of a pair', () => {
     renderApp('/market/ETHUSDT');
 
     await waitFor(() => expect(drawn.series.cvd).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'CVD']);
+    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты', 'CVD']);
   });
 
   // Scenario «Применить шаблон» on the page.
@@ -2682,23 +2689,24 @@ describe('the summary of 24 hours of a pair', () => {
       .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
 
   // Scenario «Полная сводка», without the liquidations and the longs, which come with tasks 5.7 and 6.6.
-  it('shows the status of 24 hours and the rows of the price, the open interest, the net buys and the funding', async () => {
+  // Change redesign-pair-page, task 6.6: with the share of longs of the accounts, its own request coming after the pair.
+  it('shows the status of 24 hours and the rows of the price, the open interest, the net buys, the longs and the funding', async () => {
     windowRoutes(windowsOfSol());
     renderApp('/market/SOLUSDT');
 
-    await waitFor(() => expect(within(summary()).queryAllByRole('term')).not.toHaveLength(0));
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        ['Цена', '+4.37 %'],
+        ['OI', '-1.2 %'],
+        ['Чистые покупки', '+124 млн $'],
+        ['Лонги', '58 % (+2.1 п.п.)'],
+        ['Фандинг, выплаты', '+0.0412 %'],
+      ]),
+    );
     expect(within(summary()).getByLabelText('Статус за 24 ч')).toHaveTextContent('закрытие шортов');
-    expect(rows()).toEqual([
-      ['Цена', '+4.37 %'],
-      ['OI', '-1.2 %'],
-      ['Чистые покупки', '+124 млн $'],
-      ['Фандинг, выплаты', '+0.0412 %'],
-    ]);
   });
 
-  it.todo(
-    'shows the liquidations with the share of longs and the longs of the accounts (tasks 5.7, 6.6)',
-  );
+  it.todo('shows the liquidations of the day with the share of longs (task 5.7)');
 
   // Scenario «Статуса нет».
   it('says «без явного движения» in place of the status, the rows with numbers shown', async () => {
@@ -2723,6 +2731,11 @@ describe('the summary of 24 hours of a pair', () => {
           ? { ...window, openInterestChange: null, netBuys: null, status: null }
           : window,
       ),
+      // A pair the exchange tells no ratio of: no row of the longs either.
+      {
+        'GET /api/market/pairs/SOLUSDT/long-short': () =>
+          json(longShortOf(null, Array<number | null>(10).fill(null))),
+      },
     );
     renderApp('/market/SOLUSDT');
 

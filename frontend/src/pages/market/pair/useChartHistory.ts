@@ -48,6 +48,9 @@ export function useChartHistory({
     enabled: known && !share,
   });
   const [earlyInterestError, setEarlyInterestError] = useState<string | null>(null);
+  // The ends of the earlier pages whose candles came: the panels of other data read their pages with the same ends (change
+  // redesign-pair-page, spec pair-indicators «Ранние страницы»).
+  const [earlierEnds, setEarlierEnds] = useState<readonly number[]>([]);
   const [earlier, setEarlier] = useState<{
     candles: ChartCandle[];
     interest: ChartPoint[];
@@ -246,6 +249,7 @@ export function useChartHistory({
           done: chart.historyEnd,
         }));
         loadEarlierInterest(Number(oldest.openTime));
+        setEarlierEnds((ends) => [...ends, Number(oldest.openTime)]);
       })
       .catch((error: unknown) => {
         setEarlyLoading(false);
@@ -269,6 +273,7 @@ export function useChartHistory({
     earlyInterestError,
     loadEarlier,
     retryInterest,
+    earlierEnds,
   };
 }
 

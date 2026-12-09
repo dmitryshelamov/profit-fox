@@ -1,10 +1,11 @@
-import type { MarketPair } from '@/api/market';
+import type { MarketPair, PairLongShort } from '@/api/market';
 
 import {
   changeText,
   currencySign,
   fundingSumText,
   netBuysText,
+  pointsText,
   signTone,
   statusTone,
   statusWords,
@@ -30,7 +31,16 @@ export function dayWindowOf(pair: MarketPair | undefined) {
  * longs come with their data (tasks 5.7, 6.6). A share of MOEX (spec pair-page-layout «Раскладка страницы акции») has the
  * rows of the price and the net buys, and no status, which reads the open interest. Nothing without a window of 24 hours.
  */
-export function PairSummary({ pair }: { readonly pair: MarketPair }) {
+export function PairSummary({
+  pair,
+  longShort,
+  now = Date.now(),
+}: {
+  readonly pair: MarketPair;
+  /** The long/short ratio of the pair: its last point and its change of a day (change redesign-pair-page). */
+  readonly longShort?: PairLongShort;
+  readonly now?: number;
+}) {
   const day = dayWindowOf(pair);
   if (day === undefined) {
     return null;
@@ -54,6 +64,8 @@ export function PairSummary({ pair }: { readonly pair: MarketPair }) {
       text: valueOf(day.netBuys, (value) => `${netBuysText(value)} ${currency}`),
       tone: signTone(day.netBuys),
     },
+    // The liquidations of the day with the share of longs come with their data (task 5.7).
+    { caption: 'Лонги', text: longsText(longShort, now), tone: 'text-text' },
     ...(share
       ? []
       : [
@@ -91,6 +103,21 @@ export function PairSummary({ pair }: { readonly pair: MarketPair }) {
       </dl>
     </div>
   );
+}
+
+/**
+ * The share of longs of the accounts of the last point with its change of a day: `58 % (+2.1 п.п.)`; null without a point
+ * or with one older than 15 minutes, as the tile.
+ */
+function longsText(ratio: PairLongShort | undefined, now: number): string | null {
+  const last = ratio?.last ?? null;
+  if (last === null || now - Number(last.time) > 15 * 60_000) {
+    return null;
+  }
+
+  const day = ratio?.windows.find((window) => Number(window.minutes) === 1440)?.change ?? null;
+  const share = `${Math.round(Number(last.long) * 100)} %`;
+  return day === null ? share : `${share} (${pointsText(day)})`;
 }
 
 /** The words of a value, or null for an empty one: its row is not shown. */

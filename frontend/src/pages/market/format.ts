@@ -73,6 +73,16 @@ export function netBuysText(value: Value): string {
   return size >= 1e3 ? `${sign}${Math.round(size / 1e3)} тыс` : `${sign}${Math.round(size)}`;
 }
 
+/** A change of a share in percentage points with its sign and one decimal: `+2.1 п.п.`; a dash for none. */
+export function pointsText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const points = Number(value) * 100;
+  return `${points >= 0 ? '+' : '-'}${Math.abs(points).toFixed(1)} п.п.`;
+}
+
 /** The words of the status of a window or of a day (change redesign-pair-page, spec pair-summary «Статус по цене и OI»). */
 export const statusWords: Readonly<Record<string, string>> = {
   longsOpening: 'набор лонгов',

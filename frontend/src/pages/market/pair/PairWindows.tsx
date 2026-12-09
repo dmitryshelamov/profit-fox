@@ -1,4 +1,4 @@
-import type { MarketPair } from '@/api/market';
+import type { MarketPair, PairLongShort } from '@/api/market';
 import { Table, Td, Th, Tr } from '@/shared/ui/Table';
 
 import {
@@ -11,6 +11,7 @@ import {
   currencySign,
   fundingSumText,
   netBuysText,
+  pointsText,
   signTone,
   statusTone,
   statusWords,
@@ -36,17 +37,21 @@ function lengthText(minutes: number): string {
 /**
  * The ten windows of 5 minutes to 24 hours of a pair (change redesign-pair-page, spec pair-windows «Таблица окон на
  * странице пары», mockup 34): the price, the turnover, the volume, the share of buys, the net buys, the open interest, the
- * liquidations, the longs, the funding paid and the status, from the same answer as the header. The liquidations and the
- * longs of the windows come with their data (tasks 5.7, 6.6) and stand with dashes until then. A share of MOEX has the
+ * liquidations, the change of the share of longs in points, the funding paid and the status, from the same answers as
+ * the header. The liquidations of the windows come with their data (task 5.7) and stand with dashes until then. A share
+ * of MOEX has the
  * rows of the price, the turnover, the volume, the share of buys and the net buys only; a snapshot without windows has no
  * table.
  */
 export function PairWindows({
   symbol,
   pair,
+  longShort,
 }: {
   readonly symbol: string;
   readonly pair: MarketPair;
+  /** The long/short ratio of the pair: its change in each window (change redesign-pair-page). */
+  readonly longShort?: PairLongShort;
 }) {
   const windows = pair.windows ?? [];
   if (windows.length === 0) {
@@ -56,6 +61,11 @@ export function PairWindows({
   const share = pair.exchange === 'tinvest';
   const plain = () => 'text-text';
   const currency = share ? currencySign(pair.currency).trim() : '$';
+  // The change of the share of longs of a window, in the answer of the ratio by its length (spec pair-long-short «Изменение
+  // доли лонгов в окне»).
+  const changeOf = (window: PairWindow) =>
+    longShort?.windows.find((item) => Number(item.minutes) === Number(window.minutes))?.change ??
+    null;
   // The rows of data the page does not have yet: a dash in every window.
   const pending = (caption: string): WindowRow => ({
     caption,
@@ -98,7 +108,11 @@ export function PairWindows({
           },
           pending('Ликвидации лонгов, $'),
           pending('Ликвидации шортов, $'),
-          pending('Лонги, аккаунты'),
+          {
+            caption: 'Лонги, аккаунты',
+            text: (window: PairWindow) => pointsText(changeOf(window)),
+            tone: (window: PairWindow) => signTone(changeOf(window)),
+          },
           {
             caption: 'Фандинг, выплаты',
             text: (window: PairWindow) => fundingSumText(window.fundingSum),

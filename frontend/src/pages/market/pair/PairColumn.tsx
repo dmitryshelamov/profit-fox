@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { MarketPair } from '@/api/market';
+import type { MarketPair, PairLongShort } from '@/api/market';
 
 import { NoData } from './NoData';
 import { dayWindowOf, PairSummary } from './PairSummary';
@@ -34,10 +34,13 @@ function ColumnBlock({
  */
 export function PairColumn({
   pair,
+  longShort,
   className = '',
 }: {
   /** The answer of the pair: the summary reads its window of 24 hours. */
   readonly pair?: MarketPair;
+  /** The long/short ratio of the pair: the summary reads its last point (change redesign-pair-page). */
+  readonly longShort?: PairLongShort;
   readonly className?: string;
 }) {
   return (
@@ -47,7 +50,7 @@ export function PairColumn({
     >
       <ColumnBlock title="Сводка за 24 ч">
         {pair !== undefined && dayWindowOf(pair) !== undefined ? (
-          <PairSummary pair={pair} />
+          <PairSummary pair={pair} longShort={longShort} />
         ) : undefined}
       </ColumnBlock>
       <ColumnBlock title="Ключевые уровни" />

@@ -23,10 +23,10 @@ export const setVersion = 1;
 export const setKey = 'profit-fox.pair-indicators';
 
 /**
- * The set until it is first changed. In this group the panels whose data are on the page now; «Ликвидации» and «Лонги,
- * аккаунты» join it with their panels (tasks 5.7 and 6.6).
+ * The set until it is first changed (spec pair-indicators «Набор помнится в браузере»): the panels whose data are on the
+ * page now; «Ликвидации» joins it with its panel (task 5.7).
  */
-const defaultIds = ['volume', 'delta', 'interest'] as const;
+const defaultIds = ['volume', 'delta', 'interest', 'longs'] as const;
 
 export function defaultSet(): SetItem[] {
   return defaultIds.map((id) => ({ key: id, id }));
@@ -209,12 +209,15 @@ export interface Template {
 const plain = (...ids: string[]) => ids.map((id) => ({ id }));
 
 /**
- * The templates (spec pair-indicators «Шаблоны»): «Охота за ликвидациями» gets «Ликвидации» and «Лонги, аккаунты» with
- * their panels (tasks 5.7, 6.6).
+ * The templates (spec pair-indicators «Шаблоны»): «Охота за ликвидациями» gets «Ликвидации» with its panel (task 5.7).
  */
 export const templates: readonly Template[] = [
   { id: 'flow', name: 'Поток заявок', items: plain('volume', 'delta', 'cvd', 'interest') },
-  { id: 'hunt', name: 'Охота за ликвидациями', items: plain('volume', 'interest', 'funding') },
+  {
+    id: 'hunt',
+    name: 'Охота за ликвидациями',
+    items: plain('volume', 'interest', 'longs', 'funding'),
+  },
   {
     id: 'ta',
     name: 'Теханализ',

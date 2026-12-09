@@ -286,7 +286,8 @@ describe('the panels of the chart of a pair by the set of indicators', () => {
   });
   const made = () => vi.mocked(createChart).mock.calls.length;
 
-  it('draws «Объём», «Покупки − продажи» and «OI» by the set by default', () => {
+  // Change redesign-pair-page, task 6.6: «Лонги, аккаунты» joins the set by default.
+  it('draws «Объём», «Покупки − продажи», «OI» and «Лонги, аккаунты» by the set by default', () => {
     render(<PairChart {...props()} />);
 
     expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
@@ -294,6 +295,7 @@ describe('the panels of the chart of a pair by the set of indicators', () => {
       'Объём',
       'Покупки − продажи',
       'OI',
+      'Лонги, аккаунты',
     ]);
     expect(drawn.series.funding).toBeUndefined();
     expect(drawn.series.interest).toHaveLength(100);
@@ -305,7 +307,7 @@ describe('the panels of the chart of a pair by the set of indicators', () => {
 
     rerender(<PairChart {...props({ indicators: [...defaultSet(), ...on('cvd')] })} />);
     expect(drawn.series.cvd).toHaveLength(100);
-    expect(drawn.paneLabels).toHaveLength(5);
+    expect(drawn.paneLabels).toHaveLength(6);
 
     rerender(<PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />);
     expect(drawn.series.delta).toBeUndefined();

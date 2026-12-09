@@ -7,6 +7,8 @@ export type MarketPage = Schemas['MarketPageResponse'];
 export type IdeaBadge = Schemas['IdeaBadgeResponse'];
 export type PairChart = Schemas['PairChartResponse'];
 export type PairOpenInterest = Schemas['PairOpenInterestResponse'];
+export type PairLongShort = Schemas['PairLongShortResponse'];
+export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
 export type LiveCandle = Schemas['LiveCandleResponse'];
@@ -97,6 +99,33 @@ export async function getPairOpenInterest(
   const query = before === undefined ? { timeframe } : { timeframe, before };
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/chart/open-interest', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The long/short ratio of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its last point
+ * and its change in the ten windows.
+ */
+export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The long/short ratio of the page of the chart with the same `before`, one point a candle (change redesign-pair-page,
+ * spec pair-long-short «Доля лонгов по свечам»).
+ */
+export async function getPairChartLongShort(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartLongShort> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/long-short', {
       params: { path: { symbol }, query },
     }),
   );

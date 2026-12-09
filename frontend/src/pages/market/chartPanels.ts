@@ -41,6 +41,9 @@ export const highPayment = 0.0003;
 /** The color of the open interest: the token `run` of the theme. */
 const interestColor = '#7AA7FF';
 
+/** A percent with one decimal: the share of longs. */
+const percentOne = (value: number) => `${value.toFixed(1)} %`;
+
 /** The panels of the data of a pair (spec pair-indicators «Панели данных пары»), by the id of the indicator. */
 const dataDrawings: Readonly<Record<string, Drawing>> = {
   volume: {
@@ -73,6 +76,22 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
       data.interest.map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
     ],
     format: scaleAmount,
+  },
+  // The share of longs of the accounts in percent with the mark of 50 % (spec pair-long-short «Доля лонгов по свечам»).
+  longs: {
+    source: 'longShort',
+    make: (chart, pane) => ({
+      series: [
+        line(chart, pane, { color: chartColors.event, format: percentOne, width: 2, levels: [50] }),
+      ],
+    }),
+    points: (data) => [
+      data.longShort.map((point) => ({
+        time: seconds(point.time),
+        value: Number(point.value) * 100,
+      })),
+    ],
+    format: percentOne,
   },
   funding: {
     source: 'funding',

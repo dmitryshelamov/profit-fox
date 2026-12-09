@@ -83,6 +83,7 @@ const panelNames: Record<string, string> = {
   CVD: 'cvd',
   OI: 'interest',
   'Фандинг, выплаты': 'funding',
+  'Лонги, аккаунты': 'longs',
 };
 
 /** Forgets what the fake chart was given: the state of one test does not reach the next. */

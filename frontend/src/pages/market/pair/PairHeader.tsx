@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
+import { useId } from 'react';
 
-import type { MarketPair } from '@/api/market';
+import type { MarketPair, PairLongShort } from '@/api/market';
 import { isInstrumentKind, kindWords } from '@/modules/instrument-kind/useInstrumentKind';
 import { PairTradeMark } from '@/pages/trades/ManualEntry';
 import { Badge } from '@/shared/ui/Badge';
@@ -54,6 +55,53 @@ function Tile({
   );
 }
 
+/** How old the last point of the long/short ratio may be for its tile (spec pair-long-short «Точка устарела»). */
+const longShortFresh = 15 * 60_000;
+
+/** What the tile of the ratio counts: the accounts, not the size of their positions (spec «Подсказка»). */
+const longShortTip = 'Доля аккаунтов Bybit с позицией в лонге и в шорте, без учёта размера позиций';
+
+/**
+ * The tile «Лонги / шорты» (change redesign-pair-page, spec pair-long-short «Плитка «Лонги / шорты»»): the shares of the
+ * accounts in a long and in a short of the last point in whole percent, and a bar split in that proportion, green for the
+ * longs; a dash without a point or with one older than 15 minutes. Its tip says that it counts accounts.
+ */
+function LongShortTile({
+  ratio,
+  now,
+}: {
+  readonly ratio: PairLongShort | undefined;
+  readonly now: number;
+}) {
+  const tip = useId();
+  const last = ratio?.last ?? null;
+  const fresh = last !== null && now - Number(last.time) <= longShortFresh;
+  const longs = fresh ? Math.round(Number(last.long) * 10_000) / 100 : null;
+  return (
+    <div role="group" className="flex flex-col gap-1" title={longShortTip} aria-describedby={tip}>
+      <span className="text-[11px] font-semibold whitespace-nowrap text-muted uppercase">
+        Лонги / шорты
+      </span>
+      <span
+        className="font-mono text-[16px] whitespace-nowrap text-text"
+        aria-label="Лонги / шорты"
+      >
+        {fresh
+          ? `${Math.round(Number(last.long) * 100)} / ${Math.round(Number(last.short) * 100)} %`
+          : '—'}
+      </span>
+      {longs !== null && (
+        <span className="flex h-1 w-24 overflow-hidden rounded-full bg-err/70" aria-hidden="true">
+          <span data-testid="long-bar" className="h-full bg-ok" style={{ width: `${longs}%` }} />
+        </span>
+      )}
+      <span id={tip} hidden>
+        {longShortTip}
+      </span>
+    </div>
+  );
+}
+
 /**
  * The header of the page of a pair (spec market-overview «Страница пары», mockup 34): the symbol, its kind and its
  * market, and the tiles of the pair — the price with its change, the turnover, the open interest, funding and the time to
@@ -64,10 +112,13 @@ export function PairHeader({
   symbol,
   pair,
   problem,
+  longShort,
 }: {
   readonly symbol: string;
   readonly pair: MarketPair | undefined;
   readonly problem: string | null;
+  /** The long/short ratio of the pair (change redesign-pair-page); undefined until it answers or for a share. */
+  readonly longShort?: PairLongShort;
 }) {
   const now = useNow();
 
@@ -136,6 +187,8 @@ export function PairHeader({
                   now,
                 )}
               />
+              {/* The tile of the liquidations of 24 hours stands here once their data come (task 5.7). */}
+              <LongShortTile ratio={longShort} now={now} />
             </>
           )}
         </div>

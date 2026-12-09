@@ -3,7 +3,14 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { listPairIdeas } from '@/api/ideas';
-import { getMarketPair, type MarketPair, pairPumps, pairPumpsKey } from '@/api/market';
+import {
+  getMarketPair,
+  getPairLongShort,
+  type MarketPair,
+  type PairLongShort,
+  pairPumps,
+  pairPumpsKey,
+} from '@/api/market';
 import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
@@ -20,6 +27,7 @@ import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
 import { useChartHistory } from './pair/useChartHistory';
+import { useChartLongShort } from './pair/useChartLongShort';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
 
@@ -63,6 +71,14 @@ export function PairPage({
   // with a tab opens that tab, the idea staying chosen on the chart.
   const shown: PairTab =
     tab !== undefined && tabs.some((item) => item.value === tab) ? tab : 'ideas';
+  // The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short): its tile, the row of its windows,
+  // its row of the summary and the note of its panel; renewed with the header. A share has none and asks nothing.
+  const longShort = useQuery({
+    queryKey: ['pair-long-short', symbol],
+    queryFn: () => getPairLongShort(symbol),
+    enabled: pair.data !== undefined && pair.data !== null && !share,
+    refetchInterval: marketRefreshMs,
+  });
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
@@ -89,12 +105,18 @@ export function PairPage({
   // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
   return (
     <Page wide>
-      <PairHeader symbol={symbol} pair={pair.data} problem={pair.error?.message ?? null} />
+      <PairHeader
+        symbol={symbol}
+        pair={pair.data}
+        problem={pair.error?.message ?? null}
+        longShort={longShort.data}
+      />
       <PairBody
         key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
         known={known}
         share={share}
         pair={pair.data ?? undefined}
+        longShort={longShort.data}
         tabs={tabs}
         tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
@@ -119,6 +141,7 @@ function PairBody({
   known,
   share,
   pair,
+  longShort,
   tabs,
   tab,
   tradingOpen,
@@ -135,6 +158,8 @@ function PairBody({
   readonly known: boolean;
   readonly share: boolean;
   readonly pair: MarketPair | undefined;
+  /** The long/short ratio of the pair, until it answers undefined (change redesign-pair-page). */
+  readonly longShort: PairLongShort | undefined;
   /** The tabs of the page and the one open. */
   readonly tabs: readonly { value: PairTab; label: string }[];
   readonly tab: PairTab;
@@ -195,6 +220,13 @@ function PairBody({
   const [set, setSet] = useIndicatorSet();
   const indicators = useMemo(() => shownOn(set, share), [set, share]);
   const [catalog, setCatalog] = useState(false);
+  // The ratio of the candles of the chart, read only while its panel is on (change redesign-pair-page).
+  const chartLongShort = useChartLongShort({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'longs'),
+  });
 
   return (
     <>
@@ -222,6 +254,11 @@ function PairBody({
           funding={fundingBars}
           indicators={indicators}
           onRemove={(key) => setSet(removeIndicator(set, key))}
+          longShort={{
+            ...chartLongShort,
+            none:
+              longShort !== undefined && !longShort.loading && (longShort.last ?? null) === null,
+          }}
           marks={marks}
           lines={lines}
           idea={idea}
@@ -232,6 +269,7 @@ function PairBody({
         />
         <PairColumn
           pair={pair}
+          longShort={longShort}
           className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
         />
       </div>
@@ -259,7 +297,7 @@ function PairBody({
             <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
           ) : tab === 'windows' ? (
             pair ? (
-              <PairWindows symbol={symbol} pair={pair} />
+              <PairWindows symbol={symbol} pair={pair} longShort={longShort} />
             ) : (
               // The page of the pair failed: the tab says it has no data and is asked again with the page.
               known && <NoData />

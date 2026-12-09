@@ -20,6 +20,7 @@ export function ChartBlock({
   funding,
   indicators,
   onRemove,
+  longShort,
   marks,
   lines,
   idea,
@@ -36,6 +37,16 @@ export function ChartBlock({
   /** The indicators on the chart in their order, those of a share only. */
   readonly indicators: readonly SetItem[];
   readonly onRemove: (key: string) => void;
+  /**
+   * The share of longs of the candles, that its read failed with its «Повторить», and that the pair has none — the exchange
+   * tells no ratio of it (change redesign-pair-page, spec pair-long-short «Пара без доли лонгов»).
+   */
+  readonly longShort: {
+    readonly points: readonly ChartPoint[];
+    readonly error: string | null;
+    readonly retry: () => void;
+    readonly none: boolean;
+  };
   readonly marks: readonly IdeaMark[];
   readonly lines: readonly IdeaLine[];
   readonly idea: string | null;
@@ -80,14 +91,29 @@ export function ChartBlock({
             share={share}
             indicators={indicators}
             onRemove={onRemove}
-            interestError={
-              interestFailed
+            panelNotes={{
+              ...(interestFailed
                 ? {
-                    message: firstInterest.error?.message ?? earlyInterestError ?? '',
-                    retry: retryInterest,
+                    interest: {
+                      text: `Стенд не отдал OI: ${firstInterest.error?.message ?? earlyInterestError ?? ''}`,
+                      label: 'OI графика',
+                      retry: retryInterest,
+                    },
                   }
-                : null
-            }
+                : {}),
+              ...(longShort.error !== null
+                ? {
+                    longs: {
+                      text: `Стенд не отдал долю лонгов: ${longShort.error}`,
+                      label: 'Доля лонгов графика',
+                      retry: longShort.retry,
+                    },
+                  }
+                : longShort.none
+                  ? { longs: { text: 'Биржа не сообщает долю лонгов по этой паре' } }
+                  : {}),
+            }}
+            longShort={longShort.points}
             candles={candles}
             live={live}
             interest={interest}

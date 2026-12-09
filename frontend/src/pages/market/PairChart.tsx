@@ -49,6 +49,17 @@ export const edgeBars = 10;
 /** No events of the pump: one array, so the marks are not drawn again on every render. */
 const noPumps: readonly PumpEvent[] = [];
 
+/** What a panel tells in its place: a failure with «Повторить», or why it has nothing to draw. */
+export interface PanelNote {
+  readonly text: string;
+  /** The name of the alert of a failure. */
+  readonly label?: string;
+  readonly retry?: () => void;
+}
+
+const noNotes: Readonly<Record<string, PanelNote>> = {};
+const noPoints: readonly ChartPoint[] = [];
+
 /** The set by default: one array, so the panels are not laid out again on every render. */
 const defaultIndicators: readonly SetItem[] = defaultSet();
 
@@ -112,7 +123,8 @@ export function PairChart({
   share = false,
   indicators = defaultIndicators,
   onRemove,
-  interestError = null,
+  panelNotes = noNotes,
+  longShort = noPoints,
   candles,
   live,
   interest,
@@ -131,8 +143,13 @@ export function PairChart({
   readonly indicators?: readonly SetItem[];
   /** Takes the indicator of the key off the set: the button in the corner of its panel. */
   readonly onRemove?: (key: string) => void;
-  /** The open interest that failed, told in its panel with «Повторить» (spec pair-indicators «Панель без данных»). */
-  readonly interestError?: { readonly message: string; readonly retry: () => void } | null;
+  /**
+   * What a panel of data tells in its place, by the id of its indicator: a read that failed, with «Повторить» and the name
+   * of its alert (spec pair-indicators «Панель без данных»), or why it has nothing to draw.
+   */
+  readonly panelNotes?: Readonly<Record<string, PanelNote>>;
+  /** The share of longs of the accounts of the candles, fractions (change redesign-pair-page). */
+  readonly longShort?: readonly ChartPoint[];
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly ChartPoint[];
@@ -150,7 +167,7 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
-  const data = { candles, live, interest, funding, timeframe };
+  const data = { candles, live, interest, funding, longShort, timeframe };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
   latest.current = { marks, onEdge, onPick, indicators, data };
   const shown = useRef<{ first: number | null; count: number }>({ first: null, count: 0 });
@@ -330,7 +347,7 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding]);
+  }, [interest, funding, longShort]);
 
   // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
   // every tick of its price.
@@ -500,18 +517,24 @@ export function PairChart({
           className="pointer-events-none absolute right-24 left-2 z-10 flex items-start justify-end gap-3 pt-1"
           style={{ top: panelPixels * (candlesStretch + index), height: panelPixels }}
         >
-          {item.id === 'interest' && interestError !== null && (
-            <p
-              role="alert"
-              aria-label="OI графика"
-              className="pointer-events-auto mt-4 mr-auto flex items-center gap-2 text-[12px] text-err"
-            >
-              Стенд не отдал OI: {interestError.message}
-              <Button variant="ghost" size="sm" onClick={interestError.retry}>
-                Повторить
-              </Button>
-            </p>
-          )}
+          {panelNotes[item.id] !== undefined &&
+            (() => {
+              const note = panelNotes[item.id]!;
+              return note.retry === undefined ? (
+                <p className="mt-4 mr-auto text-[12px] text-muted">{note.text}</p>
+              ) : (
+                <p
+                  role="alert"
+                  aria-label={note.label}
+                  className="pointer-events-auto mt-4 mr-auto flex items-center gap-2 text-[12px] text-err"
+                >
+                  {note.text}
+                  <Button variant="ghost" size="sm" onClick={note.retry}>
+                    Повторить
+                  </Button>
+                </p>
+              );
+            })()}
           {onRemove !== undefined && (
             <button
               type="button"
