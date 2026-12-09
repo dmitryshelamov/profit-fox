@@ -76,12 +76,12 @@ function costText(amount: number): { readonly text: string; readonly tone: strin
 }
 
 /**
- * A rate of a year in percent with one decimal (mockup 38): `20.1 %` without a plus, `−4.4 %` with a minus, `0.0 %` for
- * one that rounds to zero.
+ * A rate of a year in percent with one decimal (mockup 38): `20.1 %` without a plus, `-4.4 %` with the hyphen of the rates
+ * beside it (review of the stand), `0.0 %` for one that rounds to zero.
  */
 export function annualText(annual: number | string): string {
   const percent = Number((Number(annual) * 100).toFixed(1));
-  return percent === 0 ? '0.0 %' : `${percent < 0 ? '−' : ''}${Math.abs(percent).toFixed(1)} %`;
+  return percent === 0 ? '0.0 %' : `${percent.toFixed(1)} %`;
 }
 
 /** The tone of a payment: a negative one red, one of 0.03 % and more by its size lit (spec «Таблица выплат»). */
