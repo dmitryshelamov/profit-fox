@@ -67,6 +67,15 @@ function costText(amount: number): { readonly text: string; readonly tone: strin
     : { text: `−${Math.abs(rounded).toFixed(2)} $`, tone: 'text-err' };
 }
 
+/** The rate of a year in percent with two decimals and its sign; `0.00 %` for one that rounds to zero. */
+function annualText(annual: number): string {
+  const percent = Number((annual * 100).toFixed(2));
+  return percent === 0 ? '0.00 %' : `${percent > 0 ? '+' : ''}${percent.toFixed(2)} %`;
+}
+
+/** How often payments the service still loads are asked again, as the panels are. */
+const loadingRetryMs = 5_000;
+
 /** A tile of the tab (mockup 38): its caption, its value and quiet lines under it. */
 function Tile({ title, children }: { readonly title: string; readonly children: React.ReactNode }) {
   return (
@@ -128,15 +137,14 @@ function PeriodTile({
       </span>
       <span className="text-[11px] text-faint">
         {paymentsWord(Number(period.count))}
-        {covered < days && ` · за ${covered} д`}
+        {/* A pair without a single payment covers no day: no «за 0 д» (review of group 7). */}
+        {covered > 0 && covered < days && ` · за ${covered} д`}
       </span>
       {annual !== undefined && (
         <span className="text-[11px] text-faint">
           годовая ставка{' '}
           <span aria-label="Годовая ставка" className="font-mono">
-            {annual === null
-              ? '—'
-              : `${Number(annual) >= 0 ? '+' : ''}${(Number(annual) * 100).toFixed(2)} %`}
+            {annual === null ? '—' : annualText(Number(annual))}
           </span>
         </span>
       )}
@@ -209,7 +217,9 @@ function Payments({ symbol }: { readonly symbol: string }) {
     queryKey: ['pair-funding-payments', symbol, page],
     queryFn: () => getPairFundingPayments(symbol, page),
     placeholderData: keepPreviousData,
-    refetchInterval: marketRefreshMs,
+    // Payments the service still loads are asked again in 5 seconds (review of group 7).
+    refetchInterval: (query) =>
+      query.state.data?.loading === true ? loadingRetryMs : marketRefreshMs,
   });
   const answer = payments.isError ? undefined : payments.data;
   return (
@@ -217,6 +227,8 @@ function Payments({ symbol }: { readonly symbol: string }) {
       <h3 className="text-[13px] font-bold">Выплаты</h3>
       {answer === undefined ? (
         <NoData />
+      ) : answer.loading ? (
+        <p className="text-[12px] text-muted">Сервис данных догружает выплаты пары…</p>
       ) : (
         <>
           <table aria-label="Выплаты" className="w-full text-[12px]">
