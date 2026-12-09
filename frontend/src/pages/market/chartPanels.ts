@@ -179,7 +179,12 @@ export function syncPanels(
   made
     .slice(kept)
     .reverse()
-    .forEach((panel) => chart.removePane(panel.pane.paneIndex()));
+    .forEach((panel) => {
+      // `removePane` only cuts the pane out of the list: its series would stay on the chart, in its data and in the
+      // events of the mouse. The series goes first; the pane, kept while empty, after it.
+      chart.removeSeries(panel.series);
+      chart.removePane(panel.pane.paneIndex());
+    });
   const panels = made.slice(0, kept);
   wanted.slice(kept).forEach((item) => {
     // The pane is kept while empty: its name is written on it before its series comes.

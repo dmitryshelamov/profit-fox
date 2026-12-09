@@ -71,6 +71,8 @@ vi.mock('lightweight-charts', async () => {
     label: string | undefined;
     factor: number | undefined;
     api: object | null;
+    /** Kept while empty: made by `addPane(true)`. */
+    keep: boolean;
   }
   /** The panes of the last chart: what `drawn` tells of their stretch and names. */
   let lastPanes: FakePane[] = [];
@@ -250,7 +252,13 @@ vi.mock('lightweight-charts', async () => {
           isRemoved,
         );
       const addPane = () => {
-        const pane: FakePane = { name: null, label: undefined, factor: undefined, api: null };
+        const pane: FakePane = {
+          name: null,
+          label: undefined,
+          factor: undefined,
+          api: null,
+          keep: false,
+        };
         pane.api = paneOf(pane);
         paneList.push(pane);
         syncPanes(paneList);
@@ -379,36 +387,53 @@ vi.mock('lightweight-charts', async () => {
             };
             made.self = made;
             series.add({ self: made, pane: onPane, key });
+            drawn.liveSeries = series.size;
             return made;
           },
         ),
         // The series given is the guarded proxy: its points are kept by the series itself (task 22.1).
-        removeSeries: vi.fn((series: { self?: object | null; segment: unknown }) => {
-          change(() => rows.delete(series.self ?? series));
-          drawn.segments = drawn.segments.filter((candidate) => candidate !== series.segment);
+        // Like the library: the series leaves the time scale, the data and its pane; a pane left empty goes with it unless
+        // it was made to be kept empty (change redesign-pair-page).
+        removeSeries: vi.fn((given: { self?: object | null; segment: unknown }) => {
+          const self = given.self ?? given;
+          const item = [...series].find((candidate) => candidate.self === self);
+          change(() => rows.delete(self));
+          drawn.segments = drawn.segments.filter((candidate) => candidate !== given.segment);
           if (drawn.segments.length === 0) {
             drawn.segmentMarkers = [];
           }
+
+          if (item === undefined) {
+            return;
+          }
+
+          series.delete(item);
+          drawn.liveSeries = series.size;
+          if (item.pane !== null) {
+            drawn.removedSeries.push(item.key);
+            delete drawn.series[item.key];
+            delete drawn.seriesOptions[item.key];
+            delete drawn.scaleMargins[item.key];
+            const empty = ![...series].some((other) => other.pane === item.pane);
+            if (empty && !item.pane.keep && paneList.indexOf(item.pane) > 0) {
+              paneList.splice(paneList.indexOf(item.pane), 1);
+              syncPanes(paneList);
+            }
+          }
         }),
         panes: () => paneList.map((pane) => pane.api!),
-        addPane: vi.fn(() => addPane().api!),
+        addPane: vi.fn((keep?: boolean) => {
+          const pane = addPane();
+          pane.keep = keep === true;
+          return pane.api!;
+        }),
         removePane: vi.fn((index: number) => {
           const pane = paneList[index];
           if (pane === undefined || index === 0) {
             throw new Error(`No pane ${index} to remove.`);
           }
 
-          change(() =>
-            series.forEach((item) => {
-              if (item.pane === pane) {
-                rows.delete(item.self!);
-                series.delete(item);
-                delete drawn.series[item.key];
-                delete drawn.seriesOptions[item.key];
-                delete drawn.scaleMargins[item.key];
-              }
-            }),
-          );
+          // Like the library (`_internal_removePane`): the pane is cut out of the list, its series stay on the chart.
           paneList.splice(index, 1);
           syncPanes(paneList);
         }),

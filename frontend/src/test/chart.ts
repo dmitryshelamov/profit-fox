@@ -46,6 +46,10 @@ export const drawn = {
   rightOffset: null as number | null,
   /** The margins of the price scales of the series by their type. */
   scaleMargins: {} as Record<string, unknown>,
+  /** How many series the last chart has now, those of the panes cut out without them included. */
+  liveSeries: 0,
+  /** The names of the series of the panels the last chart took off by `removeSeries`, in order. */
+  removedSeries: [] as string[],
   /** The empty points of the time scale after the last candle, up to the term of the open ideas (task 20.2). */
   slots: [] as { time: number }[],
   /** The width of the time scale of the last chart in pixels (task 22.1). */
@@ -99,6 +103,8 @@ export function resetDrawn(): void {
     paneLabels: [],
     rightOffset: null,
     scaleMargins: {},
+    liveSeries: 0,
+    removedSeries: [],
     slots: [],
     width: 900,
     resize: () => undefined,

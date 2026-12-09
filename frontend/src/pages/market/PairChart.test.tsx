@@ -316,6 +316,37 @@ describe('the panels of the chart of a pair by the set of indicators', () => {
     expect(made()).toBe(before);
   });
 
+  // In the library `removePane` only cuts the pane out of the list: its series stays on the chart until it is removed.
+  it('removes the series of a panel taken off, so turning a panel on and off leaves no series behind', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume', 'interest') })} />);
+    const series = drawn.liveSeries;
+
+    for (let time = 0; time < 3; time += 1) {
+      rerender(<PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />);
+      expect(drawn.liveSeries).toBe(series + 1);
+      rerender(<PairChart {...props({ indicators: on('volume', 'interest') })} />);
+      expect(drawn.liveSeries).toBe(series);
+    }
+
+    expect(drawn.removedSeries).toEqual(['cvd', 'cvd', 'cvd']);
+    expect(drawn.series.cvd).toBeUndefined();
+  });
+
+  it('removes the series of the panels under a panel taken off from the top, and draws them again', () => {
+    const { rerender } = render(
+      <PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />,
+    );
+    const series = drawn.liveSeries;
+
+    rerender(<PairChart {...props({ indicators: on('interest', 'cvd') })} />);
+
+    expect(drawn.removedSeries).toEqual(['cvd', 'interest', 'volume']);
+    expect(drawn.liveSeries).toBe(series - 1);
+    expect(drawn.series.interest).toHaveLength(100);
+    expect(drawn.series.cvd).toHaveLength(100);
+    expect(drawn.series.volume).toBeUndefined();
+  });
+
   it('lays the panels under the candles in the order they were put on', () => {
     render(<PairChart {...props({ indicators: on('funding', 'cvd', 'volume') })} />);
 
