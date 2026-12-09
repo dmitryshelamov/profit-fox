@@ -458,19 +458,25 @@ describe('the page of a pair', () => {
 
   // Defect 8 of the stand: from 1200 px the symbol stands left and the seven tiles right of it in one row, as the mockup 34
   // lays them out; narrower, the tiles stand in a grid of four columns.
-  it('lays the tiles out in a grid of four columns, in one row right of the symbol from 1200 pixels', async () => {
+  it('lays the tiles out in a grid of four columns, in one row right of the symbol from 1280 pixels', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
     const header = await screen.findByLabelText('Шапка пары');
     await screen.findByLabelText('Цена');
     const tiles = within(header).getAllByRole('group')[0]!.parentElement!;
-    expect(header).toHaveClass('min-[1200px]:flex-row', 'min-[1200px]:justify-between');
+    // Review of the stand: the row of the longest symbol, 1000000BABYDOGEUSDT, and the seven tiles fits from 1280 pixels,
+    // its marks going under the symbol; the tiles do not shrink.
+    expect(header).toHaveClass('min-[1280px]:flex-row', 'min-[1280px]:justify-between');
     expect(tiles).toHaveClass(
       'grid',
       'grid-cols-4',
-      'min-[1200px]:flex',
-      'min-[1200px]:flex-nowrap',
+      'min-[1280px]:flex',
+      'min-[1280px]:flex-nowrap',
+      'min-[1280px]:shrink-0',
+    );
+    expect(within(header).getByRole('heading', { name: 'SOLUSDT' }).parentElement).toHaveClass(
+      'flex-wrap',
     );
   });
 
