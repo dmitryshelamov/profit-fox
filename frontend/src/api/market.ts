@@ -191,7 +191,9 @@ export async function getPairChartLiquidations(
  * the next payment, the next payment and the step, the sums of four periods and the rate of a year.
  */
 export async function getPairFunding(symbol: string): Promise<PairFunding> {
-  return pageOf(await api.GET('/api/market/pairs/{symbol}/funding', { params: { path: { symbol } } }));
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/funding', { params: { path: { symbol } } }),
+  );
 }
 
 /** A page of the funding payments of a pair, the newest first, 50 a page (spec pair-funding-costs «Таблица выплат»). */
