@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { listPairIdeas } from '@/api/ideas';
 import { getMarketPair, type MarketPair, pairPumps, pairPumpsKey } from '@/api/market';
@@ -56,21 +56,18 @@ export function PairPage({
   const share = pair.data?.exchange === 'tinvest';
   // A share of MOEX has «Идеи» and «Окна» only (design.md, decision 12).
   const tabs = pairTabs.filter((item) => !share || item.share);
-  // An address with a chosen idea opens «Идеи» whatever tab it names (spec «Вкладка в адресе»): the page is opened on
-  // «Идеи» and the tab leaves the address; a tab clicked after that opens beside the idea.
-  const [landing, setLanding] = useState(idea !== undefined && tab !== undefined);
+  // The chosen idea and the tab are apart (spec «Вкладка в адресе»): an address with an idea and no tab opens «Идеи», one
+  // with a tab opens that tab, the idea staying chosen on the chart.
   const shown: PairTab =
-    !landing && tab !== undefined && tabs.some((item) => item.value === tab) ? tab : 'ideas';
+    tab !== undefined && tabs.some((item) => item.value === tab) ? tab : 'ideas';
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
-    if (landing && tab === undefined) {
-      setLanding(false);
-    } else if (tab !== undefined && (landing || (known && shown !== tab))) {
-      // The tab the page does not open — that of a pair on a share, or one beside an idea led to — leaves the address.
+    if (known && tab !== undefined && shown !== tab) {
+      // A tab the page does not have — that of a pair on a share — leaves the address.
       search.current({ tab: undefined }, { replace: true });
     }
-  }, [landing, tab, known, shown]);
+  }, [tab, known, shown]);
 
   if (pair.data === null) {
     return (

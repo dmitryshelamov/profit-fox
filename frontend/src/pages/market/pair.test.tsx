@@ -430,31 +430,39 @@ describe('the tabs of the page of a pair', () => {
     expect(openTab()).toHaveTextContent('Идеи');
   });
 
-  it('opens «Идеи» when the address has an idea, whatever tab it names', async () => {
-    routes([idea({ id: 'long-1' })]);
-    const { history } = renderApp('/market/SOLUSDT?tab=windows&idea=long-1');
+  it('opens the tab of an address with an idea, the idea staying chosen on the chart', async () => {
+    routes([idea({ id: 'long-1', until: Date.UTC(2026, 10, 22, 17) })]);
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h&tab=windows&idea=long-1');
+    await screen.findByLabelText('Цена');
 
-    const panel = await screen.findByRole('tabpanel', { name: 'Идеи' });
-    expect(await within(panel).findByRole('row', { name: /long-1$/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(openTab()).toHaveTextContent('Идеи');
-    await waitFor(() => expect(history.location.search).not.toContain('tab='));
+    await waitFor(() => expect(drawn.segments).toHaveLength(3));
+    expect(openTab()).toHaveTextContent('Окна');
+    expect(history.location.search).toContain('tab=windows');
     expect(history.location.search).toContain('idea=long-1');
   });
 
-  it('opens another tab by a click while an idea is chosen, and keeps the idea on the chart', async () => {
+  // Scenario «Идея и другая вкладка».
+  it('opens another tab by a click while an idea is chosen, and the same tab when the address is opened again', async () => {
     routes([idea({ id: 'long-1', until: Date.UTC(2026, 10, 22, 17) })]);
-    const { history } = renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
+    const first = renderApp('/market/SOLUSDT?timeframe=1h&idea=long-1');
     await waitFor(() => expect(drawn.segments).toHaveLength(3));
 
     await userEvent.click(screen.getByRole('tab', { name: 'Окна' }));
 
     expect(openTab()).toHaveTextContent('Окна');
-    expect(history.location.search).toContain('tab=windows');
-    expect(history.location.search).toContain('idea=long-1');
+    expect(first.history.location.search).toContain('tab=windows');
+    expect(first.history.location.search).toContain('idea=long-1');
     expect(drawn.segments).toHaveLength(3);
+    const address = `${first.history.location.pathname}${first.history.location.search}`;
+    first.unmount();
+    resetDrawn();
+
+    const again = renderApp(address);
+    await screen.findByLabelText('Цена');
+    await waitFor(() => expect(drawn.segments).toHaveLength(3));
+    expect(openTab()).toHaveTextContent('Окна');
+    expect(again.history.location.search).toContain('tab=windows');
+    expect(again.history.location.search).toContain('idea=long-1');
   });
 });
 
