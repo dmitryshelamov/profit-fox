@@ -417,3 +417,24 @@ export function deltaBars(
     ];
   });
 }
+
+/**
+ * The CVD of the candles (spec pair-indicators «CVD»): the buys less the sells in coins summed from the earliest candle
+ * loaded, a point on every candle. A candle that does not tell its buy volume leaves the sum as it was.
+ */
+export function cvdLine(
+  candles: readonly {
+    readonly openTime: number | string;
+    readonly volume: number | string;
+    readonly buyVolume?: number | string | null;
+  }[],
+): { time: UTCTimestamp; value: number }[] {
+  let sum = 0;
+  return candles.map((candle) => {
+    if (candle.buyVolume !== null && candle.buyVolume !== undefined) {
+      sum += 2 * Number(candle.buyVolume) - Number(candle.volume);
+    }
+
+    return { time: (Number(candle.openTime) / 1000) as UTCTimestamp, value: sum };
+  });
+}

@@ -1,6 +1,7 @@
 import { idea } from '@/test/ideas';
 
 import {
+  cvdLine,
   type IdeaLine,
   ideaLines,
   ideaMarks,
@@ -212,5 +213,28 @@ describe('the ideas a chart of a pair draws', () => {
       Date.UTC(2026, 10, 22, 14),
       Date.UTC(2026, 10, 22, 15),
     ]);
+  });
+});
+
+// Change redesign-pair-page, task 2.5: spec pair-indicators «CVD».
+describe('the CVD of the candles of a pair', () => {
+  const candle = (index: number, delta: number | null) => ({
+    openTime: thirteen + index * hour,
+    volume: 1_000,
+    buyVolume: delta === null ? null : (1_000 + delta) / 2,
+  });
+
+  it('sums the buys less the sells from the earliest candle loaded', () => {
+    expect(cvdLine([candle(0, 120), candle(1, -50), candle(2, 30)])).toEqual([
+      { time: thirteen / 1000, value: 120 },
+      { time: (thirteen + hour) / 1000, value: 70 },
+      { time: (thirteen + 2 * hour) / 1000, value: 100 },
+    ]);
+  });
+
+  it('keeps the sum on a candle whose buys are unknown', () => {
+    expect(
+      cvdLine([candle(0, 120), candle(1, null), candle(2, 30)]).map((point) => point.value),
+    ).toEqual([120, 120, 150]);
   });
 });
