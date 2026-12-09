@@ -2,6 +2,8 @@ using System.Globalization;
 
 using MediatR;
 
+using Microsoft.Extensions.Logging;
+
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.Market;
@@ -30,7 +32,8 @@ internal sealed class GetPairSpotQueryHandler(
     IRecentHistory history,
     TimeProvider time,
     AnswerMemory memory,
-    PageReads? reads = null) : IRequestHandler<GetPairSpotQuery, PairSpotInternal?>
+    PageReads? reads = null,
+    ILogger<GetPairSpotQueryHandler>? logger = null) : IRequestHandler<GetPairSpotQuery, PairSpotInternal?>
 {
     /// <summary>
     ///     How long the answer of a pair is kept.
@@ -72,6 +75,7 @@ internal sealed class GetPairSpotQueryHandler(
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
     public async Task<PairSpotInternal?> Handle(GetPairSpotQuery request, CancellationToken cancellationToken)
     {
+        _ = logger;
         if (await pairs.Find(request.Symbol, cancellationToken) is not { } pair)
         {
             return null;

@@ -40,7 +40,14 @@ public sealed record PairSpotInternal(
     decimal? ContractTurnover,
     decimal? SpotTurnover,
     IReadOnlyList<SpotPeriodInternal> Periods,
-    IReadOnlyList<CoinInterestInternal> Interest);
+    IReadOnlyList<CoinInterestInternal> Interest)
+{
+    /// <summary>
+    ///     The coin the amounts of coins are in: that of the spot, without the multiplier of a contract of 1000 coins (review of
+    ///     group 9); the base coin of the contract without a spot pair.
+    /// </summary>
+    public string? Coin { get; init; }
+}
 
 /// <summary>
 ///     The net buys of a period of <see cref="Hours" /> in USDT, of the contract and of the spot, and who leads the price.

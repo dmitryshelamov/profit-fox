@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Application.Exceptions;
@@ -9,6 +10,7 @@ using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Tests.Unit.Application.Services.Ideas;
+using ProfitFox.Tests.Shared.Logging;
 using ProfitFox.Tests.Unit.Application.Services.Market;
 
 namespace ProfitFox.Tests.Unit.Application.Queries.Market;
@@ -308,6 +310,45 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(history.Asked, Is.Empty);
     }
 
+    // Review of group 9: a contract of 1000 coins has the spot of the coin; its basis is on the price of a coin, the contract
+    // divided by 1000, and its open interest in coins of the coin.
+    [Test]
+    public async Task A_contract_of_1000_pepe_has_the_spot_of_pepe_and_its_basis_on_the_price_of_one_pepe()
+    {
+        var history = new SpotHistory();
+        history.Minutes["1000PEPEUSDT-id"] = [(Minute1436, 0.0102m)];
+        history.Minutes["spot-pepe"] = [(Minute1436, 0.0000101m)];
+        var catalog = new ChartPairsTests.CountedCatalog("1000PEPEUSDT") { CoinListings = [Perpetual("1000PEPEUSDT", "1000PEPE"), Spot("spot-pepe", "PEPEUSDT", "PEPE")] };
+
+        PairSpotInternal? spot = await Handler(history, catalog, snapshot: Snapshot("1000PEPEUSDT", 0.0102m, 5_000_000_000m)).Handle(new GetPairSpotQuery("1000PEPEUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.SpotSymbol, Is.EqualTo("PEPEUSDT"));
+        Assert.That(spot.Coin, Is.EqualTo("PEPE"));
+        Assert.That(spot.Basis, Is.EqualTo((0.0102m / 1000 / 0.0000101m) - 1));
+        Assert.That(spot.Interest[0].Coins, Is.EqualTo(5_000_000_000m * 1000));
+        Assert.That(spot.Interest[0].Usd, Is.EqualTo(5_000_000_000m * 0.0102m));
+    }
+
+    // Review of group 9: a spot whose price is more than 20 % off the price of a coin of the contract is no spot of the
+    // coin, and that is written as a warning — with a multiplier and without.
+    [TestCase("1000PEPEUSDT", "1000PEPE", "PEPEUSDT", "PEPE", 0.0102, 0.00002, TestName = "PEPE at twice the price of a thousandth of the contract")]
+    [TestCase("SOLUSDT", "SOL", "SOLUSDT", "SOL", 238.42, 300, TestName = "a spot SOL at 300 against a contract at 238.42")]
+    public async Task A_spot_off_the_price_of_the_contract_by_more_than_20_percent_is_no_spot_of_the_coin(string symbol, string coin, string spotSymbol, string spotCoin, double contractPrice, double spotPrice)
+    {
+        var history = new SpotHistory();
+        history.Minutes[$"{symbol}-id"] = [(Minute1436, (decimal)contractPrice)];
+        history.Minutes["spot-listed"] = [(Minute1436, (decimal)spotPrice)];
+        var catalog = new ChartPairsTests.CountedCatalog(symbol) { CoinListings = [Perpetual(symbol, coin), Spot("spot-listed", spotSymbol, spotCoin)] };
+        var log = new ListLogger();
+
+        PairSpotInternal? spot = await Handler(history, catalog, snapshot: Snapshot(symbol, (decimal)contractPrice, 1_000_000m), logger: new ListLogger<GetPairSpotQueryHandler>(log)).Handle(new GetPairSpotQuery(symbol), CancellationToken.None);
+
+        Assert.That(spot!.SpotSymbol, Is.Null);
+        Assert.That(spot.Basis, Is.Null);
+        Assert.That(spot.SpotTurnover, Is.Null);
+        Assert.That(log.Entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message), Has.One.Contains(symbol).And.Contains(spotSymbol));
+    }
+
     private static CoinListing Perpetual(string symbol, string coin, string quote = "USDT", string? id = null)
     {
         return new CoinListing(id ?? $"{symbol}-listing", symbol, "Linear", "LinearPerpetual", quote, coin);
@@ -318,17 +359,22 @@ public sealed class GetPairSpotQueryHandlerTests
         return new CoinListing(id, symbol, "Spot", null, "USDT", coin);
     }
 
-    private static GetPairSpotQueryHandler Handler(SpotHistory history, ChartPairsTests.CountedCatalog? catalog = null, FakeTimeProvider? clock = null)
+    private static GetPairSpotQueryHandler Handler(SpotHistory history, ChartPairsTests.CountedCatalog? catalog = null, FakeTimeProvider? clock = null, MarketPair? snapshot = null, ILogger<GetPairSpotQueryHandler>? logger = null)
     {
         clock ??= new FakeTimeProvider(Now);
         catalog ??= new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol] };
         var market = new MemoryMarketPairRepository();
-        market.ReplaceAsync([Snapshot()], CancellationToken.None).GetAwaiter().GetResult();
-        return new GetPairSpotQueryHandler(new ChartPairs(catalog, clock), catalog, market, history, clock, new AnswerMemory(clock));
+        market.ReplaceAsync([snapshot ?? Snapshot()], CancellationToken.None).GetAwaiter().GetResult();
+        return new GetPairSpotQueryHandler(new ChartPairs(catalog, clock), catalog, market, history, clock, new AnswerMemory(clock), logger: logger);
     }
 
     // The snapshot of SOLUSDT the header shows: 3 100 million of turnover over a day, 4 784 000 SOL of open interest at
     // 238.42; the windows of 1, 4 and 24 hours with their turnover and net buys.
+    private static MarketPair Snapshot(string symbol, decimal price, decimal interest)
+    {
+        return Snapshot() with { Symbol = symbol, Price = price, OpenInterest = interest, OpenInterestUsdt = interest * price };
+    }
+
     private static MarketPair Snapshot()
     {
         PairWindow Window(int minutes, decimal turnover, decimal net) => new PairWindow(minutes, 0.01m, turnover, null, 0.5m, null, null) { NetBuys = net };
