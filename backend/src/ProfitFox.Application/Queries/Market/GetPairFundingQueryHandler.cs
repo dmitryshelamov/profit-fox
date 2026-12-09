@@ -15,9 +15,10 @@ namespace ProfitFox.Application.Queries.Market;
 /// <summary>
 ///     The funding of a pair for its tab «Фандинг» (change redesign-pair-page, spec pair-funding-costs): the payments of the
 ///     last year and a day, read at once; a period holds those later than its start and not later than now, and a pair whose
-///     first payment is later than the start of a period tells the days its history covers. The step is the time between
-///     the last two payments, the next payment the first step after now; the rate of a year is that of 30 days times 365 / 30
-///     for a history of at least 30 days. The rate of the next payment is that of the snapshot of the pair, as in the header.
+///     first payment is later than the start of a period tells the whole days its history covers. The step is the time
+///     between the last two payments; the next payment and its rate are those of the snapshot of the pair, as in the header,
+///     the next payment counted as the first step after now when the snapshot has none after now; the rate of a year is that
+///     of 30 days times 365 / 30 when the first payment was 30 days ago or earlier.
 ///     The answer is kept 60 seconds (design.md, decision 6), one that loads or failed 5.
 /// </summary>
 internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistory history, IMarketPairRepository snapshots, TimeProvider time, AnswerMemory memory, PageReads? reads = null)
@@ -79,14 +80,18 @@ internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistor
             {
                 DateTimeOffset start = now.AddDays(-days);
                 List<decimal> rates = [.. payments.Where(payment => payment.Time > start).Select(payment => payment.Rate)];
-                int covered = first is { } since && since > start ? Math.Max(1, (int)Math.Round((now - since).TotalDays)) : days;
+                // Whole days the history reaches, rounded down (review of group 7): 29 days and 13 hours are 29.
+                int covered = first is { } since && since > start ? (int)Math.Floor((now - since).TotalDays) : days;
                 return new FundingPeriodInternal(days, rates.Sum(), rates.Count, first is null ? 0 : covered);
             })
         ];
-        FundingPeriodInternal month = periods[2];
-        decimal? annual = month.CoveredDays >= month.Days ? month.Sum * 365 / 30 : null;
-        (TimeSpan? step, DateTimeOffset? next) = Next(payments, now);
+        // The rate of a year needs the first payment 30 days ago or earlier (spec «Годовая ставка»).
+        decimal? annual = first is { } oldest && oldest <= now.AddDays(-30) ? periods[2].Sum * 365 / 30 : null;
+        (TimeSpan? step, DateTimeOffset? counted) = Next(payments, now);
         MarketPair? snapshot = (await snapshots.FindAsync(symbol, CancellationToken.None))?.Pair;
+        // The next payment is that of the snapshot — the time of Bybit the header shows, right when the exchange changes the
+        // step (review of group 7) —; counted from the payments when the snapshot has none after now.
+        DateTimeOffset? next = snapshot?.NextFunding is { } told && told > now ? told : counted;
         return new PairFundingInternal(Loading: false, snapshot?.FundingRate, next, step, periods, annual);
     }
 
