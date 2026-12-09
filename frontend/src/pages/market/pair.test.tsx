@@ -3004,3 +3004,81 @@ describe('the long/short ratio of a pair', () => {
     ).not.toContain('Лонги');
   });
 });
+
+// Change redesign-pair-page, review of group 6: spec pair-page-layout «Сбой одного источника» — a panel whose read failed is
+// asked again by the next renewal of the page, as the other blocks; «Повторить» stays.
+describe('the panels of data after a failure', () => {
+  it('draws the ratio of the chart on the next renewal after a failure, without «Повторить»', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = true;
+      putIndicators('volume', 'longs');
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/long-short': (request) =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : longShortChartRoute()(request),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      const panel = await screen.findByRole('group', { name: 'Панель «Лонги, аккаунты»' });
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      expect(within(panel).getByRole('alert')).toHaveTextContent('Стенд не отдал долю лонгов');
+
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+      await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+      expect(within(panel).queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('draws the open interest on the next renewal after a failure, without «Повторить»', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = true;
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : interestRoute()(request),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await screen.findByRole('group', { name: 'Панель «OI»' });
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+      expect(screen.getByRole('alert', { name: 'OI графика' })).toBeInTheDocument();
+
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+      expect(screen.queryByRole('alert', { name: 'OI графика' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks the open interest of an earlier page that failed again on the next renewal', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = true;
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
+          new URL(request.url).searchParams.has('before') && fail
+            ? json({ title: 'сервис данных не ответил' }, 502)
+            : interestRoute()(request),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+
+      await scrollChart({ from: 3, to: 120 });
+      act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+      await screen.findByRole('alert', { name: 'OI графика' });
+
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+      await waitFor(() => expect(drawn.series.interest).toHaveLength(1000));
+      expect(screen.queryByRole('alert', { name: 'OI графика' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
