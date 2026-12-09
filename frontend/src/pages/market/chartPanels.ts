@@ -145,10 +145,7 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
   liquidations: {
     source: 'liquidations',
     make: (chart, pane) => ({
-      series: [
-        histogram(chart, pane, scaleLiquidation),
-        histogram(chart, pane, scaleLiquidation),
-      ],
+      series: [histogram(chart, pane, scaleLiquidation), histogram(chart, pane, scaleLiquidation)],
     }),
     // The bars of the current candle come with the live candle: a bar past the last candle would move the time scale.
     live: 'last',
