@@ -49,6 +49,7 @@ internal sealed class GetPairSpotQueryHandler(
     private const int BasisMinutes = 10;
     private const decimal BuyCover = 0.9m;
     private const decimal Flat = 0.01m;
+    private const decimal SamePrice = 0.2m;
     private static readonly int[] PeriodHours = [1, 4, 24];
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
@@ -75,7 +76,6 @@ internal sealed class GetPairSpotQueryHandler(
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
     public async Task<PairSpotInternal?> Handle(GetPairSpotQuery request, CancellationToken cancellationToken)
     {
-        _ = logger;
         if (await pairs.Find(request.Symbol, cancellationToken) is not { } pair)
         {
             return null;
@@ -105,10 +105,24 @@ internal sealed class GetPairSpotQueryHandler(
         Task<RecentRead<OpenInterestPoint>> usdcInterest = usdc is null ? Task.FromResult(RecentRead<OpenInterestPoint>.StillLoading) : Within(steps, "spot-usdc-oi", token => history.OpenInterest(usdc.Id, FiveMinutes, now, 3, token, steps));
         await Task.WhenAll(contractMinutes, spotMinutes, spotCandles, usdcInterest);
 
+        // A spot whose price is more than 20 % off the price of a coin of the contract is no spot of the coin (review of
+        // group 9): a coin of the same name, or a multiplier taken off by mistake.
+        decimal multiplier = coin?.Multiplier ?? 1;
+        if (spot is not null && Apart((await contractMinutes).Items, (await spotMinutes).Items, (await spotCandles).Items, snapshot, multiplier, now) is { } apart)
+        {
+            logger?.LogWarning(
+                "The spot pair {Spot} is not taken for {Symbol}: the price of a coin of the contract, {Contract}, is more than 20 % off that of the spot, {Price}.",
+                spot.Symbol,
+                symbol,
+                apart.Contract,
+                apart.Spot);
+            spot = null;
+        }
+
         bool loading = (spot is not null && ((await contractMinutes).Loading || (await spotMinutes).Loading || (await spotCandles).Loading))
             || (usdc is not null && (await usdcInterest).Loading);
 
-        (decimal? basis, DateTimeOffset? minute) = spot is null ? (null, null) : Basis((await contractMinutes).Items, (await spotMinutes).Items, now);
+        (decimal? basis, DateTimeOffset? minute) = spot is null ? (null, null) : Basis((await contractMinutes).Items, (await spotMinutes).Items, multiplier, now);
         List<ClosedCandle> candles = spot is null || (await spotCandles).Loading ? [] : Closed((await spotCandles).Items, FiveMinutes, now);
         bool spotRead = spot is not null && !(await spotCandles).Loading;
         var end = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % FiveMinutes.Ticks), TimeSpan.Zero);
@@ -130,7 +144,23 @@ internal sealed class GetPairSpotQueryHandler(
             snapshot?.Turnover24h,
             spotTurnover,
             periods,
-            Interest(symbol, snapshot, usdc, usdc is null ? null : await usdcInterest));
+            Interest(symbol, snapshot, usdc, usdc is null ? null : await usdcInterest, multiplier, coin?.UsdcMultiplier ?? 1)) { Coin = coin?.BaseAsset };
+    }
+
+    // The price of a coin of the contract and that of the spot when they are more than 20 % apart; null when they are not or
+    // one of them is unknown. The contract by its last closed minute or the snapshot, the spot by its last closed minute or
+    // candle of 5 minutes.
+    private static (decimal Contract, decimal Spot)? Apart(IReadOnlyList<HistoryCandle> contractMinutes, IReadOnlyList<HistoryCandle> spotMinutes, IReadOnlyList<HistoryCandle> spotCandles, MarketPair? snapshot, decimal multiplier, DateTimeOffset now)
+    {
+        decimal? contract = Closed(contractMinutes, Minute, now).LastOrDefault()?.Close ?? snapshot?.Price;
+        decimal? spot = Closed(spotMinutes, Minute, now).LastOrDefault()?.Close ?? Closed(spotCandles, FiveMinutes, now).LastOrDefault()?.Close;
+        if (contract is not { } whole || spot is not { } price || whole <= 0 || price <= 0)
+        {
+            return null;
+        }
+
+        decimal coin = whole / multiplier;
+        return Math.Abs((coin / price) - 1) > SamePrice ? (coin, price) : null;
     }
 
     // The catalog under the limit of the page (review of group 9): out of time, or cut by the timeout of its client, it is a
@@ -153,7 +183,7 @@ internal sealed class GetPairSpotQueryHandler(
 
     // The basis of the closes of the last closed minute both markets traded in; none when the last minute of one of them is
     // older than 5 minutes (spec «Базис»).
-    private static (decimal? Basis, DateTimeOffset? Minute) Basis(IReadOnlyList<HistoryCandle> contract, IReadOnlyList<HistoryCandle> spot, DateTimeOffset now)
+    private static (decimal? Basis, DateTimeOffset? Minute) Basis(IReadOnlyList<HistoryCandle> contract, IReadOnlyList<HistoryCandle> spot, decimal multiplier, DateTimeOffset now)
     {
         List<ClosedCandle> contractMinutes = Closed(contract, Minute, now);
         List<ClosedCandle> spotMinutes = Closed(spot, Minute, now);
@@ -169,7 +199,8 @@ internal sealed class GetPairSpotQueryHandler(
             return (null, null);
         }
 
-        return ((common.Close / spotByMinute[common.OpenTime].Close) - 1, common.OpenTime);
+        // The price of a coin of the contract: a contract of 1000 coins divided by 1000 (review of group 9).
+        return ((common.Close / multiplier / spotByMinute[common.OpenTime].Close) - 1, common.OpenTime);
     }
 
     // The turnover of the spot candles opened from `start` and their net buys: the turnover the buyers started less that the
@@ -200,18 +231,19 @@ internal sealed class GetPairSpotQueryHandler(
     }
 
     // The open interest of the coin (spec «OI монеты»): the USDT contract as the header tells it, the USDC perpetual by its
-    // last point at the price of the contract, and the share of each of the sum in dollars with two contracts.
-    private static List<CoinInterestInternal> Interest(string symbol, MarketPair? snapshot, Instrument? usdc, RecentRead<OpenInterestPoint>? usdcRead)
+    // last point at the price of a coin, and the share of each of the sum in dollars with two contracts; the amounts in coins
+    // of the coin, a unit of a contract holding as many as its multiplier (review of group 9).
+    private static List<CoinInterestInternal> Interest(string symbol, MarketPair? snapshot, Instrument? usdc, RecentRead<OpenInterestPoint>? usdcRead, decimal multiplier, decimal usdcMultiplier)
     {
         decimal? usdtUsd = snapshot?.OpenInterestUsdt ?? (snapshot?.OpenInterest is { } coins ? coins * snapshot.Price : null);
-        List<CoinInterestInternal> contracts = [new CoinInterestInternal(symbol, "USDT", snapshot?.OpenInterest, usdtUsd, null)];
+        List<CoinInterestInternal> contracts = [new CoinInterestInternal(symbol, "USDT", snapshot?.OpenInterest * multiplier, usdtUsd, null)];
         if (usdc is null)
         {
             return contracts;
         }
 
-        decimal? usdcCoins = usdcRead is { Loading: false, Items.Count: > 0 } read ? read.Items[^1].Value : null;
-        decimal? usdcUsd = usdcCoins is { } held && snapshot is not null ? held * snapshot.Price : null;
+        decimal? usdcCoins = usdcRead is { Loading: false, Items.Count: > 0 } read ? read.Items[^1].Value * usdcMultiplier : null;
+        decimal? usdcUsd = usdcCoins is { } held && snapshot is not null ? held * snapshot.Price / multiplier : null;
         decimal? sum = usdtUsd is { } a && usdcUsd is { } b && a + b > 0 ? a + b : null;
         return
         [
