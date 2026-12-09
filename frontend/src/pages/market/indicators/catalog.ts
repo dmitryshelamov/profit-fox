@@ -1,4 +1,4 @@
-import { entryOf, type IndicatorEntry, registry } from './registry';
+import { entryOf, fits, type IndicatorEntry, registry } from './registry';
 
 /**
  * The set of the indicators of the chart of a pair (spec pair-indicators «Набор помнится в браузере», «Предел числа
@@ -72,10 +72,14 @@ export function readSet(
     }
 
     if (params !== undefined) {
+      // Every parameter one the indicator has, within its bounds (spec «Параметры индикатора»).
       if (
         typeof params !== 'object' ||
         params === null ||
-        Object.values(params).some((value) => typeof value !== 'number' || !Number.isFinite(value))
+        Object.entries(params).some(([name, value]) => {
+          const param = entry.params?.find((candidate) => candidate.name === name);
+          return param === undefined || typeof value !== 'number' || !fits(param, value);
+        })
       ) {
         return undefined;
       }

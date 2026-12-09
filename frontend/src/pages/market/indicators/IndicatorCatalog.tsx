@@ -11,13 +11,16 @@ import {
   type SetItem,
   templates,
 } from './catalog';
+import { ParamField } from './ParamField';
 import {
   entryOf,
   groups,
   type IndicatorEntry,
   type IndicatorGroup,
   laterWords,
+  paramsOf,
   registry,
+  titleOf,
 } from './registry';
 
 /** What the catalog lists: all its items, the templates, the items over the candles, or one group. */
@@ -89,41 +92,99 @@ export function Catalog({
     );
   };
 
+  const saveParam = (item: SetItem, name: string, value: number) => {
+    setRefusal(null);
+    onChange(
+      set.map((other) =>
+        other.key === item.key
+          ? { ...other, params: { ...paramsOf(other, from), [name]: value } }
+          : other,
+      ),
+    );
+  };
+
   const row = (entry: IndicatorEntry) => {
-    const on = set.some((item) => item.id === entry.id);
+    const copies = set.filter((item) => item.id === entry.id);
+    const on = copies.length > 0;
+    const repeats = (entry.repeat ?? 1) > 1;
     return (
       <div
         key={entry.id}
         role="listitem"
         aria-label={entry.name}
-        className="flex h-[30px] items-center gap-3 border-t border-line/60 text-[13px]"
+        className="flex flex-col border-t border-line/60 text-[13px]"
       >
-        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-        <span className="w-14 text-[11px] text-muted">{placeWords[entry.place]}</span>
-        <span className="flex w-[84px] items-center justify-end gap-1">
-          {entry.later !== undefined ? (
-            <span className="text-[11px] whitespace-nowrap text-muted">
-              {laterWords[entry.later]}
-            </span>
-          ) : on ? (
-            <>
-              <span className="text-[11px] font-semibold text-ok">включён</span>
-              <button
-                type="button"
-                aria-label={`Убрать «${entry.name}»`}
-                title="Убрать"
-                className="rounded px-1 leading-none text-muted hover:text-text"
-                onClick={() => remove(entry)}
+        <div className="flex h-[30px] items-center gap-3">
+          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+          <span className="w-14 text-[11px] text-muted">{placeWords[entry.place]}</span>
+          <span className="flex w-[148px] items-center justify-end gap-1">
+            {entry.later !== undefined ? (
+              <span className="text-[11px] whitespace-nowrap text-muted">
+                {laterWords[entry.later]}
+              </span>
+            ) : (
+              <>
+                {on && (
+                  <>
+                    <span className="text-[11px] font-semibold text-ok">включён</span>
+                    <button
+                      type="button"
+                      aria-label={`Убрать «${entry.name}»`}
+                      title="Убрать"
+                      className="rounded px-1 leading-none text-muted hover:text-text"
+                      onClick={() => remove(entry)}
+                    >
+                      ×
+                    </button>
+                  </>
+                )}
+                {/* An indicator that repeats is added again with other parameters, up to its count. */}
+                {(!on || repeats) && (
+                  <Button size="sm" onClick={() => add(entry)}>
+                    Добавить
+                  </Button>
+                )}
+              </>
+            )}
+          </span>
+        </div>
+        {/* Every copy on the chart with its parameters (spec «Параметры индикатора»). */}
+        {(entry.params?.length ?? 0) > 0 &&
+          copies.map((item) => {
+            const params = paramsOf(item, from);
+            const title = titleOf(item, from);
+            return (
+              <div
+                key={item.key}
+                role="group"
+                aria-label={title}
+                className="flex flex-wrap items-center gap-3 pb-1.5 pl-3"
               >
-                ×
-              </button>
-            </>
-          ) : (
-            <Button size="sm" onClick={() => add(entry)}>
-              Добавить
-            </Button>
-          )}
-        </span>
+                {entry.params!.map((param) => (
+                  <ParamField
+                    key={`${item.key}:${param.name}:${params[param.name]}`}
+                    param={param}
+                    value={params[param.name]!}
+                    onSave={(value) => saveParam(item, param.name, value)}
+                  />
+                ))}
+                {repeats && (
+                  <button
+                    type="button"
+                    aria-label={`Убрать «${title}»`}
+                    title="Убрать"
+                    className="rounded px-1 leading-none text-muted hover:text-text"
+                    onClick={() => {
+                      setRefusal(null);
+                      onChange(removeIndicator(set, item.key));
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })}
       </div>
     );
   };
