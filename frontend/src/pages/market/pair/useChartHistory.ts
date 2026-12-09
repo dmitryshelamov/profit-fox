@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type ChartCandle, type ChartPoint, getPairChart, getPairOpenInterest } from '@/api/market';
 import { lengthOf } from '@/preview/preview';
 
+import { marketRefreshMs } from '../MarketPage';
 import { interestInUsdt, joinPages, joinPoints, withLive } from '../pairSeries';
 import type { LiveState } from '../useLiveCandle';
 
@@ -41,10 +42,17 @@ export function useChartHistory({
   });
   // The open interest of the first page comes by its own request (task 19.7): the candles and the payments are drawn
   // without it, and its error leaves the chart as it is.
+  // A failed one is asked again by the next renewal of the page, as the other blocks (spec pair-page-layout «Сбой одного
+  // источника»); «Повторить» asks it at once.
   const firstInterest = useQuery({
     queryKey: ['pair-chart-interest', symbol, timeframe],
     queryFn: () => getPairOpenInterest(symbol, timeframe),
-    refetchInterval: (query) => (query.state.data?.loading === true ? historyRetryMs : false),
+    refetchInterval: (query) =>
+      query.state.data?.loading === true
+        ? historyRetryMs
+        : query.state.status === 'error'
+          ? marketRefreshMs
+          : false,
     enabled: known && !share,
   });
   const [earlyInterestError, setEarlyInterestError] = useState<string | null>(null);
@@ -183,6 +191,10 @@ export function useChartHistory({
         }
 
         failedInterest.current.delete(before);
+        if (failedInterest.current.size === 0) {
+          setEarlyInterestError(null);
+        }
+
         setEarlier((old) => ({ ...old, interest: joinPoints(answer.openInterest, old.interest) }));
       })
       .catch((error: unknown) => {
@@ -192,6 +204,16 @@ export function useChartHistory({
 
         failedInterest.current.add(before);
         setEarlyInterestError(error instanceof Error ? error.message : String(error));
+        // Asked again by the next renewal of the page, as the first page (review of group 6).
+        interestRetries.current.set(
+          before,
+          setTimeout(() => {
+            interestRetries.current.delete(before);
+            if (failedInterest.current.has(before)) {
+              loadEarlierInterestRef.current(before);
+            }
+          }, marketRefreshMs),
+        );
       });
   };
   const loadEarlierInterestRef = useRef(loadEarlierInterest);

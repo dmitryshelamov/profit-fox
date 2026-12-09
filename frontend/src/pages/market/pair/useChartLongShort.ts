@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { type ChartPoint, getPairChartLongShort } from '@/api/market';
 
+import { marketRefreshMs } from '../MarketPage';
 import { joinPoints } from '../pairSeries';
 
 /** How often a page whose ratio the service still loads is asked again. */
@@ -12,7 +13,8 @@ const loadingRetryMs = 5_000;
  * The long/short ratio of the pages of the chart of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов по
  * свечам»): the first page and every earlier page whose candles came, each asked with the same end as its candles
  * (spec pair-indicators «Ранние страницы»), only while the panel is on. A page the service still loads is asked again in
- * 5 seconds; a failed one is told, with `retry` asking the failed ones again («Панель без данных»).
+ * 5 seconds; a failed one is told, asked again by the next renewal of the page and at once by `retry` («Панель без
+ * данных»).
  */
 export function useChartLongShort({
   symbol,
@@ -30,8 +32,14 @@ export function useChartLongShort({
       queryKey: ['pair-chart-long-short', symbol, timeframe, before ?? 'first'],
       queryFn: () => getPairChartLongShort(symbol, timeframe, before),
       enabled,
-      refetchInterval: (query: { state: { data?: { loading: boolean } } }) =>
-        query.state.data?.loading === true ? loadingRetryMs : false,
+      // A page that failed is asked again by the next renewal of the page, as the other blocks (spec pair-page-layout «Сбой
+      // одного источника»); `retry` asks it at once.
+      refetchInterval: (query: { state: { data?: { loading: boolean }; status: string } }) =>
+        query.state.data?.loading === true
+          ? loadingRetryMs
+          : query.state.status === 'error'
+            ? marketRefreshMs
+            : false,
     })),
   });
   // The pages change together with the times their answers came: the points are joined again only then.
