@@ -186,15 +186,16 @@ export function PairHeader({
   return (
     <header
       aria-label="Шапка пары"
-      // From 1200 pixels the symbol stands left and the tiles right of it in one row, as the mockup 34 lays them out;
-      // narrower the tiles stand under it in a grid (defect 8 of the stand).
-      className="flex flex-col gap-4 min-[1200px]:flex-row min-[1200px]:items-end min-[1200px]:justify-between min-[1200px]:gap-x-8"
+      // From 1280 pixels the symbol stands left and the tiles right of it in one row, as the mockup 34 lays them out —
+      // the longest symbol, 1000000BABYDOGEUSDT, with its marks under it; narrower the tiles stand under it in a grid
+      // (defect 8 of the stand and its review).
+      className="flex flex-col gap-4 min-[1280px]:flex-row min-[1280px]:items-end min-[1280px]:justify-between min-[1280px]:gap-x-8"
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1">
         <Link to="/market" className="text-[12px] text-muted hover:text-text">
           ← Рынок
         </Link>
-        <span className="flex items-center gap-3">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="font-mono text-[22px] font-bold">{symbol}</h1>
           {pair && isInstrumentKind(pair.kind) && (
             // The kind of the pair, a quiet word as the captions of the figures (change add-instrument-kind-filter).
@@ -218,7 +219,7 @@ export function PairHeader({
       )}
       {pair && (
         <div
-          className={`grid ${pair.share ? 'grid-cols-3' : 'grid-cols-4'} items-start gap-x-6 gap-y-3 min-[1200px]:flex min-[1200px]:flex-nowrap min-[1200px]:gap-x-6`}
+          className={`grid ${pair.share ? 'grid-cols-3' : 'grid-cols-4'} items-start gap-x-6 gap-y-3 min-[1280px]:flex min-[1280px]:shrink-0 min-[1280px]:flex-nowrap min-[1280px]:gap-x-6`}
         >
           <Tile
             title="Цена"
