@@ -336,6 +336,13 @@ public sealed class GetPairChartQueryHandlerTests
             return new RecentRead<OpenInterestPoint>(Loading: false, []);
         }
 
+        // Change redesign-pair-page, task 7.3: the page of the open interest reads it as candles, the same way.
+        public async Task<RecentRead<OpenInterestCandle>> OpenInterestCandles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            RecentRead<OpenInterestPoint> read = await OpenInterest(instrumentId, interval, before, limit, cancellation, steps);
+            return read.Loading ? RecentRead<OpenInterestCandle>.StillLoading : new RecentRead<OpenInterestCandle>(Loading: false, []);
+        }
+
         public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
         {
             throw new NotSupportedException("The chart of candles reads no long/short ratio.");
