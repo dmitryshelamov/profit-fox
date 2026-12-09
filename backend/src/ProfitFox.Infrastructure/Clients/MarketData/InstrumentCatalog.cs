@@ -55,6 +55,16 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
         return shares;
     }
 
+    public async Task<CoinInstruments?> Coin(string symbol, CancellationToken cancellation)
+    {
+        return ParseCoin(await Answer("api/instruments/bybit", cancellation), symbol);
+    }
+
+    public static CoinInstruments? ParseCoin(string json, string symbol)
+    {
+        throw new NotImplementedException();
+    }
+
     /// <summary>
     ///     The bench pairs of a catalog answer, ordered by symbol, each with the kind of its Bybit type <c>listing.symbolType</c>
     ///     (change add-instrument-kind-filter, design.md, decision 2); without the field a pair is crypto.

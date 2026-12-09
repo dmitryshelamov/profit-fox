@@ -22,6 +22,16 @@ public interface IInstrumentCatalog
     Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation);
 
     /// <summary>
+    ///     The instruments of the coin of the USDT perpetual <paramref name="symbol" /> (change redesign-pair-page, design.md,
+    ///     decision 10); null when the symbol is no listed USDT perpetual.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
+    Task<CoinInstruments?> Coin(string symbol, CancellationToken cancellation)
+    {
+        throw new NotSupportedException("This catalog finds no coin.");
+    }
+
+    /// <summary>
     ///     The set of shares for a caller that holds no set of pairs: the pairs are read first, then the shares.
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
