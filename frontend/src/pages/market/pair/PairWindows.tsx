@@ -6,6 +6,7 @@ import {
   buyShareText,
   buyShareTone,
   changeText,
+  changeTone,
   coinOf,
   countText,
   currencySign,
@@ -13,6 +14,7 @@ import {
   liquidationText,
   netBuysText,
   pointsText,
+  pointsTone,
   signTone,
   statusTone,
   statusWords,
@@ -96,7 +98,7 @@ export function PairWindows({
     {
       caption: 'Цена',
       text: (window) => changeText(window.change),
-      tone: (window) => signTone(window.change),
+      tone: (window) => changeTone(window.change),
     },
     {
       caption: `Оборот, ${currency}`,
@@ -124,14 +126,14 @@ export function PairWindows({
           {
             caption: 'OI',
             text: (window: PairWindow) => changeText(window.openInterestChange, 1),
-            tone: (window: PairWindow) => signTone(window.openInterestChange),
+            tone: (window: PairWindow) => changeTone(window.openInterestChange, 1),
           },
           liquidationRow('Ликвидации лонгов, $', 'longs'),
           liquidationRow('Ликвидации шортов, $', 'shorts'),
           {
             caption: 'Лонги, аккаунты',
             text: (window: PairWindow) => pointsText(changeOf(window)),
-            tone: (window: PairWindow) => signTone(changeOf(window)),
+            tone: (window: PairWindow) => pointsTone(changeOf(window)),
           },
           {
             caption: 'Фандинг, выплаты',

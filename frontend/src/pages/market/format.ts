@@ -16,8 +16,16 @@ export function changeText(value: Value, digits = 2): string {
     return '—';
   }
 
-  const percent = Number(value) * 100;
-  return `${percent >= 0 ? '+' : ''}${percent.toFixed(digits)} %`;
+  // A change that rounds to zero has no sign (review of the stand): `0.00 %`, not `-0.00 %`.
+  const percent = Number((Number(value) * 100).toFixed(digits));
+  return percent === 0
+    ? `${(0).toFixed(digits)} %`
+    : `${percent > 0 ? '+' : ''}${percent.toFixed(digits)} %`;
+}
+
+/** The tone of a change as {@link changeText} writes it: none for one that rounds to zero. */
+export function changeTone(value: Value, digits = 2): string {
+  return none(value) ? 'text-text' : signTone(Number((Number(value) * 100).toFixed(digits)));
 }
 
 /** A rate of funding as a percent with four digits: `0.0100 %`. */
@@ -129,8 +137,14 @@ export function pointsText(value: Value): string {
     return '—';
   }
 
-  const points = Number(value) * 100;
-  return `${points >= 0 ? '+' : '-'}${Math.abs(points).toFixed(1)} п.п.`;
+  // A change that rounds to zero has no sign (review of the stand): `0.0 п.п.`.
+  const points = Number((Number(value) * 100).toFixed(1));
+  return points === 0 ? '0.0 п.п.' : `${points > 0 ? '+' : '-'}${Math.abs(points).toFixed(1)} п.п.`;
+}
+
+/** The tone of a change in points as {@link pointsText} writes it: none for one that rounds to zero. */
+export function pointsTone(value: Value): string {
+  return changeTone(value, 1);
 }
 
 /** The words of the status of a window or of a day (change redesign-pair-page, spec pair-summary «Статус по цене и OI»). */

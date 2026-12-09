@@ -1,9 +1,9 @@
 import {
   amountIn,
-  changeText,
-  changeTone,
   buyShareText,
   buyShareTone,
+  changeText,
+  changeTone,
   clockText,
   coinOf,
   countText,

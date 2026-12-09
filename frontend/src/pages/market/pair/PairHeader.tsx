@@ -11,11 +11,11 @@ import {
   amountIn,
   amountText,
   changeText,
+  changeTone,
   liquidationLongsText,
   liquidationText,
   priceIn,
   rateText,
-  signTone,
   tradingText,
 } from '../format';
 
@@ -224,7 +224,7 @@ export function PairHeader({
             title="Цена"
             value={priceIn(pair.price, pair.currency)}
             extra={`${changeText(pair.change24h)} за 24 ч`}
-            extraTone={signTone(pair.change24h)}
+            extraTone={changeTone(pair.change24h)}
           />
           <Tile title="Оборот 24 ч" value={amountIn(pair.turnover24h, pair.currency)} />
           {pair.share ? (

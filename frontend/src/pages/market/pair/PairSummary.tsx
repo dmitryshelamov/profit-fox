@@ -2,6 +2,7 @@ import type { MarketPair, PairLiquidations, PairLongShort } from '@/api/market';
 
 import {
   changeText,
+  changeTone,
   currencySign,
   fundingSumText,
   liquidationText,
@@ -55,14 +56,14 @@ export function PairSummary({
   const share = pair.exchange === 'tinvest';
   const currency = share ? currencySign(pair.currency).trim() : '$';
   const rows: readonly SummaryRow[] = [
-    { caption: 'Цена', text: valueOf(day.change, changeText), tone: signTone(day.change) },
+    { caption: 'Цена', text: valueOf(day.change, changeText), tone: changeTone(day.change) },
     ...(share
       ? []
       : [
           {
             caption: 'OI',
             text: valueOf(day.openInterestChange, (value) => changeText(value, 1)),
-            tone: signTone(day.openInterestChange),
+            tone: changeTone(day.openInterestChange, 1),
           },
         ]),
     {
