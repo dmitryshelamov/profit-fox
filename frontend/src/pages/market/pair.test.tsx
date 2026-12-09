@@ -17,6 +17,7 @@ import { baseRoutes } from '@/test/routes';
 import { preview, riskState, trade, tradePage } from '@/test/trades';
 
 import { liquidationColors } from './chartPanels';
+import { currentRefreshMs } from './pair/useChartLiquidations';
 
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);
@@ -167,15 +168,22 @@ function liquidationsOf(
 /**
  * The liquidations of the window of a page of the chart (change redesign-pair-page): every second candle has 100 000 of
  * longs and 50 000 of shorts, the others none; the one before the last was heard not wholly. The first page, asked without
- * an end, has the current candle of 14:00 too, with `current` of longs and 0.3 million of shorts, as scenario «Каскад
- * лонгов».
+ * an end, ends at `firstEnd` — 14:00 unless the window moved on — and has its current candle too, with `current` of longs
+ * and 0.3 million of shorts, as scenario «Каскад лонгов»; none when `current` gives null. `since` is the start of the
+ * collection: no candle before it has liquidations (scenario «До начала сбора»).
  */
-function liquidationsChartRoute(step = hour, current = () => 4_200_000): FakeRoute {
+function liquidationsChartRoute(
+  step = hour,
+  current: () => number | null = () => 4_200_000,
+  firstEnd: () => number = () => fourteen,
+  since = 0,
+): FakeRoute {
   return (request) => {
     const query = new URL(request.url).searchParams;
     const end = query.get('before');
-    const before = Number(end ?? fourteen);
-    const candles = candlesBefore(before, step, 500);
+    const before = end === null ? firstEnd() : Number(end);
+    const now = current();
+    const candles = candlesBefore(before, step, 500).filter((candle) => candle.openTime >= since);
     return json({
       symbol: 'SOLUSDT',
       timeframe: query.get('timeframe'),
@@ -189,8 +197,8 @@ function liquidationsChartRoute(step = hour, current = () => 4_200_000): FakeRou
             shorts: 50_000,
             incomplete: index === all.length - 1,
           })),
-        ...(end === null
-          ? [{ time: fourteen, longs: current(), shorts: 300_000, incomplete: false }]
+        ...(end === null && now !== null
+          ? [{ time: before, longs: now, shorts: 300_000, incomplete: false }]
           : []),
       ],
     });
@@ -3996,6 +4004,14 @@ describe('the liquidations of a pair that failed', () => {
 // pair-indicators «Панель без данных», scenario «Ликвидации не пришли», and «Ранние страницы».
 describe('the panel of the liquidations', () => {
   const values = (key: string) => (drawn.series[key] as { time: number; value: number }[]) ?? [];
+  const times = () => values('liquidations').map((point) => point.time);
+  // The requests of the first page of the liquidations of the chart: those without an end.
+  const firstPages = (requests: readonly Request[]) =>
+    requests
+      .map((request) => new URL(request.url))
+      .filter(
+        (url) => url.pathname.endsWith('/chart/liquidations') && !url.searchParams.has('before'),
+      ).length;
   // The live candle of 14:00: the bars of the current candle stand on the chart with it, not before it.
   const sendLive = () =>
     act(() =>
@@ -4063,7 +4079,7 @@ describe('the panel of the liquidations', () => {
     try {
       let longs = 4_200_000;
       putIndicators('volume', 'liquidations');
-      routes([], {
+      const requests = routes([], {
         'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(
           hour,
           () => longs,
@@ -4074,14 +4090,125 @@ describe('the panel of the liquidations', () => {
       sendLive();
       await waitFor(() => expect(values('liquidations#2').at(-1)?.value).toBe(-4_200_000));
 
+      const asked = firstPages(requests);
       longs = 5_000_000;
-      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      // Asked again in 5 seconds: with the answer kept 10 seconds on the server the bar grows in 15 at the latest.
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
 
+      expect(firstPages(requests)).toBeGreaterThan(asked);
       await waitFor(() => expect(values('liquidations#2').at(-1)?.value).toBe(-5_000_000));
       expect(drawn.candles).toHaveLength(500);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Design.md, decision 6, and scenario «Текущая свеча»: the server keeps the answer 10 seconds (GetPairLiquidationsQueryHandler
+  // .Keep), so the first page asked every 5 seconds shows a liquidation in 15 at the latest.
+  it('asks the first page again every 5 seconds, so that with the 10 seconds of the server a liquidation shows in 15', () => {
+    const serverKeepMs = 10_000;
+
+    expect(currentRefreshMs).toBe(5_000);
+    expect(currentRefreshMs + serverKeepMs).toBeLessThanOrEqual(15_000);
+  });
+
+  // Review of group 5: the first page read again moved with the time keeps the bars of the candles it no longer has, as the
+  // candles of the chart do; another timeframe starts from nothing.
+  it('keeps the bars of the candles the first page read again no longer has, and not on another timeframe', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let end = fourteen;
+      putIndicators('volume', 'liquidations');
+      const route = liquidationsChartRoute(
+        hour,
+        () => 4_200_000,
+        () => end,
+      );
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/liquidations': (request) =>
+          new URL(request.url).searchParams.get('timeframe') === '4h'
+            ? liquidationsChartRoute(
+                4 * hour,
+                () => null,
+                () => end,
+              )(request)
+            : route(request),
+      });
+      const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+      const oldest = (fourteen - 499 * hour) / 1000;
+      expect(times()).toContain(oldest);
+
+      // Two hours later the window of the first page starts two candles later: the candle of `oldest` is out of it.
+      end = fourteen + 2 * hour;
+      const asked = firstPages(requests);
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await waitFor(() => expect(firstPages(requests)).toBeGreaterThan(asked));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+
+      expect(times()).toContain(oldest);
+      expect(values('liquidations')).toHaveLength(250);
+
+      act(() => history.push('/market/SOLUSDT?timeframe=4h'));
+      await waitFor(() => expect(times()).toContain((fourteen - 2 * hour) / 1000));
+      expect(times()).not.toContain(oldest);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Spec «Панель «Ликвидации»»: the caption has the sums of the last candle of the chart, 0 for one without liquidations.
+  it('writes in its caption the sums of the last candle of the chart, and 0 when that candle has none', async () => {
+    putIndicators('volume', 'liquidations');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(hour, () => null),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+    // Without the live candle the last candle is the closed one of 13:00, which has liquidations.
+    expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 100 тыс · шорты 50 тыс');
+
+    // The live candle of 14:00 has none: the liquidations of 13:00 are not those of the last candle.
+    sendLive();
+
+    await waitFor(() => expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 0 · шорты 0'));
+  });
+
+  // Scenario «До начала сбора».
+  it('has no bars for the candles before the start of the collection', async () => {
+    const since = fourteen - 100 * hour;
+    putIndicators('volume', 'liquidations');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(
+        hour,
+        () => 4_200_000,
+        () => fourteen,
+        since,
+      ),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(50));
+    expect(drawn.candles).toHaveLength(500);
+    expect(Math.min(...times())).toBeGreaterThanOrEqual(since / 1000);
+  });
+
+  // Scenario «Прокрутка» of spec pair-indicators: the panels «OI» and «Ликвидации» go back with the candles.
+  it('moves back with the candles together with the panel «OI»', async () => {
+    putIndicators('volume', 'interest', 'liquidations');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(values('liquidations')).toHaveLength(250));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(1000));
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(1000));
+    await waitFor(() => expect(values('liquidations')).toHaveLength(500));
+    expect(Math.min(...times())).toBe((fourteen - 999 * hour) / 1000);
   });
 
   // Scenario «Ранние страницы» for the panel of the liquidations.
