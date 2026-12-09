@@ -116,10 +116,15 @@ export function ChartBlock({
                       label: 'OI графика',
                       retry: retryInterest,
                     },
-                    // The candles of open interest come by the same request (change redesign-pair-page).
+                    // The candles of open interest and their changes come by the same request (change redesign-pair-page).
                     'interest-candles': {
                       text: `Стенд не отдал OI: ${firstInterest.error?.message ?? earlyInterestError ?? ''}`,
                       label: 'OI свечами графика',
+                      retry: retryInterest,
+                    },
+                    'interest-change': {
+                      text: `Стенд не отдал OI: ${firstInterest.error?.message ?? earlyInterestError ?? ''}`,
+                      label: 'Изменение OI графика',
                       retry: retryInterest,
                     },
                   }

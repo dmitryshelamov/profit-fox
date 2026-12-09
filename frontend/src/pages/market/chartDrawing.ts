@@ -27,6 +27,9 @@ import { chartColors } from '@/preview/CandleChart';
  * its series, the points of each from the data of the chart, its last value and how the live candle reaches it.
  */
 
+/** A point of the predicted funding rate: whether a payment fell in its candle (spec «Прогнозная ставка фандинга»). */
+export type RatePoint = ChartPoint & { readonly payment?: boolean };
+
 /** What the indicators are drawn from: the candles, the live one, the open interest in USDT and the payments. */
 export interface ChartData {
   readonly candles: readonly ChartCandle[];
@@ -37,8 +40,11 @@ export interface ChartData {
   readonly longShort: readonly ChartPoint[];
   /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
   readonly liquidations: readonly LiquidationCandle[];
-  /** The predicted funding rate of the candles, fractions, one point a candle (change redesign-pair-page). */
-  readonly fundingRate: readonly ChartPoint[];
+  /**
+   * The predicted funding rate of the candles, fractions, one point a candle, those a payment fell in marked (change
+   * redesign-pair-page).
+   */
+  readonly fundingRate: readonly RatePoint[];
   readonly timeframe: string;
 }
 

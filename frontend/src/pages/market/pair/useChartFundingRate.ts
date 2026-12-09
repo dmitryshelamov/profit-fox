@@ -29,7 +29,12 @@ export function useChartFundingRate({
     firstRefreshMs: marketRefreshMs,
     read: async (before) => {
       const page = await getPairChartFundingRate(symbol, timeframe, before);
-      return { loading: page.loading, items: page.points };
+      // The candles a payment fell in are marked on their points: the dots of the panel (change redesign-pair-page).
+      const paid = new Set((page.payments ?? []).map(Number));
+      return {
+        loading: page.loading,
+        items: page.points.map((point) => ({ ...point, payment: paid.has(Number(point.time)) })),
+      };
     },
   });
   return { points: items, error, retry };

@@ -5,6 +5,7 @@ import {
   type IPaneApi,
   type ISeriesApi,
   type ITextWatermarkPluginApi,
+  LineSeries,
   type SeriesType,
   type Time,
 } from 'lightweight-charts';
@@ -14,7 +15,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { lengthOf } from '@/preview/preview';
 
 import { type ChartData, type Drawing, histogram, line, type Made, seconds } from './chartDrawing';
-import { liquidationText } from './format';
+import { changeText, fundingSumText, liquidationText } from './format';
 import type { SetItem } from './indicators/catalog';
 import { entryOf, paramsOf, titleOf } from './indicators/registry';
 import {
@@ -90,6 +91,13 @@ function scaleLiquidation(value: number): string {
 
 /** A percent with one decimal: the share of longs. */
 const percentOne = (value: number) => `${value.toFixed(1)} %`;
+
+/** A change in percent with one decimal and its sign, as the other changes: `+3.6 %`. */
+const changeOne = (percent: number) => changeText(percent / 100, 1);
+
+/** The open interest of the chart with the open of its candle: those of «OI свечами». */
+const interestCandles = (data: ChartData) =>
+  data.interest.filter((point) => point.open != null && Number(point.open) > 0);
 
 /** The panels of the data of a pair (spec pair-indicators «Панели данных пары»), by the id of the indicator. */
 const dataDrawings: Readonly<Record<string, Drawing>> = {
@@ -203,10 +211,35 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
       ),
     ],
     format: scaleAmount,
+    // The close of the last candle and its change over the candle (mockup 41): «1.14 млрд $ · изменение за свечу +0.4 %».
     caption: (data) => {
       const last = data.interest.at(-1);
-      return last === undefined ? undefined : scaleAmount(Number(last.value));
+      if (last === undefined) {
+        return undefined;
+      }
+
+      const amount = `${scaleAmount(Number(last.value))} $`;
+      return last.open == null || Number(last.open) <= 0
+        ? amount
+        : `${amount} · изменение за свечу ${changeText(Number(last.value) / Number(last.open) - 1, 1)}`;
     },
+  },
+  // The change of the open interest in USDT over every candle of OI, its close over its open (spec «Изменение OI»): green
+  // up, red down; a candle of the chart without a candle of OI has no bar.
+  'interest-change': {
+    source: 'interest',
+    make: (chart, pane) => ({ series: [histogram(chart, pane, changeOne)] }),
+    points: (data) => [
+      interestCandles(data).map((point) => {
+        const change = (Number(point.value) / Number(point.open) - 1) * 100;
+        return {
+          time: seconds(point.time),
+          value: change,
+          color: change < 0 ? chartColors.down : chartColors.up,
+        };
+      }),
+    ],
+    format: changeOne,
   },
   // The rate of the next payment, the last point of each candle, with a line at zero (spec pair-indicators «Прогнозная
   // ставка фандинга»); the rate of the current candle comes with the live candle.
@@ -222,17 +255,47 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
           levels: [0],
           minMove: 0.000001,
         }),
+        // The dots of the payments on the line (spec «Прогнозная ставка фандинга», mockup 41): points without a line.
+        chart.addSeries(
+          LineSeries,
+          {
+            // White dots, as on mockup 41.
+            color: '#F1F3F5',
+            lineVisible: false,
+            pointMarkersVisible: true,
+            pointMarkersRadius: 3,
+            lastValueVisible: false,
+            priceLineVisible: false,
+            crosshairMarkerVisible: true,
+            priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 },
+          },
+          pane,
+        ),
       ],
     }),
     points: (data) => {
       const last = lastCandleOf(data);
+      const shown = data.fundingRate
+        .filter((point) => last === undefined || Number(point.time) <= Number(last))
+        .map((point) => ({
+          time: seconds(point.time),
+          value: Number(point.value),
+          payment: point.payment,
+        }));
       return [
-        data.fundingRate
-          .filter((point) => last === undefined || Number(point.time) <= Number(last))
-          .map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
+        shown.map(({ time, value }) => ({ time, value })),
+        shown.filter((point) => point.payment === true).map(({ time, value }) => ({ time, value })),
       ];
     },
     format: scaleRate,
+    caption: (data) => {
+      const last = lastCandleOf(data);
+      const shown = data.fundingRate.filter(
+        (point) => last === undefined || Number(point.time) <= Number(last),
+      );
+      const rate = shown.at(-1);
+      return rate === undefined ? undefined : `${fundingSumText(rate.value)} · точки — выплаты`;
+    },
   },
   funding: {
     source: 'funding',

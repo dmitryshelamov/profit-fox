@@ -88,6 +88,8 @@ export const registry: readonly IndicatorEntry[] = [
   { id: 'delta', name: 'Покупки − продажи', group: 'flow', place: 'panel', share: false },
   { id: 'cvd', name: 'CVD', group: 'flow', place: 'panel', share: false },
   { id: 'interest', name: 'OI', group: 'interest', place: 'panel', share: false },
+  // The change of the open interest in USDT over a candle (change redesign-pair-page, spec «Изменение OI», mockup 40).
+  { id: 'interest-change', name: 'Изменение OI', group: 'interest', place: 'panel', share: false },
   { id: 'interest-candles', name: 'OI свечами', group: 'interest', place: 'panel', share: false },
   { id: 'funding', name: 'Фандинг, выплаты', group: 'funding', place: 'panel', share: false },
   {

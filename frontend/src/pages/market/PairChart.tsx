@@ -24,7 +24,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { Button } from '@/shared/ui/Button';
 
-import type { InterestPoint } from './chartDrawing';
+import type { InterestPoint, RatePoint } from './chartDrawing';
 import { chartMarkers, drawLines, type MadeLine, redrawLines } from './chartIdeas';
 import {
   givePanels,
@@ -163,7 +163,7 @@ export function PairChart({
   /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
   readonly liquidations?: readonly LiquidationCandle[];
   /** The predicted funding rate of the candles, fractions (change redesign-pair-page). */
-  readonly fundingRate?: readonly ChartPoint[];
+  readonly fundingRate?: readonly RatePoint[];
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly InterestPoint[];

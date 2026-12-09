@@ -1,15 +1,18 @@
 import { ManualEntryButtons } from '@/pages/trades/ManualEntry';
 import { timeframes } from '@/preview/preview';
 import { Button } from '@/shared/ui/Button';
+import { Menu } from '@/shared/ui/Menu';
 import { Segmented } from '@/shared/ui/Segmented';
 
 import { clockText } from '../format';
+import { templates } from '../indicators/catalog';
 import type { LiveState } from '../useLiveCandle';
 
 /**
  * The row over the chart of a pair (spec pair-page-layout «Строка управления графиком»): the state of the live candle on
- * the left; on the right the entry by hand of a pair of Bybit, «Индикаторы» with the number of the indicators on, and the
- * timeframe. A share out of its main session (change add-moex-shares, spec «Живая свеча акции») tells that the trading is
+ * the left; on the right the entry by hand of a pair of Bybit, «Индикаторы» with the number of the indicators on, the
+ * menu «Шаблон ▾» of the three templates of the catalog, applied as the catalog applies them (change redesign-pair-page,
+ * mockup 41), and the timeframe. A share out of its main session (change add-moex-shares, spec «Живая свеча акции») tells that the trading is
  * closed, not that the update stopped.
  */
 export function ChartControls({
@@ -22,6 +25,7 @@ export function ChartControls({
   count,
   className = '',
   onIndicators,
+  onTemplate,
   onTimeframe,
 }: {
   readonly className?: string;
@@ -35,6 +39,8 @@ export function ChartControls({
   readonly count: number;
   /** Opens the catalog of indicators. */
   readonly onIndicators: () => void;
+  /** Applies the template of this id in place of the whole set. */
+  readonly onTemplate: (id: string) => void;
   readonly onTimeframe: (timeframe: string) => void;
 }) {
   return (
@@ -63,7 +69,18 @@ export function ChartControls({
       <span className="flex flex-1 items-center justify-end gap-6">
         {/* The entry by hand without an idea: a pair of Bybit only (change add-manual-trades, design.md, decision 6). */}
         {known && !share && <ManualEntryButtons symbol={symbol} />}
-        <Button onClick={onIndicators}>Индикаторы · {count}</Button>
+        <span className="flex items-center gap-1">
+          <Button onClick={onIndicators}>Индикаторы · {count}</Button>
+          <Menu
+            label="Шаблон"
+            text="Шаблон ▾"
+            menuLabel="Шаблоны"
+            items={templates.map((template) => ({
+              label: template.name,
+              onSelect: () => onTemplate(template.id),
+            }))}
+          />
+        </span>
       </span>
       <Segmented
         label="Таймфрейм"

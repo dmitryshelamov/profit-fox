@@ -19,6 +19,7 @@ import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
 import { removeIndicator, shownOn } from './indicators/catalog';
+import { applyTemplate } from './indicators/catalog';
 import { Catalog } from './indicators/IndicatorCatalog';
 import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
@@ -317,6 +318,7 @@ function PairBody({
           live={live}
           count={indicators.length}
           onIndicators={() => setCatalog(true)}
+          onTemplate={(id) => setSet(applyTemplate(id))}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
         />
         <ChartBlock
