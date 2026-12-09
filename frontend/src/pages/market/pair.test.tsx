@@ -5174,6 +5174,55 @@ describe('the tab «Фандинг»', () => {
     expect(tile('За год')).not.toHaveTextContent('за 0 д');
   });
 
+  // Review of the stand: a pair younger than a day covers no whole day, yet its sums are not those of a year.
+  it('writes «меньше суток» under the sums of a pair younger than a day', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          fundingOf({
+            annual: null,
+            periods: [1, 7, 30, 365].map((days) => ({
+              days,
+              sum: 0.0002,
+              count: 2,
+              coveredDays: 0,
+            })),
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(tile('За год')).toHaveTextContent('2 выплаты · меньше суток'));
+    expect(tile('За 24 ч')).toHaveTextContent('меньше суток');
+  });
+
+  // Review of the stand: the funding the service still loads is asked again in 5 seconds, as the table of payments is.
+  it('asks the funding that loads again in 5 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let loading = true;
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/funding': () =>
+          json(loading ? { ...fundingOf(), loading: true, periods: [] } : fundingOf()),
+      });
+      const asked = () =>
+        requests.filter(
+          (request) => new URL(request.url).pathname === '/api/market/pairs/SOLUSDT/funding',
+        ).length;
+      renderApp('/market/SOLUSDT?tab=funding');
+      await waitFor(() => expect(tab()).toHaveTextContent('Сервис данных догружает выплаты'));
+
+      const before = asked();
+      loading = false;
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+
+      expect(asked()).toBeGreaterThan(before);
+      await waitFor(() => expect(tile('За 24 ч')).toHaveTextContent('+0.0412 %'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says that the past payments do not tell the future ones', async () => {
     routes();
     renderApp('/market/SOLUSDT?tab=funding');
