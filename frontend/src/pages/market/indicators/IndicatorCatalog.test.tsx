@@ -84,6 +84,20 @@ describe('the window of the catalog of indicators', () => {
     expect(within(item('CVD')).getByRole('button', { name: 'Добавить' })).toBeInTheDocument();
   });
 
+  // Change redesign-pair-page, task 11.9: spec pair-indicators «Изменение OI», mockup 40.
+  it('has «OI», «Изменение OI» and «OI свечами» in the group «Открытый интерес», each a panel', async () => {
+    open();
+
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Группы каталога' })).getByRole('button', {
+        name: /^Открытый интерес/,
+      }),
+    );
+
+    expect(names()).toEqual(['OI', 'Изменение OI', 'OI свечами']);
+    expect(item('Изменение OI')).toHaveTextContent('панель');
+  });
+
   // Scenario «Добавить панель».
   it('puts «CVD» on by «Добавить» and stays open', async () => {
     const { sets, closed } = open();

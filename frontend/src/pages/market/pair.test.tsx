@@ -6,6 +6,7 @@ import type { Idea } from '@/api/ideas';
 import type { ChartCandle } from '@/api/market';
 import type { RiskState } from '@/api/risk';
 import type { Trade } from '@/api/trades';
+import { chartColors } from '@/preview/CandleChart';
 import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
@@ -226,6 +227,8 @@ function fundingRateRoute(step = hour, firstEnd: () => number = () => fourteen):
       symbol: 'SOLUSDT',
       timeframe: query.get('timeframe'),
       loading: false,
+      // A payment in every eighth candle, the last of them the candle before the last (spec «Прогнозная ставка фандинга»).
+      payments: candles.filter((_, index) => index % 8 === 2).map((candle) => candle.openTime),
       points: [
         ...candles.map((candle, index) => ({
           time: candle.openTime,
@@ -660,6 +663,51 @@ describe('the row of the controls of the chart', () => {
     expect(follows(long, short)).toBe(true);
     expect(follows(short, indicators)).toBe(true);
     expect(follows(indicators, timeframe)).toBe(true);
+  });
+
+  // Change redesign-pair-page, task 11.9: scenario «Шаблон из строки» — «Шаблон ▾» right of «Индикаторы», mockup 41.
+  it('applies a template from the menu «Шаблон ▾» as the catalog does and closes it', async () => {
+    putIndicators('volume', 'atr');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const controls = await screen.findByRole('toolbar', { name: 'Управление графиком' });
+    const button = within(controls).getByRole('button', { name: 'Шаблон' });
+    expect(follows(within(controls).getByRole('button', { name: /^Индикаторы/ }), button)).toBe(
+      true,
+    );
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(button);
+
+    const menu = screen.getByRole('menu', { name: 'Шаблоны' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Поток заявок', 'Охота за ликвидациями', 'Теханализ']);
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Поток заявок' }));
+
+    expect(screen.queryByRole('menu', { name: 'Шаблоны' })).toBeNull();
+    await waitFor(() => expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'CVD', 'OI']));
+    expect(within(controls).getByRole('button', { name: /^Индикаторы/ })).toHaveTextContent(
+      'Индикаторы · 4',
+    );
+  });
+
+  it('closes the menu of templates by Escape without a change', async () => {
+    putIndicators('volume', 'atr');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const controls = await screen.findByRole('toolbar', { name: 'Управление графиком' });
+    await userEvent.click(within(controls).getByRole('button', { name: 'Шаблон' }));
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('menu', { name: 'Шаблоны' })).toBeNull();
+    expect(within(controls).getByRole('button', { name: /^Индикаторы/ })).toHaveTextContent(
+      'Индикаторы · 2',
+    );
   });
 
   // Scenario «Пять индикаторов».
@@ -4920,6 +4968,97 @@ describe('the panel «OI свечами»', () => {
     expect(within(panel).queryByRole('alert')).toBeNull();
   });
 
+  // Change redesign-pair-page, task 11.9: the caption of «OI свечами» — the close of the last candle and its change.
+  it('writes the close of the last candle of open interest and its change in its caption', async () => {
+    putIndicators('volume', 'interest-candles');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': chartWithLast(100, 100),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestWithLast({
+        value: 11_400_000,
+        open: 11_350_000,
+        high: 11_400_000,
+        low: 11_350_000,
+      }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(oiCandles()).toHaveLength(499));
+    expect(drawn.paneLabels[2]).toBe('OI свечами · 1.14 млрд $ · изменение за свечу +0.4 %');
+  });
+
+  // Scenarios «Рост за свечу» and «Падение за свечу» of «Изменение OI»: the close over the open of a candle of OI.
+  it('draws the change of the open interest of every candle as a bar, green up and red down', async () => {
+    putIndicators('volume', 'interest-change');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': chartWithLast(100, 100),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestWithLast({
+        value: 11_400_000,
+        open: 11_000_000,
+        high: 11_600_000,
+        low: 10_800_000,
+      }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const bars = () =>
+      (drawn.series['interest-change'] as { time: number; value: number; color: string }[]) ?? [];
+    await waitFor(() => expect(bars()).toHaveLength(499));
+    const last = bars().at(-1)!;
+    expect(last.time).toBe((fourteen - hour) / 1000);
+    expect(last.value).toBeCloseTo(3.636, 2);
+    expect(last.color).toBe(chartColors.up);
+    expect(bars().map((bar) => bar.time)).not.toContain((fourteen - 2 * hour) / 1000);
+    expect(drawn.paneLabels[2]).toBe('Изменение OI · +3.6 %');
+    expect(panelNames()).toEqual(['Объём', 'Изменение OI']);
+  });
+
+  it('draws a fall of the open interest red', async () => {
+    putIndicators('volume', 'interest-change');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': chartWithLast(100, 100),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestWithLast({
+        value: 11_200_000,
+        open: 11_400_000,
+        high: 11_400_000,
+        low: 11_200_000,
+      }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const bars = () =>
+      (drawn.series['interest-change'] as { value: number; color: string }[]) ?? [];
+    await waitFor(() => expect(bars()).toHaveLength(499));
+    expect(bars().at(-1)!.value).toBeCloseTo(-1.754, 2);
+    expect(bars().at(-1)!.color).toBe(chartColors.down);
+    expect(drawn.paneLabels[2]).toBe('Изменение OI · −1.8 %');
+  });
+
+  // Spec «Изменение OI»: the panel counts in the limit of eight.
+  it('counts «Изменение OI» in the limit of eight panels', async () => {
+    putIndicators(
+      'volume',
+      'delta',
+      'cvd',
+      'interest',
+      'interest-candles',
+      'funding',
+      'longs',
+      'liquidations',
+    );
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Индикаторы/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Индикаторы' });
+    await userEvent.click(
+      within(within(dialog).getByRole('listitem', { name: 'Изменение OI' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    );
+
+    expect(dialog).toHaveTextContent('не больше восьми');
+  });
+
   // Spec market-overview «OI и фандинг под графиком»: the line of OI draws the close, as before.
   it('leaves the line «OI» drawn from the closes', async () => {
     putIndicators('volume', 'interest', 'interest-candles');
@@ -4955,7 +5094,23 @@ describe('the panel «Прогнозная ставка фандинга»', () 
       { time: (fourteen - hour) / 1000, value: 0.000081 },
     ]);
     expect(drawn.lines.map((line) => line.price)).toEqual([0]);
-    expect(drawn.paneLabels[2]).toBe('Прогнозная ставка фандинга · 0.0081 %');
+    expect(drawn.paneLabels[2]).toBe('Прогнозная ставка фандинга · +0.0081 % · точки — выплаты');
+  });
+
+  // Change redesign-pair-page, task 11.9: scenario «Точка выплаты» — dots on the line at the candles of the payments.
+  it('puts dots on the line at the candles a payment fell in', async () => {
+    putIndicators('volume', 'funding-rate');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values()).toHaveLength(500));
+    const dots = drawn.series['funding-rate#2'] as { time: number; value: number }[];
+    expect(dots).toHaveLength(Math.ceil((500 - 2) / 8));
+    expect(dots.at(-1)).toEqual({ time: (fourteen - 2 * hour) / 1000, value: 0.00005 });
+    expect(drawn.seriesOptions['funding-rate#2']).toMatchObject({
+      lineVisible: false,
+      pointMarkersVisible: true,
+    });
   });
 
   // Review of group 7: the scale of rates near 0.0001 has its labels, as that of the payments.
