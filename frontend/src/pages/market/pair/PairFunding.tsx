@@ -297,7 +297,9 @@ export function PairFunding({ symbol }: { readonly symbol: string }) {
   const read = useQuery({
     queryKey: ['pair-funding', symbol],
     queryFn: () => getPairFunding(symbol),
-    refetchInterval: marketRefreshMs,
+    // The funding the service still loads is asked again in 5 seconds, as the payments are (review of the stand).
+    refetchInterval: (query) =>
+      query.state.data?.loading === true ? loadingRetryMs : marketRefreshMs,
   });
   const funding = read.isError ? undefined : read.data;
   if (funding === undefined) {
