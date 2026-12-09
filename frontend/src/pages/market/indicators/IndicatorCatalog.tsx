@@ -113,8 +113,9 @@ export function Catalog({
         aria-label={entry.name}
         className="flex flex-col border-t border-line/60 text-[13px]"
       >
-        <div className="flex h-[30px] items-center gap-3">
-          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+        <div className="flex min-h-[30px] items-center gap-3 py-1">
+          {/* A long name is seen whole, on a second line (defect 10 of the stand). */}
+          <span className="min-w-0 flex-1 break-words">{entry.name}</span>
           <span className="w-14 text-[11px] text-muted">{placeWords[entry.place]}</span>
           <span className="flex w-[148px] items-center justify-end gap-1">
             {entry.later !== undefined ? (
