@@ -135,18 +135,9 @@ const band = (
   make: (chart, pane, title) => ({
     series: [
       line(chart, pane, { color, format: scalePrice, title }),
-      line(chart, pane, {
-        color: lineColor.band,
-        format: scalePrice,
-        title: `${title} верх`,
-        lastValue: false,
-      }),
-      line(chart, pane, {
-        color: lineColor.band,
-        format: scalePrice,
-        title: `${title} низ`,
-        lastValue: false,
-      }),
+      // The edges without a title: the library writes a title on the scale whether or not the last value is.
+      line(chart, pane, { color: lineColor.band, format: scalePrice, lastValue: false }),
+      line(chart, pane, { color: lineColor.band, format: scalePrice, lastValue: false }),
     ],
   }),
   points: (data, params) => {

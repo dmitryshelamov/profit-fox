@@ -235,6 +235,7 @@ vi.mock('lightweight-charts', async () => {
       // panel is added and taken off as the library does (change redesign-pair-page, task 2.4): a pane by `addPane` or by
       // a series given the index past the last pane, and `removePane` takes the pane off with its series.
       const paneList: FakePane[] = [];
+      let lastTitle: { title: string; after: number } | null = null;
       const series = new Set<{ self: object | null; pane: FakePane | null; key: string }>();
       const paneOf = (pane: FakePane) =>
         guarded(
@@ -285,13 +286,26 @@ vi.mock('lightweight-charts', async () => {
             const onPane = pane === undefined || pane === 0 ? null : paneList[pane]!;
             // A line with a title is a technical indicator (change redesign-pair-page): over the candles kept by its title,
             // in a panel by the name of the panel and its title.
+            // A line over the candles without a title, made after a titled one, is kept by that title and its number: the
+            // edges of a band.
             const paneName = onPane === null ? null : (onPane.name ?? paneNames[pane!]!);
+            const titled = options?.title !== undefined;
+            if (paneName === null && titled) {
+              lastTitle = { title: options.title!, after: 0 };
+            }
+
             const key =
               paneName === null
-                ? (options?.title ?? type)
-                : options?.title === undefined
-                  ? paneName
-                  : `${paneName}:${options.title}`;
+                ? titled
+                  ? options.title!
+                  : type === 'Line' &&
+                      lastTitle !== null &&
+                      options?.crosshairMarkerVisible !== false
+                    ? `${lastTitle.title}:${(lastTitle.after += 1)}`
+                    : type
+                : titled
+                  ? `${paneName}:${options.title}`
+                  : paneName;
             // A series not shown holds the empty points of the time scale after the last candle (task 20.2).
             if (options?.visible === false) {
               const slots = {
