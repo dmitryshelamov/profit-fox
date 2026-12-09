@@ -4397,7 +4397,7 @@ describe('the tab «Спот и монета» of a pair', () => {
           fail ? json({ title: 'сервис данных не ответил' }, 502) : json(spotOf()),
       });
       renderApp('/market/SOLUSDT?tab=spot');
-      await waitFor(() => expect(tableRows()).toHaveLength(3));
+      await waitFor(() => expect(tableRows()).toHaveLength(11));
 
       fail = true;
       await act(() => vi.advanceTimersByTimeAsync(15_000));
