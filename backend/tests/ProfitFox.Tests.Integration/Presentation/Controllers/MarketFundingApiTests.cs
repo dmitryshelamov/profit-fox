@@ -84,6 +84,27 @@ public sealed class MarketFundingApiTests
         Assert.That(items.Select(item => item.GetProperty("time").GetInt64()), Is.Ordered.Descending);
         Assert.That((first.GetProperty("page").GetInt32(), first.GetProperty("pageSize").GetInt32(), first.GetProperty("hasMore").GetBoolean()), Is.EqualTo((1, 50, true)));
         Assert.That(second.GetProperty("items")[0].GetProperty("time").GetInt64(), Is.EqualTo(items[^1].GetProperty("time").GetInt64() - (long)TimeSpan.FromHours(8).TotalMilliseconds));
+        // Change redesign-pair-page, task 11.3: «Колонки таблицы выплат». The payment of 08:00 is one of 0.0006 or 0.0001;
+        // its rate of a year is by the step of 8 hours, its 7 days hold seven of 0.0006 and fourteen of 0.0001.
+        double rate = items[0].GetProperty("rate").GetDouble();
+        Assert.That(items[0].GetProperty("annual").GetDouble(), Is.EqualTo(rate * 8760 / 8).Within(1e-9));
+        Assert.That(items[0].GetProperty("accumulated7d").GetDouble(), Is.EqualTo((7 * 0.0006) + (14 * 0.0001)).Within(1e-12));
+        Assert.That(items[0].GetProperty("price").ValueKind, Is.EqualTo(JsonValueKind.Number));
+    }
+
+    // Change redesign-pair-page, task 11.3: «График выплат» — the payments of 30 days with the sum of their 7 days.
+    [Test]
+    public async Task The_funding_has_the_payments_of_30_days_with_the_sum_of_their_7_days()
+    {
+        await using BenchTestApplication api = Api();
+
+        JsonElement answer = await Answer(api, "/api/market/pairs/SOLUSDT/funding");
+
+        JsonElement[] recent = [.. answer.GetProperty("recent").EnumerateArray()];
+        Assert.That(recent, Has.Length.EqualTo(90));
+        Assert.That(recent.Select(payment => payment.GetProperty("time").GetInt64()), Is.Ordered.Ascending);
+        Assert.That(recent[^1].GetProperty("time").GetInt64(), Is.EqualTo(new DateTimeOffset(2026, 11, 30, 8, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds()));
+        Assert.That(recent.Select(payment => payment.GetProperty("accumulated7d").GetDouble()), Is.All.EqualTo((7 * 0.0006) + (14 * 0.0001)).Within(1e-12));
     }
 
     // Spec pair-indicators «Прогнозная ставка фандинга» over the API: the first page has the current candle too.

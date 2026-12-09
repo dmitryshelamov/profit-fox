@@ -256,7 +256,7 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That(first.Items.Select(item => item.Time), Is.EqualTo(payments.TakeLast(50).Reverse().Select(payment => payment.Time)));
         Assert.That(first.Items[0].Rate, Is.EqualTo(0.0001m));
         Assert.That(first.HasMore, Is.True);
-        Assert.That(history.Reads.Single(), Is.EqualTo(("payments", Now.AddSeconds(1).AddDays(-30), Now.AddSeconds(1))), "one window of 30 days holds the first page");
+        Assert.That(history.Reads.Single(read => read.Kind == "payments"), Is.EqualTo(("payments", Now.AddSeconds(1).AddDays(-30), Now.AddSeconds(1))), "one window of 30 days holds the first page");
     }
 
     [Test]
@@ -289,6 +289,113 @@ public sealed class GetPairFundingQueryHandlerTests
         await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
 
         Assert.That(history.Reads, Has.Count.GreaterThan(asked));
+    }
+
+    // Change redesign-pair-page, task 11.3: spec pair-funding-costs «График выплат», «Фандинг в ответе API» — the payments
+    // of the last 30 days, oldest first, each with the sum of the rates of the 7 days up to it, from the payments of the year.
+    [Test]
+    public async Task The_answer_has_the_payments_of_30_days_with_the_sum_of_their_7_days()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-40), 0.0001m));
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Recent, Has.Count.EqualTo(90));
+        Assert.That(funding.Recent.Select(payment => payment.Time), Is.Ordered.Ascending);
+        Assert.That(funding.Recent[0].Time, Is.GreaterThan(Now.AddDays(-30)));
+        Assert.That(funding.Recent[^1], Is.EqualTo(new FundingRecentInternal(Now.AddHours(-2), 0.0001m, 0.0021m)));
+        Assert.That(funding.Recent.Select(payment => payment.Accumulated7d), Is.All.EqualTo(0.0021m), "the 7 days before the oldest of the 30 are read too");
+        Assert.That(history.Reads, Has.Count.EqualTo(1));
+    }
+
+    // Scenario «Строка выплаты»: the rate of a year by the step to the payment before, the sum of the 7 days up to the
+    // payment and the open of the hourly candle of the hour of the payment.
+    [Test]
+    public async Task A_row_of_the_payments_has_its_rate_of_a_year_the_sum_of_its_7_days_and_the_price()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-20), 0.0001m);
+        payments[^1] = Payment(payments[^1].Time, 0.000184m);
+        var history = new FundingHistory(payments) { HourCandles = Hours(Now.AddDays(-30), Now) };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        FundingPaymentRowInternal newest = page!.Items[0];
+        Assert.That(newest.Time, Is.EqualTo(Now.AddHours(-2)));
+        Assert.That(newest.Rate, Is.EqualTo(0.000184m));
+        Assert.That(newest.Annual, Is.EqualTo(0.000184m * 8760 / 8));
+        Assert.That(newest.Accumulated7d, Is.EqualTo(0.000184m + (0.0001m * 20)));
+        Assert.That(newest.Price, Is.EqualTo(OpenOf(Now.AddHours(-2))));
+        Assert.That(page.Items[1].Accumulated7d, Is.EqualTo(0.0001m * 21));
+        Assert.That(history.Reads.Count(read => read.Kind == "candles-1h"), Is.EqualTo(1), "the candles of the page in one read");
+    }
+
+    // Scenario «Самая старая выплата»: the first payment of the history takes the step of the next one.
+    [Test]
+    public async Task The_oldest_payment_known_takes_the_step_of_the_next_one()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-6), 0.0001m), Payment(Now.AddHours(-2), 0.0001m)]) { HourCandles = Hours(Now.AddDays(-1), Now) };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(page!.Items.Select(item => item.Annual), Is.EqualTo(new decimal?[] { 0.0001m * 8760 / 4, 0.0001m * 8760 / 4 }));
+        Assert.That(page.Items[1].Accumulated7d, Is.EqualTo(0.0001m), "the start of the history sums what there is");
+    }
+
+    [Test]
+    public async Task A_single_payment_has_no_rate_of_a_year()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-2), 0.0001m)]) { HourCandles = Hours(Now.AddDays(-1), Now) };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(page!.Items.Single().Annual, Is.Null);
+    }
+
+    // Every page has the 7 days before its oldest row: the fifth page needs a window more than its 251 payments do.
+    [Test]
+    public async Task Every_page_has_the_sum_of_the_7_days_of_its_oldest_row()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-400 / 3.0).AddHours(1), 0.0001m);
+        var history = new FundingHistory(payments) { HourCandles = Hours(Now.AddDays(-140), Now) };
+        GetPairFundingPaymentsQueryHandler handler = PaymentsHandler(history);
+
+        for (int number = 1; number <= 7; number++)
+        {
+            PairFundingPaymentsInternal? page = await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", number), CancellationToken.None);
+
+            Assert.That(page!.Items.Select(item => item.Accumulated7d), Is.All.EqualTo(0.0021m), $"page {number}");
+            Assert.That(page.Items.Select(item => item.Annual), Is.All.EqualTo(0.0001m * 8760 / 8), $"page {number}");
+            Assert.That(page.Items.Select(item => item.Price), Is.All.Not.Null, $"page {number}");
+        }
+    }
+
+    // Scenario «Свечи нет».
+    [Test]
+    public async Task A_payment_without_its_hourly_candle_has_no_price()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-10), 0.0001m), Payment(Now.AddHours(-2), 0.0001m)]) { HourCandles = Hours(Now.AddHours(-5), Now) };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(page!.Items.Select(item => item.Price), Is.EqualTo(new decimal?[] { OpenOf(Now.AddHours(-2)), null }));
+    }
+
+    // The hour of a payment of now is not closed: its price is the open of its first minute.
+    [Test]
+    public async Task A_payment_of_the_current_hour_takes_the_open_of_its_first_minute()
+    {
+        DateTimeOffset payment = Now.AddHours(-2);
+        var clock = new FakeTimeProvider(payment.AddMinutes(10));
+        var history = new FundingHistory([Payment(payment.AddHours(-8), 0.0001m), Payment(payment, 0.0001m)])
+        {
+            HourCandles = Hours(payment.AddDays(-1), payment),
+            MinuteCandles = [Candle(payment, 250.5m), Candle(payment.AddMinutes(1), 251m)]
+        };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history, clock).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(page!.Items[0].Price, Is.EqualTo(250.5m));
+        Assert.That(page.Items[1].Price, Is.EqualTo(OpenOf(payment.AddHours(-8))));
     }
 
     // Scenario «Ставка растёт к выплате»: the last point of every candle, the current one of the first page too.
@@ -368,6 +475,29 @@ public sealed class GetPairFundingQueryHandlerTests
         return new GetPairChartFundingRateQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, clock, new AnswerMemory(clock));
     }
 
+    // The hourly candles closed in [from, to), each opening at 100 plus its hours since the epoch of the year, by 0.01.
+    private static List<HistoryCandle> Hours(DateTimeOffset from, DateTimeOffset to)
+    {
+        List<HistoryCandle> candles = [];
+        for (var time = new DateTimeOffset(from.UtcTicks - (from.UtcTicks % TimeSpan.TicksPerHour), TimeSpan.Zero); time + TimeSpan.FromHours(1) <= to; time += TimeSpan.FromHours(1))
+        {
+            candles.Add(Candle(time, OpenOf(time)));
+        }
+
+        return candles;
+    }
+
+    private static decimal OpenOf(DateTimeOffset hour)
+    {
+        return 100m + ((decimal)(hour - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)).TotalHours / 100m);
+    }
+
+    private static HistoryCandle Candle(DateTimeOffset open, decimal price)
+    {
+        string text = price.ToString(CultureInfo.InvariantCulture);
+        return new HistoryCandle(open, text, text, text, text, "1", null, null);
+    }
+
     private static HistoryPayment Payment(DateTimeOffset time, decimal rate)
     {
         return new HistoryPayment(time, rate.ToString(CultureInfo.InvariantCulture));
@@ -396,6 +526,10 @@ public sealed class GetPairFundingQueryHandlerTests
         public IReadOnlyList<FundingRatePoint> Rates { get; init; } = [];
 
         public IReadOnlyList<OpenInterestCandle> InterestCandles { get; init; } = [];
+
+        public IReadOnlyList<HistoryCandle> HourCandles { get; init; } = [];
+
+        public IReadOnlyList<HistoryCandle> MinuteCandles { get; init; } = [];
 
         public Exception? Failure { get; set; }
 
@@ -433,9 +567,12 @@ public sealed class GetPairFundingQueryHandlerTests
             return Task.FromResult(new RecentRead<OpenInterestCandle>(Loading: false, InterestCandles));
         }
 
+        // The newest `limit` candles closed by `before`, oldest first, as the service gives them.
         public Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
         {
-            throw new NotSupportedException();
+            Reads.Add(($"candles-{(interval == TimeSpan.FromHours(1) ? "1h" : interval == TimeSpan.FromMinutes(1) ? "1m" : interval.ToString())}", before - (interval * limit), before));
+            IReadOnlyList<HistoryCandle> candles = interval == TimeSpan.FromHours(1) ? HourCandles : interval == TimeSpan.FromMinutes(1) ? MinuteCandles : [];
+            return Task.FromResult(new RecentRead<HistoryCandle>(Loading: false, [.. candles.Where(candle => candle.OpenTime + interval <= before).OrderBy(candle => candle.OpenTime).TakeLast(limit)]));
         }
 
         public Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
