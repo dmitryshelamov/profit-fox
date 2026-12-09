@@ -484,6 +484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/spot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairSpot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/indicators": {
         parameters: {
             query?: never;
@@ -1555,6 +1571,16 @@ export interface components {
             /** Format: double */
             value: number | string;
         };
+        CoinInterestResponse: {
+            symbol: string;
+            quote: string;
+            /** Format: double */
+            coins: null | number | string;
+            /** Format: double */
+            usd: null | number | string;
+            /** Format: double */
+            share: null | number | string;
+        };
         CreateBacktestRequest: {
             strategy: null | string;
             /** Format: int32 */
@@ -2090,6 +2116,21 @@ export interface components {
             loading: boolean;
             openInterest: components["schemas"]["ChartPoint"][];
         };
+        PairSpotResponse: {
+            symbol: string;
+            loading: boolean;
+            spotSymbol: null | string;
+            /** Format: double */
+            basis: null | number | string;
+            /** Format: int64 */
+            basisMinute: null | number | string;
+            /** Format: double */
+            contractTurnover: null | number | string;
+            /** Format: double */
+            spotTurnover: null | number | string;
+            periods: components["schemas"]["SpotPeriodResponse"][];
+            interest: components["schemas"]["CoinInterestResponse"][];
+        };
         PairWindowResponse: {
             /** Format: int32 */
             minutes: number | string;
@@ -2566,6 +2607,15 @@ export interface components {
             latestVersion: null | number | string;
             parameters: components["schemas"]["SignalParameterResponse"][];
             output: null | string;
+        };
+        SpotPeriodResponse: {
+            /** Format: int32 */
+            hours: number | string;
+            /** Format: double */
+            contractNetBuys: null | number | string;
+            /** Format: double */
+            spotNetBuys: null | number | string;
+            leader: null | string;
         };
         StrategyIdeasRequest: {
             enabled: boolean;
@@ -4558,6 +4608,52 @@ export interface operations {
                     "text/plain": components["schemas"]["ErrorResponse"];
                     "application/json": components["schemas"]["ErrorResponse"];
                     "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairSpot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairSpotResponse"];
+                    "application/json": components["schemas"]["PairSpotResponse"];
+                    "text/json": components["schemas"]["PairSpotResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Bad Gateway */
