@@ -215,7 +215,9 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     ///     The last point of open interest of each of the <paramref name="count" /> intervals before <paramref name="before" />
     ///     with its own time, oldest first (change add-idea-score, design.md, decision 6): the warm-up of a graph with the node
     ///     «OI» sees the point a backtest sees. An interval without a point has none. Read as the candles are, in windows of at
-    ///     most <see cref="MaxLimit" /> intervals; one that is still loading makes the whole read so.
+    ///     most <see cref="MaxLimit" /> intervals; one that is still loading makes the whole read so. With
+    ///     <paramref name="steps" />, each attempt of each window runs under the limit of the page of a pair (change
+    ///     redesign-pair-page, review of group 8).
     /// </summary>
     public async Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
@@ -225,7 +227,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
         {
             DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
-            RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, start, end, steps: null, cancellation);
+            RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, start, end, steps, cancellation);
             if (read.Loading)
             {
                 return RecentRead<OpenInterestPoint>.StillLoading;

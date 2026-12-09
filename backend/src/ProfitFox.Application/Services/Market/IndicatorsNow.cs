@@ -64,7 +64,9 @@ public static class IndicatorsNow
     /// <summary>
     ///     The highs and lows of 1, 7 and 30 days of the closed hourly candles (spec «Ключевые уровни по свечам»), from the
     ///     highest down, with their distance from <paramref name="price" />; one price that is several of them is one level with
-    ///     all of them. A term the candles do not cover — a pair younger than it — has none.
+    ///     all of them. A term the history of the pair does not cover — a pair younger than it — has none: the history starts
+    ///     at <paramref name="since" />, the open of its first daily candle, or at the first hour without it, since an hour
+    ///     without trades has no candle.
     /// </summary>
     public static IReadOnlyList<KeyLevel> Levels(IReadOnlyList<ClosedCandle> hours, decimal price, DateTimeOffset? since = null)
     {
@@ -78,7 +80,7 @@ public static class IndicatorsNow
         foreach (int days in Terms)
         {
             DateTimeOffset start = end - (days * Day);
-            if (hours[0].OpenTime > start)
+            if ((since ?? hours[0].OpenTime) > start)
             {
                 continue;
             }
@@ -173,9 +175,22 @@ public static class IndicatorsNow
         return before is { Close: > 0 } ? (candles[^1].Close / before.Close) - 1 : null;
     }
 
+    /// <summary>
+    ///     The change of the pair less that of <c>BTCUSDT</c> over <paramref name="term" />, a fraction, both over one span
+    ///     (review of group 8): up to the last hour both have, from the close <paramref name="term" /> before it; null without
+    ///     one of them.
+    /// </summary>
     public static decimal? ChangeAgainst(IReadOnlyList<ClosedCandle> pair, IReadOnlyList<ClosedCandle> btc, TimeSpan term)
     {
-        throw new NotImplementedException();
+        if (pair.Count == 0 || btc.Count == 0)
+        {
+            return null;
+        }
+
+        DateTimeOffset end = pair[^1].CloseTime < btc[^1].CloseTime ? pair[^1].CloseTime : btc[^1].CloseTime;
+        decimal? pairChange = Change([.. pair.Where(candle => candle.CloseTime <= end)], term);
+        decimal? btcChange = Change([.. btc.Where(candle => candle.CloseTime <= end)], term);
+        return pairChange is { } a && btcChange is { } b ? a - b : null;
     }
 
     /// <summary>

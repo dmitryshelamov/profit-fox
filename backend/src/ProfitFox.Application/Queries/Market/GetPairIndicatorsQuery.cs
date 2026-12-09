@@ -26,7 +26,14 @@ public sealed record PairIndicatorsInternal(
     SmaOrder? Order,
     AgainstBtcInternal? AgainstBtc,
     decimal? Volatility,
-    decimal? InterestPlace);
+    decimal? InterestPlace)
+{
+    /// <summary>
+    ///     Whether the answer lacks the open interest of the year or the candles of <c>BTCUSDT</c>, which still load or failed:
+    ///     it is kept as briefly as a failure.
+    /// </summary>
+    public bool Partial { get; init; }
+}
 
 /// <summary>
 ///     RSI 14 of a timeframe: <c>1h</c>, <c>4h</c>, <c>1d</c> or <c>1w</c>.
