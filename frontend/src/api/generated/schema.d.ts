@@ -516,6 +516,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairFunding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/funding/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairFundingPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/funding-rate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartFundingRate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/liquidations": {
         parameters: {
             query?: never;
@@ -1809,6 +1857,22 @@ export interface components {
             place: string;
             conditions: components["schemas"]["FilterConditionDto"][];
         };
+        FundingPaymentResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            rate: number | string;
+        };
+        FundingPeriodResponse: {
+            /** Format: int32 */
+            days: number | string;
+            /** Format: double */
+            sum: number | string;
+            /** Format: int32 */
+            count: number | string;
+            /** Format: int32 */
+            coveredDays: number | string;
+        };
         HaltResponse: {
             /** Format: int64 */
             haltedAt: null | number | string;
@@ -1960,6 +2024,18 @@ export interface components {
         InstrumentResponse: {
             id: string;
             symbol: string;
+        };
+        InterestCandle: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            value: number | string;
+            /** Format: double */
+            open: number | string;
+            /** Format: double */
+            high: number | string;
+            /** Format: double */
+            low: number | string;
         };
         JsonElement: unknown;
         KeyLevelResponse: {
@@ -2135,6 +2211,12 @@ export interface components {
             /** Format: double */
             y: number | string;
         };
+        PairChartFundingRateResponse: {
+            symbol: string;
+            timeframe: string;
+            loading: boolean;
+            points: components["schemas"]["ChartPoint"][];
+        };
         PairChartLiquidationsResponse: {
             symbol: string;
             timeframe: string;
@@ -2154,6 +2236,29 @@ export interface components {
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
             historyEnd: boolean;
+        };
+        PairFundingPaymentsResponse: {
+            symbol: string;
+            loading: boolean;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["FundingPaymentResponse"][];
+            hasMore: boolean;
+        };
+        PairFundingResponse: {
+            symbol: string;
+            loading: boolean;
+            /** Format: double */
+            rate: null | number | string;
+            /** Format: int64 */
+            nextPayment: null | number | string;
+            /** Format: double */
+            stepHours: null | number | string;
+            periods: components["schemas"]["FundingPeriodResponse"][];
+            /** Format: double */
+            annual: null | number | string;
         };
         PairIndicatorsResponse: {
             symbol: string;
@@ -2187,7 +2292,7 @@ export interface components {
             symbol: string;
             timeframe: string;
             loading: boolean;
-            openInterest: components["schemas"]["ChartPoint"][];
+            openInterest: components["schemas"]["InterestCandle"][];
         };
         PairSpotResponse: {
             symbol: string;
@@ -4774,6 +4879,160 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairFunding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairFundingResponse"];
+                    "application/json": components["schemas"]["PairFundingResponse"];
+                    "text/json": components["schemas"]["PairFundingResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairFundingPayments: {
+        parameters: {
+            query?: {
+                page?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairFundingPaymentsResponse"];
+                    "application/json": components["schemas"]["PairFundingPaymentsResponse"];
+                    "text/json": components["schemas"]["PairFundingPaymentsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartFundingRate: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartFundingRateResponse"];
+                    "application/json": components["schemas"]["PairChartFundingRateResponse"];
+                    "text/json": components["schemas"]["PairChartFundingRateResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Bad Gateway */
