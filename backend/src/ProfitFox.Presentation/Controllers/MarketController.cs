@@ -205,6 +205,24 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     }
 
     /// <summary>
+    ///     The key levels and «Индикаторы сейчас» of the pair and the place of its open interest in its year (change
+    ///     redesign-pair-page, spec pair-summary «Обновление и ответ «Индикаторов сейчас»»): one answer, counted again at
+    ///     least every 5 minutes.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/indicators", Name = "GetPairIndicators")]
+    [ProducesResponseType<PairIndicatorsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairIndicatorsResponse>> Indicators(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<PairIndicatorsResponse>(async () => await sender.Send(new GetPairIndicatorsQuery(symbol), cancellation) is { } indicators
+            ? MarketResponses.Of(symbol, indicators)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
     ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
     ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
     ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.

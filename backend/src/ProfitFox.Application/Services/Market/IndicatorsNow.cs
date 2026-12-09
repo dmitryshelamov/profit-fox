@@ -1,3 +1,5 @@
+using FacioQuo.Stock.Indicators;
+
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.MarketData;
 
@@ -45,57 +47,236 @@ public enum SmaOrder
 /// </summary>
 public static class IndicatorsNow
 {
+    /// <summary>
+    ///     The period of RSI.
+    /// </summary>
     public const int RsiPeriod = 14;
 
+    /// <summary>
+    ///     The fewest hours both pairs have a change of for their correlation and beta.
+    /// </summary>
     public const int CommonHours = 240;
 
+    private static readonly int[] Terms = [1, 7, 30];
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+    private static readonly TimeSpan Day = TimeSpan.FromDays(1);
+
+    /// <summary>
+    ///     The highs and lows of 1, 7 and 30 days of the closed hourly candles (spec «Ключевые уровни по свечам»), from the
+    ///     highest down, with their distance from <paramref name="price" />; one price that is several of them is one level with
+    ///     all of them. A term the candles do not cover — a pair younger than it — has none.
+    /// </summary>
     public static IReadOnlyList<KeyLevel> Levels(IReadOnlyList<ClosedCandle> hours, decimal price)
     {
-        throw new NotImplementedException();
+        if (hours.Count == 0 || price <= 0)
+        {
+            return [];
+        }
+
+        DateTimeOffset end = hours[^1].CloseTime;
+        List<(decimal Price, LevelMark Mark)> marks = [];
+        foreach (int days in Terms)
+        {
+            DateTimeOffset start = end - (days * Day);
+            if (hours[0].OpenTime > start)
+            {
+                continue;
+            }
+
+            List<ClosedCandle> term = [.. hours.Where(candle => candle.OpenTime >= start)];
+            marks.Add((term.Max(candle => candle.High), new LevelMark(LevelSide.High, days)));
+            marks.Add((term.Min(candle => candle.Low), new LevelMark(LevelSide.Low, days)));
+        }
+
+        return
+        [
+            .. marks.GroupBy(mark => mark.Price)
+                .OrderByDescending(level => level.Key)
+                .Select(level => new KeyLevel(level.Key, (level.Key / price) - 1, [.. level.Select(mark => mark.Mark).OrderBy(mark => mark.Days)]))
+        ];
     }
 
+    /// <summary>
+    ///     RSI of the closes, smoothed by Wilder — the list of the package the node <c>rsi</c> counts with —, the last value;
+    ///     null for fewer than <paramref name="period" /> + 1 closes.
+    /// </summary>
     public static decimal? Rsi(IReadOnlyList<decimal> closes, int period = RsiPeriod)
     {
-        throw new NotImplementedException();
+        if (closes.Count <= period)
+        {
+            return null;
+        }
+
+        var list = new RsiList(period);
+        DateTime time = DateTime.UnixEpoch;
+        foreach (decimal close in closes)
+        {
+            list.Add(time, (double)close);
+            time = time.AddMinutes(1);
+        }
+
+        // As the node gives it: the double of the package as a decimal, none when it is not finite.
+        return list.Count > 0 && list[^1].Rsi is { } rsi && double.IsFinite(rsi) ? (decimal)rsi : null;
     }
 
+    /// <summary>
+    ///     The candles of 4 hours of the hourly ones, from 00:00 UTC: the high and the low of their hours, the close of the last
+    ///     one; the last candle as far as it went.
+    /// </summary>
     public static IReadOnlyList<ClosedCandle> FourHours(IReadOnlyList<ClosedCandle> hours)
     {
-        throw new NotImplementedException();
+        return Grouped(hours, candle => Floor(candle.OpenTime, TimeSpan.FromHours(4)), TimeSpan.FromHours(4));
     }
 
+    /// <summary>
+    ///     The candles of a week of the daily ones, from Monday UTC; the last week as far as it went.
+    /// </summary>
     public static IReadOnlyList<ClosedCandle> Weeks(IReadOnlyList<ClosedCandle> days)
     {
-        throw new NotImplementedException();
+        return Grouped(days, candle => Monday(candle.OpenTime), TimeSpan.FromDays(7));
     }
 
+    /// <summary>
+    ///     The mean of the last <paramref name="period" /> closes; null for fewer.
+    /// </summary>
     public static decimal? Sma(IReadOnlyList<decimal> closes, int period)
     {
-        throw new NotImplementedException();
+        return closes.Count < period ? null : closes.Skip(closes.Count - period).Average();
     }
 
+    /// <summary>
+    ///     The order of the price and the averages; null without one of them.
+    /// </summary>
     public static SmaOrder? Order(decimal price, decimal? sma50, decimal? sma200)
     {
-        throw new NotImplementedException();
+        if (sma50 is not { } fifty || sma200 is not { } twoHundred)
+        {
+            return null;
+        }
+
+        return price > fifty && fifty > twoHundred ? SmaOrder.Rising : price < fifty && fifty < twoHundred ? SmaOrder.Falling : SmaOrder.Mixed;
     }
 
+    /// <summary>
+    ///     The change of the close of the last candle from that of the last candle closed no later than
+    ///     <paramref name="term" /> before it, a fraction; null without one.
+    /// </summary>
     public static decimal? Change(IReadOnlyList<ClosedCandle> candles, TimeSpan term)
     {
-        throw new NotImplementedException();
+        if (candles.Count == 0)
+        {
+            return null;
+        }
+
+        DateTimeOffset start = candles[^1].CloseTime - term;
+        ClosedCandle? before = candles.LastOrDefault(candle => candle.CloseTime <= start);
+        return before is { Close: > 0 } ? (candles[^1].Close / before.Close) - 1 : null;
     }
 
+    /// <summary>
+    ///     The correlation and the beta of the hourly changes of a pair to those of <c>BTCUSDT</c> (spec «Пара против BTC»):
+    ///     over the hours both have a change of — a candle and the one an hour before —; null for fewer than
+    ///     <see cref="CommonHours" />.
+    /// </summary>
     public static (decimal? Correlation, decimal? Beta) AgainstBtc(IReadOnlyList<ClosedCandle> pairHours, IReadOnlyList<ClosedCandle> btcHours)
     {
-        throw new NotImplementedException();
+        Dictionary<DateTimeOffset, double> btc = HourlyChanges(btcHours);
+        List<(double Pair, double Btc)> common = [.. HourlyChanges(pairHours).Where(change => btc.ContainsKey(change.Key)).Select(change => (change.Value, btc[change.Key]))];
+        if (common.Count < CommonHours)
+        {
+            return (null, null);
+        }
+
+        double pairMean = common.Average(change => change.Pair);
+        double btcMean = common.Average(change => change.Btc);
+        double covariance = common.Sum(change => (change.Pair - pairMean) * (change.Btc - btcMean));
+        double pairSpread = common.Sum(change => Math.Pow(change.Pair - pairMean, 2));
+        double btcSpread = common.Sum(change => Math.Pow(change.Btc - btcMean, 2));
+        if (pairSpread == 0 || btcSpread == 0)
+        {
+            return (null, null);
+        }
+
+        return ((decimal)(covariance / Math.Sqrt(pairSpread * btcSpread)), (decimal)(covariance / btcSpread));
     }
 
+    /// <summary>
+    ///     The standard deviation of the daily changes of the last 30 days, of the population; null for fewer than 30 changes.
+    /// </summary>
     public static decimal? Volatility(IReadOnlyList<ClosedCandle> days)
     {
-        throw new NotImplementedException();
+        List<double> changes = [];
+        for (int index = Math.Max(1, days.Count - 30); index < days.Count; index++)
+        {
+            if (days[index - 1].Close > 0)
+            {
+                changes.Add((double)((days[index].Close / days[index - 1].Close) - 1));
+            }
+        }
+
+        if (changes.Count < 30)
+        {
+            return null;
+        }
+
+        double mean = changes.Average();
+        return (decimal)Math.Sqrt(changes.Sum(change => Math.Pow(change - mean, 2)) / changes.Count);
     }
 
+    /// <summary>
+    ///     The share of the daily values of open interest of the year the current one is over (spec «Место OI за год»): the
+    ///     last point is the current one, those before it the daily values; null for fewer than 30 of them.
+    /// </summary>
     public static decimal? InterestPlace(IReadOnlyList<OpenInterestPoint> days)
     {
-        throw new NotImplementedException();
+        if (days.Count < 31)
+        {
+            return null;
+        }
+
+        decimal current = days[^1].Value;
+        IReadOnlyList<OpenInterestPoint> year = [.. days.Take(days.Count - 1).TakeLast(365)];
+        return (decimal)year.Count(point => point.Value < current) / year.Count;
+    }
+
+    // The change of every hour that has the candle an hour before it.
+    private static Dictionary<DateTimeOffset, double> HourlyChanges(IReadOnlyList<ClosedCandle> hours)
+    {
+        Dictionary<DateTimeOffset, double> changes = [];
+        for (int index = 1; index < hours.Count; index++)
+        {
+            if (hours[index].OpenTime - hours[index - 1].OpenTime == Hour && hours[index - 1].Close > 0)
+            {
+                changes[hours[index].OpenTime] = (double)((hours[index].Close / hours[index - 1].Close) - 1);
+            }
+        }
+
+        return changes;
+    }
+
+    private static List<ClosedCandle> Grouped(IReadOnlyList<ClosedCandle> candles, Func<ClosedCandle, DateTimeOffset> open, TimeSpan length)
+    {
+        return
+        [
+            .. candles.GroupBy(open)
+                .OrderBy(group => group.Key)
+                .Select(group =>
+                {
+                    List<ClosedCandle> part = [.. group.OrderBy(candle => candle.OpenTime)];
+                    return new ClosedCandle(group.Key, group.Key + length, part[0].Open, part.Max(candle => candle.High), part.Min(candle => candle.Low), part[^1].Close, part.Sum(candle => candle.Volume));
+                })
+        ];
+    }
+
+    private static DateTimeOffset Floor(DateTimeOffset time, TimeSpan interval)
+    {
+        return new DateTimeOffset(time.UtcTicks - (time.UtcTicks % interval.Ticks), TimeSpan.Zero);
+    }
+
+    private static DateTimeOffset Monday(DateTimeOffset time)
+    {
+        DateTimeOffset day = Floor(time, Day);
+        int back = ((int)day.DayOfWeek + 6) % 7;
+        return day - (back * Day);
     }
 }

@@ -139,6 +139,28 @@ public static class MarketResponses
             chart.HistoryEnd);
     }
 
+    public static PairIndicatorsResponse Of(string symbol, PairIndicatorsInternal indicators)
+    {
+        return new PairIndicatorsResponse(
+            symbol,
+            indicators.Loading,
+            (double?)indicators.Price,
+            [.. indicators.Levels.Select(level => new KeyLevelResponse((double)level.Price, (double)level.Distance, [.. level.Marks.Select(mark => new LevelMarkResponse(mark.Side == LevelSide.High ? "high" : "low", mark.Days))]))],
+            [.. indicators.Rsi.Select(rsi => new RsiNowResponse(rsi.Timeframe, (double?)rsi.Value))],
+            indicators.Sma50 is { } fifty ? new AverageResponse((double)fifty.Value, (double)fifty.Distance) : null,
+            indicators.Sma200 is { } twoHundred ? new AverageResponse((double)twoHundred.Value, (double)twoHundred.Distance) : null,
+            indicators.Order switch
+            {
+                SmaOrder.Rising => "rising",
+                SmaOrder.Falling => "falling",
+                SmaOrder.Mixed => "mixed",
+                _ => null
+            },
+            indicators.AgainstBtc is { } btc ? new AgainstBtcResponse((double?)btc.Change7d, (double?)btc.Change30d, (double?)btc.Correlation, (double?)btc.Beta) : null,
+            (double?)indicators.Volatility,
+            (double?)indicators.InterestPlace);
+    }
+
     public static PairLongShortResponse Of(string symbol, PairLongShortInternal ratio)
     {
         return new PairLongShortResponse(
