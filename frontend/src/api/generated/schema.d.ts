@@ -1974,7 +1974,7 @@ export interface components {
         };
         PairWindowResponse: {
             /** Format: int32 */
-            hours: number | string;
+            minutes: number | string;
             /** Format: double */
             change: null | number | string;
             /** Format: double */
@@ -1984,9 +1984,12 @@ export interface components {
             /** Format: double */
             buyShare: null | number | string;
             /** Format: double */
+            netBuys: null | number | string;
+            /** Format: double */
             openInterestChange: null | number | string;
             /** Format: double */
             fundingSum: null | number | string;
+            status: null | string;
         };
         ParameterValueResponse: {
             name: string;
