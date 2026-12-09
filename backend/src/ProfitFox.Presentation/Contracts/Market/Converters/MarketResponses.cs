@@ -139,6 +139,24 @@ public static class MarketResponses
             chart.HistoryEnd);
     }
 
+    public static PairLongShortResponse Of(string symbol, PairLongShortInternal ratio)
+    {
+        return new PairLongShortResponse(
+            symbol,
+            ratio.Loading,
+            ratio.Last is { } last ? new LongShortPointResponse(last.Time.ToUnixTimeMilliseconds(), (double)last.Long, (double)last.Short) : null,
+            [.. ratio.Windows.Select(window => new LongShortWindowResponse(window.Minutes, (double?)window.Change))]);
+    }
+
+    public static PairChartLongShortResponse Of(string symbol, PairChartLongShortInternal ratio)
+    {
+        return new PairChartLongShortResponse(
+            symbol,
+            Timeframes.Name(ratio.Timeframe),
+            ratio.Loading,
+            [.. ratio.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Long))]);
+    }
+
     public static PairOpenInterestResponse Of(string symbol, PairOpenInterestInternal interest)
     {
         return new PairOpenInterestResponse(

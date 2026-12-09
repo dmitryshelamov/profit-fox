@@ -484,6 +484,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/long-short": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairLongShort"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/long-short": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartLongShort"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/live": {
         parameters: {
             query?: never;
@@ -1864,6 +1896,20 @@ export interface components {
             /** Format: int64 */
             updatedAt: number | string;
         };
+        LongShortPointResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: double */
+            long: number | string;
+            /** Format: double */
+            short: number | string;
+        };
+        LongShortWindowResponse: {
+            /** Format: int32 */
+            minutes: number | string;
+            /** Format: double */
+            change: null | number | string;
+        };
         LossLimitPreviewResponse: {
             /** Format: uuid */
             tradeId: string;
@@ -1958,6 +2004,12 @@ export interface components {
             /** Format: double */
             y: number | string;
         };
+        PairChartLongShortResponse: {
+            symbol: string;
+            timeframe: string;
+            loading: boolean;
+            points: components["schemas"]["ChartPoint"][];
+        };
         PairChartResponse: {
             symbol: string;
             timeframe: string;
@@ -1965,6 +2017,12 @@ export interface components {
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
             historyEnd: boolean;
+        };
+        PairLongShortResponse: {
+            symbol: string;
+            loading: boolean;
+            last: null | components["schemas"]["LongShortPointResponse"];
+            windows: components["schemas"]["LongShortWindowResponse"][];
         };
         PairOpenInterestResponse: {
             symbol: string;
@@ -4413,6 +4471,112 @@ export interface operations {
                     "text/plain": components["schemas"]["PairOpenInterestResponse"];
                     "application/json": components["schemas"]["PairOpenInterestResponse"];
                     "text/json": components["schemas"]["PairOpenInterestResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairLongShort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairLongShortResponse"];
+                    "application/json": components["schemas"]["PairLongShortResponse"];
+                    "text/json": components["schemas"]["PairLongShortResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartLongShort: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartLongShortResponse"];
+                    "application/json": components["schemas"]["PairChartLongShortResponse"];
+                    "text/json": components["schemas"]["PairChartLongShortResponse"];
                 };
             };
             /** @description Not Found */

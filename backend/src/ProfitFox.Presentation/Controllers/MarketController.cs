@@ -205,6 +205,45 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     }
 
     /// <summary>
+    ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
+    ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
+    ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/long-short", Name = "GetPairLongShort")]
+    [ProducesResponseType<PairLongShortResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairLongShortResponse>> LongShort(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<PairLongShortResponse>(async () => await sender.Send(new GetPairLongShortQuery(symbol), cancellation) is { } ratio
+            ? MarketResponses.Of(symbol, ratio)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
+    ///     The long/short ratio of the page of the chart with the same <paramref name="before" /> (change redesign-pair-page,
+    ///     spec pair-long-short «Доля лонгов по свечам»): the share of longs of every candle of the page.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/long-short", Name = "GetPairChartLongShort")]
+    [ProducesResponseType<PairChartLongShortResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartLongShortResponse>> ChartLongShort(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Answer<PairChartLongShortResponse>(async () => await sender.Send(new GetPairChartLongShortQuery(symbol, timeframe, end), cancellation) is { } ratio
+            ? MarketResponses.Of(symbol, ratio)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
     ///     The live candle of the pair on the timeframe as <c>text/event-stream</c> (spec market-overview «Живая свеча»): an
     ///     event <c>candle</c> with <see cref="LiveCandleResponse" /> no more than once a second and the closed candle at the
     ///     end of its window, until the page goes. A pair outside the set is 404 before the stream; a failure of the feed ends

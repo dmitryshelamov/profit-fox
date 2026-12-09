@@ -22,6 +22,13 @@ public sealed record PairChartResponse(
 public sealed record PairOpenInterestResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> OpenInterest);
 
 /// <summary>
+///     The long/short ratio of a page of the chart of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов по
+///     свечам»): the share of the accounts in a long, a fraction, one point a candle at its open, in milliseconds; none for a
+///     candle without a point; <see cref="Loading" /> while the service loads it.
+/// </summary>
+public sealed record PairChartLongShortResponse(string Symbol, string Timeframe, bool Loading, IReadOnlyList<ChartPoint> Points);
+
+/// <summary>
 ///     A closed candle of the chart of a pair. <see cref="BuyVolume" />: the volume the buyers started, null when the history
 ///     did not tell it.
 /// </summary>
