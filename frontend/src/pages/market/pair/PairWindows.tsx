@@ -172,13 +172,16 @@ export function PairWindows({
               {windows.map((window) => (
                 <Td
                   key={window.minutes}
-                  className={`text-right whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
+                  className={`text-right align-top whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
                 >
                   {row.text(window)}
+                  {/* «неполные» small on a second line under the number, so the table fits its block (defect 2). */}
                   {row.note?.(window) != null && (
                     <>
                       {' '}
-                      <span className="font-sans text-[10px] text-faint">{row.note(window)}</span>
+                      <span className="block font-sans text-[10px] leading-3 text-faint">
+                        {row.note(window)}
+                      </span>
                     </>
                   )}
                 </Td>
