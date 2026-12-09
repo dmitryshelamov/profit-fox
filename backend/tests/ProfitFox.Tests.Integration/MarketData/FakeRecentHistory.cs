@@ -100,13 +100,14 @@ internal static class FakeRecentHistory
             }
 
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
+            (decimal High, decimal Low, decimal Close)? prices = data.PricesAt?.Invoke(id, open, step);
             candles.Add(new
             {
                 openTime = Text(open),
                 open = 100.5m,
-                high = 101m,
-                low = 100m,
-                close,
+                high = prices?.High ?? 101m,
+                low = prices?.Low ?? 100m,
+                close = prices?.Close ?? close,
                 volume,
                 turnover = volume * close,
                 buyVolume = volume * 0.48m

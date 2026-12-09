@@ -160,6 +160,13 @@ public sealed class FakeMarketData
     public Func<string, DateTimeOffset, string?>? CloseAt { get; set; }
 
     /// <summary>
+    ///     The high, the low and the close of a candle of an instrument by its id, open time and interval, when it gives them
+    ///     (change redesign-pair-page, task 8.3): a test makes the levels and the indicators of a pair with it, in the history
+    ///     and in the REST alike.
+    /// </summary>
+    public Func<string, DateTimeOffset, TimeSpan, (decimal High, decimal Low, decimal Close)?>? PricesAt { get; set; }
+
+    /// <summary>
     ///     The candles of the REST of recent history without trades, by instrument and open time (second round, finding 9):
     ///     the service covers them and gives no candle, as T-Invest gives none for a quiet window of a share.
     /// </summary>
