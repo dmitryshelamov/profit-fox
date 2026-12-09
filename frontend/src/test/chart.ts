@@ -46,6 +46,8 @@ export const drawn = {
   rightOffset: null as number | null,
   /** The margins of the price scales of the series by their type. */
   scaleMargins: {} as Record<string, unknown>,
+  /** How many times every series was given its data whole, by its name. */
+  given: {} as Record<string, number>,
   /** The primitives drawn by the series that are not lines of ideas, by the name of the series: the cloud of Ichimoku. */
   primitives: {} as Record<string, unknown>,
   /** How many series the last chart has now, those of the panes cut out without them included. */
@@ -105,6 +107,7 @@ export function resetDrawn(): void {
     paneLabels: [],
     rightOffset: null,
     scaleMargins: {},
+    given: {},
     primitives: {},
     liveSeries: 0,
     removedSeries: [],
@@ -135,4 +138,25 @@ export function clickChart(time: number): void {
   }
 
   drawn.click({ time });
+}
+
+/**
+ * The range of prices the scale of the series of `key` shows by itself: that of its data, widened by its
+ * `autoscaleInfoProvider` as the library asks it.
+ */
+export function priceRangeOf(key: string): { minValue: number; maxValue: number } | null {
+  const values = (drawn.series[key] ?? []).flatMap((point) => {
+    const value = (point as { value?: number }).value;
+    return value === undefined ? [] : [value];
+  });
+  const base = () =>
+    values.length === 0
+      ? null
+      : { priceRange: { minValue: Math.min(...values), maxValue: Math.max(...values) } };
+  const provider = drawn.seriesOptions[key]?.autoscaleInfoProvider as
+    | ((
+        original: typeof base,
+      ) => { priceRange: { minValue: number; maxValue: number } | null } | null)
+    | undefined;
+  return (provider === undefined ? base() : provider(base))?.priceRange ?? null;
 }

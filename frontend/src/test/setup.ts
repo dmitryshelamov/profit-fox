@@ -364,6 +364,7 @@ vi.mock('lightweight-charts', async () => {
                 }
 
                 drawn.series[key] = data;
+                drawn.given[key] = (drawn.given[key] ?? 0) + 1;
                 if (type === 'Candlestick') {
                   drawn.candles = data;
                   drawn.setData += 1;
@@ -559,8 +560,10 @@ vi.mock('lightweight-charts', async () => {
       (api: { fake: FakePane }, options: { lines?: { text: string }[] }) => {
         const pane = api.fake;
         const write = (next: { lines?: { text: string }[] }) => {
-          pane.label = (next.lines ?? []).map((line) => line.text).join(' ');
-          pane.name ??= panelNameOf(pane.label);
+          // The lines of a name written on a pane, one under another; none is no name.
+          const lines = (next.lines ?? []).map((line) => line.text);
+          pane.label = lines.length === 0 ? undefined : lines.join('\n');
+          pane.name ??= pane.label === undefined ? null : panelNameOf(pane.label);
           syncPanes(null);
         };
         write(options);
