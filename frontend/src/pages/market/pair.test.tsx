@@ -5487,7 +5487,7 @@ describe('the tab «Фандинг»', () => {
         'лонги платили шортам',
       ),
     );
-    expect(tile('За 7 дней')).toHaveTextContent('−11.2 % годовых');
+    expect(tile('За 7 дней')).toHaveTextContent('-11.2 % годовых');
   });
 
   // Scenario «Короткая история»: no rate of a year in a tile whose period the history does not cover.
@@ -5575,7 +5575,7 @@ describe('the tab «Фандинг»', () => {
         .map((header) => header.textContent),
     ).toEqual([expect.stringMatching(/^Время, /), 'Ставка', 'Годовых', 'Накоплено за 7 д', 'Цена']);
     expect(within(paymentRows()[1]!).getAllByRole('cell')[1]).toHaveTextContent('+0.0450 %');
-    expect(within(paymentRows()[2]!).getAllByRole('cell')[2]).toHaveTextContent('−4.4 %');
+    expect(within(paymentRows()[2]!).getAllByRole('cell')[2]).toHaveTextContent('-4.4 %');
     expect(within(paymentRows()[2]!).getAllByRole('cell')[2]).toHaveClass('text-err');
     expect(within(paymentRows()[1]!).getAllByRole('cell')[2]).toHaveClass('font-semibold');
     // Scenario «Свечи нет».
