@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text.Json;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Market;
+using ProfitFox.Tests.Shared.Logging;
 using ProfitFox.Tests.Integration.MarketData;
 
 namespace ProfitFox.Tests.Integration.Presentation.Controllers;
@@ -53,7 +55,52 @@ public sealed class MarketDataDownApiTests
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
         using var answer = JsonDocument.Parse(body);
         Assert.That(answer.RootElement.GetProperty("price").GetDouble(), Is.EqualTo(238.42));
-        Assert.That((await api.Http.GetAsync("/api/market/pairs/NOSUCHUSDT")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    // Review of the stand: a pair listed after the list read last, while the service does not answer, is not «Пары нет» —
+    // the service does not answer (502).
+    [Test]
+    public async Task A_symbol_the_list_read_last_does_not_have_is_502_while_the_catalog_does_not_answer()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var api = new BenchTestApplication(_market, time: clock);
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/NOSUCHUSDT")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "404 while the catalog answers");
+
+        _market.Data.Catalog = "not json";
+        clock.Advance(TimeSpan.FromHours(1));
+        HttpResponseMessage response = await api.Http.GetAsync("/api/market/pairs/NEWUSDT");
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+        Assert.That(answer.RootElement.GetProperty("detail").GetString(), Is.EqualTo("Сервис данных не отвечает"));
+    }
+
+    // Review of the stand: the journal tells a failed read of a route once a minute with its stack, not on every request.
+    [Test]
+    public async Task A_failed_read_is_written_to_the_journal_once_a_minute_for_each_route()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var log = new ListLogger();
+        await using var api = new BenchTestApplication(_market, time: clock, log: log);
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        _market.Data.LiquidationsFailure = true;
+        int Written() => log.Entries.Count(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("market-data service failed", StringComparison.Ordinal));
+
+        for (int request = 0; request < 5; request++)
+        {
+            Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/liquidations")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+            clock.Advance(TimeSpan.FromSeconds(6));
+        }
+
+        int liquidations = Written();
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/chart/liquidations?timeframe=1h")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+        int chart = Written();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/liquidations")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+
+        Assert.That(liquidations, Is.EqualTo(1), "five failures of one route in half a minute, one entry");
+        Assert.That(chart, Is.EqualTo(2), "another route has its own entry");
+        Assert.That(Written(), Is.EqualTo(3), "a minute later the route is written again");
     }
 
     // Defects 3a and 3b: a process that never read the catalog refuses, in Russian.

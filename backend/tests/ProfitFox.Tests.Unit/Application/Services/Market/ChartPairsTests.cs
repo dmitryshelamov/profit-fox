@@ -130,10 +130,12 @@ public sealed class ChartPairsTests
         catalog.Failure = new HistoryUnavailableException("The instrument catalog did not answer.");
         clock.Advance(TimeSpan.FromHours(2));
         Instrument? after = await pairs.Find("BTCUSDT", CancellationToken.None);
-        Instrument? unknown = await pairs.Find("NOSUCHUSDT", CancellationToken.None);
+        Exception? unknown = await Refusal(pairs.Find("NEWUSDT", CancellationToken.None));
 
         Assert.That(after, Is.EqualTo(before));
-        Assert.That(unknown, Is.Null, "a symbol the list read last does not have is not of the set");
+        // Review of the stand: a symbol the list read last does not have may be listed since — the service does not answer,
+        // the pair is not known to be absent.
+        Assert.That(unknown, Is.TypeOf<HistoryUnavailableException>(), "a symbol the list read last does not have is refused");
         Assert.That(catalog.Reads, Is.GreaterThanOrEqualTo(2), "the catalog is asked again");
         Assert.That(log.Entries.Where(entry => entry.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("list read"));
     }
