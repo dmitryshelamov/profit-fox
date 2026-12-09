@@ -138,7 +138,10 @@ function PeriodTile({
       <span className="text-[11px] text-faint">
         {paymentsWord(Number(period.count))}
         {/* A pair without a single payment covers no day: no «за 0 д» (review of group 7). */}
-        {covered > 0 && covered < days && ` · за ${covered} д`}
+        {/* Payments known and fewer days covered than the period: over how many days the sum is (review of the stand). */}
+        {Number(period.count) > 0 &&
+          covered < days &&
+          (covered === 0 ? ' · меньше суток' : ` · за ${covered} д`)}
       </span>
       {annual !== undefined && (
         <span className="text-[11px] text-faint">
