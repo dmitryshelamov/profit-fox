@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react';
-
 import type { ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
@@ -14,7 +12,7 @@ import type { ChartHistory } from './useChartHistory';
  * last open interest and payment with the failure of the open interest and its «Повторить».
  */
 export function ChartBlock({
-  children,
+  className = '',
   history,
   known,
   share,
@@ -27,7 +25,7 @@ export function ChartBlock({
   timeframe,
   onPick,
 }: {
-  readonly children?: ReactNode;
+  readonly className?: string;
   readonly history: ChartHistory;
   readonly known: boolean;
   readonly share: boolean;
@@ -55,8 +53,7 @@ export function ChartBlock({
   const lastPayment = history.funding.at(-1);
 
   return (
-    <section aria-label="График" className="flex flex-col gap-3">
-      {children}
+    <section aria-label="График" className={`flex min-w-0 flex-col gap-3 ${className}`}>
       {first.isError && (
         <p role="alert" className="text-err">
           Стенд не отдал свечи: {first.error.message}

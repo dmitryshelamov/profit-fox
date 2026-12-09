@@ -11,6 +11,7 @@ import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
 import { NoData } from './pair/NoData';
+import { PairColumn } from './pair/PairColumn';
 import { PairHeader } from './pair/PairHeader';
 import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
 import { PairWindows } from './pair/PairWindows';
@@ -87,7 +88,7 @@ export function PairPage({
 
   // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
   return (
-    <Page>
+    <Page wide>
       <PairHeader symbol={symbol} pair={pair.data} problem={pair.error?.message ?? null} />
       <PairBody
         key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
@@ -192,21 +193,11 @@ function PairBody({
 
   return (
     <>
-      <ChartBlock
-        history={history}
-        known={known}
-        share={share}
-        live={live.candle}
-        funding={fundingBars}
-        marks={marks}
-        lines={lines}
-        idea={idea}
-        pumps={pumps.data}
-        timeframe={timeframe}
-        // Only the chosen idea has marks: a click on one takes the choice off (task 2.3).
-        onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
-      >
+      {/* The chart with the column right of it, its row of controls over it (spec pair-page-layout «Части страницы пары»);
+          on a screen narrower than 1200 pixels the column stands under the chart («Узкий экран»). */}
+      <div className="grid grid-cols-1 gap-x-4 gap-y-3 min-[1200px]:grid-cols-[minmax(0,1fr)_300px]">
         <ChartControls
+          className="min-[1200px]:col-start-1 min-[1200px]:row-start-1"
           symbol={symbol}
           timeframe={timeframe}
           known={known}
@@ -215,7 +206,23 @@ function PairBody({
           live={live}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
         />
-      </ChartBlock>
+        <ChartBlock
+          className="min-[1200px]:col-start-1 min-[1200px]:row-start-2"
+          history={history}
+          known={known}
+          share={share}
+          live={live.candle}
+          funding={fundingBars}
+          marks={marks}
+          lines={lines}
+          idea={idea}
+          pumps={pumps.data}
+          timeframe={timeframe}
+          // Only the chosen idea has marks: a click on one takes the choice off (task 2.3).
+          onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
+        />
+        <PairColumn className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0" />
+      </div>
       {known && (
         // The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so
         // the chart stays as it is.

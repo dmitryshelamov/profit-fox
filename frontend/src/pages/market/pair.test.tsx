@@ -249,11 +249,11 @@ describe('the layout of the page of a pair', () => {
     routes();
     renderApp('/market/SOLUSDT');
 
-    const chart = await screen.findByRole('region', { name: 'График' });
+    const tabs = await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    const chart = screen.getByRole('region', { name: 'График' });
     const header = screen.getByLabelText('Шапка пары');
     const controls = screen.getByRole('toolbar', { name: 'Управление графиком' });
     const column = screen.getByRole('complementary', { name: 'Колонка пары' });
-    const tabs = screen.getByRole('tablist', { name: 'Вкладки пары' });
     const grid = chart.parentElement!;
 
     expect(column.parentElement).toBe(grid);
@@ -277,14 +277,15 @@ describe('the layout of the page of a pair', () => {
     routes();
     renderApp('/market/SOLUSDT');
 
-    const chart = await screen.findByRole('region', { name: 'График' });
+    const tabs = await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    const chart = screen.getByRole('region', { name: 'График' });
     const column = screen.getByRole('complementary', { name: 'Колонка пары' });
     const grid = chart.parentElement!;
 
     // Below 1200 pixels the grid has one column: the chart takes the whole width and the column stands under it.
     expect(grid).toHaveClass('grid', 'grid-cols-1');
     expect(column).toHaveClass('grid', 'grid-cols-3', 'min-[1200px]:grid-cols-1');
-    expect(follows(column, screen.getByRole('tablist', { name: 'Вкладки пары' }))).toBe(true);
+    expect(follows(column, tabs)).toBe(true);
   });
 
   // Scenario «Три блока».
