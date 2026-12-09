@@ -394,10 +394,12 @@ describe('the tabs of the page of a pair', () => {
   // Scenario «Ссылка на вкладку».
   it('opens the tab of the address', async () => {
     routes();
-    renderApp('/market/SOLUSDT?tab=liquidations');
+    const { history } = renderApp('/market/SOLUSDT?tab=liquidations');
 
-    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    // The tab is checked once the pair answered: it stays after the answer, not only before it.
+    await screen.findByLabelText('Цена');
     expect(openTab()).toHaveTextContent('Ликвидации');
+    expect(history.location.search).toContain('tab=liquidations');
     expect(screen.getByRole('tabpanel', { name: 'Ликвидации' })).toBeInTheDocument();
   });
 

@@ -261,10 +261,12 @@ describe('the layout of the page of a share of MOEX', () => {
 
   it('opens «Окна» of the address', async () => {
     routes(sber({ open: true, nextOpen: null }));
-    renderApp('/market/SBER?timeframe=4h&tab=windows');
+    const { history } = renderApp('/market/SBER?timeframe=4h&tab=windows');
 
+    // The tab is checked once the share answered: it stays after the answer, not only before it.
     await screen.findByLabelText('Название');
-    await waitFor(() => expect(openTab()).toBe('Окна'));
+    expect(openTab()).toBe('Окна');
+    expect(history.location.search).toContain('tab=windows');
   });
 
   // Scenario «Акция» of «Строка управления графиком».
