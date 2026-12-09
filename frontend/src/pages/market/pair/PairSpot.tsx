@@ -33,9 +33,12 @@ const periodNames: Readonly<Record<number, string>> = {
   525600: 'Год',
 };
 
-/** A change to the period before in whole percent with its sign, `0 %` for one that rounds to zero; a dash for none. */
+/**
+ * A change to the period before in whole percent with its sign, `0 %` for one that rounds to zero, `+999 %` or `-999 %`
+ * past 999 % by its size (spec «Изменение чистых покупок», mockup 42); a dash for none.
+ */
 function periodChangeText(value: Value): string {
-  return none(value) ? '—' : changeText(value, 0);
+  return none(value) ? '—' : changeText(Math.max(-9.99, Math.min(9.99, Number(value))), 0);
 }
 
 /** An amount of dollars: `3.1 млрд`, `98 млн`, `477`. */
