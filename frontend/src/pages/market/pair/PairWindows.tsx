@@ -166,13 +166,16 @@ export function PairWindows({
         <tbody>
           {rows.map((row) => (
             <Tr key={row.caption} className="h-9">
-              <th scope="row" className="pl-5 text-left font-normal whitespace-nowrap text-muted">
+              <th
+                scope="row"
+                className="py-2.5 pl-5 text-left align-top font-normal whitespace-nowrap text-muted"
+              >
                 {row.caption}
               </th>
               {windows.map((window) => (
                 <Td
                   key={window.minutes}
-                  className={`text-right align-top whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
+                  className={`py-2.5 text-right align-top whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
                 >
                   {row.text(window)}
                   {/* «неполные» small on a second line under the number, so the table fits its block (defect 2). */}
