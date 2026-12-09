@@ -341,10 +341,28 @@ describe('the layout of the page of a pair', () => {
     expect(follows(chart, screen.getByRole('tablist', { name: 'Вкладки пары' }))).toBe(true);
   });
 
-  // The sixth panel itself: «Ликвидации» and «Лонги, аккаунты» come with their panels (tasks 5.7, 6.6).
-  it.todo(
-    'keeps the height of the candles when the sixth panel is put under the chart (tasks 5.7, 6.6)',
-  );
+  // Scenario «Высота графика растёт с панелями» itself: the sixth panel, after the five of the set.
+  it('keeps the height of the candles and makes the page longer when the sixth panel is put under the chart', async () => {
+    putIndicators('volume', 'delta', 'interest', 'longs', 'funding');
+    routes();
+    renderApp('/market/SOLUSDT');
+    const chart = await screen.findByTestId('chart');
+    const height = () => parseFloat(chart.style.height);
+    await waitFor(() => expect(drawn.paneFactors).toHaveLength(6));
+    const before = height();
+
+    await openCatalog();
+    await userEvent.click(
+      within(screen.getByRole('listitem', { name: 'CVD' })).getByRole('button', {
+        name: 'Добавить',
+      }),
+    );
+
+    expect(drawn.paneFactors).toHaveLength(7);
+    expect(height()).toBe(before + 88);
+    expect(drawn.paneFactors[0]).toBe(4.5);
+    expect(follows(chart, screen.getByRole('tablist', { name: 'Вкладки пары' }))).toBe(true);
+  });
 
   // Scenario «Экран 1024 пикселя».
   it('puts the column under the chart on a screen narrower than 1200 pixels, its blocks in a row, the tabs under them', async () => {
