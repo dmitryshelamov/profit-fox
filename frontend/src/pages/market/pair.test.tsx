@@ -3082,3 +3082,47 @@ describe('the panels of data after a failure', () => {
     }
   });
 });
+
+// Change redesign-pair-page, review of group 6: spec pair-page-layout «Сбой одного источника» — a ratio of the pair that
+// failed shows nothing of before.
+describe('the long/short ratio of a pair that failed', () => {
+  it('puts dashes in the tile and the row of the windows and no row in the summary, the rest of the page as before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = false;
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT': () =>
+          json(pair('SOLUSDT', { price: 238.42, windows: windowsOfSol() })),
+        'GET /api/market/pairs/SOLUSDT/long-short': () =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : json(longShortOf(4)),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h&tab=windows');
+      const summaryRows = () =>
+        within(
+          within(screen.getByRole('complementary', { name: 'Колонка пары' })).getByRole('region', {
+            name: 'Сводка за 24 ч',
+          }),
+        )
+          .getAllByRole('term')
+          .map((term) => term.textContent);
+      await waitFor(() =>
+        expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('58 / 42 %'),
+      );
+      await waitFor(() => expect(summaryRows()).toContain('Лонги'));
+      expect(windowRow('Лонги, аккаунты')[0]).toBe('+2.1 п.п.');
+
+      fail = true;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      await waitFor(() => expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—'));
+      expect(summaryRows()).not.toContain('Лонги');
+      expect(summaryRows()).toContain('Цена');
+      expect(windowRow('Лонги, аккаунты')).toEqual(Array<string>(10).fill('—'));
+      expect(windowRow('Цена')[9]).toBe('+4.37 %');
+      expect(drawn.candles).toHaveLength(500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
