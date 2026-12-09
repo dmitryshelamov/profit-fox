@@ -68,6 +68,9 @@ function interestRoute(step = hour): FakeRoute {
       openInterest: candlesBefore(before, step, 500).map((candle) => ({
         time: candle.openTime,
         value: 24_000,
+        open: 24_000,
+        high: 24_000,
+        low: 24_000,
       })),
     });
   };
@@ -77,10 +80,11 @@ function interestRoute(step = hour): FakeRoute {
  * The long/short ratio of the window of a page of the chart (change redesign-pair-page): 58.12 % longs on every candle, but
  * 57.31 % on the last one.
  */
-function longShortChartRoute(step = hour): FakeRoute {
+function longShortChartRoute(step = hour, firstEnd: () => number = () => fourteen): FakeRoute {
   return (request) => {
     const query = new URL(request.url).searchParams;
-    const before = Number(query.get('before') ?? fourteen);
+    const end = query.get('before');
+    const before = end === null ? firstEnd() : Number(end);
     const candles = candlesBefore(before, step, 500);
     return json({
       symbol: 'SOLUSDT',
@@ -3129,6 +3133,39 @@ describe('the long/short ratio of a pair', () => {
     expect(drawn.lines.map((line) => line.price)).toEqual([50]);
   });
 
+  // Review of group 7 (a fix of the hook of group 6): the first page read again moved with the time keeps the points of the
+  // candles it no longer has, as the liquidations do.
+  it('keeps the points of the candles the first page read again no longer has', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let end = fourteen;
+      putIndicators('volume', 'longs');
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/long-short': longShortChartRoute(hour, () => end),
+      });
+      const firstPages = () =>
+        requests
+          .map((request) => new URL(request.url))
+          .filter(
+            (url) => url.pathname.endsWith('/chart/long-short') && !url.searchParams.has('before'),
+          ).length;
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+      const oldest = (fourteen - 500 * hour) / 1000;
+
+      end = fourteen + 2 * hour;
+      const asked = firstPages();
+      await act(() => vi.advanceTimersByTimeAsync(15_100));
+      await waitFor(() => expect(firstPages()).toBeGreaterThan(asked));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+
+      const times = (drawn.series.longs as { time: number }[]).map((point) => point.time);
+      expect(times).toContain(oldest);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // Scenario «Ранние страницы» for the panel of the ratio.
   it('reads the ratio of an earlier page of candles with the same end', async () => {
     putIndicators('volume', 'longs');
@@ -4455,49 +4492,143 @@ describe('the tab «Ликвидации»', () => {
 
 // Change redesign-pair-page, task 7.4: spec pair-indicators «OI свечами».
 describe('the panel «OI свечами»', () => {
-  // Scenario «Час из двенадцати точек»: the candle of open interest of the server in USDT on the close of the candle.
-  it('draws a candle of open interest on every candle with a point inside, in USDT', async () => {
-    putIndicators('volume', 'interest-candles');
-    routes([], {
-      'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) => {
-        const before = Number(new URL(request.url).searchParams.get('before') ?? fourteen);
-        const candles = candlesBefore(before, hour, 500);
-        return json({
-          symbol: 'SOLUSDT',
-          timeframe: '1h',
-          loading: false,
-          // The candle before the last has no point inside: it has no candle of open interest.
-          openInterest: candles
-            .filter((_, index) => index !== candles.length - 2)
-            .map((candle) => ({
-              time: candle.openTime,
-              value: 4_830_000,
-              open: 4_660_000,
-              high: 4_915_000,
-              low: 4_576_000,
-            })),
-        });
-      },
-    });
-    renderApp('/market/SOLUSDT?timeframe=1h');
-
-    await waitFor(() => expect(drawn.series['interest-candles']).toHaveLength(499));
-    const series = drawn.series['interest-candles'] as {
+  // The page of candles whose last candle opens at `open` and closes at `close`.
+  const chartWithLast =
+    (open: number, close: number): FakeRoute =>
+    (request) => {
+      const page = chartPage(request);
+      const last = page.candles.at(-1)!;
+      return json({
+        ...page,
+        candles: [
+          ...page.candles.slice(0, -1),
+          { ...last, open, close, high: Math.max(open, close) + 1, low: Math.min(open, close) - 1 },
+        ],
+      });
+    };
+  // The open interest of the page in coins: 1000 on every candle, `last` on the last one; the candle before the last has
+  // no point inside, so it has no candle of open interest.
+  const interestWithLast =
+    (last: { value: number; open: number; high: number; low: number }): FakeRoute =>
+    (request) => {
+      const before = Number(new URL(request.url).searchParams.get('before') ?? fourteen);
+      const candles = candlesBefore(before, hour, 500);
+      return json({
+        symbol: 'SOLUSDT',
+        timeframe: '1h',
+        loading: false,
+        openInterest: candles
+          .filter((_, index) => index !== candles.length - 2)
+          .map((candle, index, all) => ({
+            time: candle.openTime,
+            ...(index === all.length - 1
+              ? last
+              : { value: 1000, open: 1000, high: 1000, low: 1000 }),
+          })),
+      });
+    };
+  const oiCandles = () =>
+    drawn.series['interest-candles'] as {
       time: number;
       open: number;
       high: number;
       low: number;
       close: number;
     }[];
-    expect(series.at(-1)).toEqual({
-      time: (fourteen - hour) / 1000,
-      open: 4_660_000 * 236,
-      high: 4_915_000 * 236,
-      low: 4_576_000 * 236,
-      close: 4_830_000 * 236,
+
+  // Review of group 7: the open in USDT is the coins of the open times the open of the candle, the close the coins of the
+  // close times its close — 1000 coins through a candle from 100 to 110 grow from 100 000 to 110 000 $.
+  it('opens a candle of open interest on the open of its candle and closes it on the close', async () => {
+    putIndicators('volume', 'interest-candles');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': chartWithLast(100, 110),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestWithLast({
+        value: 1000,
+        open: 1000,
+        high: 1000,
+        low: 1000,
+      }),
     });
-    expect(series.map((point) => point.time)).not.toContain((fourteen - 2 * hour) / 1000);
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(oiCandles()).toHaveLength(499));
+    expect(oiCandles().at(-1)).toEqual({
+      time: (fourteen - hour) / 1000,
+      open: 100_000,
+      high: 110_000,
+      low: 100_000,
+      close: 110_000,
+    });
+    expect(oiCandles().map((point) => point.time)).not.toContain((fourteen - 2 * hour) / 1000);
     expect(drawn.candles).toHaveLength(500);
+  });
+
+  // Half a percent fewer coins while the price grows 1.7 %: the open interest in USDT grows, the candle is green.
+  it('draws a candle of open interest green when fewer coins are worth more', async () => {
+    putIndicators('volume', 'interest-candles');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart': chartWithLast(100, 101.7),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestWithLast({
+        value: 995,
+        open: 1000,
+        high: 1000,
+        low: 995,
+      }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(oiCandles()).toHaveLength(499));
+    const last = oiCandles().at(-1)!;
+    expect(last.open).toBeCloseTo(100_000, 6);
+    expect(last.close).toBeCloseTo(995 * 101.7, 6);
+    expect(last.high).toBeCloseTo(1000 * 101.7, 6);
+    expect(last.low).toBeCloseTo(100_000, 6);
+    expect(last.close).toBeGreaterThan(last.open);
+  });
+
+  // Scenario «Ранние страницы» for «OI свечами»: the open, the high and the low of an earlier page come through.
+  it('draws the candles of open interest of an earlier page', async () => {
+    putIndicators('volume', 'interest-candles');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(oiCandles()).toHaveLength(500));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    await waitFor(() => expect(oiCandles()).toHaveLength(1000));
+    expect(oiCandles()[0]).toEqual({
+      time: (fourteen - 1000 * hour) / 1000,
+      open: 24_000 * 235,
+      high: 24_000 * 236,
+      low: 24_000 * 235,
+      close: 24_000 * 236,
+    });
+  });
+
+  // Spec pair-indicators «Панель без данных» for «OI свечами».
+  it('keeps the panel in its place with the failure and «Повторить»', async () => {
+    let fail = true;
+    putIndicators('volume', 'interest-candles');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
+        fail ? json({ title: 'сервис данных не ответил' }, 502) : interestRoute()(request),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «OI свечами»' });
+    const alert = await within(panel).findByRole(
+      'alert',
+      { name: 'OI свечами графика' },
+      { timeout: 3_000 },
+    );
+    expect(alert).toHaveTextContent('Стенд не отдал OI: сервис данных не ответил');
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+    await waitFor(() => expect(oiCandles()).toHaveLength(500));
+    expect(within(panel).queryByRole('alert')).toBeNull();
   });
 
   // Spec market-overview «OI и фандинг под графиком»: the line of OI draws the close, as before.
@@ -4536,6 +4667,16 @@ describe('the panel «Прогнозная ставка фандинга»', () 
     ]);
     expect(drawn.lines.map((line) => line.price)).toEqual([0]);
     expect(drawn.paneLabels[2]).toBe('Прогнозная ставка фандинга · 0.0081 %');
+  });
+
+  // Review of group 7: the scale of rates near 0.0001 has its labels, as that of the payments.
+  it('gives its scale a step of a millionth', async () => {
+    putIndicators('volume', 'funding-rate');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values()).toHaveLength(500));
+    expect(drawn.seriesOptions['funding-rate']?.priceFormat).toMatchObject({ minMove: 0.000001 });
   });
 
   it('draws the rate of the current candle with the live candle', async () => {
@@ -4824,6 +4965,70 @@ describe('the tab «Фандинг»', () => {
 
     await screen.findByLabelText('Цена');
     await waitFor(() => expect(tab()).toHaveTextContent('данных нет'));
+  });
+
+  // Review of group 7: payments the service still loads are told so and asked again in 5 seconds.
+  it('says the payments load and asks them again in 5 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let loading = true;
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/funding/payments': (request) =>
+          loading
+            ? json({
+                symbol: 'SOLUSDT',
+                loading: true,
+                page: 1,
+                pageSize: 50,
+                items: [],
+                hasMore: false,
+              })
+            : paymentsRoute()(request),
+      });
+      const asked = () =>
+        requests.filter((request) => new URL(request.url).pathname.endsWith('/funding/payments'))
+          .length;
+      renderApp('/market/SOLUSDT?tab=funding');
+      await waitFor(() => expect(tab()).toHaveTextContent('Сервис данных догружает выплаты'));
+      expect(within(tab()).queryByRole('button', { name: 'Дальше' })).toBeNull();
+
+      const before = asked();
+      loading = false;
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+
+      expect(asked()).toBeGreaterThan(before);
+      await waitFor(() => expect(paymentRows()).toHaveLength(50));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('writes a rate of a year that rounds to zero as 0.00 %', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf({ annual: -0.0000001 })),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent(/^0\.00 %$/),
+    );
+  });
+
+  // Review of group 7: a pair without a single payment covers no day: «0 выплат» without «за 0 д».
+  it('writes «0 выплат» without «за 0 д» for a pair without payments', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          fundingOf({
+            annual: null,
+            periods: [1, 7, 30, 365].map((days) => ({ days, sum: 0, count: 0, coveredDays: 0 })),
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(tile('За год')).toHaveTextContent('0 выплат'));
+    expect(tile('За год')).not.toHaveTextContent('за 0 д');
   });
 
   it('says that the past payments do not tell the future ones', async () => {
