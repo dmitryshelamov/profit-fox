@@ -5009,7 +5009,22 @@ describe('the tab «Фандинг»', () => {
     );
   });
 
-  // Spec «Текущая ставка и шаг выплат»: with one payment known the step and the time to the payment are dashes.
+  // Scenario «Одна выплата и время в снимке»: the step is a dash, the time to the payment that of the snapshot.
+  it('puts a dash for the step and the time of the snapshot to the payment with one payment known', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf({ stepHours: null })),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('Ставка сейчас')).getByLabelText('Шаг')).toHaveTextContent('—'),
+    );
+    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent(
+      /^02:27:5\d$/,
+    );
+  });
+
+  // Scenario «Ни снимка, ни шага».
   it('puts dashes for the step and the time to the payment with one payment known', async () => {
     routes([], {
       'GET /api/market/pairs/SOLUSDT/funding': () =>
