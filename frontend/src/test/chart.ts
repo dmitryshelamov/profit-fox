@@ -46,6 +46,8 @@ export const drawn = {
   rightOffset: null as number | null,
   /** The margins of the price scales of the series by their type. */
   scaleMargins: {} as Record<string, unknown>,
+  /** The primitives drawn by the series that are not lines of ideas, by the name of the series: the cloud of Ichimoku. */
+  primitives: {} as Record<string, unknown>,
   /** How many series the last chart has now, those of the panes cut out without them included. */
   liveSeries: 0,
   /** The names of the series of the panels the last chart took off by `removeSeries`, in order. */
@@ -103,6 +105,7 @@ export function resetDrawn(): void {
     paneLabels: [],
     rightOffset: null,
     scaleMargins: {},
+    primitives: {},
     liveSeries: 0,
     removedSeries: [],
     slots: [],

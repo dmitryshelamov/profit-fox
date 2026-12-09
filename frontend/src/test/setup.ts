@@ -283,7 +283,15 @@ vi.mock('lightweight-charts', async () => {
             }
 
             const onPane = pane === undefined || pane === 0 ? null : paneList[pane]!;
-            const key = onPane === null ? type : (onPane.name ?? paneNames[pane!]!);
+            // A line with a title is a technical indicator (change redesign-pair-page): over the candles kept by its title,
+            // in a panel by the name of the panel and its title.
+            const paneName = onPane === null ? null : (onPane.name ?? paneNames[pane!]!);
+            const key =
+              paneName === null
+                ? (options?.title ?? type)
+                : options?.title === undefined
+                  ? paneName
+                  : `${paneName}:${options.title}`;
             // A series not shown holds the empty points of the time scale after the last candle (task 20.2).
             if (options?.visible === false) {
               const slots = {
@@ -298,7 +306,7 @@ vi.mock('lightweight-charts', async () => {
             // A line without the marker of the crosshair is a line of an open idea: kept apart from the series of the panels;
             // its title is that of the labels written at its end (task 19.14).
             const segment =
-              options?.title !== undefined || options?.crosshairMarkerVisible === false
+              options?.crosshairMarkerVisible === false
                 ? {
                     title: options.title ?? '',
                     color: options.color,
@@ -376,7 +384,10 @@ vi.mock('lightweight-charts', async () => {
                   if (segment !== null) {
                     segment.title = primitive.title ?? segment.title;
                     segment.labels = primitive.labels ?? [];
+                    return;
                   }
+
+                  drawn.primitives[key] = primitive;
                 },
               ),
               detachPrimitive: vi.fn(() => {

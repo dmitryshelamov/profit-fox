@@ -6,6 +6,7 @@ import { type ComponentProps, StrictMode } from 'react';
 import { drawn, nextFrame, resetDrawn } from '@/test/chart';
 
 import { defaultSet, type SetItem } from './indicators/catalog';
+import { macd, rsi, sma, supertrend } from './indicators/technical';
 import { PairChart } from './PairChart';
 
 const hour = 3_600_000;
@@ -415,5 +416,257 @@ describe('the panels of the chart of a pair by the set of indicators', () => {
 
     expect(height() - before).toBe(88);
     expect(candlesHeight(height())).toBeCloseTo(candlesBefore, 6);
+  });
+});
+
+// Change redesign-pair-page, task 3.3: spec pair-indicators «Технические индикаторы поверх свечей», «Технические
+// индикаторы панелями», «Подпись и снятие панели».
+describe('the technical indicators on the chart of a pair', () => {
+  const waves = Array.from({ length: 300 }, (_, index) => {
+    const close = 100 + 10 * Math.sin(index / 7) + index * 0.05;
+    return {
+      openTime: fourteen - (300 - index) * hour,
+      open: close - 0.4,
+      high: close + 1,
+      low: close - 1.2,
+      close,
+      volume: 1_000 + ((index * 37) % 500),
+      buyVolume: 500,
+    };
+  });
+  const bars = waves.map((candle) => ({ ...candle, time: candle.openTime }));
+  const closes = waves.map((candle) => candle.close);
+  const item = (id: string, params?: Record<string, number>, key = id): SetItem => ({
+    key,
+    id,
+    ...(params !== undefined ? { params } : {}),
+  });
+  const props = (
+    indicators: readonly SetItem[],
+    change: Partial<ComponentProps<typeof PairChart>> = {},
+  ): ComponentProps<typeof PairChart> => ({
+    candles: waves,
+    live: null,
+    interest: [],
+    funding: [],
+    marks: [],
+    selected: null,
+    lines: [],
+    onEdge: () => undefined,
+    onPick: () => undefined,
+    timeframe: '1h',
+    indicators,
+    ...change,
+  });
+  const valuesOf = (key: string) =>
+    (drawn.series[key] as { value: number }[]).map((point) => point.value);
+  const last = (values: readonly (number | null)[]) => values.at(-1)!;
+
+  // Scenario «Две средние».
+  it('draws two lines over the candles, «SMA 50» and «SMA 200»', () => {
+    render(
+      <PairChart
+        {...props([item('sma', { period: 50 }), item('sma', { period: 200 }, 'sma#2')])}
+      />,
+    );
+
+    expect(drawn.series['SMA 50']).toHaveLength(251);
+    expect(drawn.series['SMA 200']).toHaveLength(101);
+    expect(last(valuesOf('SMA 50'))).toBeCloseTo(last(sma(closes, 50))!, 9);
+    expect(drawn.seriesOptions['SMA 200']).toMatchObject({ title: 'SMA 200' });
+    expect(drawn.paneLabels).toEqual([undefined]);
+  });
+
+  it('draws every indicator over the candles with the parameters by default', () => {
+    render(
+      <PairChart
+        {...props(
+          ['sma', 'ema', 'bollinger', 'vwap', 'donchian', 'supertrend', 'sar', 'ichimoku'].map(
+            (id) => item(id),
+          ),
+        )}
+      />,
+    );
+
+    expect(Object.keys(drawn.series).sort()).toEqual(
+      [
+        'Candlestick',
+        'SMA 20',
+        'EMA 20',
+        'Боллинджер 20 2',
+        'Боллинджер 20 2 верх',
+        'Боллинджер 20 2 низ',
+        'VWAP',
+        'Дончиан 20',
+        'Дончиан 20 верх',
+        'Дончиан 20 низ',
+        'SuperTrend 10 3',
+        'Parabolic SAR 0.02 0.2',
+        'Tenkan 9',
+        'Kijun 26',
+        'Senkou A',
+        'Senkou B 52',
+        'Chikou 26',
+      ].sort(),
+    );
+    expect(drawn.paneLabels).toEqual([undefined]);
+  });
+
+  it('colors SuperTrend green while the trend is up and red while it is down', () => {
+    render(<PairChart {...props([item('supertrend')])} />);
+    const trend = supertrend(bars, 10, 3);
+    const points = drawn.series['SuperTrend 10 3'] as { value: number; color: string }[];
+
+    expect(points).toHaveLength(trend.value.filter((value) => value !== null).length);
+    const shift = trend.value.findIndex((value) => value !== null);
+    points.forEach((point, index) =>
+      expect(point.color).toBe(trend.up[shift + index] ? '#3FB37F' : '#E5484D'),
+    );
+  });
+
+  it('draws the spans of Ichimoku 26 candles past the last one, the cloud between them', () => {
+    render(<PairChart {...props([item('ichimoku')])} />);
+    const lastTime = waves.at(-1)!.openTime / 1000;
+
+    expect((drawn.series['Senkou A'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime + 26 * 3600,
+    );
+    expect((drawn.series['Senkou B 52'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime + 26 * 3600,
+    );
+    expect((drawn.series['Chikou 26'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime - 26 * 3600,
+    );
+    expect(drawn.primitives['Senkou A']).toBeDefined();
+  });
+
+  // Scenario «Живая свеча».
+  it('moves the last point of SMA with the price of the live candle', () => {
+    const { rerender } = render(<PairChart {...props([item('sma')])} />);
+    const lastCandle = waves.at(-1)!;
+    const live = (close: number) => ({
+      ...lastCandle,
+      openTime: lastCandle.openTime + hour,
+      close,
+      closed: false,
+      updatedAt: lastCandle.openTime + hour + 60_000,
+    });
+
+    rerender(<PairChart {...props([item('sma')], { live: live(120) })} />);
+    const first = last(valuesOf('SMA 20'));
+    rerender(<PairChart {...props([item('sma')], { live: live(140) })} />);
+
+    expect(drawn.series['SMA 20']).toHaveLength(282);
+    expect(last(valuesOf('SMA 20')) - first).toBeCloseTo(20 / 20, 9);
+    expect(last(valuesOf('SMA 20'))).toBeCloseTo(last(sma([...closes, 140], 20))!, 9);
+  });
+
+  it('counts the indicators again on an earlier page of candles', () => {
+    const { rerender } = render(
+      <PairChart {...props([item('sma'), item('rsi')], { candles: waves.slice(100) })} />,
+    );
+    expect(drawn.series['SMA 20']).toHaveLength(181);
+
+    rerender(<PairChart {...props([item('sma'), item('rsi')])} />);
+
+    expect(drawn.series['SMA 20']).toHaveLength(281);
+    expect(drawn.series['RSI 14']).toHaveLength(286);
+  });
+
+  // Scenario «Панель MACD».
+  it('draws in the panel of MACD its line, the signal and the bars of their difference, green over zero and red under', () => {
+    render(<PairChart {...props([item('macd')])} />);
+    const lines = macd(closes, 12, 26, 9);
+    const bars = drawn.series['MACD 12 26 9'] as { value: number; color: string }[];
+
+    expect(drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0])).toEqual([
+      'MACD 12 26 9',
+    ]);
+    expect(last(valuesOf('MACD 12 26 9:MACD'))).toBeCloseTo(last(lines.line)!, 9);
+    expect(last(valuesOf('MACD 12 26 9:Сигнал'))).toBeCloseTo(last(lines.signal)!, 9);
+    expect(bars).toHaveLength(lines.histogram.filter((value) => value !== null).length);
+    bars.forEach((bar) =>
+      expect(bar.color).toBe(bar.value >= 0 ? 'rgba(63, 179, 127, 0.5)' : 'rgba(229, 72, 77, 0.5)'),
+    );
+    expect(bars.some((bar) => bar.value < 0) && bars.some((bar) => bar.value > 0)).toBe(true);
+  });
+
+  // Scenario «Уровни RSI» and «Подпись RSI».
+  it('draws RSI with the marks of 30 and 70, its name with the period and its last value in the corner', () => {
+    render(<PairChart {...props([item('rsi')])} />);
+    const values = rsi(closes, 14);
+
+    expect(last(valuesOf('RSI 14'))).toBeCloseTo(last(values)!, 9);
+    expect(drawn.lines.map((line) => line.price).sort()).toEqual([30, 70]);
+    expect(drawn.paneLabels[1]).toBe(`RSI 14 · ${last(values)!.toFixed(1)}`);
+  });
+
+  it('draws Stochastic and Stoch RSI with the marks of 20 and 80, their %K and %D', () => {
+    render(<PairChart {...props([item('stochastic'), item('stoch-rsi')])} />);
+
+    expect(drawn.lines.map((line) => line.price).sort()).toEqual([20, 20, 80, 80]);
+    expect(drawn.series['Stochastic 14 3 3:%D']).toBeDefined();
+    expect(drawn.series['Stochastic 14 3 3']).toBeDefined();
+    expect(drawn.series['Stoch RSI 14 14 3 3:%D']).toBeDefined();
+  });
+
+  it('draws every panel with the parameters by default', () => {
+    render(
+      <PairChart
+        {...props(
+          [
+            'rsi',
+            'macd',
+            'stochastic',
+            'stoch-rsi',
+            'atr',
+            'adx',
+            'cci',
+            'mfi',
+            'obv',
+            'williams',
+            'roc',
+          ].map((id) => item(id)),
+        )}
+      />,
+    );
+
+    expect(drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0])).toEqual([
+      'RSI 14',
+      'MACD 12 26 9',
+      'Stochastic 14 3 3',
+      'Stoch RSI 14 14 3 3',
+      'ATR 14',
+      'ADX 14',
+      'CCI 20',
+      'MFI 14',
+      'OBV',
+      'Williams %R 14',
+      'ROC 12',
+    ]);
+    expect(drawn.series['ADX 14:+DI']).toBeDefined();
+    expect(drawn.series['ADX 14:−DI']).toBeDefined();
+  });
+
+  // Scenario «Период RSI» on the chart: the catalog changes the parameter (task 3.5).
+  it('counts RSI again with the period changed, its label «RSI 7»', () => {
+    const { rerender } = render(<PairChart {...props([item('rsi')])} />);
+
+    rerender(<PairChart {...props([item('rsi', { period: 7 })])} />);
+
+    expect(drawn.paneLabels[1]).toBe(`RSI 7 · ${last(rsi(closes, 7))!.toFixed(1)}`);
+    expect(drawn.series['RSI 14']).toBeUndefined();
+    expect(drawn.paneLabels).toHaveLength(2);
+  });
+
+  it('takes a line over the candles off with its series', () => {
+    const { rerender } = render(<PairChart {...props([item('bollinger'), item('sma')])} />);
+    const series = drawn.liveSeries;
+
+    rerender(<PairChart {...props([item('sma')])} />);
+
+    expect(drawn.series['Боллинджер 20 2']).toBeUndefined();
+    expect(drawn.series['SMA 20']).toHaveLength(281);
+    expect(drawn.liveSeries).toBe(series - 3);
   });
 });
