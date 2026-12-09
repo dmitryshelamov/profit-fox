@@ -7,19 +7,30 @@ import {
   fundingSumText,
   liquidationText,
   netBuysText,
-  pointsText,
   signTone,
   statusTone,
   statusWords,
 } from '../format';
-import { liquidationDayOf, liquidationNote } from './PairHeader';
+import { liquidationDayOf } from './PairHeader';
 
-/** A row of the summary: its caption, its words and their tone; a row without a value is not shown. */
+/**
+ * A row of the summary: its caption, its words and their tone, and the explanation under it, if any; a row without a value
+ * is not shown.
+ */
 interface SummaryRow {
   readonly caption: string;
   readonly text: string | null;
   readonly tone: string;
+  readonly note?: string | null;
 }
+
+/** What the crowd does by the status of the window of 24 hours (spec «Пояснения цены, лонгов и фандинга в сводке»). */
+const statusNotes: Readonly<Record<string, string>> = {
+  longsOpening: 'лонги набирают позиции',
+  shortsOpening: 'шорты набирают позиции',
+  shortsClosing: 'шорты закрывают позиции',
+  longsClosing: 'лонги закрывают позиции',
+};
 
 /** The window of 24 hours of the answer of a pair: what the summary reads; undefined without it. */
 export function dayWindowOf(pair: MarketPair | undefined) {
@@ -56,7 +67,12 @@ export function PairSummary({
   const share = pair.exchange === 'tinvest';
   const currency = share ? currencySign(pair.currency).trim() : '$';
   const rows: readonly SummaryRow[] = [
-    { caption: 'Цена', text: valueOf(day.change, changeText), tone: changeTone(day.change) },
+    {
+      caption: 'Цена',
+      text: valueOf(day.change, changeText),
+      tone: changeTone(day.change),
+      note: day.status == null ? null : (statusNotes[day.status] ?? null),
+    },
     ...(share
       ? []
       : [
@@ -70,11 +86,24 @@ export function PairSummary({
       caption: 'Чистые покупки',
       text: valueOf(day.netBuys, (value) => `${netBuysText(value)} ${currency}`),
       tone: signTone(day.netBuys),
+      note: buysNote(day.buyShare),
     },
     ...(share
       ? []
-      : [{ caption: 'Ликвидации', text: liquidationsText(liquidations), tone: 'text-text' }]),
-    { caption: 'Лонги', text: longsText(longShort, now), tone: 'text-text' },
+      : [
+          {
+            caption: 'Ликвидации',
+            text: liquidationsText(liquidations),
+            tone: 'text-text',
+            note: liquidationsNote(liquidations),
+          },
+        ]),
+    {
+      caption: 'Лонги',
+      text: longsText(longShort, now),
+      tone: 'text-text',
+      note: longsNote(longShort),
+    },
     ...(share
       ? []
       : [
@@ -82,6 +111,7 @@ export function PairSummary({
             caption: 'Фандинг, выплаты',
             text: valueOf(day.fundingSum, fundingSumText),
             tone: fundingSumText(day.fundingSum) === '0' ? 'text-faint' : 'text-warn',
+            note: fundingNote(day.fundingSum),
           },
         ]),
   ];
@@ -103,10 +133,16 @@ export function PairSummary({
         {shown.map((row) => (
           <div
             key={row.caption}
-            className="flex items-baseline justify-between gap-3 border-t border-line/60 py-1.5 text-[12px]"
+            className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 border-t border-line/60 py-1.5 text-[12px]"
           >
             <dt className="text-muted">{row.caption}</dt>
             <dd className={`font-mono ${row.tone}`}>{row.text}</dd>
+            {row.note != null && (
+              // The explanation, a quiet second line under the caption (mockup 34).
+              <dd aria-label="Пояснение" className="col-span-2 text-[11px] leading-4 text-faint">
+                {row.note}
+              </dd>
+            )}
           </div>
         ))}
       </dl>
@@ -115,8 +151,8 @@ export function PairSummary({
 }
 
 /**
- * The share of longs of the accounts of the last point with its change of a day: `58 % (+2.1 п.п.)`; null without a point
- * or with one older than 15 minutes, as the tile.
+ * The share of longs of the accounts of the last point: `58 %`; null without a point or with one older than 15 minutes,
+ * as the tile.
  */
 function longsText(ratio: PairLongShort | undefined, now: number): string | null {
   const last = ratio?.last ?? null;
@@ -124,12 +160,26 @@ function longsText(ratio: PairLongShort | undefined, now: number): string | null
     return null;
   }
 
-  const day = ratio?.windows.find((window) => Number(window.minutes) === 1440)?.change ?? null;
-  const share = `${Math.round(Number(last.long) * 100)} %`;
-  return day === null ? share : `${share} (${pointsText(day)})`;
+  return `${Math.round(Number(last.long) * 100)} %`;
 }
 
-/** The liquidations of the day with the share of longs: `10.0 млн $ · лонги 61 %`; null until they come. */
+/**
+ * Under the longs: «аккаунтов в лонге, сутки назад 54 %» — the last share less its change of the window of 24 hours —, or
+ * «аккаунтов в лонге» without that change.
+ */
+function longsNote(ratio: PairLongShort | undefined): string | null {
+  const last = ratio?.last ?? null;
+  if (last === null) {
+    return null;
+  }
+
+  const day = ratio?.windows.find((window) => Number(window.minutes) === 1440)?.change ?? null;
+  return day === null
+    ? 'аккаунтов в лонге'
+    : `аккаунтов в лонге, сутки назад ${Math.round((Number(last.long) - Number(day)) * 100)} %`;
+}
+
+/** The liquidations of the day: `10.0 млн $`, `0` for none; null until they come. */
 function liquidationsText(liquidations: PairLiquidations | undefined): string | null {
   const day = liquidationDayOf(liquidations);
   if (day === undefined) {
@@ -137,9 +187,55 @@ function liquidationsText(liquidations: PairLiquidations | undefined): string | 
   }
 
   const sum = Number(day.longs) + Number(day.shorts);
-  const note = liquidationNote(day);
-  const amount = sum === 0 ? '0' : `${liquidationText(sum)} $`;
-  return note === null ? amount : `${amount} · ${note}`;
+  return sum === 0 ? '0' : `${liquidationText(sum)} $`;
+}
+
+/**
+ * Under the liquidations: the shares of longs and shorts, «лонги 61 %, шорты 39 %», and «неполные» for a day heard not
+ * wholly; nothing for a day without liquidations.
+ */
+function liquidationsNote(liquidations: PairLiquidations | undefined): string | null {
+  const day = liquidationDayOf(liquidations);
+  const sum = day === undefined ? 0 : Number(day.longs) + Number(day.shorts);
+  if (day === undefined || sum === 0) {
+    return null;
+  }
+
+  const longs = Math.round((Number(day.longs) / sum) * 100);
+  const shares = `лонги ${longs} %, шорты ${100 - longs} %`;
+  return day.incomplete ? `${shares} · неполные` : shares;
+}
+
+/**
+ * Under the net buys: the share of buys of the window of 24 hours in whole percent and its word, chosen by the percent
+ * shown (spec «Пояснения покупок и ликвидаций в сводке»); nothing without the share.
+ */
+function buysNote(buyShare: number | string | null | undefined): string | null {
+  if (buyShare == null) {
+    return null;
+  }
+
+  const percent = Math.round(Number(buyShare) * 100);
+  const word =
+    percent >= 55
+      ? 'покупок заметно больше'
+      : percent > 50
+        ? 'покупок чуть больше продаж'
+        : percent === 50
+          ? 'поровну'
+          : percent > 45
+            ? 'продаж чуть больше покупок'
+            : 'продаж заметно больше';
+  return `покупки ${percent} % оборота · ${word}`;
+}
+
+/** Under the funding: who pays whom by the sign of the sum of the payments of the day; nothing for zero. */
+function fundingNote(sum: number | string | null | undefined): string | null {
+  if (sum == null || Number(sum) === 0) {
+    return null;
+  }
+
+  return Number(sum) > 0 ? 'лонги платят шортам' : 'шорты платят лонгам';
 }
 
 /** The words of a value, or null for an empty one: its row is not shown. */
