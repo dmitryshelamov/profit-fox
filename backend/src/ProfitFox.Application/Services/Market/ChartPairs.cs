@@ -1,5 +1,7 @@
 using System.Runtime.ExceptionServices;
 
+using Microsoft.Extensions.Logging;
+
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData;
@@ -29,8 +31,10 @@ namespace ProfitFox.Application.Services.Market;
 ///     unknown.
 ///     </para>
 /// </remarks>
-public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, PageReads? reads = null)
+public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, PageReads? reads = null, ILogger<ChartPairs>? logger = null)
 {
+    private readonly ILogger<ChartPairs>? _logger = logger;
+
     /// <summary>
     ///     How long the list read is kept.
     /// </summary>

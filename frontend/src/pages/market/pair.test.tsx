@@ -1684,7 +1684,35 @@ describe('the live candle', () => {
     );
   });
 
-  // Task 18.24: a closed candle missed while the stream was broken comes from the history read again.
+  // Defect 3c of the stand: the API ends a broken stream with its own event «error» and then the stream closes, so one
+  // stream tells two errors; it connects again once, not twice — not more than one connection in 2 seconds.
+  it('connects again once in 2 seconds when a broken stream tells its error twice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      routes();
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1));
+
+      for (let round = 0; round < 5; round++) {
+        const source = FakeEventSource.last();
+        act(() => {
+          source.send('error', { message: 'Сервис данных не отвечает' });
+          source.fail();
+        });
+        await act(() => vi.advanceTimersByTimeAsync(2_100));
+      }
+
+      expect(FakeEventSource.opened).toHaveLength(6);
+      // A late error of a stream closed before does not open another.
+      act(() => FakeEventSource.opened[0]!.fail());
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      expect(FakeEventSource.opened).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Task 18.24: a closed candle missed while the stream was broken comes from the history read again.  // Task 18.24: a closed candle missed while the stream was broken comes from the history read again.
   it('reads the history of the chart again after the stream connected again', async () => {
     const requests = routes();
     renderApp('/market/SOLUSDT?timeframe=1h');
