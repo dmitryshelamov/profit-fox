@@ -37,7 +37,7 @@ function lengthText(minutes: number): string {
  * The ten windows of 5 minutes to 24 hours of a pair (change redesign-pair-page, spec pair-windows «Таблица окон на
  * странице пары», mockup 34): the price, the turnover, the volume, the share of buys, the net buys, the open interest, the
  * liquidations, the longs, the funding paid and the status, from the same answer as the header. The liquidations and the
- * longs of the windows come with their data (groups 5 and 6) and stand with dashes until then. A share of MOEX has the
+ * longs of the windows come with their data (tasks 5.7, 6.6) and stand with dashes until then. A share of MOEX has the
  * rows of the price, the turnover, the volume, the share of buys and the net buys only; a snapshot without windows has no
  * table.
  */

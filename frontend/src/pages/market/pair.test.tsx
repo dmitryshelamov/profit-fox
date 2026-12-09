@@ -669,7 +669,7 @@ describe('the windows of a pair', () => {
       '+1.0 %',
       '-1.2 %',
     ]);
-    // The liquidations and the longs of the windows come with their data (groups 5 and 6).
+    // The liquidations and the longs of the windows come with their data (tasks 5.7, 6.6).
     expect(windowRow('Ликвидации лонгов, $')).toEqual(dashes);
     expect(windowRow('Ликвидации шортов, $')).toEqual(dashes);
     expect(windowRow('Лонги, аккаунты')).toEqual(dashes);
@@ -2640,7 +2640,7 @@ describe('the summary of 24 hours of a pair', () => {
       .getAllByRole('term')
       .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
 
-  // Scenario «Полная сводка», without the liquidations and the longs, which come in groups 5 and 6.
+  // Scenario «Полная сводка», without the liquidations and the longs, which come with tasks 5.7 and 6.6.
   it('shows the status of 24 hours and the rows of the price, the open interest, the net buys and the funding', async () => {
     windowRoutes(windowsOfSol());
     renderApp('/market/SOLUSDT');
@@ -2656,7 +2656,7 @@ describe('the summary of 24 hours of a pair', () => {
   });
 
   it.todo(
-    'shows the liquidations with the share of longs and the longs of the accounts (tasks 5.8, 6.7)',
+    'shows the liquidations with the share of longs and the longs of the accounts (tasks 5.7, 6.6)',
   );
 
   // Scenario «Статуса нет».

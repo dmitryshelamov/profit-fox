@@ -27,7 +27,7 @@ export function dayWindowOf(pair: MarketPair | undefined) {
  * mockup 34): the status of the window of 24 hours, or «без явного движения» without one, and the rows of the change of
  * the price, the change of the open interest, the net buys and the funding paid; a row whose value is empty is not shown.
  * It reads the window of the same answer as the header, so it is renewed with it. The rows of the liquidations and of the
- * longs come with their data (tasks 5.8, 6.7). A share of MOEX (spec pair-page-layout «Раскладка страницы акции») has the
+ * longs come with their data (tasks 5.7, 6.6). A share of MOEX (spec pair-page-layout «Раскладка страницы акции») has the
  * rows of the price and the net buys, and no status, which reads the open interest. Nothing without a window of 24 hours.
  */
 export function PairSummary({ pair }: { readonly pair: MarketPair }) {
