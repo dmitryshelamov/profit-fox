@@ -13,7 +13,7 @@ const loadingRetryMs = 5_000;
  * The long/short ratio of the pages of the chart of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов по
  * свечам»): the first page and every earlier page whose candles came, each asked with the same end as its candles
  * (spec pair-indicators «Ранние страницы»), only while the panel is on. A page the service still loads is asked again in
- * 5 seconds; a failed one is told, asked again by the next renewal of the page and at once by `retry` («Панель без
+ * 5 seconds; `read` once every page answered; a failed one is told, asked again by the next renewal of the page and at once by `retry` («Панель без
  * данных»).
  */
 export function useChartLongShort({
@@ -56,6 +56,8 @@ export function useChartLongShort({
   const failed = pages.filter((page) => page.isError);
   return {
     points,
+    // Every page asked answered, none still loading: an empty `points` then is a chart without the ratio.
+    read: enabled && pages.every((page) => page.data !== undefined && !page.data.loading),
     error: failed[0]?.error.message ?? null,
     retry: () => failed.forEach((page) => void page.refetch()),
   };

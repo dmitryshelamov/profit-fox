@@ -259,8 +259,14 @@ function PairBody({
           onRemove={(key) => setSet(removeIndicator(set, key))}
           longShort={{
             ...chartLongShort,
+            // The exchange tells no ratio of the pair (spec pair-long-short «Пара без доли лонгов»): no last point in the
+            // last day, and no point in the pages of the chart either — a feed silent for a day still has its history.
             none:
-              longShort !== undefined && !longShort.loading && (longShort.last ?? null) === null,
+              longShort !== undefined &&
+              !longShort.loading &&
+              (longShort.last ?? null) === null &&
+              chartLongShort.read &&
+              chartLongShort.points.length === 0,
           }}
           marks={marks}
           lines={lines}
