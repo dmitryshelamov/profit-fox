@@ -1112,8 +1112,9 @@ describe('the windows of a pair', () => {
     routes([], { 'GET /api/market/pairs/SOLUSDT': () => json({ status: 500 }, 500) });
     renderApp('/market/SOLUSDT?tab=windows');
 
-    const panel = await screen.findByRole('tabpanel', { name: 'Окна' });
-    // The page asks the pair once more after a failure (the retry of the queries), a second later.
+    // The page asks the pair once more after a failure (the retry of the queries), a second later; until then it shows that
+    // it loads, without the tabs (defect 11 of the stand).
+    const panel = await screen.findByRole('tabpanel', { name: 'Окна' }, { timeout: 3000 });
     await waitFor(() => expect(panel).toHaveTextContent('данных нет'), { timeout: 3000 });
     expect(screen.queryByRole('table', { name: 'Окна пары' })).toBeNull();
   });
