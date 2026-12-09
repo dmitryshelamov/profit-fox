@@ -196,16 +196,76 @@ public sealed class IndicatorsNowTests
         Assert.That(IndicatorsNow.AgainstBtc(Walk(moves, 2)[^241..], btc).Correlation, Is.Not.Null, "240 changes of 241 hours");
     }
 
-    // Spec «Пара против BTC»: the volatility is the standard deviation of the daily changes of 30 days.
+    // Spec «Пара против BTC»: the volatility is the standard deviation of the daily changes of 30 days times √365, a rate of
+    // a year (change redesign-pair-page, task 11.11).
     [Test]
-    public void The_volatility_is_the_deviation_of_the_daily_changes_of_30_days()
+    public void The_volatility_is_the_deviation_of_the_daily_changes_of_30_days_times_the_root_of_365()
     {
         decimal[] moves = [.. Enumerable.Range(0, 60).Select(index => index % 2 == 0 ? 0.03m : -0.01m)];
         List<ClosedCandle> days = Walk(moves, 1, Day);
 
         decimal? volatility = IndicatorsNow.Volatility(days);
 
-        Assert.That(Math.Round(volatility!.Value, 6), Is.EqualTo(0.02m), "changes of +3 % and −1 % around +1 %");
+        Assert.That(Math.Round(volatility!.Value, 6), Is.EqualTo(Math.Round(0.02m * (decimal)Math.Sqrt(365), 6)), "changes of +3 % and −1 % around +1 %");
+    }
+
+    // Scenario «Волатильность годовых»: a deviation of 3.87 % a day is 74 % a year.
+    [Test]
+    public void A_deviation_of_3_87_percent_a_day_is_74_percent_a_year()
+    {
+        decimal[] moves = [.. Enumerable.Range(0, 60).Select(index => index % 2 == 0 ? 0.0387m : -0.0387m)];
+
+        decimal? volatility = IndicatorsNow.Volatility(Walk(moves, 1, Day));
+
+        Assert.That(Math.Round(volatility!.Value * 100), Is.EqualTo(74m));
+    }
+
+    // Scenario «RSI дня высоко»: over 339 of the 365 values of the year.
+    [Test]
+    public void A_value_over_339_of_365_is_over_93_percent_of_the_year()
+    {
+        List<decimal> values = [.. Enumerable.Range(0, 400).Select(index => index < 400 - 365 ? 90m : 0m)];
+        for (int index = 400 - 365; index < 400 - 365 + 339; index++)
+        {
+            values[index] = 40m;
+        }
+
+        for (int index = 400 - 365 + 339; index < 399; index++)
+        {
+            values[index] = 70m;
+        }
+
+        values[^1] = 62.8m;
+
+        RsiPlace? place = IndicatorsNow.Place(values);
+
+        Assert.That(place, Is.EqualTo(new RsiPlace(339m / 365, 365)));
+        Assert.That(Math.Round(place!.Share * 100), Is.EqualTo(93m));
+    }
+
+    // Scenarios «RSI за неполный год» and «RSI меньше месяца».
+    [Test]
+    public void A_short_history_tells_its_days_and_one_shorter_than_30_has_no_place()
+    {
+        List<decimal> young = [.. Enumerable.Range(0, 120).Select(index => index < 96 ? 10m : 90m)];
+        young[^1] = 50m;
+
+        Assert.That(IndicatorsNow.Place(young), Is.EqualTo(new RsiPlace(96m / 120, 120)));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 29).Select(index => (decimal)index)]), Is.Null);
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 30).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(29m / 30, 30)));
+    }
+
+    // The daily RSI of every closed day the period allows, the last one that of the block.
+    [Test]
+    public void The_series_of_rsi_ends_with_the_rsi_of_the_block()
+    {
+        decimal[] moves = [.. Enumerable.Range(0, 500).Select(index => index % 3 == 0 ? 0.02m : -0.009m)];
+        List<decimal> closes = [.. Walk(moves, 1, Day).Select(candle => candle.Close)];
+
+        IReadOnlyList<decimal> series = IndicatorsNow.RsiSeries(closes);
+
+        Assert.That(series[^1], Is.EqualTo(IndicatorsNow.Rsi(closes)));
+        Assert.That(series, Has.Count.GreaterThanOrEqualTo(365));
     }
 
     // Scenario «Высокий OI»: over 343 of 365 daily values.

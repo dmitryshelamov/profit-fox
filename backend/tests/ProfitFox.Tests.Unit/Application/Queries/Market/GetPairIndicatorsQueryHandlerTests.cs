@@ -6,6 +6,7 @@ using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Queries.Market;
 using ProfitFox.Application.Services.Market;
+using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Tests.Unit.Application.Services.Market;
@@ -45,6 +46,13 @@ public sealed class GetPairIndicatorsQueryHandlerTests
         Assert.That(indicators.AgainstBtc.Change30d, Is.Not.Null, "the close of 30 days before is that of a day: 720 hours end short of it");
         Assert.That(indicators.Volatility, Is.Not.Null);
         Assert.That(indicators.InterestPlace, Is.Not.Null);
+        // Change redesign-pair-page, task 11.11: the place of the daily RSI in its year from the same 500 days, and the
+        // volatility of BTCUSDT from its candles already read.
+        List<decimal> days = [.. history.Closed("SOLUSDT-id", Day, 500, Now).Select(candle => decimal.Parse(candle.Close, CultureInfo.InvariantCulture))];
+        Assert.That(indicators.RsiPlace, Is.EqualTo(IndicatorsNow.Place(IndicatorsNow.RsiSeries(days))));
+        Assert.That(indicators.RsiPlace!.Days, Is.EqualTo(365));
+        List<ClosedCandle> btcDays = [.. history.Closed("BTCUSDT-id", Day, 500, Now).Select(candle => candle.ToClosedCandle(Day))];
+        Assert.That(indicators.BtcVolatility, Is.EqualTo(IndicatorsNow.Volatility(btcDays)));
         Assert.That(history.Asked, Is.EquivalentTo(new[]
         {
             ("SOLUSDT-id", "1h", 721), ("SOLUSDT-id", "1d", 500), ("SOLUSDT-id", "oi", 366),
@@ -91,6 +99,7 @@ public sealed class GetPairIndicatorsQueryHandlerTests
 
         Assert.That(indicators!.AgainstBtc, Is.Null);
         Assert.That(indicators.Volatility, Is.Not.Null);
+        Assert.That(indicators.BtcVolatility, Is.Null, "no line of BTC under its own");
         Assert.That(indicators.InterestPlace, Is.Not.Null);
     }
 
@@ -108,6 +117,8 @@ public sealed class GetPairIndicatorsQueryHandlerTests
 
         Assert.That(indicators!.AgainstBtc, Is.Null);
         Assert.That(indicators.InterestPlace, Is.Null);
+        Assert.That(indicators.BtcVolatility, Is.Null);
+        Assert.That(indicators.RsiPlace, Is.Not.Null);
         Assert.That(indicators.Rsi[0].Value, Is.Not.Null);
         Assert.That(history.Asked, Is.EquivalentTo(new[] { ("SBER-id", "share 1h", 721), ("SBER-id", "share 1d", 500) }));
     }
