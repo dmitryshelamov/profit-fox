@@ -83,7 +83,7 @@ internal sealed class GetPairSpotQueryHandler(
     {
         DateTimeOffset now = time.GetUtcNow();
         IReadSteps steps = (reads ?? new PageReads(time)).Of(symbol);
-        CoinInstruments? coin = await catalog.Coin(symbol, CancellationToken.None);
+        CoinInstruments? coin = (await catalog.Coins(CancellationToken.None)).Of(symbol);
         MarketPair? snapshot = (await market.FindAsync(symbol, CancellationToken.None))?.Pair;
         Instrument? spot = coin?.Spot;
         Instrument? usdc = coin?.UsdcPerpetual;

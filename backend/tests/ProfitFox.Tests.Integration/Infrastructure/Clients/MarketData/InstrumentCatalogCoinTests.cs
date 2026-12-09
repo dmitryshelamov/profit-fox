@@ -32,7 +32,7 @@ public sealed class InstrumentCatalogCoinTests
     [Test]
     public void The_usdt_perpetual_finds_the_spot_pair_and_the_usdc_perpetual_of_its_coin()
     {
-        CoinInstruments? coin = InstrumentCatalog.ParseCoin(Answer, "SOLUSDT");
+        CoinInstruments? coin = InstrumentCatalog.ParseCoins(Answer).Of("SOLUSDT");
 
         Assert.That(coin, Is.EqualTo(new CoinInstruments("SOL", new Instrument("spot-sol", "SOLUSDT"), new Instrument("usdc-sol", "SOLPERP"))));
     }
@@ -40,28 +40,28 @@ public sealed class InstrumentCatalogCoinTests
     [Test]
     public void A_coin_without_a_usdc_perpetual_has_its_spot_pair_only()
     {
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "XYZUSDT"), Is.EqualTo(new CoinInstruments("XYZ", new Instrument("spot-xyz", "XYZUSDT"), null)));
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("XYZUSDT"), Is.EqualTo(new CoinInstruments("XYZ", new Instrument("spot-xyz", "XYZUSDT"), null)));
     }
 
     [Test]
     public void A_coin_whose_spot_pair_is_delisted_has_no_spot()
     {
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "ABCUSDT"), Is.EqualTo(new CoinInstruments("ABC", null, null)));
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("ABCUSDT"), Is.EqualTo(new CoinInstruments("ABC", null, null)));
     }
 
     // Decision 10: by the fields of the catalog — a contract of 1000 coins is another base coin than the coin of the spot.
     [Test]
     public void The_spot_pair_is_found_by_the_base_coin_not_by_the_symbol()
     {
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "1000PEPEUSDT")!.Spot, Is.Null);
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "ODDUSDT")!.Spot, Is.EqualTo(new Instrument("spot-odd", "ODDXUSDT")));
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("1000PEPEUSDT")!.Spot, Is.Null);
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("ODDUSDT")!.Spot, Is.EqualTo(new Instrument("spot-odd", "ODDXUSDT")));
     }
 
     [Test]
     public void A_symbol_that_is_no_usdt_perpetual_has_no_coin()
     {
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "SOLPERP"), Is.Null);
-        Assert.That(InstrumentCatalog.ParseCoin(Answer, "NOSUCHUSDT"), Is.Null);
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("SOLPERP"), Is.Null);
+        Assert.That(InstrumentCatalog.ParseCoins(Answer).Of("NOSUCHUSDT"), Is.Null);
     }
 
     // Task 9.2: the set of pairs reads the same answer as before.

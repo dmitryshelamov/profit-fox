@@ -368,13 +368,35 @@ public sealed class ChartPairsTests
         public string[] ShareSymbols { get; set; } = [];
 
         /// <summary>
-        ///     The instruments of the coin of a pair by its symbol (change redesign-pair-page, task 9.3).
+        ///     The listed instruments of Bybit the coin of a pair is found by (change redesign-pair-page, task 9.3).
         /// </summary>
-        public Dictionary<string, CoinInstruments> Coins { get; } = [];
+        public List<CoinListing> CoinListings { get; set; } = [];
 
-        public Task<CoinInstruments?> Coin(string symbol, CancellationToken cancellation)
+        private int _coinReads;
+
+        public int CoinReads => Volatile.Read(ref _coinReads);
+
+        /// <summary>
+        ///     A read of the coins waits for it, cancelled with the token of the read.
+        /// </summary>
+        public TaskCompletionSource? CoinGate { get; set; }
+
+        public Exception? CoinFailure { get; set; }
+
+        public async Task<CoinIndex> Coins(CancellationToken cancellation)
         {
-            return Task.FromResult(Coins.TryGetValue(symbol, out CoinInstruments? coin) ? coin : null);
+            Interlocked.Increment(ref _coinReads);
+            if (CoinGate is not null)
+            {
+                await CoinGate.Task.WaitAsync(cancellation);
+            }
+
+            if (CoinFailure is not null)
+            {
+                throw CoinFailure;
+            }
+
+            return new CoinIndex([.. CoinListings]);
         }
 
         public Exception? ShareFailure { get; set; }

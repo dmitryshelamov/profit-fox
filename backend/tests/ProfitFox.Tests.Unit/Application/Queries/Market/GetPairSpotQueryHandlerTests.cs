@@ -2,6 +2,7 @@ using System.Globalization;
 
 using Microsoft.Extensions.Time.Testing;
 
+using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Queries.Market;
 using ProfitFox.Application.Services.Market;
@@ -23,7 +24,7 @@ public sealed class GetPairSpotQueryHandlerTests
     private static readonly DateTimeOffset Now = new DateTimeOffset(2026, 11, 22, 14, 37, 5, TimeSpan.Zero);
     private static readonly DateTimeOffset Minute1436 = new DateTimeOffset(2026, 11, 22, 14, 36, 0, TimeSpan.Zero);
     private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
-    private static readonly CoinInstruments Sol = new CoinInstruments("SOL", new Instrument("spot-sol", "SOLUSDT"), new Instrument("usdc-sol", "SOLPERP"));
+    private static readonly CoinListing[] Sol = [Perpetual("SOLUSDT", "SOL"), Spot("spot-sol", "SOLUSDT", "SOL"), Perpetual("SOLPERP", "SOL", "USDC", "usdc-sol")];
 
     // Scenario «Фьючерс дороже».
     [Test]
@@ -159,7 +160,7 @@ public sealed class GetPairSpotQueryHandlerTests
     public async Task Without_a_usdc_perpetual_the_open_interest_of_the_coin_is_that_of_the_usdt_contract_without_shares()
     {
         var history = new SpotHistory();
-        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { Coins = { ["SOLUSDT"] = Sol with { UsdcPerpetual = null } } };
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol.Where(listing => listing.Quote != "USDC")] };
 
         PairSpotInternal? spot = await Handler(history, catalog).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
@@ -173,7 +174,7 @@ public sealed class GetPairSpotQueryHandlerTests
     public async Task Without_a_spot_pair_the_spot_is_empty_and_the_open_interest_of_the_coin_comes()
     {
         var history = new SpotHistory();
-        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { Coins = { ["SOLUSDT"] = Sol with { Spot = null } } };
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol.Where(listing => listing.Category != "Spot")] };
 
         PairSpotInternal? spot = await Handler(history, catalog).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
@@ -184,6 +185,66 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(spot.Periods.Select(period => period.ContractNetBuys), Has.All.Not.Null);
         Assert.That(spot.Interest, Has.Count.EqualTo(2));
         Assert.That(history.Asked, Has.None.Contains("spot-sol"));
+        Assert.That(history.Asked, Has.None.StartsWith("candles SOLUSDT-id 1m"), "review of group 9: the minutes of the contract only serve the basis");
+    }
+
+    // Review of group 9: without a spot pair the minutes of the contract are not read, and they keep no answer loading.
+    [Test]
+    public async Task Without_a_spot_pair_minutes_of_the_contract_that_load_do_not_keep_the_answer_loading()
+    {
+        var history = new SpotHistory { MinutesLoading = true };
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol.Where(listing => listing.Category != "Spot")] };
+
+        PairSpotInternal? spot = await Handler(history, catalog).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Loading, Is.False);
+    }
+
+    // Review of group 9: the catalog is read under the limit of the page; out of time it is a service that did not answer.
+    [Test]
+    public async Task A_catalog_that_hangs_ends_at_the_limit_of_the_page_as_a_service_that_did_not_answer()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol], CoinGate = new TaskCompletionSource() };
+        GetPairSpotQueryHandler handler = Handler(new SpotHistory(), catalog, clock);
+
+        Task<PairSpotInternal?> answer = handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        for (int wait = 0; wait < 500 && catalog.CoinReads == 0; wait++)
+        {
+            await Task.Delay(10);
+        }
+
+        clock.Advance(PageReads.Limit);
+
+        Assert.That(async () => await answer.WaitAsync(TimeSpan.FromSeconds(10)), Throws.TypeOf<HistoryUnavailableException>());
+    }
+
+    [Test]
+    public void A_catalog_cut_by_the_timeout_of_its_client_is_a_service_that_did_not_answer()
+    {
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol], CoinFailure = new TaskCanceledException("the client gave up") };
+
+        Assert.That(async () => await Handler(new SpotHistory(), catalog).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None), Throws.TypeOf<HistoryUnavailableException>());
+    }
+
+    // Review of group 9: the catalog read is kept 5 minutes for all pairs.
+    [Test]
+    public async Task The_catalog_is_read_once_for_all_pairs_and_kept_5_minutes()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var catalog = new ChartPairsTests.CountedCatalog("SOLUSDT", "ETHUSDT") { CoinListings = [.. Sol, Perpetual("ETHUSDT", "ETH")] };
+        GetPairSpotQueryHandler handler = Handler(new SpotHistory(), catalog, clock);
+
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        await handler.Handle(new GetPairSpotQuery("ETHUSDT"), CancellationToken.None);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        int kept = catalog.CoinReads;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(kept, Is.EqualTo(1));
+        Assert.That(catalog.CoinReads, Is.EqualTo(2));
     }
 
     // Design.md, decision 6: the answer of the spot is kept 60 seconds.
@@ -247,10 +308,20 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(history.Asked, Is.Empty);
     }
 
+    private static CoinListing Perpetual(string symbol, string coin, string quote = "USDT", string? id = null)
+    {
+        return new CoinListing(id ?? $"{symbol}-listing", symbol, "Linear", "LinearPerpetual", quote, coin);
+    }
+
+    private static CoinListing Spot(string id, string symbol, string coin)
+    {
+        return new CoinListing(id, symbol, "Spot", null, "USDT", coin);
+    }
+
     private static GetPairSpotQueryHandler Handler(SpotHistory history, ChartPairsTests.CountedCatalog? catalog = null, FakeTimeProvider? clock = null)
     {
         clock ??= new FakeTimeProvider(Now);
-        catalog ??= new ChartPairsTests.CountedCatalog("SOLUSDT") { Coins = { ["SOLUSDT"] = Sol } };
+        catalog ??= new ChartPairsTests.CountedCatalog("SOLUSDT") { CoinListings = [.. Sol] };
         var market = new MemoryMarketPairRepository();
         market.ReplaceAsync([Snapshot()], CancellationToken.None).GetAwaiter().GetResult();
         return new GetPairSpotQueryHandler(new ChartPairs(catalog, clock), catalog, market, history, clock, new AnswerMemory(clock));
@@ -288,6 +359,8 @@ public sealed class GetPairSpotQueryHandlerTests
 
         public bool SpotLoading { get; set; }
 
+        public bool MinutesLoading { get; init; }
+
         public decimal UsdcInterest { get; init; } = 412_000m;
 
         public Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
@@ -299,6 +372,11 @@ public sealed class GetPairSpotQueryHandlerTests
 
             if (interval == TimeSpan.FromMinutes(1))
             {
+                if (MinutesLoading)
+                {
+                    return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
+                }
+
                 List<HistoryCandle> minutes = [.. Minutes.GetValueOrDefault(instrumentId, []).Where(minute => minute.Open + interval <= before).Select(minute => Candle(minute.Open, minute.Close, 10, 5))];
                 return Task.FromResult(new RecentRead<HistoryCandle>(false, minutes));
             }

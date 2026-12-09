@@ -22,11 +22,11 @@ public interface IInstrumentCatalog
     Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation);
 
     /// <summary>
-    ///     The instruments of the coin of the USDT perpetual <paramref name="symbol" /> (change redesign-pair-page, design.md,
-    ///     decision 10); null when the symbol is no listed USDT perpetual.
+    ///     The listed instruments of Bybit by which the coin of a USDT perpetual is found (change redesign-pair-page, design.md,
+    ///     decision 10).
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
-    Task<CoinInstruments?> Coin(string symbol, CancellationToken cancellation)
+    Task<CoinIndex> Coins(CancellationToken cancellation)
     {
         throw new NotSupportedException("This catalog finds no coin.");
     }
