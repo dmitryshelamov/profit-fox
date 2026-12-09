@@ -10,6 +10,7 @@ export type PairOpenInterest = Schemas['PairOpenInterestResponse'];
 export type PairLongShort = Schemas['PairLongShortResponse'];
 export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
 export type PairIndicators = Schemas['PairIndicatorsResponse'];
+export type PairSpot = Schemas['PairSpotResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
@@ -114,6 +115,14 @@ export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
   );
+}
+
+/**
+ * The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot «Спот в ответе API»): the basis, the
+ * turnovers and the net buys of the contract and of its spot pair, the open interest of the coin; an empty value as null.
+ */
+export async function getPairSpot(symbol: string): Promise<PairSpot> {
+  return pageOf(await api.GET('/api/market/pairs/{symbol}/spot', { params: { path: { symbol } } }));
 }
 
 /**

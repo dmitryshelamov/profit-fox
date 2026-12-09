@@ -26,6 +26,7 @@ import { NoData } from './pair/NoData';
 import { PairColumn } from './pair/PairColumn';
 import { PairHeader } from './pair/PairHeader';
 import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
+import { PairSpot } from './pair/PairSpot';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
 import { useChartHistory } from './pair/useChartHistory';
@@ -329,6 +330,9 @@ function PairBody({
               // The page of the pair failed: the tab says it has no data and is asked again with the page.
               known && <NoData />
             )
+          ) : tab === 'spot' && !share ? (
+            // Its request goes only while it is open (design.md, decision 11).
+            <PairSpot symbol={symbol} />
           ) : (
             <NoData />
           )}
