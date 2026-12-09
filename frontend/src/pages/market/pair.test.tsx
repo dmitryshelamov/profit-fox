@@ -3465,3 +3465,216 @@ describe('the key levels and the indicators now of a pair', () => {
     }
   });
 });
+
+/**
+ * The answer of the spot of SOLUSDT (change redesign-pair-page, spec pair-spot): the basis of scenario «Фьючерс дороже»,
+ * the turnovers of scenario «Фьючерс в восемь раз больше», the net buys of 1, 4 and 24 hours — «Рост на фьючерсе» over 4
+ * hours, «Спот ровный» over the hour — and the open interest of scenario «Два контракта».
+ */
+function spotOf(overrides: Record<string, unknown> = {}) {
+  return {
+    symbol: 'SOLUSDT',
+    loading: false,
+    spotSymbol: 'SOLUSDT',
+    basis: 238.42 / 238.2 - 1,
+    basisMinute: Date.UTC(2026, 10, 22, 14, 36),
+    contractTurnover: 3.1e9,
+    spotTurnover: 380e6,
+    periods: [
+      { hours: 1, contractNetBuys: 5e6, spotNetBuys: 3e3, leader: null },
+      { hours: 4, contractNetBuys: 18e6, spotNetBuys: -4e6, leader: 'futuresBuySpotSells' },
+      { hours: 24, contractNetBuys: 60e6, spotNetBuys: 8e6, leader: 'bothBuy' },
+    ],
+    interest: [
+      {
+        symbol: 'SOLUSDT',
+        quote: 'USDT',
+        coins: 4_784_000,
+        usd: 4_784_000 * 238.42,
+        share: 4_784_000 / 5_196_000,
+      },
+      {
+        symbol: 'SOLPERP',
+        quote: 'USDC',
+        coins: 412_000,
+        usd: 412_000 * 238.42,
+        share: 412_000 / 5_196_000,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+// Change redesign-pair-page, task 9.5: the tab «Спот и монета» (spec pair-spot, mockup 42 without the spread and the
+// depth of the spot).
+describe('the tab «Спот и монета» of a pair', () => {
+  const panel = () => screen.getByRole('tabpanel', { name: 'Спот и монета' });
+  const tile = (name: string) => within(panel()).getByRole('group', { name });
+  const tableRows = () =>
+    within(within(panel()).getByRole('table', { name: 'Чистые покупки: фьючерс и спот' }))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+  const interestRows = () =>
+    within(within(panel()).getByRole('table', { name: 'OI монеты' }))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+  const withSpot = (answer: unknown) =>
+    routes([], { 'GET /api/market/pairs/SOLUSDT/spot': () => json(answer) });
+
+  // Scenario «Фьючерс дороже».
+  it('shows the basis with «фьючерс дороже»', async () => {
+    withSpot(spotOf());
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tile('Базис, фьючерс − спот')).toHaveTextContent('+0.09 %'));
+    expect(tile('Базис, фьючерс − спот')).toHaveTextContent('фьючерс дороже');
+  });
+
+  it('says «фьючерс дешевле» of a basis below zero', async () => {
+    withSpot(spotOf({ basis: -0.00021 }));
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tile('Базис, фьючерс − спот')).toHaveTextContent('-0.02 %'));
+    expect(tile('Базис, фьючерс − спот')).toHaveTextContent('фьючерс дешевле');
+  });
+
+  // Scenario «Спот молчит».
+  it('puts a dash in the tile of the basis without one', async () => {
+    withSpot(spotOf({ basis: null, basisMinute: null }));
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('×8.2'));
+    expect(within(tile('Базис, фьючерс − спот')).getByLabelText('Базис')).toHaveTextContent('—');
+    expect(tile('Базис, фьючерс − спот')).not.toHaveTextContent('фьючерс');
+  });
+
+  // Scenario «Фьючерс в восемь раз больше».
+  it('shows the turnovers of the contract and of the spot and their ratio', async () => {
+    withSpot(spotOf());
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('×8.2'));
+    expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('3.1 млрд $ · 380 млн $');
+  });
+
+  // Scenarios «Сутки», «Рост на фьючерсе» and «Спот ровный».
+  it('shows the net buys of the contract and of the spot over 1, 4 and 24 hours with the word of who leads the price', async () => {
+    withSpot(spotOf());
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() =>
+      expect(tableRows()).toEqual([
+        ['1 час', '+5 млн $', '+3 тыс $', ''],
+        ['4 часа', '+18 млн $', '-4 млн $', 'покупает фьючерс, спот продаёт'],
+        ['24 часа', '+60 млн $', '+8 млн $', 'покупают оба рынка'],
+      ]),
+    );
+  });
+
+  // Scenario «Покупки неизвестны».
+  it('puts a dash where the net buys are unknown', async () => {
+    const answer = spotOf();
+    withSpot({
+      ...answer,
+      periods: answer.periods.map((period) =>
+        period.hours === 24 ? { ...period, spotNetBuys: null, leader: null } : period,
+      ),
+    });
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tableRows()[2]).toEqual(['24 часа', '+60 млн $', '—', '']));
+  });
+
+  // Scenario «Два контракта».
+  it('shows the open interest of the coin over its contracts in USDT and USDC with their shares and the sum', async () => {
+    withSpot(spotOf());
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() =>
+      expect(interestRows()).toEqual([
+        ['SOLUSDT · USDT', '4.78 млн SOL', '1.14 млрд $', '92 %'],
+        ['SOLPERP · USDC', '412 тыс SOL', '98 млн $', '8 %'],
+        ['Всего', '5.2 млн SOL', '1.24 млрд $', ''],
+      ]),
+    );
+    expect(within(panel()).getByText('Инверсные контракты не учтены')).toBeInTheDocument();
+    expect(tile('OI по монете, Bybit')).toHaveTextContent('1.24 млрд $');
+  });
+
+  // Scenario «Контракта USDC нет».
+  it('shows one row of the USDT contract and no shares without a USDC perpetual', async () => {
+    const answer = spotOf();
+    withSpot({ ...answer, interest: [{ ...answer.interest[0], share: null }] });
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() =>
+      expect(interestRows()).toEqual([['SOLUSDT · USDT', '4.78 млн SOL', '1.14 млрд $', '']]),
+    );
+  });
+
+  // Scenario «Спота нет».
+  it('says that the coin has no spot on Bybit and shows the open interest of the coin only', async () => {
+    withSpot(
+      spotOf({
+        spotSymbol: null,
+        basis: null,
+        basisMinute: null,
+        spotTurnover: null,
+        periods: spotOf().periods.map((period) => ({ ...period, spotNetBuys: null, leader: null })),
+      }),
+    );
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() =>
+      expect(within(panel()).getByText('У монеты нет спота на Bybit')).toBeInTheDocument(),
+    );
+    expect(interestRows()).toHaveLength(3);
+    expect(
+      within(panel()).queryByRole('table', { name: 'Чистые покупки: фьючерс и спот' }),
+    ).toBeNull();
+    expect(within(panel()).queryByRole('group', { name: 'Базис, фьючерс − спот' })).toBeNull();
+  });
+
+  // Design.md, decision 11: the content of a tab is asked only while it is open.
+  it('asks nothing of the spot while another tab is open', async () => {
+    const requests = withSpot(spotOf());
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByLabelText('Цена');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(requests.some((request) => new URL(request.url).pathname.endsWith('/spot'))).toBe(false);
+  });
+
+  // Spec pair-page-layout «Сбой одного источника»: the tab says it has no data, after showing its figures.
+  it('says that it has no data when its request fails after an answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = false;
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT/spot': () =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : json(spotOf()),
+      });
+      renderApp('/market/SOLUSDT?tab=spot');
+      await waitFor(() => expect(tableRows()).toHaveLength(3));
+
+      fail = true;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      await waitFor(() => expect(panel()).toHaveTextContent('данных нет'));
+      expect(within(panel()).queryByRole('table')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
