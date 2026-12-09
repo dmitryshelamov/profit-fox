@@ -228,7 +228,8 @@ public static class MarketResponses
             funding.NextPayment?.ToUnixTimeMilliseconds(),
             funding.Step?.TotalHours,
             [.. funding.Periods.Select(period => new FundingPeriodResponse(period.Days, (double)period.Sum, period.Count, period.CoveredDays))],
-            (double?)funding.Annual);
+            (double?)funding.Annual,
+            [.. funding.Recent.Select(payment => new FundingRecentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate, (double)payment.Accumulated7d))]);
     }
 
     public static PairFundingPaymentsResponse Of(string symbol, PairFundingPaymentsInternal payments)
@@ -238,7 +239,7 @@ public static class MarketResponses
             payments.Loading,
             payments.Page,
             GetPairFundingPaymentsQuery.PageSize,
-            [.. payments.Items.Select(payment => new FundingPaymentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate))],
+            [.. payments.Items.Select(payment => new FundingPaymentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate, (double?)payment.Annual, (double)payment.Accumulated7d, (double?)payment.Price))],
             payments.HasMore);
     }
 

@@ -21,7 +21,19 @@ public sealed record PairFundingInternal(
     DateTimeOffset? NextPayment,
     TimeSpan? Step,
     IReadOnlyList<FundingPeriodInternal> Periods,
-    decimal? Annual);
+    decimal? Annual)
+{
+    /// <summary>
+    ///     The payments of the last 30 days, oldest first, with the sums of the 7 days up to each (spec «График выплат»).
+    /// </summary>
+    public IReadOnlyList<FundingRecentInternal> Recent { get; init; } = [];
+}
+
+/// <summary>
+///     A payment of the last 30 days: its time, its rate and the sum of the rates of the payments of the 7 days up to it, it
+///     included; fractions.
+/// </summary>
+public sealed record FundingRecentInternal(DateTimeOffset Time, decimal Rate, decimal Accumulated7d);
 
 /// <summary>
 ///     The payments of the last <see cref="Days" /> days: the sum of their rates, how many there were, and over how many days

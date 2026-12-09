@@ -1,7 +1,5 @@
 using MediatR;
 
-using ProfitFox.Domain.ValueObjects.MarketData;
-
 namespace ProfitFox.Application.Queries.Market;
 
 /// <summary>
@@ -17,8 +15,15 @@ public sealed record GetPairFundingPaymentsQuery(string Symbol, int Page) : IReq
 }
 
 /// <summary>
-///     The payments of the page, the newest first, with their rates as fractions, and whether older ones are there for the
-///     next page; <see cref="Loading" /> while the service loads them. A share of MOEX has none. Null for a pair outside the
-///     set.
+///     The payments of the page, the newest first, and whether older ones are there for the next page;
+///     <see cref="Loading" /> while the service loads them. A share of MOEX has none. Null for a pair outside the set.
 /// </summary>
-public sealed record PairFundingPaymentsInternal(bool Loading, int Page, IReadOnlyList<FundingRatePoint> Items, bool HasMore);
+public sealed record PairFundingPaymentsInternal(bool Loading, int Page, IReadOnlyList<FundingPaymentRowInternal> Items, bool HasMore);
+
+/// <summary>
+///     A row of the table of the payments (spec pair-funding-costs «Колонки таблицы выплат»): the time and the rate, a
+///     fraction; the rate of a year — the rate times 8760 over the step in hours to the payment before, the step of the next
+///     one for the oldest payment known, null for a single one —; the sum of the rates of the 7 days up to it, it included;
+///     the open of the hourly candle of its hour, null without it.
+/// </summary>
+public sealed record FundingPaymentRowInternal(DateTimeOffset Time, decimal Rate, decimal? Annual, decimal Accumulated7d, decimal? Price);

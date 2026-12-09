@@ -89,10 +89,36 @@ internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistor
         decimal? annual = first is { } oldest && oldest <= now.AddDays(-30) ? periods[2].Sum * 365 / 30 : null;
         (TimeSpan? step, DateTimeOffset? counted) = Next(payments, now);
         MarketPair? snapshot = (await snapshots.FindAsync(symbol, CancellationToken.None))?.Pair;
-        // The next payment is that of the snapshot — the time of Bybit the header shows, right when the exchange changes the
-        // step (review of group 7) —; counted from the payments when the snapshot has none after now.
+        // The next payment is that of the snapshot, the time the header shows (review of group 7; the scanner counts it from
+        // the payments, design.md, decision 4); counted from the payments when the snapshot has none after now.
         DateTimeOffset? next = snapshot?.NextFunding is { } told && told > now ? told : counted;
-        return new PairFundingInternal(Loading: false, snapshot?.FundingRate, next, step, periods, annual);
+        return new PairFundingInternal(Loading: false, snapshot?.FundingRate, next, step, periods, annual) { Recent = Recent(payments, now) };
+    }
+
+    // The payments of the last 30 days, oldest first, each with the sum of the rates of the 7 days up to it (spec «График
+    // выплат»; design.md, decision 13): the payments of the year read hold the 7 days before the oldest of them.
+    private static IReadOnlyList<FundingRecentInternal> Recent(List<(DateTimeOffset Time, decimal Rate)> payments, DateTimeOffset now)
+    {
+        DateTimeOffset start = now.AddDays(-30);
+        List<FundingRecentInternal> recent = [];
+        int from = 0;
+        decimal sum = 0;
+        for (int index = 0; index < payments.Count; index++)
+        {
+            sum += payments[index].Rate;
+            while (payments[from].Time <= payments[index].Time.AddDays(-7))
+            {
+                sum -= payments[from].Rate;
+                from++;
+            }
+
+            if (payments[index].Time > start)
+            {
+                recent.Add(new FundingRecentInternal(payments[index].Time, payments[index].Rate, sum));
+            }
+        }
+
+        return recent;
     }
 
     // The step between the last two payments and the first step after now; none with fewer than two payments.
