@@ -60,7 +60,8 @@ public sealed class GetPairFundingQueryHandlerTests
     [Test]
     public async Task A_pair_younger_than_the_period_tells_the_days_its_sum_covers()
     {
-        var history = new FundingHistory(Every(Now.AddDays(-80), 0.0001m));
+        // The first payment at 16:00 eighty days and two hours ago: 80 whole days.
+        var history = new FundingHistory(Every(Now.AddDays(-80).AddHours(-2), 0.0001m));
 
         PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
 
@@ -138,7 +139,7 @@ public sealed class GetPairFundingQueryHandlerTests
     public async Task The_rate_of_a_year_is_that_of_30_days_times_365_over_30_and_none_for_a_shorter_history()
     {
         var full = new FundingHistory(Every(Now.AddDays(-90), 0.0001m));
-        var young = new FundingHistory(Every(Now.AddDays(-12), 0.0001m));
+        var young = new FundingHistory(Every(Now.AddDays(-12).AddHours(-2), 0.0001m));
 
         PairFundingInternal? year = await Handler(full).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
         PairFundingInternal? none = await Handler(young).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
