@@ -4289,6 +4289,26 @@ describe('the tab «Спот и монета» of a pair', () => {
     expect(panel()).toHaveTextContent('изменение — к прошлому такому же периоду');
   });
 
+  // Review of group 11, scenario «Больше 999 процентов»: a change past 999 % by its size is written ±999 %, as mockup 42.
+  it('writes a change past 999 % as +999 % or -999 %', async () => {
+    const answer = spotOf();
+    withSpot({
+      ...answer,
+      periods: answer.periods.map((period) =>
+        period.minutes === 60
+          ? { ...period, contractChange: 12.5, spotChange: -15 }
+          : period.minutes === 240
+            ? { ...period, contractChange: 9.99 }
+            : period,
+      ),
+    });
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tableRows()[2]?.[2]).toBe('+999 %'));
+    expect(tableRows()[2]?.[4]).toBe('-999 %');
+    expect(tableRows()[3]?.[2]).toBe('+999 %');
+  });
+
   it('writes a change that rounds to zero as 0 % without a sign', async () => {
     const answer = spotOf();
     withSpot({
