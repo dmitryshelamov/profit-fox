@@ -4121,11 +4121,29 @@ function spotOf(overrides: Record<string, unknown> = {}) {
     basisMinute: Date.UTC(2026, 10, 22, 14, 36),
     contractTurnover: 3.1e9,
     spotTurnover: 380e6,
-    periods: [
-      { hours: 1, contractNetBuys: 5e6, spotNetBuys: 3e3, leader: null },
-      { hours: 4, contractNetBuys: 18e6, spotNetBuys: -4e6, leader: 'futuresBuySpotSells' },
-      { hours: 24, contractNetBuys: 60e6, spotNetBuys: 8e6, leader: 'bothBuy' },
-    ],
+    // The eleven periods of mockup 42 with their changes (change redesign-pair-page, task 11.18).
+    periods: (
+      [
+        [5, -0.8e6, -0.63, 0.1e6, 0.12, 'spotBuysFuturesSells'],
+        [15, 3.3e6, 3.36, 0.4e6, 1.43, 'bothBuy'],
+        [60, 28.8e6, 0.84, 3e3, 0.35, null],
+        [240, 18e6, 0.77, -4e6, -1.07, 'futuresBuySpotSells'],
+        [720, -32e6, -2.51, -3.1e6, -2.22, 'bothSell'],
+        [1440, 60e6, 0.34, 8e6, 0.08, 'bothBuy'],
+        [4320, 210e6, 0.8, -9.2e6, -7.4, 'futuresBuySpotSells'],
+        [10080, -56e6, -0.17, 8e6, 6.52, 'spotBuysFuturesSells'],
+        [43200, -235e6, -0.15, 0.7e6, 1.02, 'spotBuysFuturesSells'],
+        [129600, -690e6, -0.15, -44e6, -9.99, 'bothSell'],
+        [525600, -2.5e9, -0.89, -93e6, null, 'bothSell'],
+      ] as const
+    ).map(([minutes, contractNetBuys, contractChange, spotNetBuys, spotChange, leader]) => ({
+      minutes,
+      contractNetBuys,
+      contractChange,
+      spotNetBuys,
+      spotChange,
+      leader,
+    })),
     interest: [
       {
         symbol: 'SOLUSDT',
@@ -4243,18 +4261,45 @@ describe('the tab «Спот и монета» of a pair', () => {
     expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('3.1 млрд $ · 380 млн $');
   });
 
-  // Scenarios «Сутки», «Рост на фьючерсе» and «Спот ровный».
-  it('shows the net buys of the contract and of the spot over 1, 4 and 24 hours with the word of who leads the price', async () => {
+  // Scenarios «Сутки», «Рост на фьючерсе», «Спот ровный», «Одиннадцать периодов», «Час к прошлому часу» and «Прошлый
+  // период пуст».
+  it('shows the net buys of the contract and of the spot over eleven periods with their changes and the word of who leads the price', async () => {
     withSpot(spotOf());
     renderApp('/market/SOLUSDT?tab=spot');
 
-    await waitFor(() =>
-      expect(tableRows()).toEqual([
-        ['1 час', '+5 млн $', '+3 тыс $', ''],
-        ['4 часа', '+18 млн $', '-4 млн $', 'покупает фьючерс, спот продаёт'],
-        ['24 часа', '+60 млн $', '+8 млн $', 'покупают оба рынка'],
-      ]),
-    );
+    await waitFor(() => expect(tableRows()).toHaveLength(11));
+    expect(
+      within(within(panel()).getByRole('table', { name: 'Чистые покупки: фьючерс и спот' }))
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual(['Период', 'Фьючерс, $', 'Изменение', 'Спот, $', 'Изменение', 'Что происходит']);
+    expect(tableRows()).toEqual([
+      ['5 минут', '-0.8 млн $', '-63 %', '+0.1 млн $', '+12 %', 'покупает спот, фьючерс продаёт'],
+      ['15 минут', '+3.3 млн $', '+336 %', '+0.4 млн $', '+143 %', 'покупают оба рынка'],
+      ['1 час', '+28.8 млн $', '+84 %', '+3 тыс $', '+35 %', ''],
+      ['4 часа', '+18 млн $', '+77 %', '-4 млн $', '-107 %', 'покупает фьючерс, спот продаёт'],
+      ['12 часов', '-32 млн $', '-251 %', '-3.1 млн $', '-222 %', 'продают оба рынка'],
+      ['24 часа', '+60 млн $', '+34 %', '+8 млн $', '+8 %', 'покупают оба рынка'],
+      ['3 дня', '+210 млн $', '+80 %', '-9.2 млн $', '-740 %', 'покупает фьючерс, спот продаёт'],
+      ['7 дней', '-56 млн $', '-17 %', '+8 млн $', '+652 %', 'покупает спот, фьючерс продаёт'],
+      ['30 дней', '-235 млн $', '-15 %', '+0.7 млн $', '+102 %', 'покупает спот, фьючерс продаёт'],
+      ['3 месяца', '-690 млн $', '-15 %', '-44 млн $', '-999 %', 'продают оба рынка'],
+      ['Год', '-2.50 млрд $', '-89 %', '-93 млн $', '—', 'продают оба рынка'],
+    ]);
+    expect(panel()).toHaveTextContent('изменение — к прошлому такому же периоду');
+  });
+
+  it('writes a change that rounds to zero as 0 % without a sign', async () => {
+    const answer = spotOf();
+    withSpot({
+      ...answer,
+      periods: answer.periods.map((period) =>
+        period.minutes === 60 ? { ...period, contractChange: -0.004 } : period,
+      ),
+    });
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(tableRows()[2]?.[2]).toBe('0 %'));
   });
 
   // Scenario «Покупки неизвестны».
@@ -4263,12 +4308,16 @@ describe('the tab «Спот и монета» of a pair', () => {
     withSpot({
       ...answer,
       periods: answer.periods.map((period) =>
-        period.hours === 24 ? { ...period, spotNetBuys: null, leader: null } : period,
+        period.minutes === 1440
+          ? { ...period, spotNetBuys: null, spotChange: null, leader: null }
+          : period,
       ),
     });
     renderApp('/market/SOLUSDT?tab=spot');
 
-    await waitFor(() => expect(tableRows()[2]).toEqual(['24 часа', '+60 млн $', '—', '']));
+    await waitFor(() =>
+      expect(tableRows()[5]).toEqual(['24 часа', '+60 млн $', '+34 %', '—', '—', '']),
+    );
   });
 
   // Scenario «Два контракта».
@@ -4306,7 +4355,14 @@ describe('the tab «Спот и монета» of a pair', () => {
         basis: null,
         basisMinute: null,
         spotTurnover: null,
-        periods: spotOf().periods.map((period) => ({ ...period, spotNetBuys: null, leader: null })),
+        periods: spotOf().periods.map((period) => ({
+          ...period,
+          contractNetBuys: null,
+          contractChange: null,
+          spotNetBuys: null,
+          spotChange: null,
+          leader: null,
+        })),
       }),
     );
     renderApp('/market/SOLUSDT?tab=spot');
