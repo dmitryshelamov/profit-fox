@@ -116,6 +116,8 @@ export function line(
     readonly width?: 1 | 2;
     readonly lastValue?: boolean;
     readonly levels?: readonly number[];
+    /** The step of the prices of the scale: a millionth for the rates of funding, whose labels a cent would hide. */
+    readonly minMove?: number;
   },
 ): ISeriesApi<'Line'> {
   const levels = options.levels ?? [];
@@ -126,7 +128,11 @@ export function line(
       lineWidth: options.width ?? 1,
       priceLineVisible: false,
       lastValueVisible: options.lastValue ?? true,
-      priceFormat: { type: 'custom', formatter: options.format },
+      priceFormat: {
+        type: 'custom',
+        formatter: options.format,
+        ...(options.minMove !== undefined ? { minMove: options.minMove } : {}),
+      },
       ...(options.title !== undefined ? { title: options.title } : {}),
       // The library scales a pane by the data of its series, not by its price lines: the levels are kept in the range.
       ...(levels.length > 0 ? { autoscaleInfoProvider: withLevels(levels) } : {}),

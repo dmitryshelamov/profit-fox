@@ -209,7 +209,13 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
     live: 'last',
     make: (chart, pane) => ({
       series: [
-        line(chart, pane, { color: chartColors.event, format: scaleRate, width: 2, levels: [0] }),
+        line(chart, pane, {
+          color: chartColors.event,
+          format: scaleRate,
+          width: 2,
+          levels: [0],
+          minMove: 0.000001,
+        }),
       ],
     }),
     points: (data) => {
