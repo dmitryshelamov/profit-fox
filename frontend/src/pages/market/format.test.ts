@@ -7,10 +7,12 @@ import {
   countText,
   fundingSumText,
   momentText,
+  netBuysText,
   priceIn,
   pumpAgeText,
   pumpBadgeText,
   pumpSinceText,
+  signTone,
 } from './format';
 
 // Change fix-pair-chart-and-local-time, tasks 3.2 and 3.3: the moments of the market in the zone of the browser
@@ -108,5 +110,30 @@ describe('the words of the windows of a pair', () => {
   it('takes the coin of a pair from its symbol', () => {
     expect(coinOf('SOLUSDT')).toBe('SOL');
     expect(coinOf('1000PEPEUSDT')).toBe('1000PEPE');
+  });
+});
+
+// Change redesign-pair-page, review of group 4: the net buys of a pair with a small turnover are not «0».
+describe('the net buys of a window', () => {
+  it('writes the net buys under a million in thousands, as the amounts', () => {
+    expect(netBuysText(17_000)).toBe('+17 тыс');
+    expect(netBuysText(-17_400)).toBe('-17 тыс');
+  });
+
+  it('writes the net buys from a tenth of a million in millions', () => {
+    expect(netBuysText(-800_000)).toBe('-0.8 млн');
+    expect(netBuysText(28_800_000)).toBe('+28.8 млн');
+    expect(netBuysText(124_000_000)).toBe('+124 млн');
+  });
+
+  it('writes the net buys under a thousand as they are, and an even zero as 0', () => {
+    expect(netBuysText(400)).toBe('+400');
+    expect(netBuysText(0)).toBe('0');
+    expect(netBuysText(null)).toBe('—');
+  });
+
+  it('gives an even zero no colour', () => {
+    expect(signTone(0)).toBe('text-text');
+    expect(signTone(400)).toBe('text-ok');
   });
 });
