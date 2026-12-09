@@ -366,9 +366,13 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
                 continue;
             }
 
+            // The change of the open interest is over the window (change redesign-pair-page, review of group 4): from the point
+            // at its start, no older than the start by the grace, to the newest point, which lies inside the window. A window
+            // with no point inside it — one of 5 minutes after a point 12 minutes old — has none, and so no status.
             DateTimeOffset start = end - length;
-            OpenInterestPoint? first = pair.InterestAtOrBefore(start) ?? pair.InterestFirstAfter(start, InterestStartGrace);
-            decimal? interest = newest is not null && first is { Value: > 0 } ? newest.Value / first.Value - 1 : null;
+            OpenInterestPoint? atStart = pair.InterestAtOrBefore(start) is { } earlier && earlier.Time >= start - InterestStartGrace ? earlier : null;
+            OpenInterestPoint? first = atStart ?? pair.InterestFirstAfter(start, InterestStartGrace);
+            decimal? interest = newest is not null && newest.Time > start && first is { Value: > 0 } && first.Time < newest.Time ? newest.Value / first.Value - 1 : null;
             decimal funding = pair.Payments.Where(payment => payment.Time > start && payment.Time <= end).Sum(payment => payment.Rate);
             windows[index] = Sums(minutes, moment, change) with { Minutes = lengthMinutes, OpenInterestChange = interest, FundingSum = funding };
         }

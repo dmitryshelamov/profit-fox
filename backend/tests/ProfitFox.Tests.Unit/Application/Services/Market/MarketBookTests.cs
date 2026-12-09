@@ -858,7 +858,8 @@ public sealed class MarketBookTests
 
     /// <summary>
     ///     Task 7.1: «Лента OI отстала» — the windows end at 14:37 and the last point came at 12:30: no window has a change of
-    ///     open interest; a point 15 minutes before the end is still fresh.
+    ///     open interest; a point 15 minutes before the end is still fresh. Change redesign-pair-page, review of group 4: the
+    ///     windows of 5 and 15 minutes hold no point of 14:22, so they have no change.
     /// </summary>
     [TestCase(127, false)]
     [TestCase(15, true)]
@@ -878,7 +879,7 @@ public sealed class MarketBookTests
 
         MarketPair pair = book.Snapshot("SOLUSDT")!;
 
-        Assert.That(pair.Windows.Select(window => window.OpenInterestChange is not null), Is.All.EqualTo(counted));
+        Assert.That(pair.Windows.Select(window => window.OpenInterestChange is not null), Is.EqualTo(pair.Windows.Select(window => counted && window.Minutes > minutesOld)));
     }
 
     /// <summary>
