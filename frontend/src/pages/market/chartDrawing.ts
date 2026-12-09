@@ -9,7 +9,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type { ChartCandle, ChartPoint, LiquidationCandle, LiveCandle } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 
 /**
@@ -25,6 +25,8 @@ export interface ChartData {
   readonly funding: readonly ChartPoint[];
   /** The share of longs of the accounts, a fraction, one point a candle (change redesign-pair-page). */
   readonly longShort: readonly ChartPoint[];
+  /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
+  readonly liquidations: readonly LiquidationCandle[];
   readonly timeframe: string;
 }
 
@@ -46,7 +48,7 @@ export interface Made {
 
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
-  readonly source: 'candles' | 'interest' | 'funding' | 'longShort';
+  readonly source: 'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.
@@ -74,6 +76,13 @@ export interface Drawing {
   readonly points: (data: ChartData, params: Readonly<Record<string, number>>) => SeriesPoint[][];
   /** Which series tells the last value written in the corner of a panel; the first when not given. */
   readonly valueSeries?: number;
+  /**
+   * The words written after the name in the corner of a panel from the points of its series, in place of the last value of
+   * one series: the liquidations write the longs and the shorts of the last candle. Undefined writes the name alone.
+   */
+  readonly caption?: (
+    points: readonly (readonly { readonly value?: number }[])[],
+  ) => string | undefined;
   readonly format: (value: number) => string;
 }
 

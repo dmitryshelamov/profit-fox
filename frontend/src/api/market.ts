@@ -9,6 +9,9 @@ export type PairChart = Schemas['PairChartResponse'];
 export type PairOpenInterest = Schemas['PairOpenInterestResponse'];
 export type PairLongShort = Schemas['PairLongShortResponse'];
 export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
+export type PairLiquidations = Schemas['PairLiquidationsResponse'];
+export type PairChartLiquidations = Schemas['PairChartLiquidationsResponse'];
+export type LiquidationCandle = Schemas['LiquidationCandleResponse'];
 export type PairIndicators = Schemas['PairIndicatorsResponse'];
 export type PairSpot = Schemas['PairSpotResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
@@ -147,6 +150,33 @@ export async function getPairChartLongShort(
   const query = before === undefined ? { timeframe } : { timeframe, before };
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/chart/long-short', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The liquidations of a pair (change redesign-pair-page, spec pair-liquidations «Ликвидации в ответе API»): the ten windows
+ * that end now and the twenty largest minutes of the day.
+ */
+export async function getPairLiquidations(symbol: string): Promise<PairLiquidations> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/liquidations', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The liquidations of the page of the chart with the same `before`, the sums of longs and shorts of each candle; the first
+ * page has the current candle too (change redesign-pair-page, spec pair-liquidations «Ликвидации по свечам»).
+ */
+export async function getPairChartLiquidations(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartLiquidations> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/liquidations', {
       params: { path: { symbol }, query },
     }),
   );

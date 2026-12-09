@@ -13,6 +13,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { lengthOf } from '@/preview/preview';
 
 import { type ChartData, type Drawing, histogram, line, type Made, seconds } from './chartDrawing';
+import { liquidationText } from './format';
 import type { SetItem } from './indicators/catalog';
 import { entryOf, paramsOf, titleOf } from './indicators/registry';
 import {
@@ -40,6 +41,36 @@ export const highPayment = 0.0003;
 
 /** The color of the open interest: the token `run` of the theme. */
 const interestColor = '#7AA7FF';
+
+/**
+ * The colors of the bars of the liquidations (spec pair-liquidations «Панель «Ликвидации»»): the shorts green, the longs
+ * red, and those of a candle with minutes heard not wholly paler — the same color at a third of its strength.
+ */
+export const liquidationColors = {
+  shorts: chartColors.up,
+  longs: chartColors.down,
+  paleShorts: `${chartColors.up}55`,
+  paleLongs: `${chartColors.down}55`,
+} as const;
+
+/** The sums of the last candle of the liquidations: its longs, the second series, and its shorts, the first. */
+function liquidationCaption(
+  points: readonly (readonly { readonly value?: number }[])[],
+): string | undefined {
+  const shorts = points[0]?.at(-1);
+  const longs = points[1]?.at(-1);
+  return shorts === undefined || longs === undefined
+    ? undefined
+    : `лонги ${liquidationText(-(longs.value ?? 0))} · шорты ${liquidationText(shorts.value ?? 0)}`;
+}
+
+/** The liquidations of the candles on the chart: none past the live candle, or past the last closed one without it. */
+function onCandles(data: ChartData): ChartData['liquidations'] {
+  const last = data.live?.openTime ?? data.candles.at(-1)?.openTime;
+  return last === undefined
+    ? data.liquidations
+    : data.liquidations.filter((candle) => Number(candle.time) <= Number(last));
+}
 
 /** A percent with one decimal: the share of longs. */
 const percentOne = (value: number) => `${value.toFixed(1)} %`;
@@ -92,6 +123,36 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
       })),
     ],
     format: percentOne,
+  },
+  // The liquidations of every candle from zero (spec pair-liquidations «Панель «Ликвидации»»): the shorts up, the longs
+  // down; a candle without liquidations has no bar.
+  liquidations: {
+    source: 'liquidations',
+    make: (chart, pane) => ({
+      series: [
+        histogram(chart, pane, (value) => scaleAmount(Math.abs(value))),
+        histogram(chart, pane, (value) => scaleAmount(Math.abs(value))),
+      ],
+    }),
+    // The bars of the current candle come with the live candle: a bar past the last candle would move the time scale.
+    live: 'last',
+    points: (data) => {
+      const shown = onCandles(data);
+      return [
+        shown.map((candle) => ({
+          time: seconds(candle.time),
+          value: Number(candle.shorts),
+          color: candle.incomplete ? liquidationColors.paleShorts : liquidationColors.shorts,
+        })),
+        shown.map((candle) => ({
+          time: seconds(candle.time),
+          value: -Number(candle.longs),
+          color: candle.incomplete ? liquidationColors.paleLongs : liquidationColors.longs,
+        })),
+      ];
+    },
+    format: (value) => scaleAmount(Math.abs(value)),
+    caption: liquidationCaption,
   },
   funding: {
     source: 'funding',
@@ -162,10 +223,16 @@ function writeLabel(panel: MadePanel, points: readonly (readonly { value?: numbe
     (point) => point.value !== undefined,
   );
   const name = panelName(panel.item);
+  const value =
+    panel.drawing.caption !== undefined
+      ? panel.drawing.caption(points)
+      : last?.value === undefined
+        ? undefined
+        : panel.drawing.format(last.value);
   panel.label.applyOptions({
     lines: [
       {
-        text: last?.value === undefined ? name : `${name} · ${panel.drawing.format(last.value)}`,
+        text: value === undefined ? name : `${name} · ${value}`,
         color: chartColors.text,
         fontSize: 11,
       },

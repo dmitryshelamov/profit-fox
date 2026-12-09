@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { MarketPair, PairIndicators, PairLongShort } from '@/api/market';
+import type { MarketPair, PairIndicators, PairLiquidations, PairLongShort } from '@/api/market';
 
 import { IndicatorsNow } from './IndicatorsNow';
 import { NoData } from './NoData';
@@ -37,6 +37,7 @@ function ColumnBlock({
 export function PairColumn({
   pair,
   longShort,
+  liquidations,
   indicators,
   className = '',
 }: {
@@ -44,6 +45,8 @@ export function PairColumn({
   readonly pair?: MarketPair;
   /** The long/short ratio of the pair: the summary reads its last point (change redesign-pair-page). */
   readonly longShort?: PairLongShort;
+  /** The liquidations of the pair: the summary reads those of its day (change redesign-pair-page). */
+  readonly liquidations?: PairLiquidations;
   /** The key levels and the indicators now of the pair; undefined until they answer and after a failure. */
   readonly indicators?: PairIndicators;
   readonly className?: string;
@@ -57,7 +60,7 @@ export function PairColumn({
     >
       <ColumnBlock title="Сводка за 24 ч">
         {pair !== undefined && dayWindowOf(pair) !== undefined ? (
-          <PairSummary pair={pair} longShort={longShort} />
+          <PairSummary pair={pair} longShort={longShort} liquidations={liquidations} />
         ) : undefined}
       </ColumnBlock>
       <ColumnBlock title="Ключевые уровни">

@@ -13,7 +13,13 @@ import {
 } from 'lightweight-charts';
 import { useEffect, useRef } from 'react';
 
-import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
+import type {
+  ChartCandle,
+  ChartPoint,
+  LiquidationCandle,
+  LiveCandle,
+  PumpEvent,
+} from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { Button } from '@/shared/ui/Button';
@@ -59,6 +65,7 @@ export interface PanelNote {
 
 const noNotes: Readonly<Record<string, PanelNote>> = {};
 const noPoints: readonly ChartPoint[] = [];
+const noLiquidations: readonly LiquidationCandle[] = [];
 
 /** The set by default: one array, so the panels are not laid out again on every render. */
 const defaultIndicators: readonly SetItem[] = defaultSet();
@@ -125,6 +132,7 @@ export function PairChart({
   onRemove,
   panelNotes = noNotes,
   longShort = noPoints,
+  liquidations = noLiquidations,
   candles,
   live,
   interest,
@@ -150,6 +158,8 @@ export function PairChart({
   readonly panelNotes?: Readonly<Record<string, PanelNote>>;
   /** The share of longs of the accounts of the candles, fractions (change redesign-pair-page). */
   readonly longShort?: readonly ChartPoint[];
+  /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
+  readonly liquidations?: readonly LiquidationCandle[];
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly ChartPoint[];
@@ -167,7 +177,7 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
-  const data = { candles, live, interest, funding, longShort, timeframe };
+  const data = { candles, live, interest, funding, longShort, liquidations, timeframe };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
   latest.current = { marks, onEdge, onPick, indicators, data };
   const shown = useRef<{ first: number | null; count: number }>({ first: null, count: 0 });
@@ -347,7 +357,7 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding, longShort]);
+  }, [interest, funding, longShort, liquidations]);
 
   // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
   // every tick of its price.

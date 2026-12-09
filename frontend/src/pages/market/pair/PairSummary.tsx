@@ -1,15 +1,17 @@
-import type { MarketPair, PairLongShort } from '@/api/market';
+import type { MarketPair, PairLiquidations, PairLongShort } from '@/api/market';
 
 import {
   changeText,
   currencySign,
   fundingSumText,
+  liquidationText,
   netBuysText,
   pointsText,
   signTone,
   statusTone,
   statusWords,
 } from '../format';
+import { liquidationDayOf, liquidationNote } from './PairHeader';
 
 /** A row of the summary: its caption, its words and their tone; a row without a value is not shown. */
 interface SummaryRow {
@@ -26,19 +28,23 @@ export function dayWindowOf(pair: MarketPair | undefined) {
 /**
  * The block «Сводка за 24 ч» of the column of a pair (change redesign-pair-page, spec pair-summary «Сводка за 24 часа»,
  * mockup 34): the status of the window of 24 hours, or «без явного движения» without one, and the rows of the change of
- * the price, the change of the open interest, the net buys and the funding paid; a row whose value is empty is not shown.
- * It reads the window of the same answer as the header, so it is renewed with it. The rows of the liquidations and of the
- * longs come with their data (tasks 5.7, 6.6). A share of MOEX (spec pair-page-layout «Раскладка страницы акции») has the
- * rows of the price and the net buys, and no status, which reads the open interest. Nothing without a window of 24 hours.
+ * the price, the change of the open interest, the net buys, the liquidations with the share of longs, the share of longs
+ * of the accounts and the funding paid; a row whose value is empty — liquidations that did not come — is not shown. It
+ * reads the windows of the same answers as the header, so it is renewed with it. A share of MOEX (spec pair-page-layout
+ * «Раскладка страницы акции») has the rows of the price and the net buys, and no status, which reads the open interest.
+ * Nothing without a window of 24 hours.
  */
 export function PairSummary({
   pair,
   longShort,
+  liquidations,
   now = Date.now(),
 }: {
   readonly pair: MarketPair;
   /** The long/short ratio of the pair: its last point and its change of a day (change redesign-pair-page). */
   readonly longShort?: PairLongShort;
+  /** The liquidations of the pair: those of its day (change redesign-pair-page). */
+  readonly liquidations?: PairLiquidations;
   readonly now?: number;
 }) {
   const day = dayWindowOf(pair);
@@ -64,7 +70,9 @@ export function PairSummary({
       text: valueOf(day.netBuys, (value) => `${netBuysText(value)} ${currency}`),
       tone: signTone(day.netBuys),
     },
-    // The liquidations of the day with the share of longs come with their data (task 5.7).
+    ...(share
+      ? []
+      : [{ caption: 'Ликвидации', text: liquidationsText(liquidations), tone: 'text-text' }]),
     { caption: 'Лонги', text: longsText(longShort, now), tone: 'text-text' },
     ...(share
       ? []
@@ -118,6 +126,19 @@ function longsText(ratio: PairLongShort | undefined, now: number): string | null
   const day = ratio?.windows.find((window) => Number(window.minutes) === 1440)?.change ?? null;
   const share = `${Math.round(Number(last.long) * 100)} %`;
   return day === null ? share : `${share} (${pointsText(day)})`;
+}
+
+/** The liquidations of the day with the share of longs: `10.0 млн $ · лонги 61 %`; null until they come. */
+function liquidationsText(liquidations: PairLiquidations | undefined): string | null {
+  const day = liquidationDayOf(liquidations);
+  if (day === undefined) {
+    return null;
+  }
+
+  const sum = Number(day.longs) + Number(day.shorts);
+  const note = liquidationNote(day);
+  const amount = sum === 0 ? '0' : `${liquidationText(sum)} $`;
+  return note === null ? amount : `${amount} · ${note}`;
 }
 
 /** The words of a value, or null for an empty one: its row is not shown. */

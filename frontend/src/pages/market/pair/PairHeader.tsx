@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { useId } from 'react';
 
-import type { MarketPair, PairLongShort } from '@/api/market';
+import type { MarketPair, PairLiquidations, PairLongShort } from '@/api/market';
 import { isInstrumentKind, kindWords } from '@/modules/instrument-kind/useInstrumentKind';
 import { PairTradeMark } from '@/pages/trades/ManualEntry';
 import { Badge } from '@/shared/ui/Badge';
@@ -11,6 +11,8 @@ import {
   amountIn,
   amountText,
   changeText,
+  liquidationLongsText,
+  liquidationText,
   priceIn,
   rateText,
   signTone,
@@ -110,6 +112,48 @@ function LongShortTile({
   );
 }
 
+/** The window of 24 hours of the liquidations of a pair; undefined until they answer, while they load and after a failure. */
+export function liquidationDayOf(liquidations: PairLiquidations | undefined) {
+  return liquidations === undefined || liquidations.loading
+    ? undefined
+    : liquidations.windows.find((window) => Number(window.minutes) === 1440);
+}
+
+/** The words under a sum of liquidations: the share of longs and «неполные» for minutes heard not wholly; null for none. */
+export function liquidationNote(window: {
+  readonly longs: number | string;
+  readonly shorts: number | string;
+  readonly incomplete: boolean;
+}): string | null {
+  const words = [
+    liquidationLongsText(window.longs, window.shorts),
+    window.incomplete ? 'неполные' : null,
+  ].filter((word) => word !== null);
+  return words.length === 0 ? null : words.join(' · ');
+}
+
+/**
+ * The tile «Ликвидации 24 ч» (change redesign-pair-page, spec pair-liquidations «Плитка «Ликвидации 24 ч»»): the sum of the
+ * liquidations of longs and shorts of the day and under it the share of longs, `0` without the share for a day without
+ * liquidations, «неполные» for a day with minutes heard not wholly; a dash until they answer and after a failure.
+ */
+function LiquidationsTile({
+  liquidations,
+}: {
+  readonly liquidations: PairLiquidations | undefined;
+}) {
+  const day = liquidationDayOf(liquidations);
+  const sum = day === undefined ? null : Number(day.longs) + Number(day.shorts);
+  const note = day === undefined ? null : liquidationNote(day);
+  return (
+    <Tile
+      title="Ликвидации 24 ч"
+      value={sum === null ? '—' : sum === 0 ? '0' : `${liquidationText(sum)} $`}
+      {...(note === null ? {} : { under: { label: 'Доля лонгов в ликвидациях', text: note } })}
+    />
+  );
+}
+
 /**
  * The header of the page of a pair (spec market-overview «Страница пары», mockup 34): the symbol, its kind and its
  * market, and the tiles of the pair — the price with its change, the turnover, the open interest, funding and the time to
@@ -121,6 +165,7 @@ export function PairHeader({
   pair,
   problem,
   longShort,
+  liquidations,
   interestPlace,
 }: {
   readonly symbol: string;
@@ -128,6 +173,8 @@ export function PairHeader({
   readonly problem: string | null;
   /** The long/short ratio of the pair (change redesign-pair-page); undefined until it answers or for a share. */
   readonly longShort?: PairLongShort;
+  /** The liquidations of the pair (change redesign-pair-page); undefined until they answer, after a failure or for a share. */
+  readonly liquidations?: PairLiquidations;
   /**
    * The share of the daily values of the open interest of the year the current one is over (spec pair-summary «Место OI за
    * год»); none for a pair with fewer than 30 of them.
@@ -212,7 +259,7 @@ export function PairHeader({
                   now,
                 )}
               />
-              {/* The tile of the liquidations of 24 hours stands here once their data come (task 5.7). */}
+              <LiquidationsTile liquidations={liquidations} />
               <LongShortTile ratio={longShort} now={now} />
             </>
           )}

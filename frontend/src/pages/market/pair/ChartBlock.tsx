@@ -1,4 +1,4 @@
-import type { ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
+import type { ChartPoint, LiquidationCandle, LiveCandle, PumpEvent } from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
 import type { SetItem } from '../indicators/catalog';
@@ -21,6 +21,7 @@ export function ChartBlock({
   indicators,
   onRemove,
   longShort,
+  liquidations,
   marks,
   lines,
   idea,
@@ -46,6 +47,15 @@ export function ChartBlock({
     readonly error: string | null;
     readonly retry: () => void;
     readonly none: boolean;
+  };
+  /**
+   * The liquidations of the candles and that their read failed with its «Повторить» (change redesign-pair-page, spec
+   * pair-liquidations «Ликвидации по свечам»).
+   */
+  readonly liquidations: {
+    readonly candles: readonly LiquidationCandle[];
+    readonly error: string | null;
+    readonly retry: () => void;
   };
   readonly marks: readonly IdeaMark[];
   readonly lines: readonly IdeaLine[];
@@ -112,8 +122,18 @@ export function ChartBlock({
                 : longShort.none
                   ? { longs: { text: 'Биржа не сообщает долю лонгов по этой паре' } }
                   : {}),
+              ...(liquidations.error !== null
+                ? {
+                    liquidations: {
+                      text: `Стенд не отдал ликвидации: ${liquidations.error}`,
+                      label: 'Ликвидации графика',
+                      retry: liquidations.retry,
+                    },
+                  }
+                : {}),
             }}
             longShort={longShort.points}
+            liquidations={liquidations.candles}
             candles={candles}
             live={live}
             interest={interest}

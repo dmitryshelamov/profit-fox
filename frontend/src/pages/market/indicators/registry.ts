@@ -90,6 +90,7 @@ export const registry: readonly IndicatorEntry[] = [
   { id: 'interest', name: 'OI', group: 'interest', place: 'panel', share: false },
   { id: 'funding', name: 'Фандинг, выплаты', group: 'funding', place: 'panel', share: false },
   { id: 'longs', name: 'Лонги, аккаунты', group: 'longShort', place: 'panel', share: false },
+  { id: 'liquidations', name: 'Ликвидации', group: 'liquidations', place: 'panel', share: false },
   // The technical indicators over the candles (spec pair-indicators «Технические индикаторы поверх свечей»).
   ...(
     [

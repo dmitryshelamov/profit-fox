@@ -1,4 +1,4 @@
-import type { MarketPair, PairLongShort } from '@/api/market';
+import type { MarketPair, PairLiquidations, PairLongShort } from '@/api/market';
 import { Table, Td, Th, Tr } from '@/shared/ui/Table';
 
 import {
@@ -10,6 +10,7 @@ import {
   countText,
   currencySign,
   fundingSumText,
+  liquidationText,
   netBuysText,
   pointsText,
   signTone,
@@ -27,6 +28,8 @@ interface WindowRow {
   readonly tone: (window: PairWindow) => string;
   /** Words, not figures: the status is written in the font of the text, as the mockup does. */
   readonly words?: boolean;
+  /** A quiet word after the value: «неполные» for liquidations with minutes heard not wholly. */
+  readonly note?: (window: PairWindow) => string | null;
 }
 
 /** The caption of a window: `5 мин` under an hour, `4 ч` from it. */
@@ -37,21 +40,23 @@ function lengthText(minutes: number): string {
 /**
  * The ten windows of 5 minutes to 24 hours of a pair (change redesign-pair-page, spec pair-windows «Таблица окон на
  * странице пары», mockup 34): the price, the turnover, the volume, the share of buys, the net buys, the open interest, the
- * liquidations, the change of the share of longs in points, the funding paid and the status, from the same answers as
- * the header. The liquidations of the windows come with their data (task 5.7) and stand with dashes until then. A share
- * of MOEX has the
- * rows of the price, the turnover, the volume, the share of buys and the net buys only; a snapshot without windows has no
- * table.
+ * liquidations of longs and of shorts with «неполные» for minutes heard not wholly, the change of the share of longs in
+ * points, the funding paid and the status, from the same answers as the header; the liquidations that did not come stand
+ * with dashes (spec «Ликвидации не пришли»). A share of MOEX has the rows of the price, the turnover, the volume, the share
+ * of buys and the net buys only; a snapshot without windows has no table.
  */
 export function PairWindows({
   symbol,
   pair,
   longShort,
+  liquidations,
 }: {
   readonly symbol: string;
   readonly pair: MarketPair;
   /** The long/short ratio of the pair: its change in each window (change redesign-pair-page). */
   readonly longShort?: PairLongShort;
+  /** The liquidations of the pair in each window; undefined until they answer and after a failure. */
+  readonly liquidations?: PairLiquidations;
 }) {
   const windows = pair.windows ?? [];
   if (windows.length === 0) {
@@ -66,11 +71,26 @@ export function PairWindows({
   const changeOf = (window: PairWindow) =>
     longShort?.windows.find((item) => Number(item.minutes) === Number(window.minutes))?.change ??
     null;
-  // The rows of data the page does not have yet: a dash in every window.
-  const pending = (caption: string): WindowRow => ({
+  // The liquidations of a window, in their answer by its length (spec pair-liquidations «Ликвидации в окне»).
+  const liquidationsOf = (window: PairWindow) =>
+    liquidations === undefined || liquidations.loading
+      ? undefined
+      : liquidations.windows.find((item) => Number(item.minutes) === Number(window.minutes));
+  const liquidationRow = (caption: string, side: 'longs' | 'shorts'): WindowRow => ({
     caption,
-    text: () => '—',
-    tone: () => 'text-faint',
+    text: (window) => {
+      const found = liquidationsOf(window);
+      return found === undefined ? '—' : liquidationText(found[side]);
+    },
+    tone: (window) => {
+      const found = liquidationsOf(window);
+      return found === undefined || Number(found[side]) === 0
+        ? 'text-faint'
+        : side === 'longs'
+          ? 'text-err'
+          : 'text-ok';
+    },
+    note: (window) => (liquidationsOf(window)?.incomplete === true ? 'неполные' : null),
   });
   const rows: readonly WindowRow[] = [
     {
@@ -106,8 +126,8 @@ export function PairWindows({
             text: (window: PairWindow) => changeText(window.openInterestChange, 1),
             tone: (window: PairWindow) => signTone(window.openInterestChange),
           },
-          pending('Ликвидации лонгов, $'),
-          pending('Ликвидации шортов, $'),
+          liquidationRow('Ликвидации лонгов, $', 'longs'),
+          liquidationRow('Ликвидации шортов, $', 'shorts'),
           {
             caption: 'Лонги, аккаунты',
             text: (window: PairWindow) => pointsText(changeOf(window)),
@@ -155,6 +175,12 @@ export function PairWindows({
                   className={`text-right whitespace-nowrap ${row.words === true ? '' : 'font-mono'} ${row.tone(window)}`}
                 >
                   {row.text(window)}
+                  {row.note?.(window) != null && (
+                    <>
+                      {' '}
+                      <span className="font-sans text-[10px] text-faint">{row.note(window)}</span>
+                    </>
+                  )}
                 </Td>
               ))}
             </Tr>

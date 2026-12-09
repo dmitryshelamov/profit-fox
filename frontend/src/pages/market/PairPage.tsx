@@ -6,9 +6,11 @@ import { listPairIdeas } from '@/api/ideas';
 import {
   getMarketPair,
   getPairIndicators,
+  getPairLiquidations,
   getPairLongShort,
   type MarketPair,
   type PairIndicators,
+  type PairLiquidations as PairLiquidationsAnswer,
   type PairLongShort,
   pairPumps,
   pairPumpsKey,
@@ -26,10 +28,12 @@ import { NoData } from './pair/NoData';
 import { PairColumn } from './pair/PairColumn';
 import { PairHeader } from './pair/PairHeader';
 import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
+import { PairLiquidations } from './pair/PairLiquidations';
 import { PairSpot } from './pair/PairSpot';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
 import { useChartHistory } from './pair/useChartHistory';
+import { useChartLiquidations } from './pair/useChartLiquidations';
 import { useChartLongShort } from './pair/useChartLongShort';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
@@ -85,6 +89,16 @@ export function PairPage({
   // A read that failed shows nothing of before (spec pair-page-layout «Сбой одного источника»): TanStack keeps the data of
   // the last answer, and the tile, the row of the windows and the row of the summary would hold them.
   const ratio = longShort.isError ? undefined : longShort.data;
+  // The liquidations of the pair (change redesign-pair-page, spec pair-liquidations): its tile, the rows of its windows, its
+  // row of the summary and its tab; renewed with the header, a failure asked again at the next renewal and showing nothing
+  // of before (spec pair-page-layout «Сбой одного источника»). A share has none and asks nothing.
+  const liquidationsRead = useQuery({
+    queryKey: ['pair-liquidations', symbol],
+    queryFn: () => getPairLiquidations(symbol),
+    enabled: pair.data !== undefined && pair.data !== null && !share,
+    refetchInterval: marketRefreshMs,
+  });
+  const liquidations = liquidationsRead.isError ? undefined : liquidationsRead.data;
   // The key levels, «Индикаторы сейчас» and the place of the open interest (change redesign-pair-page, spec pair-summary):
   // counted on the server at least every 5 minutes, asked with the header so that a failure is asked again at the next
   // renewal; a failure shows nothing of before, as the ratio.
@@ -126,6 +140,7 @@ export function PairPage({
         pair={pair.data}
         problem={pair.error?.message ?? null}
         longShort={ratio}
+        liquidations={liquidations}
         interestPlace={indicators?.interestPlace}
       />
       <PairBody
@@ -134,6 +149,7 @@ export function PairPage({
         share={share}
         pair={pair.data ?? undefined}
         longShort={ratio}
+        liquidations={liquidations}
         indicatorsNow={indicators}
         tabs={tabs}
         tab={shown}
@@ -160,6 +176,7 @@ function PairBody({
   share,
   pair,
   longShort,
+  liquidations,
   indicatorsNow,
   tabs,
   tab,
@@ -179,6 +196,8 @@ function PairBody({
   readonly pair: MarketPair | undefined;
   /** The long/short ratio of the pair, until it answers undefined (change redesign-pair-page). */
   readonly longShort: PairLongShort | undefined;
+  /** The liquidations of the pair, until they answer and after a failure undefined (change redesign-pair-page). */
+  readonly liquidations: PairLiquidationsAnswer | undefined;
   /** The key levels and the indicators now of the pair, until they answer undefined (change redesign-pair-page). */
   readonly indicatorsNow: PairIndicators | undefined;
   /** The tabs of the page and the one open. */
@@ -248,6 +267,13 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && indicators.some((item) => item.id === 'longs'),
   });
+  // The liquidations of the candles of the chart, read only while their panel is on (change redesign-pair-page).
+  const chartLiquidations = useChartLiquidations({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'liquidations'),
+  });
 
   return (
     <>
@@ -286,6 +312,7 @@ function PairBody({
               chartLongShort.read &&
               chartLongShort.points.length === 0,
           }}
+          liquidations={chartLiquidations}
           marks={marks}
           lines={lines}
           idea={idea}
@@ -297,6 +324,7 @@ function PairBody({
         <PairColumn
           pair={pair}
           longShort={longShort}
+          liquidations={liquidations}
           indicators={indicatorsNow}
           className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
         />
@@ -325,11 +353,18 @@ function PairBody({
             <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
           ) : tab === 'windows' ? (
             pair ? (
-              <PairWindows symbol={symbol} pair={pair} longShort={longShort} />
+              <PairWindows
+                symbol={symbol}
+                pair={pair}
+                longShort={longShort}
+                liquidations={liquidations}
+              />
             ) : (
               // The page of the pair failed: the tab says it has no data and is asked again with the page.
               known && <NoData />
             )
+          ) : tab === 'liquidations' && !share ? (
+            <PairLiquidations liquidations={liquidations} />
           ) : tab === 'spot' && !share ? (
             // Its request goes only while it is open (design.md, decision 11).
             <PairSpot symbol={symbol} />

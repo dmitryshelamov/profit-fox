@@ -92,6 +92,33 @@ export function netBuysText(value: Value): string {
   return `${sign}${sizeText(size)}`;
 }
 
+/**
+ * An amount of liquidations in USDT (change redesign-pair-page, spec pair-liquidations): `10.0 млн` with one decimal from a
+ * million, `550 тыс` from a thousand, the number below it, `0` without any; a dash for none.
+ */
+export function liquidationText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const amount = Math.abs(Number(value));
+  if (amount >= 1e9) {
+    return `${(amount / 1e9).toFixed(2)} млрд`;
+  }
+
+  if (amount >= 1e6) {
+    return `${(amount / 1e6).toFixed(1)} млн`;
+  }
+
+  return amount >= 1e3 ? `${Math.round(amount / 1e3)} тыс` : String(Math.round(amount));
+}
+
+/** The share of longs in the liquidations, `лонги 61 %`; null when nothing was liquidated. */
+export function liquidationLongsText(longs: Value, shorts: Value): string | null {
+  const sum = Number(longs ?? 0) + Number(shorts ?? 0);
+  return sum > 0 ? `лонги ${Math.round((Number(longs) / sum) * 100)} %` : null;
+}
+
 /** A change of a share in percentage points with its sign and one decimal: `+2.1 п.п.`; a dash for none. */
 export function pointsText(value: Value): string {
   if (none(value)) {
