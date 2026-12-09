@@ -186,7 +186,9 @@ export function PairHeader({
   return (
     <header
       aria-label="Шапка пары"
-      className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4"
+      // From 1200 pixels the symbol stands left and the tiles right of it in one row, as the mockup 34 lays them out;
+      // narrower the tiles stand under it in a grid (defect 8 of the stand).
+      className="flex flex-col gap-4 min-[1200px]:flex-row min-[1200px]:items-end min-[1200px]:justify-between min-[1200px]:gap-x-8"
     >
       <div className="flex flex-col gap-1">
         <Link to="/market" className="text-[12px] text-muted hover:text-text">
@@ -215,7 +217,9 @@ export function PairHeader({
         </p>
       )}
       {pair && (
-        <div className="flex flex-wrap items-start gap-x-12 gap-y-3">
+        <div
+          className={`grid ${pair.share ? 'grid-cols-3' : 'grid-cols-4'} items-start gap-x-6 gap-y-3 min-[1200px]:flex min-[1200px]:flex-nowrap min-[1200px]:gap-x-6`}
+        >
           <Tile
             title="Цена"
             value={priceIn(pair.price, pair.currency)}
