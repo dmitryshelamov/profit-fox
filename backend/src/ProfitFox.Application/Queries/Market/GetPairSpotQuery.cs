@@ -1,0 +1,53 @@
+using MediatR;
+
+namespace ProfitFox.Application.Queries.Market;
+
+/// <summary>
+///     The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot «Спот в ответе API»): one answer.
+/// </summary>
+public sealed record GetPairSpotQuery(string Symbol) : IRequest<PairSpotInternal?>;
+
+/// <summary>
+///     Who leads the price by the signs of the net buys of the contract and of the spot over a period (spec pair-spot «Кто
+///     ведёт цену»).
+/// </summary>
+public enum SpotLeader
+{
+    /// <summary>Both above zero: «покупают оба рынка».</summary>
+    BothBuy,
+
+    /// <summary>Both below zero: «продают оба рынка».</summary>
+    BothSell,
+
+    /// <summary>The contract above zero, the spot below: «покупает фьючерс, спот продаёт».</summary>
+    FuturesBuySpotSells,
+
+    /// <summary>The spot above zero, the contract below: «покупает спот, фьючерс продаёт».</summary>
+    SpotBuysFuturesSells
+}
+
+/// <summary>
+///     The spot of a pair: the symbol of its spot pair, null without one; the basis of the closes of the last common closed
+///     minute and that minute, null when the last minute of one of the markets is older than 5 minutes; the turnovers of 24
+///     hours in USDT; the net buys of 1, 4 and 24 hours; the open interest of the coin by its contracts in USDT and USDC.
+///     <see cref="Loading" /> while a read of the service still loads: what came is there. Null for a pair outside the set.
+/// </summary>
+public sealed record PairSpotInternal(
+    bool Loading,
+    string? SpotSymbol,
+    decimal? Basis,
+    DateTimeOffset? BasisMinute,
+    decimal? ContractTurnover,
+    decimal? SpotTurnover,
+    IReadOnlyList<SpotPeriodInternal> Periods,
+    IReadOnlyList<CoinInterestInternal> Interest);
+
+/// <summary>
+///     The net buys of a period of <see cref="Hours" /> in USDT, of the contract and of the spot, and who leads the price.
+/// </summary>
+public sealed record SpotPeriodInternal(int Hours, decimal? ContractNetBuys, decimal? SpotNetBuys, SpotLeader? Leader);
+
+/// <summary>
+///     The open interest of a contract of the coin: in coins, in dollars and its share of the sum, null with one contract.
+/// </summary>
+public sealed record CoinInterestInternal(string Symbol, string Quote, decimal? Coins, decimal? Usd, decimal? Share);

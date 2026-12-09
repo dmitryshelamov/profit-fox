@@ -367,6 +367,16 @@ public sealed class ChartPairsTests
 
         public string[] ShareSymbols { get; set; } = [];
 
+        /// <summary>
+        ///     The instruments of the coin of a pair by its symbol (change redesign-pair-page, task 9.3).
+        /// </summary>
+        public Dictionary<string, CoinInstruments> Coins { get; } = [];
+
+        public Task<CoinInstruments?> Coin(string symbol, CancellationToken cancellation)
+        {
+            return Task.FromResult(Coins.TryGetValue(symbol, out CoinInstruments? coin) ? coin : null);
+        }
+
         public Exception? ShareFailure { get; set; }
 
         public TaskCompletionSource? ShareGate { get; set; }
