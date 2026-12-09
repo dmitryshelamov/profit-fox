@@ -206,6 +206,24 @@ describe('the templates of the catalog', () => {
     expect(templates.map((template) => template.name)).toContain('Поток заявок');
   });
 
+  // Change redesign-pair-page, task 3.6.
+  it('puts SMA 50, SMA 200, Bollinger, «Объём», RSI and MACD in place of the set by «Теханализ»', () => {
+    expect(applyTemplate('ta')).toEqual([
+      { key: 'sma', id: 'sma', params: { period: 50 } },
+      { key: 'sma#2', id: 'sma', params: { period: 200 } },
+      { key: 'bollinger', id: 'bollinger' },
+      { key: 'volume', id: 'volume' },
+      { key: 'rsi', id: 'rsi' },
+      { key: 'macd', id: 'macd' },
+    ]);
+    expect(templates.map((template) => template.name)).toEqual([
+      'Поток заявок',
+      'Охота за ликвидациями',
+      'Теханализ',
+    ]);
+    expect(readSet(storedSet(applyTemplate('ta')))).toEqual(applyTemplate('ta'));
+  });
+
   // Scenario «Шаблон на акции».
   it('shows only «Объём» of «Охота за ликвидациями» on a share', () => {
     const hunt = applyTemplate('hunt');

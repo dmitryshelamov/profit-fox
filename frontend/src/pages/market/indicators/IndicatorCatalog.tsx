@@ -13,7 +13,6 @@ import {
 } from './catalog';
 import { ParamField } from './ParamField';
 import {
-  entryOf,
   groups,
   type IndicatorEntry,
   type IndicatorGroup,
@@ -274,7 +273,7 @@ export function Catalog({
                   >
                     <span className="text-[13px] font-semibold">{template.name}</span>
                     <span className="text-[11px] text-muted">
-                      {template.ids.map((id) => entryOf(id, from)?.name ?? id).join(' · ')}
+                      {template.items.map((item) => titleOf(item, from)).join(' · ')}
                     </span>
                   </button>
                 ))}

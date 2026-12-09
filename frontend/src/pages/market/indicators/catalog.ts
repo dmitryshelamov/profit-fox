@@ -196,25 +196,45 @@ export function shownOn(
   });
 }
 
-/** A template of the catalog: a whole set put in place of the one on. */
+/** A template of the catalog: a whole set put in place of the one on, its indicators with their parameters. */
 export interface Template {
   readonly id: string;
   readonly name: string;
-  readonly ids: readonly string[];
+  readonly items: readonly {
+    readonly id: string;
+    readonly params?: Readonly<Record<string, number>>;
+  }[];
 }
 
+const plain = (...ids: string[]) => ids.map((id) => ({ id }));
+
 /**
- * The templates (spec pair-indicators «Шаблоны») of the indicators there are now: «Охота за ликвидациями» gets
- * «Ликвидации» and «Лонги, аккаунты» with their panels (tasks 5.7, 6.6), «Теханализ» comes with the technical
- * indicators (task 3.6).
+ * The templates (spec pair-indicators «Шаблоны»): «Охота за ликвидациями» gets «Ликвидации» and «Лонги, аккаунты» with
+ * their panels (tasks 5.7, 6.6).
  */
 export const templates: readonly Template[] = [
-  { id: 'flow', name: 'Поток заявок', ids: ['volume', 'delta', 'cvd', 'interest'] },
-  { id: 'hunt', name: 'Охота за ликвидациями', ids: ['volume', 'interest', 'funding'] },
+  { id: 'flow', name: 'Поток заявок', items: plain('volume', 'delta', 'cvd', 'interest') },
+  { id: 'hunt', name: 'Охота за ликвидациями', items: plain('volume', 'interest', 'funding') },
+  {
+    id: 'ta',
+    name: 'Теханализ',
+    items: [
+      { id: 'sma', params: { period: 50 } },
+      { id: 'sma', params: { period: 200 } },
+      ...plain('bollinger', 'volume', 'rsi', 'macd'),
+    ],
+  },
 ];
 
-/** The set of a template, in place of the whole set. */
+/** The set of a template, in place of the whole set: the copies of an indicator keyed one after another. */
 export function applyTemplate(id: string): SetItem[] {
   const template = templates.find((item) => item.id === id);
-  return (template?.ids ?? []).map((indicator) => ({ key: indicator, id: indicator }));
+  return (template?.items ?? []).reduce<SetItem[]>((set, item) => {
+    const copy = set.filter((other) => other.id === item.id).length + 1;
+    const key = copy === 1 ? item.id : `${item.id}#${copy}`;
+    return [
+      ...set,
+      { key, id: item.id, ...(item.params !== undefined ? { params: item.params } : {}) },
+    ];
+  }, []);
 }

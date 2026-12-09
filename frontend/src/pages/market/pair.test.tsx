@@ -2469,6 +2469,29 @@ describe('the catalog of indicators on the page of a pair', () => {
     expect(panelNames()).toEqual(['Объём']);
   });
 
+  // Change redesign-pair-page, task 3.6: the template «Теханализ» on the page.
+  it('draws SMA 50, SMA 200 and Bollinger over the candles and «Объём», RSI and MACD under them by «Теханализ»', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+
+    const catalog = await openCatalog();
+    await userEvent.click(
+      within(within(catalog).getByRole('region', { name: 'Шаблоны' })).getByRole('button', {
+        name: /^Теханализ/,
+      }),
+    );
+
+    expect(panelNames()).toEqual(['Объём', 'RSI 14', 'MACD 12 26 9']);
+    expect(drawn.series['SMA 50']).toHaveLength(451);
+    expect(drawn.series['SMA 200']).toHaveLength(301);
+    expect(drawn.series['Боллинджер 20 2']).toHaveLength(481);
+    expect(drawn.series.interest).toBeUndefined();
+    expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
+      'Индикаторы · 6',
+    );
+  });
+
   it('closes the catalog by Escape', async () => {
     routes();
     renderApp('/market/SOLUSDT');
