@@ -30,7 +30,7 @@ public sealed class MarketSpotApiTests
         _market = await MarketDataServer.Start();
         _market.Data.Time = new FakeTimeProvider(Msk(Monday, 12, 2));
         _market.Data.Schedule.AddRange(Weekdays(new DateOnly(2024, 11, 1), Monday.AddDays(7)).Select(day => new FakeScheduleDay(day)));
-        await BenchServices.Get<IMarketPairRepository>().ReplaceAsync([Snapshot("SOLUSDT"), Snapshot("BTCUSDT")], CancellationToken.None);
+        await BenchServices.Get<IMarketPairRepository>().ReplaceAsync([Snapshot("SOLUSDT"), Snapshot("BTCUSDT") with { Price = 100.25m }], CancellationToken.None);
     }
 
     [TearDown]
@@ -48,6 +48,7 @@ public sealed class MarketSpotApiTests
         JsonElement answer = await Answer(api, "SOLUSDT");
 
         Assert.That(answer.GetProperty("spotSymbol").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        Assert.That(answer.GetProperty("coin").GetString(), Is.EqualTo("SOL"));
         Assert.That(answer.GetProperty("basis").ValueKind, Is.EqualTo(JsonValueKind.Null));
         Assert.That(answer.GetProperty("spotTurnover").ValueKind, Is.EqualTo(JsonValueKind.Null));
         Assert.That(answer.GetProperty("periods").EnumerateArray().Select(period => period.GetProperty("spotNetBuys").ValueKind), Has.All.EqualTo(JsonValueKind.Null));
@@ -67,8 +68,15 @@ public sealed class MarketSpotApiTests
         JsonElement answer = await Answer(api, "BTCUSDT");
 
         Assert.That(answer.GetProperty("spotSymbol").GetString(), Is.EqualTo("BTCUSDT"));
-        Assert.That(answer.GetProperty("spotTurnover").ValueKind, Is.EqualTo(JsonValueKind.Number));
-        Assert.That(answer.GetProperty("periods").EnumerateArray().Select(period => period.GetProperty("hours").GetInt32()), Is.EqualTo(new[] { 1, 4, 24 }));
+        Assert.That(answer.GetProperty("coin").GetString(), Is.EqualTo("BTC"));
+        // Review of group 9: the fake gives 288 candles of 5 minutes of 62.5 coins at 100.25, 48 % of them bought.
+        Assert.That(answer.GetProperty("spotTurnover").GetDouble(), Is.EqualTo(288 * 62.5 * 100.25).Within(1e-6));
+        JsonElement[] periods = [.. answer.GetProperty("periods").EnumerateArray()];
+        Assert.That(periods.Select(period => period.GetProperty("hours").GetInt32()), Is.EqualTo(new[] { 1, 4, 24 }));
+        Assert.That(periods.Select(period => period.GetProperty("spotNetBuys").GetDouble()), Is.EqualTo(new[] { -0.04 * 12 * 62.5 * 100.25, -0.04 * 48 * 62.5 * 100.25, -0.04 * 288 * 62.5 * 100.25 }).Within(1e-6));
+        Assert.That(periods.Select(period => period.GetProperty("contractNetBuys").GetDouble()), Has.All.EqualTo(5_000_000d));
+        Assert.That(periods.Select(period => period.GetProperty("leader").GetString()), Has.All.EqualTo("futuresBuySpotSells"));
+        Assert.That(answer.GetProperty("basis").GetDouble(), Is.EqualTo(0d), "both markets close at 100.25");
         Assert.That(answer.GetProperty("interest").EnumerateArray().Select(contract => contract.GetProperty("symbol").GetString()), Is.EqualTo(new[] { "BTCUSDT", "BTCPERP" }));
     }
 
