@@ -222,6 +222,65 @@ internal static class FakeRecentHistory
         });
     }
 
+    /// <summary>
+    ///     The rate of the next payment as the service answers it (change redesign-pair-page, task 7.1): a point every 5
+    ///     minutes from the coverage to now, the rate growing through the hour from 0.0001 / 12 at :00 to 0.0001 at :55;
+    ///     with <c>interval</c> of <c>5m</c> to <c>1d</c> the last point of each interval at its open, at most 1000 and
+    ///     <c>continueFrom</c>. Another interval, or a window off the starts of the intervals in UTC: <c>400</c>.
+    /// </summary>
+    public static IResult FundingRate(FakeMarketData data, HttpRequest request, string id)
+    {
+        string? interval = request.Query["interval"];
+        Record(data, request, $"funding-rate {id} {interval}");
+        if (data.FundingRateFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        TimeSpan step = InterestStep;
+        if (request.Query.ContainsKey("interval"))
+        {
+            if (interval is "1m" || Step(interval) is not { } given)
+            {
+                return BadRequest("The interval must be one of 5m, 15m, 1h, 4h, 1d.");
+            }
+
+            step = given;
+        }
+
+        if (Window(request) is not ({ } from, { } to) || from >= to)
+        {
+            return BadRequest("from and to are required, from before to");
+        }
+
+        if (request.Query.ContainsKey("interval") && (Floor(from, step) != from || Floor(to, step) != to))
+        {
+            return BadRequest("The window must start and end where intervals start, in UTC.");
+        }
+
+        DateTimeOffset until = Min(to, data.Time.GetUtcNow());
+        List<(DateTimeOffset Time, decimal Rate)> rows = [];
+        for (DateTimeOffset time = Ceiling(Max(from, FakeMarketData.CoveredFrom), InterestStep); time < until; time += InterestStep)
+        {
+            DateTimeOffset open = Floor(time, step);
+            decimal rate = 0.0001m * (1 + (time.Minute / 5)) / 12;
+            if (rows.Count > 0 && rows[^1].Time == open)
+            {
+                rows[^1] = (open, rate);
+            }
+            else
+            {
+                rows.Add((open, rate));
+            }
+        }
+
+        return Results.Json(new
+        {
+            points = rows.Take(MaxItems).Select(row => new { time = Text(row.Time), fundingRate = row.Rate }),
+            continueFrom = rows.Count > MaxItems ? Text(rows[MaxItems].Time) : null
+        });
+    }
+
     // A page of points every step from the coverage, with where to read on when more than a page is in the window.
     private static IResult Points(FakeMarketData data, HttpRequest request, string id, TimeSpan step, Func<DateTimeOffset, object> point)
     {

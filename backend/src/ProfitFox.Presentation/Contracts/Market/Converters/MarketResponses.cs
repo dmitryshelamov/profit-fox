@@ -225,7 +225,7 @@ public static class MarketResponses
             symbol,
             Timeframes.Name(interest.Timeframe),
             interest.Loading,
-            [.. interest.OpenInterest.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Value))]);
+            [.. interest.OpenInterest.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Close))]);
     }
 
     public static LiveCandleResponse Of(LiveCandle candle)

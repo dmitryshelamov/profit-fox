@@ -109,6 +109,7 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGet("/api/instruments/{id}/funding-payments", (HttpRequest request, string id) => FakeRecentHistory.Funding(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/open-interest", (HttpRequest request, string id) => FakeRecentHistory.OpenInterest(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/long-short-ratio", (HttpRequest request, string id) => FakeRecentHistory.LongShortRatio(data, request, id));
+                        endpoints.MapGet("/api/instruments/{id}/funding-rate", (HttpRequest request, string id) => FakeRecentHistory.FundingRate(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/liquidations", (HttpRequest request, string id) => FakeRecentHistory.Liquidations(data, request, id));
                     });
                 }))

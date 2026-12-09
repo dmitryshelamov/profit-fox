@@ -1,0 +1,411 @@
+using System.Globalization;
+
+using Microsoft.Extensions.Time.Testing;
+
+using ProfitFox.Application.Exceptions;
+using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Application.Queries.Market;
+using ProfitFox.Application.Services.Market;
+using ProfitFox.Domain.ValueObjects.Market;
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Tests.Unit.Application.Services.Ideas;
+using ProfitFox.Tests.Unit.Application.Services.Market;
+
+namespace ProfitFox.Tests.Unit.Application.Queries.Market;
+
+/// <summary>
+///     Change redesign-pair-page, task 7.2: the funding of a pair — the sums of four periods with the days they cover, the
+///     current rate, the step of the payments and the next one, the rate of a year (spec pair-funding-costs), the pages of
+///     the payments («Таблица выплат»), the predicted rate of every candle of a page of the chart (spec pair-indicators
+///     «Прогнозная ставка фандинга») and the open interest of a page as candles — for a share nothing, for a pair outside the
+///     set no answer, the answers kept 60 seconds (design.md, decision 6).
+/// </summary>
+public sealed class GetPairFundingQueryHandlerTests
+{
+    // 18:00 UTC: the payments of SOLUSDT are at 00:00, 08:00 and 16:00.
+    private static readonly DateTimeOffset Now = new DateTimeOffset(2026, 12, 8, 18, 0, 0, TimeSpan.Zero);
+    private static readonly TimeSpan Eight = TimeSpan.FromHours(8);
+
+    // Scenario «Три выплаты за сутки».
+    [Test]
+    public async Task The_sum_of_a_day_is_that_of_the_rates_of_its_payments()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-400), 0.0001m);
+        payments.RemoveAll(payment => payment.Time > Now.AddDays(-1));
+        payments.AddRange([Payment(Now.AddHours(-18), 0.000080m), Payment(Now.AddHours(-10), 0.000148m), Payment(Now.AddHours(-2), 0.000184m)]);
+        var history = new FundingHistory(payments);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Loading, Is.False);
+        Assert.That(funding.Periods.Select(period => period.Days), Is.EqualTo(new[] { 1, 7, 30, 365 }));
+        Assert.That(funding.Periods[0], Is.EqualTo(new FundingPeriodInternal(1, 0.000412m, 3, 1)));
+        Assert.That(funding.Periods[1].Count, Is.EqualTo(21));
+        Assert.That(funding.Periods[3], Is.EqualTo(new FundingPeriodInternal(365, (0.0001m * ((365 * 3) - 3)) + 0.000412m, 365 * 3, 365)));
+        Assert.That(history.Reads.Single(), Is.EqualTo(("payments", Now.AddDays(-366), Now.AddSeconds(1))));
+    }
+
+    // Spec «Суммы выплат за периоды»: a period holds the payments later than its start and not later than now.
+    [Test]
+    public async Task A_period_holds_the_payments_later_than_its_start_and_the_one_of_now()
+    {
+        var history = new FundingHistory([Payment(Now.AddDays(-1), 0.0003m), Payment(Now, 0.0002m), Payment(Now.AddDays(-2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That((funding!.Periods[0].Sum, funding.Periods[0].Count), Is.EqualTo((0.0002m, 1)));
+    }
+
+    // Scenario «Пара моложе года».
+    [Test]
+    public async Task A_pair_younger_than_the_period_tells_the_days_its_sum_covers()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-80), 0.0001m));
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        FundingPeriodInternal year = funding!.Periods[3];
+        Assert.That((year.Count, year.CoveredDays), Is.EqualTo((history.Payments.Count, 80)));
+        Assert.That(year.Sum, Is.EqualTo(0.0001m * history.Payments.Count));
+        Assert.That(funding.Periods[2].CoveredDays, Is.EqualTo(30));
+    }
+
+    // Scenario «Выплат не было».
+    [Test]
+    public async Task A_day_without_payments_gives_zero_and_zero_payments()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-40), 0.0001m);
+        payments.RemoveAll(payment => payment.Time > Now.AddDays(-1));
+        var history = new FundingHistory(payments);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Periods[0], Is.EqualTo(new FundingPeriodInternal(1, 0m, 0, 1)));
+    }
+
+    // Scenario «Шаг восемь часов»: the rate of the next payment is that of the snapshot of the pair.
+    [Test]
+    public async Task The_step_is_the_time_between_the_last_two_payments_and_the_next_payment_one_step_after_the_last()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-10), 0.0001m), Payment(Now.AddHours(-2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history, rate: 0.0001m).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Rate, Is.EqualTo(0.0001m));
+        Assert.That(funding.Step, Is.EqualTo(Eight));
+        Assert.That(funding.NextPayment, Is.EqualTo(Now.AddHours(6)));
+    }
+
+    // Spec «Текущая ставка и шаг выплат»: with one payment known the step and the time to the payment are dashes.
+    [Test]
+    public async Task One_payment_gives_no_step_and_no_next_payment()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That((funding!.Step, funding.NextPayment), Is.EqualTo(((TimeSpan?)null, (DateTimeOffset?)null)));
+    }
+
+    // The payment of the step after the last one may not be recorded yet: the next payment is the first step after now.
+    [Test]
+    public async Task The_next_payment_is_the_first_step_after_now()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-26), 0.0001m), Payment(Now.AddHours(-18), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.NextPayment, Is.EqualTo(Now.AddHours(6)));
+    }
+
+    // Scenarios «Тридцать дней» and «Короткая история» of «Годовая ставка».
+    [Test]
+    public async Task The_rate_of_a_year_is_that_of_30_days_times_365_over_30_and_none_for_a_shorter_history()
+    {
+        var full = new FundingHistory(Every(Now.AddDays(-90), 0.0001m));
+        var young = new FundingHistory(Every(Now.AddDays(-12), 0.0001m));
+
+        PairFundingInternal? year = await Handler(full).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+        PairFundingInternal? none = await Handler(young).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(year!.Periods[2].Sum, Is.EqualTo(0.009m));
+        Assert.That(year.Annual, Is.EqualTo(0.009m * 365 / 30));
+        Assert.That(none!.Annual, Is.Null);
+        Assert.That(none.Periods[2].CoveredDays, Is.EqualTo(12));
+    }
+
+    [Test]
+    public async Task A_share_has_nothing_and_a_pair_outside_the_set_no_answer()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-10), 0.0001m));
+        var clock = new FakeTimeProvider(Now);
+        var pairs = new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT") { ShareSymbols = ["SBER"] }, clock);
+        var handler = new GetPairFundingQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+        var payments = new GetPairFundingPaymentsQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+        var chart = new GetPairChartFundingRateQueryHandler(pairs, history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+
+        PairFundingInternal? share = await handler.Handle(new GetPairFundingQuery("SBER"), CancellationToken.None);
+        PairFundingPaymentsInternal? sharePayments = await payments.Handle(new GetPairFundingPaymentsQuery("SBER", 1), CancellationToken.None);
+        PairChartFundingRateInternal? shareChart = await chart.Handle(new GetPairChartFundingRateQuery("SBER", "1h", null), CancellationToken.None);
+
+        Assert.That((share!.Rate, share.Periods.Count), Is.EqualTo(((decimal?)null, 0)));
+        Assert.That((sharePayments!.Items.Count, sharePayments.HasMore), Is.EqualTo((0, false)));
+        Assert.That(shareChart!.Points, Is.Empty);
+        Assert.That(history.Reads, Is.Empty);
+        Assert.That(await handler.Handle(new GetPairFundingQuery("NOSUCHUSDT"), CancellationToken.None), Is.Null);
+        Assert.That(await payments.Handle(new GetPairFundingPaymentsQuery("NOSUCHUSDT", 1), CancellationToken.None), Is.Null);
+        Assert.That(await chart.Handle(new GetPairChartFundingRateQuery("NOSUCHUSDT", "1h", null), CancellationToken.None), Is.Null);
+    }
+
+    // Design.md, decision 6: the answer is kept 60 seconds — the sums are counted again at least once a minute — and a
+    // failure 5.
+    [Test]
+    public async Task The_answer_is_kept_60_seconds_and_a_failure_5()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-10), 0.0001m)) { Failure = new HistoryUnavailableException("the service did not answer") };
+        var clock = new FakeTimeProvider(Now);
+        GetPairFundingQueryHandler handler = Handler(history, clock: clock);
+
+        Assert.That(async () => await handler.Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None), Throws.InstanceOf<HistoryUnavailableException>());
+        clock.Advance(TimeSpan.FromSeconds(6));
+        history.Failure = null;
+        await handler.Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await handler.Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+        Assert.That(history.Reads, Has.Count.EqualTo(2));
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await handler.Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(history.Reads, Has.Count.EqualTo(3));
+    }
+
+    [Test]
+    public async Task Payments_the_service_still_loads_are_told_so()
+    {
+        var history = new FundingHistory([]) { Loading = true };
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That((funding!.Loading, funding.Periods.Count), Is.EqualTo((true, 0)));
+        Assert.That(page!.Loading, Is.True);
+    }
+
+    // Scenario «Первая страница» of «Таблица выплат»: 400 payments, 50 a page, the newest first.
+    [Test]
+    public async Task A_page_of_the_payments_has_fifty_the_newest_first_and_tells_that_older_ones_are_there()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-400 / 3.0).AddHours(1), 0.0001m);
+        Assert.That(payments, Has.Count.EqualTo(400));
+        var history = new FundingHistory(payments);
+
+        PairFundingPaymentsInternal? first = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(first!.Page, Is.EqualTo(1));
+        Assert.That(first.Items.Select(item => item.Time), Is.EqualTo(payments.TakeLast(50).Reverse().Select(payment => payment.Time)));
+        Assert.That(first.Items[0].Rate, Is.EqualTo(0.0001m));
+        Assert.That(first.HasMore, Is.True);
+        Assert.That(history.Reads.Single(), Is.EqualTo(("payments", Now.AddSeconds(1).AddDays(-30), Now.AddSeconds(1))), "one window of 30 days holds the first page");
+    }
+
+    [Test]
+    public async Task The_last_page_of_the_payments_tells_that_no_older_ones_are_there()
+    {
+        List<HistoryPayment> payments = Every(Now.AddDays(-400 / 3.0).AddHours(1), 0.0001m);
+        var history = new FundingHistory(payments);
+        GetPairFundingPaymentsQueryHandler handler = PaymentsHandler(history);
+
+        PairFundingPaymentsInternal? last = await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 8), CancellationToken.None);
+        PairFundingPaymentsInternal? past = await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 9), CancellationToken.None);
+
+        Assert.That(last!.Items.Select(item => item.Time), Is.EqualTo(payments.Take(50).Reverse().Select(payment => payment.Time)));
+        Assert.That(last.HasMore, Is.False);
+        Assert.That((past!.Items.Count, past.HasMore), Is.EqualTo((0, false)));
+    }
+
+    [Test]
+    public async Task A_page_of_the_payments_is_kept_60_seconds()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-10), 0.0001m));
+        var clock = new FakeTimeProvider(Now);
+        GetPairFundingPaymentsQueryHandler handler = PaymentsHandler(history, clock);
+
+        await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+        int asked = history.Reads.Count;
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await handler.Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(history.Reads, Has.Count.GreaterThan(asked));
+    }
+
+    // Scenario «Ставка растёт к выплате»: the last point of every candle, the current one of the first page too.
+    [Test]
+    public async Task The_rate_of_a_candle_is_its_last_point_and_the_first_page_has_the_current_candle()
+    {
+        var history = new FundingHistory([])
+        {
+            Rates =
+            [
+                new FundingRatePoint(Now.AddHours(-5), 0.00001m),
+                new FundingRatePoint(Now.AddHours(-5).AddMinutes(55), 0.000050m),
+                new FundingRatePoint(Now.AddHours(-4).AddMinutes(55), 0.000081m),
+                new FundingRatePoint(Now.AddMinutes(10), 0.000100m)
+            ]
+        };
+        var clock = new FakeTimeProvider(Now.AddMinutes(12));
+        GetPairChartFundingRateQueryHandler handler = ChartHandler(history, clock);
+
+        PairChartFundingRateInternal? chart = await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", null), CancellationToken.None);
+
+        Assert.That(chart!.Points, Is.EqualTo(new[]
+        {
+            new FundingRatePoint(Now.AddHours(-5), 0.000050m),
+            new FundingRatePoint(Now.AddHours(-4), 0.000081m),
+            new FundingRatePoint(Now, 0.000100m)
+        }));
+        Assert.That(history.Reads.Single(), Is.EqualTo(("rates", Now - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), Now.AddHours(1))));
+    }
+
+    [Test]
+    public async Task A_page_before_reads_the_window_of_its_candles_and_a_page_is_kept_60_seconds()
+    {
+        var history = new FundingHistory([]);
+        var clock = new FakeTimeProvider(Now);
+        GetPairChartFundingRateQueryHandler handler = ChartHandler(history, clock);
+        DateTimeOffset before = Now.AddDays(-20);
+
+        await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", before), CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(59));
+        await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", before), CancellationToken.None);
+
+        Assert.That(history.Reads, Is.EqualTo(new[] { ("rates", before - (TimeSpan.FromHours(1) * GetPairChartQueryHandler.Page), before) }));
+        Assert.That(async () => await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1m", null), CancellationToken.None), Throws.InstanceOf<IdeasRequestException>());
+    }
+
+    // Spec pair-indicators «OI свечами»: the page of the open interest has its candles, the line drawn from their closes.
+    [Test]
+    public async Task The_open_interest_of_a_page_is_its_candles()
+    {
+        var candle = new OpenInterestCandle(Now.AddHours(-1), 1.10m, 1.16m, 1.08m, 1.14m);
+        var history = new FundingHistory([]) { InterestCandles = [candle] };
+        var clock = new FakeTimeProvider(Now);
+        var handler = new GetPairOpenInterestQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, clock);
+
+        PairOpenInterestInternal? interest = await handler.Handle(new GetPairOpenInterestQuery("SOLUSDT", "1h", null), CancellationToken.None);
+
+        Assert.That(interest!.OpenInterest, Is.EqualTo(new[] { candle }));
+    }
+
+    private static GetPairFundingQueryHandler Handler(IRecentHistory history, decimal? rate = null, FakeTimeProvider? clock = null)
+    {
+        clock ??= new FakeTimeProvider(Now);
+        var market = new MemoryMarketPairRepository();
+        market.ReplaceAsync([new MarketPair("SOLUSDT", 238.42m, null, null, null, null, null, null, rate, null, Now)], CancellationToken.None).GetAwaiter().GetResult();
+        return new GetPairFundingQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, market, clock, new AnswerMemory(clock));
+    }
+
+    private static GetPairFundingPaymentsQueryHandler PaymentsHandler(IRecentHistory history, FakeTimeProvider? clock = null)
+    {
+        clock ??= new FakeTimeProvider(Now);
+        return new GetPairFundingPaymentsQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+    }
+
+    private static GetPairChartFundingRateQueryHandler ChartHandler(IRecentHistory history, FakeTimeProvider clock)
+    {
+        return new GetPairChartFundingRateQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, new MemoryMarketPairRepository(), clock, new AnswerMemory(clock));
+    }
+
+    private static HistoryPayment Payment(DateTimeOffset time, decimal rate)
+    {
+        return new HistoryPayment(time, rate.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // A payment of `rate` every 8 hours from `from` to now.
+    private static List<HistoryPayment> Every(DateTimeOffset from, decimal rate)
+    {
+        List<HistoryPayment> payments = [];
+        var start = new DateTimeOffset(from.UtcTicks - (from.UtcTicks % Eight.Ticks), TimeSpan.Zero);
+        for (DateTimeOffset time = start < from ? start + Eight : start; time <= Now; time += Eight)
+        {
+            payments.Add(Payment(time, rate));
+        }
+
+        return payments;
+    }
+
+    // The payments, the rates and the candles of open interest as the service keeps them; it records the reads.
+    private sealed class FundingHistory(IReadOnlyList<HistoryPayment> payments) : IRecentHistory
+    {
+        public IReadOnlyList<HistoryPayment> Payments => payments;
+
+        public List<(string Kind, DateTimeOffset From, DateTimeOffset To)> Reads { get; } = [];
+
+        public IReadOnlyList<FundingRatePoint> Rates { get; init; } = [];
+
+        public IReadOnlyList<OpenInterestCandle> InterestCandles { get; init; } = [];
+
+        public Exception? Failure { get; set; }
+
+        public bool Loading { get; init; }
+
+        public Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+        {
+            Reads.Add(("payments", from, to));
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
+            return Task.FromResult(Loading
+                ? RecentRead<HistoryPayment>.StillLoading
+                : new RecentRead<HistoryPayment>(Loading: false, [.. payments.Where(payment => payment.Time >= from && payment.Time < to).OrderBy(payment => payment.Time)]));
+        }
+
+        public Task<RecentRead<FundingRatePoint>> FundingRates(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            Reads.Add(("rates", from, to));
+            return Task.FromResult(new RecentRead<FundingRatePoint>(
+                Loading: false,
+                [
+                    .. Rates
+                        .Where(point => point.Time >= from && point.Time < to)
+                        .GroupBy(point => new DateTimeOffset(point.Time.UtcTicks - (point.Time.UtcTicks % interval.Ticks), TimeSpan.Zero))
+                        .OrderBy(group => group.Key)
+                        .Select(group => group.MaxBy(point => point.Time)! with { Time = group.Key })
+                ]));
+        }
+
+        public Task<RecentRead<OpenInterestCandle>> OpenInterestCandles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            return Task.FromResult(new RecentRead<OpenInterestCandle>(Loading: false, InterestCandles));
+        }
+
+        public Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<RecentRead<OpenInterestPoint>> OpenInterest(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            throw new NotSupportedException();
+        }
+    }
+}

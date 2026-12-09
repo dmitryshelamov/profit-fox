@@ -48,6 +48,6 @@ internal sealed class GetPairOpenInterestQueryHandler(ChartPairs pairs, IRecentH
             interest = RecentRead<OpenInterestPoint>.StillLoading;
         }
 
-        return new PairOpenInterestInternal(timeframe, interest.Loading, interest.Items);
+        return new PairOpenInterestInternal(timeframe, interest.Loading, [.. interest.Items.Select(point => new OpenInterestCandle(point.Time, point.Value, point.Value, point.Value, point.Value))]);
     }
 }
