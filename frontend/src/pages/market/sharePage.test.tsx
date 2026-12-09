@@ -89,6 +89,11 @@ describe('the page of a share of MOEX', () => {
     expect(
       requests.some((request) => new URL(request.url).pathname.endsWith('/open-interest')),
     ).toBe(false);
+    // Design.md, decision 12: a share asks nothing of the liquidations (change redesign-pair-page, task 5.6).
+    expect(drawn.series.liquidations).toBeUndefined();
+    expect(
+      requests.some((request) => new URL(request.url).pathname.includes('/liquidations')),
+    ).toBe(false);
   });
 
   // Scenario «Свечи 4h акции»: the candles of the sessions one after another, 18:00 followed by 10:00 of the next day.

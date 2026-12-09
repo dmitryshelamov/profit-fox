@@ -87,10 +87,9 @@ describe('the limits of the set of indicators', () => {
 
 // Change redesign-pair-page, task 2.1: spec pair-indicators «Набор помнится в браузере».
 describe('the set of indicators kept in the browser', () => {
-  // Scenario «Первый вход», as far as this group goes: liquidations and longs join the set with their panels (5.7, 6.6).
-  // Change redesign-pair-page, task 6.6: «Лонги, аккаунты» joins it; «Ликвидации» joins it with its panel (task 5.7).
-  it('starts with «Объём», «Покупки − продажи», «OI» and «Лонги, аккаунты»', () => {
-    expect(ids(defaultSet())).toEqual(['volume', 'delta', 'interest', 'longs']);
+  // Scenario «Первый вход»: «Ликвидации» and «Лонги, аккаунты» with their panels (tasks 5.7, 6.6).
+  it('starts with «Объём», «Покупки − продажи», «OI», «Ликвидации» and «Лонги, аккаунты»', () => {
+    expect(ids(defaultSet())).toEqual(['volume', 'delta', 'interest', 'liquidations', 'longs']);
   });
 
   it('keeps the set with the number of its form and reads it back', () => {
@@ -184,10 +183,19 @@ describe('the set of indicators kept in the browser', () => {
   it('keeps the order in which the indicators were put on, and takes one off by its key', () => {
     const set = addAll(defaultSet(), ['funding', 'cvd'], registry);
 
-    expect(ids(set)).toEqual(['volume', 'delta', 'interest', 'longs', 'funding', 'cvd']);
+    expect(ids(set)).toEqual([
+      'volume',
+      'delta',
+      'interest',
+      'liquidations',
+      'longs',
+      'funding',
+      'cvd',
+    ]);
     expect(ids(removeIndicator(set, 'delta'))).toEqual([
       'volume',
       'interest',
+      'liquidations',
       'longs',
       'funding',
       'cvd',
@@ -195,6 +203,7 @@ describe('the set of indicators kept in the browser', () => {
     expect(ids(addAll(removeIndicator(set, 'delta'), ['delta'], registry))).toEqual([
       'volume',
       'interest',
+      'liquidations',
       'longs',
       'funding',
       'cvd',
@@ -230,6 +239,17 @@ describe('the templates of the catalog', () => {
       'Теханализ',
     ]);
     expect(readSet(storedSet(applyTemplate('ta')))).toEqual(applyTemplate('ta'));
+  });
+
+  // Spec «Шаблоны»: «Охота за ликвидациями» with the panel «Ликвидации» (task 5.7).
+  it('puts «Объём», «OI», «Ликвидации», «Лонги, аккаунты» and «Фандинг, выплаты» in place of the set by «Охота за ликвидациями»', () => {
+    expect(ids(applyTemplate('hunt'))).toEqual([
+      'volume',
+      'interest',
+      'liquidations',
+      'longs',
+      'funding',
+    ]);
   });
 
   // Scenario «Шаблон на акции».

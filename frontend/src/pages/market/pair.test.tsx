@@ -16,6 +16,8 @@ import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 import { preview, riskState, trade, tradePage } from '@/test/trades';
 
+import { liquidationColors } from './chartPanels';
+
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);
 
@@ -109,6 +111,92 @@ function longShortOf(
   };
 }
 
+/** The liquidations of longs and shorts of a window, and whether a minute of it was heard not wholly. */
+type LiquidationWindow = readonly [longs: number, shorts: number, incomplete?: boolean];
+
+/**
+ * The liquidations of the ten windows of SOLUSDT (change redesign-pair-page): the day of scenario «Лонгов больше», 6.1 and
+ * 3.9 million, and the hour with minutes heard not wholly.
+ */
+const liquidationWindows: Readonly<Record<number, LiquidationWindow>> = {
+  5: [12_000, 0],
+  15: [30_000, 5_000],
+  30: [50_000, 20_000],
+  60: [70_000, 28_000, true],
+  240: [310_000, 240_000],
+  480: [600_000, 500_000],
+  720: [1_100_000, 900_000],
+  960: [2_000_000, 1_200_000],
+  1200: [3_000_000, 2_000_000],
+  1440: [6_100_000, 3_900_000],
+};
+
+/** The largest minute of scenario «Крупнейшая минута»: 09:14 in Moscow, 2.4 million of longs in 37 liquidations. */
+const nineFourteen = Date.UTC(2026, 10, 22, 6, 14);
+
+/** The liquidations of the pair (change redesign-pair-page): its ten windows and the largest minutes of its day. */
+function liquidationsOf(
+  options: {
+    readonly windows?: Readonly<Record<number, LiquidationWindow>>;
+    readonly largest?: readonly {
+      time: number;
+      longs: number;
+      shorts: number;
+      count: number;
+      incomplete: boolean;
+    }[];
+  } = {},
+) {
+  const windows = { ...liquidationWindows, ...options.windows };
+  return {
+    symbol: 'SOLUSDT',
+    loading: false,
+    windows: [5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440].map((minutes) => ({
+      minutes,
+      longs: windows[minutes]![0],
+      shorts: windows[minutes]![1],
+      incomplete: windows[minutes]![2] ?? false,
+    })),
+    largest: options.largest ?? [
+      { time: nineFourteen, longs: 2_400_000, shorts: 0, count: 37, incomplete: false },
+      { time: nineFourteen - 3 * hour, longs: 0, shorts: 540_000, count: 12, incomplete: true },
+    ],
+  };
+}
+
+/**
+ * The liquidations of the window of a page of the chart (change redesign-pair-page): every second candle has 100 000 of
+ * longs and 50 000 of shorts, the others none; the one before the last was heard not wholly. The first page, asked without
+ * an end, has the current candle of 14:00 too, with `current` of longs and 0.3 million of shorts, as scenario «Каскад
+ * лонгов».
+ */
+function liquidationsChartRoute(step = hour, current = () => 4_200_000): FakeRoute {
+  return (request) => {
+    const query = new URL(request.url).searchParams;
+    const end = query.get('before');
+    const before = Number(end ?? fourteen);
+    const candles = candlesBefore(before, step, 500);
+    return json({
+      symbol: 'SOLUSDT',
+      timeframe: query.get('timeframe'),
+      loading: false,
+      candles: [
+        ...candles
+          .filter((_, index) => index % 2 === 1)
+          .map((candle, index, all) => ({
+            time: candle.openTime,
+            longs: 100_000,
+            shorts: 50_000,
+            incomplete: index === all.length - 1,
+          })),
+        ...(end === null
+          ? [{ time: fourteen, longs: current(), shorts: 300_000, incomplete: false }]
+          : []),
+      ],
+    });
+  };
+}
+
 function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
@@ -126,6 +214,8 @@ function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = 
     'GET /api/market/pairs/SOLUSDT/chart/open-interest': interestRoute(),
     'GET /api/market/pairs/SOLUSDT/chart/long-short': longShortChartRoute(),
     'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(4)),
+    'GET /api/market/pairs/SOLUSDT/liquidations': () => json(liquidationsOf()),
+    'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(),
     'GET /api/market/pairs/SOLUSDT/ideas': () =>
       json({ items: ideas, total: ideas.length, page: 1, pageSize: 50, filterGone: false }),
     ...extra,
@@ -237,9 +327,9 @@ describe('the page of a pair', () => {
     expect(screen.queryByTestId('chart')).toBeNull();
   });
 
-  // Change redesign-pair-page, task 1.4: the tiles of the header as the mockup 34 lays them out; task 6.6: «Лонги / шорты»
-  // after them. «Ликвидации 24 ч» stands before it with its data (task 5.7).
-  it('shows the tiles «Цена», «Оборот 24 ч», «OI», «Фандинг», «До выплаты» and «Лонги / шорты» in the header, in this order', async () => {
+  // Change redesign-pair-page, task 1.4: the tiles of the header as the mockup 34 lays them out; tasks 5.7 and 6.6:
+  // «Ликвидации 24 ч» and «Лонги / шорты» after them.
+  it('shows the tiles «Цена», «Оборот 24 ч», «OI», «Фандинг», «До выплаты», «Ликвидации 24 ч» and «Лонги / шорты» in the header, in this order', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
@@ -251,6 +341,7 @@ describe('the page of a pair', () => {
       'OI',
       'Фандинг',
       'До выплаты',
+      'Ликвидации 24 ч',
       'Лонги / шорты',
     ]);
     expect(within(tiles[2]!).getByLabelText('OI')).toBeInTheDocument();
@@ -734,9 +825,34 @@ describe('the windows of a pair', () => {
       '+1.0 %',
       '-1.2 %',
     ]);
-    // The liquidations and the longs of the windows come with their data (tasks 5.7, 6.6).
-    expect(windowRow('Ликвидации лонгов, $')).toEqual(dashes);
-    expect(windowRow('Ликвидации шортов, $')).toEqual(dashes);
+    // Task 5.7: the liquidations of the windows from their own request; the hour has minutes heard not wholly. The longs of
+    // the windows come with their data (task 6.6).
+    await waitFor(() =>
+      expect(windowRow('Ликвидации лонгов, $')).toEqual([
+        '12 тыс',
+        '30 тыс',
+        '50 тыс',
+        '70 тыс неполные',
+        '310 тыс',
+        '600 тыс',
+        '1.1 млн',
+        '2.0 млн',
+        '3.0 млн',
+        '6.1 млн',
+      ]),
+    );
+    expect(windowRow('Ликвидации шортов, $')).toEqual([
+      '0',
+      '5 тыс',
+      '20 тыс',
+      '28 тыс неполные',
+      '240 тыс',
+      '500 тыс',
+      '900 тыс',
+      '1.2 млн',
+      '2.0 млн',
+      '3.9 млн',
+    ]);
     expect(windowRow('Лонги, аккаунты')).toEqual(dashes);
     expect(windowRow('Фандинг, выплаты')).toEqual([
       '0',
@@ -2419,16 +2535,20 @@ describe('the entry by hand on the page of a pair', () => {
 // Change redesign-pair-page, task 2.7: spec pair-indicators «Окно каталога», «Подпись и снятие панели», «Набор помнится в
 // браузере»; spec market-overview «OI и фандинг под графиком».
 describe('the catalog of indicators on the page of a pair', () => {
-  // Scenario «Первый вход», as far as the data go: «Ликвидации» joins it with its panel (task 5.7).
-  it('draws «Объём», «Покупки − продажи», «OI» and «Лонги, аккаунты» in a browser where the set was never changed', async () => {
+  // Scenario «Первый вход».
+  it('draws «Объём», «Покупки − продажи», «OI», «Ликвидации» and «Лонги, аккаунты» in a browser where the set was never changed', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
     await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты']);
+    expect(panelNames()).toEqual([
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+      'Ликвидации',
+      'Лонги, аккаунты',
+    ]);
   });
-
-  it.todo('draws five panels with «Ликвидации» on the first visit (task 5.7)');
 
   // Scenario «Испорченная запись».
   it('draws the set by default when the record of the set cannot be read', async () => {
@@ -2437,7 +2557,13 @@ describe('the catalog of indicators on the page of a pair', () => {
     renderApp('/market/SOLUSDT');
 
     await waitFor(() => expect(drawn.candles).toHaveLength(500));
-    expect(panelNames()).toEqual(['Объём', 'Покупки − продажи', 'OI', 'Лонги, аккаунты']);
+    expect(panelNames()).toEqual([
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+      'Ликвидации',
+      'Лонги, аккаунты',
+    ]);
   });
 
   // Scenario «Добавить панель».
@@ -2706,9 +2832,8 @@ describe('the summary of 24 hours of a pair', () => {
       .getAllByRole('term')
       .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
 
-  // Scenario «Полная сводка», without the liquidations and the longs, which come with tasks 5.7 and 6.6.
-  // Change redesign-pair-page, task 6.6: with the share of longs of the accounts, its own request coming after the pair.
-  it('shows the status of 24 hours and the rows of the price, the open interest, the net buys, the longs and the funding', async () => {
+  // Scenario «Полная сводка»: the liquidations and the share of longs of the accounts from their own requests (5.7, 6.6).
+  it('shows the status of 24 hours and the rows of the price, the open interest, the net buys, the liquidations, the longs and the funding', async () => {
     windowRoutes(windowsOfSol());
     renderApp('/market/SOLUSDT');
 
@@ -2717,6 +2842,7 @@ describe('the summary of 24 hours of a pair', () => {
         ['Цена', '+4.37 %'],
         ['OI', '-1.2 %'],
         ['Чистые покупки', '+124 млн $'],
+        ['Ликвидации', '10.0 млн $ · лонги 61 %'],
         ['Лонги', '58 % (+2.1 п.п.)'],
         ['Фандинг, выплаты', '+0.0412 %'],
       ]),
@@ -2724,7 +2850,36 @@ describe('the summary of 24 hours of a pair', () => {
     expect(within(summary()).getByLabelText('Статус за 24 ч')).toHaveTextContent('закрытие шортов');
   });
 
-  it.todo('shows the liquidations of the day with the share of longs (task 5.7)');
+  // Scenario «Ликвидации не пришли».
+  it('has no row of the liquidations when they did not come, the other rows and the status shown', async () => {
+    windowRoutes(windowsOfSol(), {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json({ title: 'сервис данных не ответил' }, 502),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(rows().map((row) => row[0])).toContain('Лонги'));
+    expect(rows().map((row) => row[0])).toEqual([
+      'Цена',
+      'OI',
+      'Чистые покупки',
+      'Лонги',
+      'Фандинг, выплаты',
+    ]);
+    expect(within(summary()).getByLabelText('Статус за 24 ч')).toHaveTextContent('закрытие шортов');
+  });
+
+  it('writes «неполные» in the row of the liquidations of a day with minutes heard not wholly', async () => {
+    windowRoutes(windowsOfSol(), {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json(liquidationsOf({ windows: { 1440: [6_100_000, 3_900_000, true] } })),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(rows()).toContainEqual(['Ликвидации', '10.0 млн $ · лонги 61 % · неполные']),
+    );
+  });
 
   // Scenario «Статуса нет».
   it('says «без явного движения» in place of the status, the rows with numbers shown', async () => {
@@ -2847,7 +3002,8 @@ describe('the long/short ratio of a pair', () => {
     expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—');
   });
 
-  it('shows the tile after «До выплаты»', async () => {
+  // Scenario «Плитки шапки»: seven tiles, «Ликвидации 24 ч» before «Лонги / шорты».
+  it('shows the tile after «Ликвидации 24 ч», the seventh of the header', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
@@ -2856,10 +3012,16 @@ describe('the long/short ratio of a pair', () => {
       within(screen.getByLabelText('Шапка пары'))
         .getAllByRole('group')
         .map((group) => group.firstElementChild?.textContent),
-    ).toEqual(['Цена', 'Оборот 24 ч', 'OI', 'Фандинг', 'До выплаты', 'Лонги / шорты']);
+    ).toEqual([
+      'Цена',
+      'Оборот 24 ч',
+      'OI',
+      'Фандинг',
+      'До выплаты',
+      'Ликвидации 24 ч',
+      'Лонги / шорты',
+    ]);
   });
-
-  it.todo('shows seven tiles with «Ликвидации 24 ч» before «Лонги / шорты» (task 5.7)');
 
   // Scenario «Час» of «Доля лонгов по свечам», and the mark of 50 %.
   it('draws the panel «Лонги, аккаунты» in percent with a mark of 50 %', async () => {
@@ -3712,5 +3874,348 @@ describe('the tab «Спот и монета» of a pair', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// Change redesign-pair-page, task 5.6: spec pair-liquidations «Плитка «Ликвидации 24 ч»», «Неполные минуты».
+describe('the tile of the liquidations of 24 hours', () => {
+  const tile = () =>
+    within(screen.getByLabelText('Шапка пары'))
+      .getAllByRole('group')
+      .find((group) => group.firstElementChild?.textContent === 'Ликвидации 24 ч')!;
+
+  // Scenario «Лонгов больше».
+  it('shows the sum of the day and under it the share of longs', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Ликвидации 24 ч')).toHaveTextContent('10.0 млн $'),
+    );
+    expect(within(tile()).getByLabelText('Доля лонгов в ликвидациях')).toHaveTextContent(
+      'лонги 61 %',
+    );
+  });
+
+  // Scenario «Ликвидаций не было».
+  it('shows 0 without the share of longs for a day without liquidations', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json(liquidationsOf({ windows: { 1440: [0, 0] } })),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(screen.getByLabelText('Ликвидации 24 ч')).toHaveTextContent(/^0$/));
+    expect(within(tile()).queryByLabelText('Доля лонгов в ликвидациях')).toBeNull();
+  });
+
+  // Scenario «Простой сервиса данных» on the tile.
+  it('writes «неполные» under a day with minutes heard not wholly', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json(liquidationsOf({ windows: { 1440: [6_100_000, 3_900_000, true] } })),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(within(tile()).getByLabelText('Доля лонгов в ликвидациях')).toHaveTextContent(
+        'лонги 61 % · неполные',
+      ),
+    );
+  });
+
+  it('puts a dash in the tile until the liquidations answer', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json({ ...liquidationsOf(), loading: true }),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByLabelText('Цена');
+    await waitFor(() => expect(screen.getByLabelText('Ликвидации 24 ч')).toHaveTextContent('—'));
+  });
+});
+
+// Change redesign-pair-page, task 5.6: spec pair-page-layout «Сбой одного источника», scenario «Сервис данных не отдал
+// ликвидации»; spec pair-windows «Ликвидации не пришли».
+describe('the liquidations of a pair that failed', () => {
+  it('puts a dash in the tile and the rows of the windows, the chart and «Идеи» working, and asks again in 15 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = true;
+      const requests = windowRoutes(windowsOfSol(), {
+        'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : json(liquidationsOf()),
+      });
+      const asked = () =>
+        requests.filter(
+          (request) => new URL(request.url).pathname === '/api/market/pairs/SOLUSDT/liquidations',
+        ).length;
+      const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+      await screen.findByLabelText('Цена');
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      expect(screen.getByLabelText('Ликвидации 24 ч')).toHaveTextContent('—');
+      await waitFor(() => expect(drawn.candles).toHaveLength(500));
+      expect(screen.getByRole('tabpanel', { name: 'Идеи' })).toBeInTheDocument();
+      act(() => history.push('/market/SOLUSDT?timeframe=1h&tab=windows'));
+      await screen.findByRole('table', { name: 'Окна пары' });
+      expect(windowRow('Ликвидации лонгов, $')).toEqual(Array<string>(10).fill('—'));
+      expect(windowRow('Ликвидации шортов, $')).toEqual(Array<string>(10).fill('—'));
+      expect(windowRow('Цена')[9]).toBe('+4.37 %');
+
+      const before = asked();
+      fail = false;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      expect(asked()).toBeGreaterThan(before);
+      await waitFor(() =>
+        expect(screen.getByLabelText('Ликвидации 24 ч')).toHaveTextContent('10.0 млн $'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// Change redesign-pair-page, task 5.6: spec pair-liquidations «Панель «Ликвидации»», «Ликвидации по свечам»; spec
+// pair-indicators «Панель без данных», scenario «Ликвидации не пришли», and «Ранние страницы».
+describe('the panel of the liquidations', () => {
+  const values = (key: string) => (drawn.series[key] as { time: number; value: number }[]) ?? [];
+  const colors = (key: string) => (drawn.series[key] as { color?: string }[]) ?? [];
+
+  // Scenario «Каскад лонгов»: the shorts up in green, the longs down in red, the sums of the last candle in the caption.
+  it('draws the shorts of a candle up and its longs down, with the sums of the last candle in its caption', async () => {
+    putIndicators('volume', 'liquidations');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    expect(values('liquidations').at(-1)).toMatchObject({ time: fourteen / 1000, value: 300_000 });
+    expect(values('liquidations#2').at(-1)).toMatchObject({
+      time: fourteen / 1000,
+      value: -4_200_000,
+    });
+    expect(colors('liquidations').at(-1)!.color).toBe(liquidationColors.shorts);
+    expect(colors('liquidations#2').at(-1)!.color).toBe(liquidationColors.longs);
+    expect(drawn.paneLabels[2]).toBe('Ликвидации · лонги 4.2 млн · шорты 0.3 млн');
+  });
+
+  // Spec «Ликвидации по свечам»: a candle without liquidations has no value.
+  it('has no bars for the candles without liquidations', async () => {
+    putIndicators('volume', 'liquidations');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    const times = new Set(values('liquidations').map((point) => point.time));
+    expect(times.has((fourteen - 500 * hour) / 1000)).toBe(false);
+    expect(times.has((fourteen - 499 * hour) / 1000)).toBe(true);
+  });
+
+  // Spec «Панель «Ликвидации»»: the bars of a candle with minutes heard not wholly are paler.
+  it('draws the bars of a candle with minutes heard not wholly paler', async () => {
+    putIndicators('volume', 'liquidations');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    expect(colors('liquidations').at(-2)!.color).toBe(liquidationColors.paleShorts);
+    expect(colors('liquidations#2').at(-2)!.color).toBe(liquidationColors.paleLongs);
+    expect(colors('liquidations').at(-3)!.color).toBe(liquidationColors.shorts);
+    expect(liquidationColors.paleShorts).not.toBe(liquidationColors.shorts);
+  });
+
+  // Scenario «Текущая свеча».
+  it('grows the bar of the current candle without reloading the page not later than in 15 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let longs = 4_200_000;
+      putIndicators('volume', 'liquidations');
+      routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(
+          hour,
+          () => longs,
+        ),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(values('liquidations#2').at(-1)?.value).toBe(-4_200_000));
+
+      longs = 5_000_000;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+      await waitFor(() => expect(values('liquidations#2').at(-1)?.value).toBe(-5_000_000));
+      expect(drawn.candles).toHaveLength(500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Scenario «Ранние страницы» for the panel of the liquidations.
+  it('reads the liquidations of an earlier page of candles with the same end', async () => {
+    putIndicators('volume', 'liquidations');
+    const requests = routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(501));
+    const before = requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname.endsWith('/chart/liquidations'))
+      .map((url) => url.searchParams.get('before'));
+    expect(before).toContain(String(fourteen - 500 * hour));
+  });
+
+  // Scenario «Ликвидации не пришли» of «Панель без данных».
+  it('keeps the panel in its place with the failure and «Повторить», the open interest and the candles drawn', async () => {
+    let fail = true;
+    putIndicators('volume', 'interest', 'liquidations');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/liquidations': (request) =>
+        fail ? json({ title: 'сервис данных не ответил' }, 502) : liquidationsChartRoute()(request),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «Ликвидации»' });
+    const alert = await within(panel).findByRole(
+      'alert',
+      { name: 'Ликвидации графика' },
+      { timeout: 3_000 },
+    );
+    expect(alert).toHaveTextContent('Стенд не отдал ликвидации: сервис данных не ответил');
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect(drawn.candles).toHaveLength(500);
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+    await waitFor(() => expect(values('liquidations')).toHaveLength(251));
+    expect(within(panel).queryByRole('alert')).toBeNull();
+  });
+
+  it('asks nothing of the liquidations of the chart while the panel is off', async () => {
+    putIndicators('volume');
+    const requests = routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    expect(
+      requests.filter((request) => new URL(request.url).pathname.endsWith('/chart/liquidations')),
+    ).toHaveLength(0);
+  });
+});
+
+// Change redesign-pair-page, task 5.6: spec pair-liquidations «Вкладка «Ликвидации»», «Неполные минуты»; mockup 36
+// without the map by price.
+describe('the tab «Ликвидации»', () => {
+  const tab = () => screen.getByRole('tabpanel', { name: 'Ликвидации' });
+  const period = (title: string) => within(tab()).getByRole('group', { name: title });
+  const minuteRows = () =>
+    within(within(tab()).getByRole('table', { name: 'Крупнейшие минуты за 24 ч' }))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+
+  it('shows the longs, the shorts and their sum of 1, 4, 12 and 24 hours', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(within(tab()).getAllByRole('group')).toHaveLength(4));
+    expect(
+      within(tab())
+        .getAllByRole('group')
+        .map((group) => group.getAttribute('aria-label')),
+    ).toEqual([
+      'Ликвидации за 1 ч',
+      'Ликвидации за 4 ч',
+      'Ликвидации за 12 ч',
+      'Ликвидации за 24 ч',
+    ]);
+    expect(within(period('Ликвидации за 24 ч')).getByLabelText('Сумма')).toHaveTextContent(
+      '10.0 млн $',
+    );
+    expect(within(period('Ликвидации за 24 ч')).getByLabelText('Лонги')).toHaveTextContent(
+      '6.1 млн $',
+    );
+    expect(within(period('Ликвидации за 24 ч')).getByLabelText('Шорты')).toHaveTextContent(
+      '3.9 млн $',
+    );
+    expect(within(period('Ликвидации за 4 ч')).getByLabelText('Сумма')).toHaveTextContent(
+      '550 тыс $',
+    );
+    // The hour has minutes heard not wholly (scenario «Простой сервиса данных»).
+    expect(period('Ликвидации за 1 ч')).toHaveTextContent('неполные');
+    expect(period('Ликвидации за 4 ч')).not.toHaveTextContent('неполные');
+  });
+
+  // Scenario «Крупнейшая минута».
+  it('puts the largest minute of the day first with its longs, its shorts and its number of liquidations', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(minuteRows()).toHaveLength(2));
+    expect(minuteRows()[0]).toEqual(['22.11 09:14', '2.4 млн', '0', '37']);
+    expect(minuteRows()[1]).toEqual(['22.11 06:14', '0', '540 тыс неполные', '12']);
+  });
+
+  // Scenario «Меньше двадцати минут».
+  it('has six rows for a day with liquidations in six minutes', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json(
+          liquidationsOf({
+            largest: Array.from({ length: 6 }, (_, index) => ({
+              time: nineFourteen - index * 60_000,
+              longs: 60_000 - index * 1_000,
+              shorts: 0,
+              count: 2,
+              incomplete: false,
+            })),
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(minuteRows()).toHaveLength(6));
+  });
+
+  // Scenario «Ликвидаций не было».
+  it('says there were no liquidations in the day in place of the table', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json(liquidationsOf({ windows: { 1440: [0, 0] }, largest: [] })),
+    });
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(tab()).toHaveTextContent('За сутки ликвидаций не было'));
+    expect(within(tab()).queryByRole('table')).toBeNull();
+  });
+
+  it('says that the liquidations are known only from the start of their collection', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await waitFor(() => expect(within(tab()).getAllByRole('group')).toHaveLength(4));
+    expect(tab()).toHaveTextContent('Ликвидации есть только с начала их сбора');
+  });
+
+  // Spec pair-page-layout «Сбой одного источника»: the tab says it has no data.
+  it('says it has no data when the liquidations failed', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () =>
+        json({ title: 'сервис данных не ответил' }, 502),
+    });
+    renderApp('/market/SOLUSDT?tab=liquidations');
+
+    await screen.findByLabelText('Цена');
+    await waitFor(() => expect(tab()).toHaveTextContent('данных нет'));
   });
 });

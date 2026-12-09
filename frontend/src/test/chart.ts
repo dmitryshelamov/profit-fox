@@ -84,6 +84,7 @@ const panelNames: Record<string, string> = {
   OI: 'interest',
   'Фандинг, выплаты': 'funding',
   'Лонги, аккаунты': 'longs',
+  Ликвидации: 'liquidations',
 };
 
 /** Forgets what the fake chart was given: the state of one test does not reach the next. */
