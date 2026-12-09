@@ -119,12 +119,13 @@ public sealed class MarketLiquidationsApiTests
         Assert.That(chart.GetProperty("candles").GetArrayLength(), Is.Zero);
     }
 
+    // As the other reads of the chart: a timeframe outside the five is refused with 422.
     [Test]
-    public async Task A_timeframe_outside_the_five_is_400()
+    public async Task A_timeframe_outside_the_five_is_422()
     {
         await using BenchTestApplication api = Api();
 
-        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/chart/liquidations?timeframe=2h")).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/chart/liquidations?timeframe=2h")).StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
     }
 
     private static async Task<JsonElement> Answer(BenchTestApplication api, string path)
