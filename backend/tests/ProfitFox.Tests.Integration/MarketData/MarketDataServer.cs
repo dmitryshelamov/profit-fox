@@ -21,15 +21,17 @@ public sealed class MarketDataServer : IAsyncDisposable
     public GrpcChannel Channel { get; }
 
     /// <summary>
-    ///     The catalog the fake service lists: three linear USDT perpetuals and a spot pair.
+    ///     The catalog the fake service lists: three linear USDT perpetuals, a spot pair and a USDC perpetual of BTC, with their
+    ///     base coins (change redesign-pair-page, task 9.4).
     /// </summary>
     public const string Catalog =
         """
         [
-          { "id": "btc", "listing": { "category": "Linear", "symbol": "BTCUSDT", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
-          { "id": "eth", "listing": { "category": "Linear", "symbol": "ETHUSDT", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
-          { "id": "sol", "listing": { "category": "Linear", "symbol": "SOLUSDT", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
-          { "id": "spot-btc", "listing": { "category": "Spot", "symbol": "BTCUSDT", "quoteAsset": "USDT", "status": "Trading", "contractType": null }, "delistedAt": null }
+          { "id": "btc", "listing": { "category": "Linear", "symbol": "BTCUSDT", "baseAsset": "BTC", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
+          { "id": "eth", "listing": { "category": "Linear", "symbol": "ETHUSDT", "baseAsset": "ETH", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
+          { "id": "sol", "listing": { "category": "Linear", "symbol": "SOLUSDT", "baseAsset": "SOL", "quoteAsset": "USDT", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null },
+          { "id": "spot-btc", "listing": { "category": "Spot", "symbol": "BTCUSDT", "baseAsset": "BTC", "quoteAsset": "USDT", "status": "Trading", "contractType": null }, "delistedAt": null },
+          { "id": "usdc-btc", "listing": { "category": "Linear", "symbol": "BTCPERP", "baseAsset": "BTC", "quoteAsset": "USDC", "status": "Trading", "contractType": "LinearPerpetual" }, "delistedAt": null }
         ]
         """;
 
