@@ -207,7 +207,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     public async Task<RecentRead<OpenInterestPoint>> OpenInterest(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
     {
         (DateTimeOffset from, DateTimeOffset to) = Window(interval, before, limit);
-        RecentRead<OpenInterestPoint> read = await RawPoints(instrumentId, from, to, steps, cancellation);
+        RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, from, to, steps, cancellation);
         return read.Loading ? read : new RecentRead<OpenInterestPoint>(Loading: false, PerInterval(read.Items, interval));
     }
 
@@ -225,7 +225,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
         {
             DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
-            RecentRead<OpenInterestPoint> read = await RawPoints(instrumentId, start, end, steps: null, cancellation);
+            RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, start, end, steps: null, cancellation);
             if (read.Loading)
             {
                 return RecentRead<OpenInterestPoint>.StillLoading;
@@ -240,15 +240,32 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     /// <inheritdoc />
     public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
-        // Change redesign-pair-page, task 6.1: the read is declared with its tests; task 6.2 reads it.
-        throw new NotImplementedException();
+        return RawPoints(LongShortSeries, instrumentId, from, to, steps, cancellation);
     }
 
-    // The points of 5 minutes at times in [from, to): the days before the current UTC day from History when there is a
-    // channel, the rest from the REST.
-    private async Task<RecentRead<OpenInterestPoint>> RawPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    // The open interest as a series of points of 5 minutes.
+    private PointSeries<OpenInterestPoint> InterestSeries => new PointSeries<OpenInterestPoint>("oi", "the open interest", StoredPoints, Points);
+
+    // The long/short ratio as a series of points of 5 minutes (change redesign-pair-page, design.md, decision 3).
+    private PointSeries<LongShortPoint> LongShortSeries => new PointSeries<LongShortPoint>("long-short", "the long/short ratio", StoredLongShort, RestLongShort);
+
+    /// <summary>
+    ///     A series of points every five minutes the service keeps (change redesign-pair-page, design.md, decision 3): the open
+    ///     interest and the long/short ratio. <see cref="Name" /> names the attempts of a read under the limit of the page,
+    ///     <see cref="What" /> the series in the journal; the stored points of past days come from <see cref="Stored" />, a
+    ///     <c>History</c> call, those of the current day from <see cref="Rest" />.
+    /// </summary>
+    private sealed record PointSeries<T>(
+        string Name,
+        string What,
+        Func<string, DateTimeOffset, DateTimeOffset, CancellationToken, Task<IReadOnlyList<T>>> Stored,
+        Func<string, DateTimeOffset, DateTimeOffset, CancellationToken, Task<RecentRead<T>>> Rest);
+
+    // The points of 5 minutes of a series at times in [from, to): the days before the current UTC day from History when there
+    // is a channel, the rest from the REST.
+    private async Task<RecentRead<T>> RawPoints<T>(PointSeries<T> series, string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
     {
-        List<OpenInterestPoint> points = [];
+        List<T> points = [];
         DateTimeOffset rest = from;
         if (channel is not null)
         {
@@ -263,7 +280,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
                 // page asks again by its own timer (task 21.2).
                 DateTimeOffset end = to < today ? to : today;
                 DateTimeOffset earlier = end - TimeSpan.FromDays(1);
-                Stored first = await TryStoredPoints(instrumentId, from, end, steps, cancellation);
+                Stored<T> first = await TryStoredPoints(series, instrumentId, from, end, steps, cancellation);
                 if (first.Points is { } stored)
                 {
                     points.AddRange(stored);
@@ -271,11 +288,11 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
                 }
                 else if (earlier > from)
                 {
-                    Stored second = await TryStoredPoints(instrumentId, from, earlier, steps, cancellation);
+                    Stored<T> second = await TryStoredPoints(series, instrumentId, from, earlier, steps, cancellation);
                     if (second.Points is not { } older)
                     {
-                        WarnRefusedTwice(instrumentId, from, earlier, second.Reason!);
-                        return new RecentRead<OpenInterestPoint>(Loading: true, []);
+                        WarnRefusedTwice(series.What, instrumentId, from, earlier, second.Reason!);
+                        return new RecentRead<T>(Loading: true, []);
                     }
 
                     points.AddRange(older);
@@ -286,9 +303,9 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
 
         if (rest < to)
         {
-            RecentRead<OpenInterestPoint> current = steps is null
-                ? await Points(instrumentId, rest, to, cancellation)
-                : await steps.Run("oi-rest", token => Points(instrumentId, rest, to, token), cancellation);
+            RecentRead<T> current = steps is null
+                ? await series.Rest(instrumentId, rest, to, cancellation)
+                : await steps.Run($"{series.Name}-rest", token => series.Rest(instrumentId, rest, to, token), cancellation);
             if (current.Loading)
             {
                 return current;
@@ -297,29 +314,29 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             points.AddRange(current.Items);
         }
 
-        return new RecentRead<OpenInterestPoint>(Loading: false, points);
+        return new RecentRead<T>(Loading: false, points);
     }
 
     // The stored points of [from, to), or the reason History refused or failed. An attempt out of the time of the page is
     // not a refusal (task 23.2): it goes up, and the page is answered that the open interest loads.
-    private async Task<Stored> TryStoredPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    private static async Task<Stored<T>> TryStoredPoints<T>(PointSeries<T> series, string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
     {
         try
         {
-            IReadOnlyList<OpenInterestPoint> points = steps is null
-                ? await StoredPoints(instrumentId, from, to, cancellation)
-                : await steps.Run("oi-history", token => StoredPoints(instrumentId, from, to, token), cancellation);
-            return new Stored(points, null);
+            IReadOnlyList<T> points = steps is null
+                ? await series.Stored(instrumentId, from, to, cancellation)
+                : await steps.Run($"{series.Name}-history", token => series.Stored(instrumentId, from, to, token), cancellation);
+            return new Stored<T>(points, null);
         }
         catch (HistoryUnavailableException exception)
         {
-            return new Stored(null, exception.Reason);
+            return new Stored<T>(null, exception.Reason);
         }
     }
 
     // Two refusals of History go to the journal no more than once a minute for each reason (task 21.2): every page of every
     // pair asks again in 5 seconds while History refuses.
-    private void WarnRefusedTwice(string instrumentId, DateTimeOffset from, DateTimeOffset to, string reason)
+    private void WarnRefusedTwice(string what, string instrumentId, DateTimeOffset from, DateTimeOffset to, string reason)
     {
         if (logger is null)
         {
@@ -338,7 +355,8 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
 
         logger.LogWarning(
-            "History refused the open interest of {Instrument} twice, the second time for [{From:O}, {To:O}): {Reason}. The page is answered that it loads and asks again; the same reason is not written again for a minute.",
+            "History refused {What} of {Instrument} twice, the second time for [{From:O}, {To:O}): {Reason}. The page is answered that it loads and asks again; the same reason is not written again for a minute.",
+            what,
             instrumentId,
             from,
             to,
@@ -346,7 +364,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     }
 
     // The points History gave, or the reason it refused.
-    private sealed record Stored(IReadOnlyList<OpenInterestPoint>? Points, string? Reason);
+    private sealed record Stored<T>(IReadOnlyList<T>? Points, string? Reason);
 
     /// <summary>
     ///     The stored points of open interest of past days at times in [<paramref name="from" />, <paramref name="to" />)
@@ -377,6 +395,49 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
 
         return points;
+    }
+
+    /// <summary>
+    ///     The stored points of the long/short ratio of past days at times in [<paramref name="from" />, <paramref name="to" />)
+    ///     from one call of <c>LongShortRatioFeed.History</c>, oldest first (change redesign-pair-page).
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The service did not answer or refused the window.</exception>
+    private async Task<IReadOnlyList<LongShortPoint>> StoredLongShort(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        var client = new LongShortRatioFeed.LongShortRatioFeedClient(channel);
+        var request = new LongShortRatioHistoryRequest { From = Timestamp.FromDateTimeOffset(from), To = Timestamp.FromDateTimeOffset(to) };
+        request.InstrumentIds.Add(instrumentId);
+        List<LongShortPoint> points = [];
+        try
+        {
+            using AsyncServerStreamingCall<LongShortRatioHistoryItem> call = client.History(request, cancellationToken: cancellation);
+            await foreach (LongShortRatioHistoryItem item in call.ResponseStream.ReadAllAsync(cancellation))
+            {
+                if (item.ItemCase == LongShortRatioHistoryItem.ItemOneofCase.Point && item.Point.InstrumentId == instrumentId)
+                {
+                    points.Add(new LongShortPoint(item.Point.Time.ToDateTimeOffset(), Fraction(item.Point.Long), Fraction(item.Point.Short)));
+                }
+            }
+        }
+        catch (RpcException exception) when (exception.StatusCode is not StatusCode.Cancelled)
+        {
+            string reason = $"The market-data service answered {exception.StatusCode} to the history of the long/short ratio";
+            throw new HistoryUnavailableException($"{reason}: {exception.Status.Detail}", exception, reason: reason);
+        }
+
+        return points;
+    }
+
+    // The points of the long/short ratio of [from, to) from the REST, a point every 5 minutes (change redesign-pair-page).
+    private async Task<RecentRead<LongShortPoint>> RestLongShort(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/long-short-ratio";
+        return await Read(path, "points", from, to, item => new LongShortPoint(Time(item, "time"), Fraction(Number(item, "long")!), Fraction(Number(item, "short")!)), cancellation);
+    }
+
+    private static decimal Fraction(string text)
+    {
+        return decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
     }
 
     /// <summary>
