@@ -84,19 +84,34 @@ public static class MarketResponses
         };
     }
 
-    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest
-    // and no funding.
+    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest,
+    // no funding and no status (change redesign-pair-page, spec pair-windows «Статус окна»).
     private static PairWindowResponse Of(PairWindow window, Exchange exchange)
     {
         bool share = exchange == Exchange.TInvest;
         return new PairWindowResponse(
-            window.Hours,
+            window.Minutes,
             (double?)window.Change,
             (double?)window.Turnover,
             (double?)window.Volume,
             (double?)window.BuyShare,
+            (double?)window.NetBuys,
             share ? null : (double?)window.OpenInterestChange,
-            share ? null : (double?)window.FundingSum);
+            share ? null : (double?)window.FundingSum,
+            share ? null : StatusOf(window.Status));
+    }
+
+    // The status of a window as the page reads it.
+    private static string? StatusOf(PairStatus? status)
+    {
+        return status switch
+        {
+            PairStatus.LongsOpening => "longsOpening",
+            PairStatus.ShortsOpening => "shortsOpening",
+            PairStatus.ShortsClosing => "shortsClosing",
+            PairStatus.LongsClosing => "longsClosing",
+            _ => null
+        };
     }
 
     public static MarketPageResponse Of(MarketPairsResult result)
