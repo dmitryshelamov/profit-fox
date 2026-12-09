@@ -321,7 +321,7 @@ export function PairFunding({ symbol }: { readonly symbol: string }) {
           );
         })}
       </div>
-      <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 min-[1200px]:grid-cols-2">
         <CostTable periods={funding.periods} />
         <Payments symbol={symbol} />
       </div>
