@@ -276,3 +276,99 @@ describe('the formulas of the technical indicators', () => {
     expect(values[59]).toBeCloseTo(-3.13351, 5);
   });
 });
+
+// Change redesign-pair-page, review of group 3: the edges of the formulas.
+describe('the technical indicators at their edges', () => {
+  /** A random walk from 0.13 with a seed, then 50 candles standing at 0.1234. */
+  function walkThenFlat(): Bar[] {
+    let seed = 12;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    let price = 0.13;
+    return Array.from({ length: 300 }, (_, index) => {
+      if (index >= 250) {
+        return {
+          time: start + index * hour,
+          open: 0.1234,
+          high: 0.1234,
+          low: 0.1234,
+          close: 0.1234,
+          volume: 1,
+        };
+      }
+
+      const open = price;
+      price *= 1 + (random() - 0.5) * 0.08;
+      return {
+        time: start + index * hour,
+        open,
+        high: Math.max(open, price) * (1 + random() * 0.02),
+        low: Math.min(open, price) * (1 - random() * 0.02),
+        close: price,
+        volume: 1,
+      };
+    });
+  }
+
+  it('gives CCI 0 on a window that stands still after a volatile history', () => {
+    const values = cci(walkThenFlat(), 20);
+
+    expect(values.slice(270)).toEqual(Array<number>(30).fill(0));
+  });
+
+  const bar = (index: number, high: number, low: number, close = (high + low) / 2): Bar => ({
+    time: start + index * hour,
+    open: close,
+    high,
+    low,
+    close,
+    volume: 1,
+  });
+
+  // As TA-Lib: the first two candles give the direction by their moves up and down, the stop at the extreme of the first.
+  it('starts SAR short when the second low falls further than the second high rises', () => {
+    const values = parabolicSar([bar(0, 10, 9), bar(1, 9.8, 8.5), bar(2, 9.4, 8.2)], 0.02, 0.2);
+
+    expect(values[0]).toBeNull();
+    expect(values[1]).toBe(10);
+    // 10 + 0.02 × (8.5 − 10).
+    expect(values[2]).toBeCloseTo(9.97, 9);
+  });
+
+  it('starts SAR long when the second low does not fall further than the second high rises', () => {
+    const values = parabolicSar([bar(0, 10, 9), bar(1, 10.6, 9.2), bar(2, 11, 10)], 0.02, 0.2);
+
+    expect(values[1]).toBe(9);
+    // 9 + 0.02 × (10.6 − 9): the step stays the first on the first candle.
+    expect(values[2]).toBeCloseTo(9.032, 9);
+  });
+
+  it('puts SAR on the candle of a turn down no lower than the highs of it and the candle before', () => {
+    const bars = [
+      bar(0, 10, 9),
+      bar(1, 11, 9.5),
+      bar(2, 12, 10.5),
+      bar(3, 13, 11.5),
+      bar(4, 13.2, 11),
+      // The low breaks the stop: the trend turns down on this candle.
+      bar(5, 13.4, 9),
+    ];
+    const values = parabolicSar(bars, 0.02, 0.2);
+
+    expect(values[4]).toBeLessThan(11);
+    expect(values[5]).toBeGreaterThanOrEqual(13.4);
+    expect(values[5]).toBeGreaterThanOrEqual(13.2);
+  });
+
+  it('never moves SAR by a step larger than its most, the first one either', () => {
+    const bars = Array.from({ length: 4 }, (_, index) => bar(index, 101 + index, 99.5 + index));
+    const values = parabolicSar(bars, 0.3, 0.2);
+
+    // Long from 99.5; the first step is 0.2 of the way to the high 102, not 0.3; then no higher than the low before.
+    expect(values[1]).toBe(99.5);
+    expect(values[2]).toBeCloseTo(100, 9);
+    expect(values[3]).toBeCloseTo(100.5, 9);
+  });
+});
