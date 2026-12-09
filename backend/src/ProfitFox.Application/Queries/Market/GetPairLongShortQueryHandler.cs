@@ -27,7 +27,7 @@ internal sealed class GetPairLongShortQueryHandler(ChartPairs pairs, IRecentHist
     /// <summary>
     ///     How old the newest point may be, and how late after the start of a window its first point.
     /// </summary>
-    public static readonly TimeSpan Grace = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan Grace = WindowCover.Grace;
 
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
     public async Task<PairLongShortInternal?> Handle(GetPairLongShortQuery request, CancellationToken cancellationToken)
@@ -74,7 +74,7 @@ internal sealed class GetPairLongShortQueryHandler(ChartPairs pairs, IRecentHist
     // cover less than half of it.
     private static decimal? Change(List<LongShortPoint> points, LongShortPoint newest, DateTimeOffset start, TimeSpan length)
     {
-        LongShortPoint? first = points.LastOrDefault(point => point.Time <= start) ?? points.FirstOrDefault(point => point.Time > start && point.Time <= start + Grace);
+        LongShortPoint? first = WindowCover.StartPoint(start, points.LastOrDefault(point => point.Time <= start), points.FirstOrDefault(point => point.Time > start), point => point.Time);
         return first is not null && WindowCover.Covers(start, length, first.Time, newest.Time) ? newest.Long - first.Long : null;
     }
 }
