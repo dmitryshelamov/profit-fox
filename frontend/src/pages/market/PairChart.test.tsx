@@ -8,6 +8,7 @@ import { drawn, nextFrame, priceRangeOf, resetDrawn } from '@/test/chart';
 import { defaultSet, type SetItem } from './indicators/catalog';
 import { macd, rsi, sma, supertrend } from './indicators/technical';
 import { PairChart } from './PairChart';
+import { transparent } from './technicalDrawings';
 
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);
@@ -474,7 +475,7 @@ describe('the technical indicators on the chart of a pair', () => {
     expect(drawn.series['SMA 200']).toHaveLength(101);
     expect(last(valuesOf('SMA 50'))).toBeCloseTo(last(sma(closes, 50))!, 9);
     expect(drawn.seriesOptions['SMA 200']).toMatchObject({ title: 'SMA 200' });
-    expect(drawn.paneLabels).toEqual([undefined]);
+    expect(drawn.paneLabels).toEqual(['SMA 50\nSMA 200']);
   });
 
   it('draws every indicator over the candles with the parameters by default', () => {
@@ -488,6 +489,8 @@ describe('the technical indicators on the chart of a pair', () => {
       />,
     );
 
+    // The fake chart keeps a line without a title by the titled one made before it and its number: the edges of the
+    // bands, the spans and Chikou after Kijun, the points of SAR after SuperTrend.
     expect(Object.keys(drawn.series).sort()).toEqual(
       [
         'Candlestick',
@@ -501,15 +504,29 @@ describe('the technical indicators on the chart of a pair', () => {
         'Дончиан 20:1',
         'Дончиан 20:2',
         'SuperTrend 10 3',
-        'Parabolic SAR 0.02 0.2',
+        'SuperTrend 10 3:1',
         'Tenkan 9',
         'Kijun 26',
-        'Senkou A',
-        'Senkou B 52',
-        'Chikou 26',
+        'Kijun 26:1',
+        'Kijun 26:2',
+        'Kijun 26:3',
       ].sort(),
     );
-    expect(drawn.paneLabels).toEqual([undefined]);
+    expect(drawn.seriesOptions['SuperTrend 10 3:1']).toMatchObject({
+      lineVisible: false,
+      pointMarkersVisible: true,
+    });
+    expect(drawn.paneLabels[0]!.split('\n')).toEqual([
+      'SMA 20',
+      'EMA 20',
+      'Боллинджер 20 2',
+      'VWAP',
+      'Дончиан 20',
+      'SuperTrend 10 3',
+      'Parabolic SAR 0.02 0.2',
+      'Ichimoku 9 26 52',
+    ]);
+    expect(drawn.paneLabels).toHaveLength(1);
   });
 
   it('colors SuperTrend green while the trend is up and red while it is down', () => {
@@ -517,27 +534,30 @@ describe('the technical indicators on the chart of a pair', () => {
     const trend = supertrend(bars, 10, 3);
     const points = drawn.series['SuperTrend 10 3'] as { value: number; color: string }[];
 
-    expect(points).toHaveLength(trend.value.filter((value) => value !== null).length);
     const shift = trend.value.findIndex((value) => value !== null);
-    points.forEach((point, index) =>
-      expect(point.color).toBe(trend.up[shift + index] ? '#3FB37F' : '#E5484D'),
-    );
+    expect(points).toHaveLength(trend.value.length - shift);
+    points.forEach((point, index) => {
+      expect(point.value).toBe(trend.value[shift + index]);
+      if (point.color !== transparent) {
+        expect(point.color).toBe(trend.up[shift + index] ? '#3FB37F' : '#E5484D');
+      }
+    });
   });
 
   it('draws the spans of Ichimoku 26 candles past the last one, the cloud between them', () => {
     render(<PairChart {...props([item('ichimoku')])} />);
     const lastTime = waves.at(-1)!.openTime / 1000;
 
-    expect((drawn.series['Senkou A'] as { time: number }[]).at(-1)!.time).toBe(
+    expect((drawn.series['Kijun 26:1'] as { time: number }[]).at(-1)!.time).toBe(
       lastTime + 26 * 3600,
     );
-    expect((drawn.series['Senkou B 52'] as { time: number }[]).at(-1)!.time).toBe(
+    expect((drawn.series['Kijun 26:2'] as { time: number }[]).at(-1)!.time).toBe(
       lastTime + 26 * 3600,
     );
-    expect((drawn.series['Chikou 26'] as { time: number }[]).at(-1)!.time).toBe(
+    expect((drawn.series['Kijun 26:3'] as { time: number }[]).at(-1)!.time).toBe(
       lastTime - 26 * 3600,
     );
-    expect(drawn.primitives['Senkou A']).toBeDefined();
+    expect(drawn.primitives['Kijun 26:1']).toBeDefined();
   });
 
   // Scenario «Живая свеча».
@@ -741,27 +761,52 @@ describe('the technical indicators drawn as the library shows them', () => {
     }
   });
 
-  // A line of one series through the turn would draw a slope across the candles.
-  it('breaks SuperTrend where it turns: a series up and a series down, each empty where the other is', () => {
+  // The library joins the points around an empty one, and draws the step into a point in the color of the point before.
+  it('breaks SuperTrend where it turns: the point before every turn is transparent', () => {
     render(<PairChart {...props(on('supertrend'))} />);
-    const named = Object.keys(drawn.series).filter((key) => key.startsWith('SuperTrend 10 3'));
-    const [up, down] = named.map(
-      (key) => drawn.series[key] as { time: number; value?: number }[],
-    ) as [{ time: number; value?: number }[], { time: number; value?: number }[]];
+    const points = drawn.series['SuperTrend 10 3'] as { value?: number; color: string }[];
+    const sideOf = (color: string) =>
+      color === '#3FB37F' ? 'up' : color === '#E5484D' ? 'down' : null;
 
-    expect(named).toHaveLength(2);
-    expect(drawn.seriesOptions[named[0]!]).toMatchObject({ color: '#3FB37F' });
-    expect(drawn.seriesOptions[named[1]!]).toMatchObject({ color: '#E5484D' });
-    expect(up.map((point) => point.time)).toEqual(down.map((point) => point.time));
-    up.forEach((point, index) => {
-      expect(point.value === undefined || down[index]!.value === undefined).toBe(true);
-      expect(point.value !== undefined || down[index]!.value !== undefined).toBe(true);
-    });
-    const turns = up.filter(
-      (point, index) =>
-        index > 0 && (point.value === undefined) !== (up[index - 1]!.value === undefined),
-    );
+    const turns = points.flatMap((point, index) => (point.color === transparent ? [index] : []));
     expect(turns.length).toBeGreaterThan(1);
+    expect(points.every((point) => point.value !== undefined)).toBe(true);
+    turns.forEach((index) => {
+      // The sides before and after the transparent point differ: the step from it would cross the candles.
+      const before = sideOf(points[index - 1]!.color);
+      const after = sideOf(points[index + 1]!.color);
+      expect(before).not.toBeNull();
+      expect(after).not.toBe(before);
+    });
+    expect(points.at(-1)!.color).not.toBe(transparent);
+  });
+
+  it('makes the point before the live candle transparent when SuperTrend turns on it', () => {
+    const base = props(on('supertrend'));
+    const lastCandle = base.candles.at(-1)!;
+    const { rerender } = render(<PairChart {...base} />);
+    const before = drawn.series['SuperTrend 10 3'] as { color: string }[];
+    const up = before.at(-1)!.color === '#3FB37F';
+    // A close far through the band in force turns the trend on the live candle.
+    const close = Number(lastCandle.close) + (up ? -200 : 200);
+    rerender(
+      <PairChart
+        {...base}
+        live={{
+          ...lastCandle,
+          openTime: Number(lastCandle.openTime) + hour,
+          close,
+          high: Math.max(close, Number(lastCandle.close)) + 1,
+          low: Math.min(close, Number(lastCandle.close)) - 1,
+          closed: false,
+          updatedAt: Number(lastCandle.openTime) + hour + 60_000,
+        }}
+      />,
+    );
+
+    const after = drawn.series['SuperTrend 10 3'] as { color: string }[];
+    expect(after.at(-2)!.color).toBe(transparent);
+    expect(after.at(-1)!.color).toBe(up ? '#E5484D' : '#3FB37F');
   });
 
   // The library writes a title on the scale even with the last value off: the names stand in the corner of the candles.

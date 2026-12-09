@@ -1,4 +1,5 @@
 import {
+  type AutoscaleInfoProvider,
   HistogramSeries,
   type IChartApi,
   type ISeriesApi,
@@ -25,10 +26,13 @@ export interface ChartData {
   readonly timeframe: string;
 }
 
-/** A point of a series: its time in seconds, its value and, for some, its color. */
+/**
+ * A point of a series: its time in seconds, its value and, for some, its color. A point without a value is empty: the
+ * line breaks there.
+ */
 export interface SeriesPoint {
   readonly time: UTCTimestamp;
-  readonly value: number;
+  readonly value?: number;
   readonly color?: string;
 }
 
@@ -43,10 +47,16 @@ export interface Drawing {
   readonly source: 'candles' | 'interest' | 'funding';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
-   * with it and the last point of every series put in place; `whole`, counted again and given whole (its points stand
-   * before the last candle too). Without it the indicator waits for the candle to close.
+   * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.
    */
-  readonly live?: 'volume' | 'last' | 'whole';
+  readonly live?: 'volume' | 'last';
+  /** How many points at the end the live candle may change: the last one unless given. */
+  readonly liveTail?: number;
+  /**
+   * Whether it has points past the last candle, on slots a timeframe apart: a live candle that comes after a break — a
+   * share after the night — moves them all, so the indicator is given whole on its first tick.
+   */
+  readonly ahead?: boolean;
   /**
    * Makes its series on the pane, those over the candles on the first; `title` is its name with its parameters, `key`
    * that of its copy on the chart.
@@ -80,6 +90,7 @@ export function line(
     readonly levels?: readonly number[];
   },
 ): ISeriesApi<'Line'> {
+  const levels = options.levels ?? [];
   const series = chart.addSeries(
     LineSeries,
     {
@@ -89,11 +100,13 @@ export function line(
       lastValueVisible: options.lastValue ?? true,
       priceFormat: { type: 'custom', formatter: options.format },
       ...(options.title !== undefined ? { title: options.title } : {}),
+      // The library scales a pane by the data of its series, not by its price lines: the levels are kept in the range.
+      ...(levels.length > 0 ? { autoscaleInfoProvider: withLevels(levels) } : {}),
     },
     pane,
   );
   // The marks of the levels of an oscillator: 30 and 70 of RSI, 20 and 80 of Stochastic.
-  (options.levels ?? []).forEach((price) =>
+  levels.forEach((price) =>
     series.createPriceLine({
       price,
       color: chartColors.text,
@@ -104,6 +117,23 @@ export function line(
     }),
   );
   return series;
+}
+
+/** The range of prices of a scale widened to hold the levels of an oscillator. */
+export function withLevels(levels: readonly number[]): AutoscaleInfoProvider {
+  const low = Math.min(...levels);
+  const high = Math.max(...levels);
+  return (original) => {
+    const info = original();
+    const range = info?.priceRange ?? null;
+    return {
+      ...(info ?? {}),
+      priceRange:
+        range === null
+          ? { minValue: low, maxValue: high }
+          : { minValue: Math.min(range.minValue, low), maxValue: Math.max(range.maxValue, high) },
+    };
+  };
 }
 
 /** Bars of an indicator; each point carries its color. */

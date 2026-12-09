@@ -1,10 +1,10 @@
-import { LineSeries, type UTCTimestamp } from 'lightweight-charts';
+import { LineSeries } from 'lightweight-charts';
 
 import { chartColors } from '@/preview/CandleChart';
 import { lengthOf } from '@/preview/preview';
 
 import { type Drawing, histogram, line, seconds, type SeriesPoint } from './chartDrawing';
-import { IchimokuCloud } from './ichimokuCloud';
+import { cloudPoints, IchimokuCloud } from './ichimokuCloud';
 import {
   adx,
   atr,
@@ -47,6 +47,9 @@ const lineColor = {
   band: '#8C94A3',
   violet: '#A78BFA',
 } as const;
+
+/** The color of a step of a line not drawn. */
+export const transparent = 'rgba(0, 0, 0, 0)';
 
 /** One decimal: the oscillators from 0 to 100 and their kin. */
 const oneDecimal = (value: number) => value.toFixed(1);
@@ -205,9 +208,14 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
     },
     format: scalePrice,
   },
+  // One line, green while the trend is up and red while it is down, broken where it turns: the library draws the step
+  // into a point in the color of the point before it, so the last point before a turn is transparent and the slope
+  // across the candles is not seen. An empty point would not break the line: the library joins the points around it.
   supertrend: {
     source: 'candles',
     live: 'last',
+    // A turn on the live candle makes the point before it transparent.
+    liveTail: 2,
     make: (chart, pane, title) => ({
       series: [line(chart, pane, { color: chartColors.up, format: scalePrice, title, width: 2 })],
     }),
@@ -215,9 +223,14 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
       const bars = barsOf(data);
       const trend = supertrend(bars, params.period!, params.multiplier!);
       return [
-        pointsOf(trend.value, bars, 0, (_, index) =>
-          trend.up[index] === true ? chartColors.up : chartColors.down,
-        ),
+        pointsOf(trend.value, bars, 0, (_, index) => {
+          const next = trend.up[index + 1];
+          if (next !== undefined && next !== null && next !== trend.up[index]) {
+            return transparent;
+          }
+
+          return trend.up[index] === true ? chartColors.up : chartColors.down;
+        }),
       ];
     },
     format: scalePrice,
@@ -225,7 +238,7 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
   sar: {
     source: 'candles',
     live: 'last',
-    make: (chart, pane, title) => ({
+    make: (chart, pane) => ({
       series: [
         chart.addSeries(
           LineSeries,
@@ -237,7 +250,6 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
             priceLineVisible: false,
             lastValueVisible: false,
             priceFormat: { type: 'custom', formatter: scalePrice },
-            title,
           },
           pane,
         ),
@@ -251,8 +263,9 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
   },
   ichimoku: {
     source: 'candles',
-    // The spans stand 26 candles ahead and Chikou 26 back: the live candle moves points before the last one.
-    live: 'whole',
+    // The spans stand 26 candles ahead: the live candle puts in place the last point of every line, Chikou's 26 back.
+    live: 'last',
+    ahead: true,
     make: (chart, pane, _title, _key, params) => {
       const lines = [
         line(chart, pane, {
@@ -265,40 +278,16 @@ export const technicalDrawings: Readonly<Record<string, Drawing>> = {
           format: scalePrice,
           title: `Kijun ${params.kijun}`,
         }),
-        line(chart, pane, {
-          color: chartColors.up,
-          format: scalePrice,
-          title: 'Senkou A',
-          lastValue: false,
-        }),
-        line(chart, pane, {
-          color: chartColors.down,
-          format: scalePrice,
-          title: `Senkou B ${params.senkou}`,
-          lastValue: false,
-        }),
-        line(chart, pane, {
-          color: lineColor.band,
-          format: scalePrice,
-          title: `Chikou ${params.kijun}`,
-          lastValue: false,
-        }),
+        // The spans and Chikou without a title: the library writes a title on the scale even without the last value.
+        line(chart, pane, { color: chartColors.up, format: scalePrice, lastValue: false }),
+        line(chart, pane, { color: chartColors.down, format: scalePrice, lastValue: false }),
+        line(chart, pane, { color: lineColor.band, format: scalePrice, lastValue: false }),
       ];
       const cloud = new IchimokuCloud();
       lines[2]!.attachPrimitive(cloud);
       return {
         series: lines,
-        give: (points) => {
-          const b = new Map(points[3]!.map((point) => [point.time, point.value]));
-          cloud.setPoints(
-            points[2]!.flatMap((point) => {
-              const other = b.get(point.time);
-              return other === undefined
-                ? []
-                : [{ time: point.time as UTCTimestamp, a: point.value, b: other }];
-            }),
-          );
-        },
+        give: (points) => cloud.setPoints(cloudPoints(points[2]!, points[3]!)),
       };
     },
     points: (data, params) => {

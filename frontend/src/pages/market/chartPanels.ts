@@ -10,6 +10,7 @@ import {
 
 import type { LiveCandle as Live } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
+import { lengthOf } from '@/preview/preview';
 
 import { type ChartData, type Drawing, histogram, line, type Made, seconds } from './chartDrawing';
 import type { SetItem } from './indicators/catalog';
@@ -128,20 +129,24 @@ export interface MadePanel {
   readonly made: Made;
   readonly label: ITextWatermarkPluginApi<Time> | null;
   given: unknown;
+  /** The live candle the indicator was last given whole for: after a break in the trading (`Drawing.ahead`). */
+  wholeFor?: number;
 }
 
 /** Writes the name of the panel with the last value of its series in its corner. */
-function writeLabel(panel: MadePanel, points: readonly (readonly { value: number }[])[]): void {
+function writeLabel(panel: MadePanel, points: readonly (readonly { value?: number }[])[]): void {
   if (panel.label === null) {
     return;
   }
 
-  const last = points[panel.drawing.valueSeries ?? 0]?.at(-1);
+  const last = points[panel.drawing.valueSeries ?? 0]?.findLast(
+    (point) => point.value !== undefined,
+  );
   const name = panelName(panel.item);
   panel.label.applyOptions({
     lines: [
       {
-        text: last === undefined ? name : `${name} · ${panel.drawing.format(last.value)}`,
+        text: last?.value === undefined ? name : `${name} · ${panel.drawing.format(last.value)}`,
         color: chartColors.text,
         fontSize: 11,
       },
@@ -238,7 +243,36 @@ export function syncPanels(
     .forEach((item) => lines.push(make(chart, item, null)));
 
   chart.panes()[0]?.setStretchFactor(share ? paneStretch.shareCandles : paneStretch.candles);
+  writeLegend(chart, wantedLines);
   return [...panels, ...lines];
+}
+
+/** The names written in the corner of the candles, by the chart: made with the first line over the candles. */
+const legends = new WeakMap<IChartApi, ITextWatermarkPluginApi<Time>>();
+
+/**
+ * The names of the lines over the candles with their parameters, one under another in the top left corner of the
+ * candles: the lines without a last value write no title on the scale.
+ */
+function writeLegend(chart: IChartApi, lines: readonly SetItem[]): void {
+  const written = lines.map((item) => ({
+    text: titleOf(item),
+    color: chartColors.text,
+    fontSize: 11,
+  }));
+  const legend = legends.get(chart);
+  if (legend !== undefined) {
+    legend.applyOptions({ lines: written });
+    return;
+  }
+
+  const pane = chart.panes()[0];
+  if (written.length > 0 && pane !== undefined) {
+    legends.set(
+      chart,
+      createTextWatermark(pane, { horzAlign: 'left', vertAlign: 'top', lines: written }),
+    );
+  }
 }
 
 /** Gives the points to the series of an indicator. */
@@ -249,6 +283,16 @@ function give(panel: MadePanel, data: ChartData): void {
   );
   panel.made.give?.(points);
   writeLabel(panel, points);
+}
+
+/** Whether the live candle comes later than a timeframe after the last closed one: a share after the night. */
+function afterBreak(data: ChartData): boolean {
+  const last = data.candles.at(-1);
+  return (
+    data.live !== null &&
+    last !== undefined &&
+    Number(data.live.openTime) > Number(last.openTime) + lengthOf(data.timeframe)
+  );
 }
 
 /** Gives every indicator its data when its source changed since it was last given. */
@@ -279,19 +323,28 @@ export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: Cha
         return;
       }
       case 'last': {
+        // After a break in the trading the slots past the last candle all move: given whole on the first tick.
+        if (
+          panel.drawing.ahead === true &&
+          afterBreak(data) &&
+          panel.wholeFor !== Number(live.openTime)
+        ) {
+          give(panel, data);
+          panel.wholeFor = Number(live.openTime);
+          return;
+        }
+
+        // The last point of every series in place: the live candle moves only it, Chikou's 26 candles back too.
         const points = panel.drawing.points(data, paramsOf(panel.item));
         panel.made.series.forEach((series, index) => {
-          const last = points[index]?.at(-1);
-          if (last !== undefined && last.time >= seconds(live.openTime)) {
-            series.update(last);
-          }
+          // The points before the last one stand before the last point of the series: put in place as history.
+          const tail = (points[index] ?? []).slice(-(panel.drawing.liveTail ?? 1));
+          tail.forEach((point, at) => series.update(point, at < tail.length - 1));
         });
+        panel.made.give?.(points);
         writeLabel(panel, points);
         return;
       }
-      case 'whole':
-        give(panel, data);
-        return;
       case undefined:
         return;
     }
