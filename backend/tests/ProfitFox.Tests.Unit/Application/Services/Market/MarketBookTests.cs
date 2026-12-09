@@ -579,6 +579,69 @@ public sealed class MarketBookTests
     }
 
     /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the change of the open interest of a window is counted only over a
+    ///     span between the point at its start and the newest point no shorter than half the window, the newest point inside
+    ///     the window; otherwise the window has no change of it and no status. The points come every 5 minutes.
+    /// </summary>
+    /// <param name="end">The end of the windows: the close of the last minute, as hh:mm of the day.</param>
+    /// <param name="minutes">The window.</param>
+    /// <param name="points">The times of the points of open interest, as hh:mm of the day.</param>
+    [TestCase("14:37", 15, new[] { "14:20", "14:24" }, false, TestName = "15 minutes, 14:20 to 14:24: 4 minutes is under half the window")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:35" }, true, TestName = "15 minutes, 14:20 to 14:35: 15 minutes")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:30" }, true, TestName = "15 minutes, 14:20 to 14:30, a point missed: 10 minutes")]
+    [TestCase("14:38", 5, new[] { "14:30", "14:35" }, true, TestName = "5 minutes from 14:33, 14:30 to 14:35: 5 minutes, the newest inside")]
+    [TestCase("14:40", 5, new[] { "14:30", "14:35" }, false, TestName = "5 minutes from 14:35, newest at 14:35: not after the start")]
+    public void The_change_of_open_interest_of_a_window_needs_half_the_window_covered(string end, int minutes, string[] points, bool counted)
+    {
+        DateTimeOffset close = Time(end);
+        DateTimeOffset last = close.AddMinutes(-1);
+        MarketBook book = Book(close);
+        for (DateTimeOffset minute = At(13, 0); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal price = minute <= last.AddMinutes(-minutes) ? 100 : 101;
+            book.Apply(Minute("SOLUSDT", minute, open: price, close: price));
+        }
+
+        decimal coins = 1_000_000;
+        foreach (string point in points)
+        {
+            book.Apply(Interest(Time(point), coins));
+            coins += 10_000;
+        }
+
+        PairWindow window = book.Snapshot("SOLUSDT")!.Windows.Single(item => item.Minutes == minutes);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(window.Change, Is.EqualTo(0.01m), "the price of the window is there");
+            Assert.That(window.OpenInterestChange is not null, Is.EqualTo(counted));
+            Assert.That(window.Status is not null, Is.EqualTo(counted));
+        });
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: with a feed of a point every 5 minutes the window of 24 hours has its
+    ///     change of the open interest as before.
+    /// </summary>
+    [Test]
+    public void The_window_of_24_hours_has_its_change_of_open_interest_with_a_point_every_5_minutes()
+    {
+        DateTimeOffset last = At(14, 36);
+        DateTimeOffset end = last.AddMinutes(1);
+        MarketBook book = Book(end);
+        book.Apply(Minute("SOLUSDT", last.AddHours(-24), open: 100, close: 100));
+        book.Apply(Minute("SOLUSDT", last, open: 103, close: 103));
+        for (DateTimeOffset point = end.AddHours(-25); point <= end; point = point.AddMinutes(5))
+        {
+            book.Apply(Interest(point, point < end.AddMinutes(-2) ? 1_000 : 1_050));
+        }
+
+        PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 24);
+
+        Assert.That((window.OpenInterestChange, window.Status), Is.EqualTo(((decimal?)0.05m, (PairStatus?)PairStatus.LongsOpening)));
+    }
+
+    /// <summary>
     ///     Change redesign-pair-page, review of group 4: the point at the start of a window is no older than the start by the
     ///     grace of 15 minutes — a window of 4 hours from 10:37 whose last point before it is of 09:00 has no change of the
     ///     open interest.
@@ -921,6 +984,12 @@ public sealed class MarketBookTests
     private static MarketBook Book(DateTimeOffset now)
     {
         return new MarketBook(new FakeTimeProvider(now), TimeSpan.FromSeconds(15));
+    }
+
+    private static DateTimeOffset Time(string clock)
+    {
+        string[] parts = clock.Split(':');
+        return At(int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private static DateTimeOffset At(int hour, int minute)
