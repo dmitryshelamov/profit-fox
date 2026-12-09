@@ -165,6 +165,25 @@ export function useChartHistory({
     [earlier.funding, first.data?.funding],
   );
 
+  // The one timer of the repeat of the open interest of an earlier page (review of group 6): a new one takes the place of
+  // the one pending, and one that fires after the page went asks nothing.
+  const repeatInterest = (before: number, delay: number, ask: () => void) => {
+    const pending = interestRetries.current.get(before);
+    if (pending !== undefined) {
+      clearTimeout(pending);
+    }
+
+    interestRetries.current.set(
+      before,
+      setTimeout(() => {
+        interestRetries.current.delete(before);
+        if (!gone.current) {
+          ask();
+        }
+      }, delay),
+    );
+  };
+
   // The open interest of an earlier page, asked with the same end once its candles came; a failure is told, not the chart's.
   // One that answers «loading» is asked again by the timer of the candles (task 19.12); one that failed is asked again by
   // «Повторить» with the first page (task 20.6).
@@ -180,13 +199,7 @@ export function useChartHistory({
         }
 
         if (answer.loading) {
-          interestRetries.current.set(
-            before,
-            setTimeout(() => {
-              interestRetries.current.delete(before);
-              loadEarlierInterestRef.current(before);
-            }, historyRetryMs),
-          );
+          repeatInterest(before, historyRetryMs, () => loadEarlierInterestRef.current(before));
           return;
         }
 
@@ -205,15 +218,11 @@ export function useChartHistory({
         failedInterest.current.add(before);
         setEarlyInterestError(error instanceof Error ? error.message : String(error));
         // Asked again by the next renewal of the page, as the first page (review of group 6).
-        interestRetries.current.set(
-          before,
-          setTimeout(() => {
-            interestRetries.current.delete(before);
-            if (failedInterest.current.has(before)) {
-              loadEarlierInterestRef.current(before);
-            }
-          }, marketRefreshMs),
-        );
+        repeatInterest(before, marketRefreshMs, () => {
+          if (failedInterest.current.has(before)) {
+            loadEarlierInterestRef.current(before);
+          }
+        });
       });
   };
   const loadEarlierInterestRef = useRef(loadEarlierInterest);
@@ -223,7 +232,16 @@ export function useChartHistory({
     void refetchInterest();
     const failed = [...failedInterest.current];
     failedInterest.current.clear();
-    failed.forEach((before) => loadEarlierInterest(before));
+    failed.forEach((before) => {
+      // The button asks at once: the repeat that waited for the renewal goes.
+      const pending = interestRetries.current.get(before);
+      if (pending !== undefined) {
+        clearTimeout(pending);
+        interestRetries.current.delete(before);
+      }
+
+      loadEarlierInterest(before);
+    });
   };
 
   const loadEarlier = (asked = false) => {
