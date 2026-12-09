@@ -99,7 +99,8 @@ public sealed class MarketSpotApiTests
     public async Task A_catalog_that_fails_is_502()
     {
         await using BenchTestApplication api = Api();
-        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/spot")).StatusCode, Is.EqualTo(HttpStatusCode.OK), "the set of pairs is read");
+        // The set of pairs is read by another request and kept a minute; the catalog of the spot is read on its own.
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/long-short")).StatusCode, Is.EqualTo(HttpStatusCode.OK), "the set of pairs is read");
         _market.Data.Catalog = "not json";
 
         Assert.That((await api.Http.GetAsync("/api/market/pairs/BTCUSDT/spot")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
