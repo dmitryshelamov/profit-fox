@@ -79,6 +79,15 @@ function onCandles(data: ChartData): ChartData['liquidations'] {
     : data.liquidations.filter((candle) => Number(candle.time) <= Number(last));
 }
 
+/**
+ * An amount of liquidations on the scale of its panel, without the sign of the side (defect 4 of the stand): from a
+ * thousand as the open interest, under it the whole number — `7`, not `0.0069 тыс`.
+ */
+function scaleLiquidation(value: number): string {
+  const size = Math.abs(value);
+  return Math.round(size) >= 1000 ? scaleAmount(size) : String(Math.round(size));
+}
+
 /** A percent with one decimal: the share of longs. */
 const percentOne = (value: number) => `${value.toFixed(1)} %`;
 
@@ -137,8 +146,8 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
     source: 'liquidations',
     make: (chart, pane) => ({
       series: [
-        histogram(chart, pane, (value) => scaleAmount(Math.abs(value))),
-        histogram(chart, pane, (value) => scaleAmount(Math.abs(value))),
+        histogram(chart, pane, scaleLiquidation),
+        histogram(chart, pane, scaleLiquidation),
       ],
     }),
     // The bars of the current candle come with the live candle: a bar past the last candle would move the time scale.
@@ -158,7 +167,7 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
         })),
       ];
     },
-    format: (value) => scaleAmount(Math.abs(value)),
+    format: scaleLiquidation,
     caption: liquidationCaption,
   },
   // The open interest as candles in USDT (spec pair-indicators «OI свечами»): a candle with a point inside, none without.
