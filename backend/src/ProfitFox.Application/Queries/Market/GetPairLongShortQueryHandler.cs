@@ -66,13 +66,15 @@ internal sealed class GetPairLongShortQueryHandler(ChartPairs pairs, IRecentHist
         return new PairLongShortInternal(
             read.Loading,
             newest,
-            [.. PairWindow.Lengths.Select(minutes => new LongShortWindowInternal(minutes, fresh ? Change(points, newest!, now - TimeSpan.FromMinutes(minutes)) : null))]);
+            [.. PairWindow.Lengths.Select(minutes => new LongShortWindowInternal(minutes, fresh ? Change(points, newest!, now - TimeSpan.FromMinutes(minutes), TimeSpan.FromMinutes(minutes)) : null))]);
     }
 
-    // The change of the share of longs from the point at the start of a window to the newest point.
-    private static decimal? Change(List<LongShortPoint> points, LongShortPoint newest, DateTimeOffset start)
+    // The change of the share of longs from the point at the start of a window to the newest point, by the rule of the cover
+    // of the windows of the open interest (design.md, decision 5): none without a point inside the window or with points that
+    // cover less than half of it.
+    private static decimal? Change(List<LongShortPoint> points, LongShortPoint newest, DateTimeOffset start, TimeSpan length)
     {
         LongShortPoint? first = points.LastOrDefault(point => point.Time <= start) ?? points.FirstOrDefault(point => point.Time > start && point.Time <= start + Grace);
-        return first is null ? null : newest.Long - first.Long;
+        return first is not null && WindowCover.Covers(start, length, first.Time, newest.Time) ? newest.Long - first.Long : null;
     }
 }
