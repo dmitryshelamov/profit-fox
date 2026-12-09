@@ -134,6 +134,24 @@ export function PairPage({
     );
   }
 
+  // Until the API says what the symbol is — a pair, a share, none — the page shows that it loads, without the tabs and the
+  // layout of a pair (defect 11 of the stand): a share has other tabs and no columns of a pair.
+  if (pair.data === undefined && !pair.isError) {
+    return (
+      <Page wide>
+        <div className="flex flex-col gap-1">
+          <Link to="/market" className="text-[12px] text-muted hover:text-text">
+            ← Рынок
+          </Link>
+          <h1 className="font-mono text-[22px] font-bold">{symbol}</h1>
+          <p role="status" aria-label="Пара загружается" className="text-muted">
+            Загружается…
+          </p>
+        </div>
+      </Page>
+    );
+  }
+
   // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
   return (
     <Page wide>
