@@ -259,8 +259,8 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
         chart.addSeries(
           LineSeries,
           {
-            // White dots, as on mockup 41.
-            color: '#F1F3F5',
+            // Light dots, as on mockup 41: the text of the theme the chart repeats.
+            color: chartColors.exit,
             lineVisible: false,
             pointMarkersVisible: true,
             pointMarkersRadius: 3,
