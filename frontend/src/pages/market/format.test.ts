@@ -6,6 +6,7 @@ import {
   coinOf,
   countText,
   fundingSumText,
+  liquidationText,
   momentText,
   netBuysText,
   priceIn,
@@ -13,6 +14,7 @@ import {
   pumpBadgeText,
   pumpSinceText,
   signTone,
+  sizeText,
 } from './format';
 
 // Change fix-pair-chart-and-local-time, tasks 3.2 and 3.3: the moments of the market in the zone of the browser
@@ -135,5 +137,37 @@ describe('the net buys of a window', () => {
   it('gives an even zero no colour', () => {
     expect(signTone(0)).toBe('text-text');
     expect(signTone(400)).toBe('text-ok');
+  });
+});
+
+// Change redesign-pair-page, review of group 5: the unit of an amount is chosen after it is rounded — an amount that rounds
+// up to a thousand of one unit is written in the next one.
+describe('the units of an amount at their edges', () => {
+  it('writes the liquidations in the unit their rounded amount has', () => {
+    expect(liquidationText(999)).toBe('999');
+    expect(liquidationText(999.6)).toBe('1 тыс');
+    expect(liquidationText(999_499)).toBe('999 тыс');
+    expect(liquidationText(999_999)).toBe('1.0 млн');
+    expect(liquidationText(999_940_000)).toBe('999.9 млн');
+    expect(liquidationText(999_960_000)).toBe('1.00 млрд');
+    expect(liquidationText(10_000_000)).toBe('10.0 млн');
+    expect(liquidationText(0)).toBe('0');
+  });
+
+  it('writes an amount in the unit its rounded value has', () => {
+    expect(sizeText(999.6)).toBe('1 тыс');
+    expect(sizeText(999_999)).toBe('1 млн');
+    expect(sizeText(999_600_000)).toBe('1 млрд');
+    expect(sizeText(999_499)).toBe('999 тыс');
+    expect(sizeText(4_784_000, 2)).toBe('4.78 млн');
+    expect(sizeText(999_996_000, 2)).toBe('1 млрд');
+    expect(sizeText(999_994_000, 2)).toBe('999.99 млн');
+  });
+
+  it('writes the net buys in the unit their rounded value has', () => {
+    expect(netBuysText(99_960)).toBe('+0.1 млн');
+    expect(netBuysText(99_499)).toBe('+99 тыс');
+    expect(netBuysText(-999_960_000)).toBe('-1.00 млрд');
+    expect(netBuysText(999_400_000)).toBe('+999 млн');
   });
 });
