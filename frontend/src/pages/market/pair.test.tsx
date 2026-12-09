@@ -3476,6 +3476,7 @@ function spotOf(overrides: Record<string, unknown> = {}) {
     symbol: 'SOLUSDT',
     loading: false,
     spotSymbol: 'SOLUSDT',
+    coin: 'SOL',
     basis: 238.42 / 238.2 - 1,
     basisMinute: Date.UTC(2026, 10, 22, 14, 36),
     contractTurnover: 3.1e9,
@@ -3556,6 +3557,41 @@ describe('the tab «Спот и монета» of a pair', () => {
     await waitFor(() => expect(tile('Оборот, фьючерс / спот')).toHaveTextContent('×8.2'));
     expect(within(tile('Базис, фьючерс − спот')).getByLabelText('Базис')).toHaveTextContent('—');
     expect(tile('Базис, фьючерс − спот')).not.toHaveTextContent(/фьючерс (дороже|дешевле)/);
+  });
+
+  // Review of group 9: a basis of exactly zero is neither dearer nor cheaper.
+  it('shows a basis of zero as 0.00 % without a word and without a colour', async () => {
+    withSpot(spotOf({ basis: 0 }));
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() =>
+      expect(within(tile('Базис, фьючерс − спот')).getByLabelText('Базис')).toHaveTextContent(
+        /^0\.00 %$/,
+      ),
+    );
+    expect(tile('Базис, фьючерс − спот')).not.toHaveTextContent(/фьючерс (дороже|дешевле)/);
+    expect(within(tile('Базис, фьючерс − спот')).getByLabelText('Базис')).toHaveClass('text-text');
+  });
+
+  // Review of group 9: an amount under a thousand is written as it is, as the net buys are.
+  it('writes an amount under a thousand as it is, not as 0 тыс', async () => {
+    withSpot(
+      spotOf({
+        interest: [{ symbol: 'SOLUSDT', quote: 'USDT', coins: 2, usd: 476.84, share: null }],
+      }),
+    );
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(interestRows()).toEqual([['SOLUSDT · USDT', '2 SOL', '477 $', '']]));
+  });
+
+  // Review of group 9: the amounts of coins are in the coin the answer names — PEPE for a contract of 1000 PEPE.
+  it('writes the amounts of coins in the coin the answer names', async () => {
+    const answer = spotOf();
+    withSpot({ ...answer, coin: 'PEPE', interest: [{ ...answer.interest[0], share: null }] });
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    await waitFor(() => expect(interestRows()[0]?.[1]).toBe('4.78 млн PEPE'));
   });
 
   // Scenario «Фьючерс в восемь раз больше».
