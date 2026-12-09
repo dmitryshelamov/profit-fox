@@ -1,0 +1,177 @@
+import {
+  addIndicator,
+  applyTemplate,
+  defaultSet,
+  lineLimit,
+  panelLimit,
+  readSet,
+  refusalText,
+  removeIndicator,
+  type SetItem,
+  shownOn,
+  storedSet,
+  templates,
+} from './catalog';
+import { type IndicatorEntry, laterWords, registry } from './registry';
+
+const ids = (set: readonly SetItem[]) => set.map((item) => item.id);
+
+/** A registry of the tests: `count` entries of a place, `p1`…, or `c1`…, all of a pair and a share. */
+function entries(place: 'panel' | 'chart', count: number, repeat?: number): IndicatorEntry[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${place === 'panel' ? 'p' : 'c'}${index + 1}`,
+    name: `${place} ${index + 1}`,
+    group: 'technical',
+    place,
+    share: true,
+    ...(repeat !== undefined ? { repeat } : {}),
+  }));
+}
+
+/** Adds the indicators one after another, each to the set the one before left. */
+function addAll(
+  set: readonly SetItem[],
+  added: readonly string[],
+  from: readonly IndicatorEntry[],
+) {
+  return added.reduce<readonly SetItem[]>((current, id) => {
+    const result = addIndicator(current, id, from);
+    if (!('set' in result)) {
+      throw new Error(`«${id}» was not added: ${result.refused}.`);
+    }
+
+    return result.set;
+  }, set);
+}
+
+// Change redesign-pair-page, task 2.1: spec pair-indicators «Предел числа индикаторов».
+describe('the limits of the set of indicators', () => {
+  // Scenario «Девятая панель» on the set itself: the catalog of the page has fewer panels until the technical ones come.
+  it('adds eight panels and refuses the ninth, saying the limit', () => {
+    const from = entries('panel', 9);
+    const eight = addAll([], ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'], from);
+
+    const ninth = addIndicator(eight, 'p9', from);
+
+    expect(panelLimit).toBe(8);
+    expect(ninth).toEqual({ refused: 'panels' });
+    expect(refusalText('panels', from[8]!)).toBe('Панелей под графиком не больше восьми');
+  });
+
+  it('adds ten lines over the candles and refuses the eleventh', () => {
+    const from = entries('chart', 11);
+    const ten = addAll(
+      [],
+      from.slice(0, 10).map((entry) => entry.id),
+      from,
+    );
+
+    expect(lineLimit).toBe(10);
+    expect(addIndicator(ten, 'c11', from)).toEqual({ refused: 'lines' });
+    expect(refusalText('lines', from[10]!)).toBe('Линий поверх свечей не больше десяти');
+  });
+
+  it('adds an indicator that repeats up to its count and refuses one more', () => {
+    const from = entries('chart', 1, 3);
+    const three = addAll([], ['c1', 'c1', 'c1'], from);
+
+    expect(three.map((item) => item.key)).toEqual(['c1', 'c1#2', 'c1#3']);
+    expect(addIndicator(three, 'c1', from)).toEqual({ refused: 'repeat' });
+    expect(refusalText('repeat', from[0]!)).toBe('chart 1 не больше трёх');
+  });
+
+  it('does not add an indicator that is on and does not repeat', () => {
+    expect(addIndicator(defaultSet(), 'volume')).toEqual({ refused: 'on' });
+  });
+});
+
+// Change redesign-pair-page, task 2.1: spec pair-indicators «Набор помнится в браузере».
+describe('the set of indicators kept in the browser', () => {
+  // Scenario «Первый вход», as far as this group goes: liquidations and longs join the set with their panels (5.7, 6.6).
+  it('starts with «Объём», «Покупки − продажи» and «OI»', () => {
+    expect(ids(defaultSet())).toEqual(['volume', 'delta', 'interest']);
+  });
+
+  it('keeps the set with the number of its form and reads it back', () => {
+    const set = addAll(defaultSet(), ['cvd'], registry);
+
+    expect(storedSet(set)).toEqual({ version: 1, items: set });
+    expect(readSet(storedSet(set))).toEqual(set);
+  });
+
+  // Scenario «Испорченная запись».
+  it('reads nothing from a record that is broken, of another form or names an unknown indicator', () => {
+    expect(readSet('not a set')).toBeUndefined();
+    expect(readSet(null)).toBeUndefined();
+    expect(readSet({ version: 0, items: [{ key: 'volume', id: 'volume' }] })).toBeUndefined();
+    expect(readSet({ version: 1, items: [{ key: 'x', id: 'no-such-indicator' }] })).toBeUndefined();
+    expect(readSet({ version: 1, items: [{ key: 'volume' }] })).toBeUndefined();
+    expect(readSet({ version: 1, items: 'volume' })).toBeUndefined();
+  });
+
+  it('keeps the order in which the indicators were put on, and takes one off by its key', () => {
+    const set = addAll(defaultSet(), ['funding', 'cvd'], registry);
+
+    expect(ids(set)).toEqual(['volume', 'delta', 'interest', 'funding', 'cvd']);
+    expect(ids(removeIndicator(set, 'delta'))).toEqual(['volume', 'interest', 'funding', 'cvd']);
+    expect(ids(addAll(removeIndicator(set, 'delta'), ['delta'], registry))).toEqual([
+      'volume',
+      'interest',
+      'funding',
+      'cvd',
+      'delta',
+    ]);
+  });
+});
+
+// Change redesign-pair-page, task 2.1: spec pair-indicators «Шаблоны».
+describe('the templates of the catalog', () => {
+  // Scenario «Применить шаблон», with the panels of this group: a template takes the place of the whole set.
+  it('puts «Объём», «Покупки − продажи», «CVD» and «OI» in place of the set by «Поток заявок»', () => {
+    const set = addAll(defaultSet(), ['funding'], registry);
+
+    expect(ids(applyTemplate('flow'))).toEqual(['volume', 'delta', 'cvd', 'interest']);
+    expect(ids(set)).toContain('funding');
+    expect(templates.map((template) => template.name)).toContain('Поток заявок');
+  });
+
+  // Scenario «Шаблон на акции».
+  it('shows only «Объём» of «Охота за ликвидациями» on a share', () => {
+    const hunt = applyTemplate('hunt');
+
+    expect(ids(shownOn(hunt, true))).toEqual(['volume']);
+  });
+});
+
+// Change redesign-pair-page, task 2.1: spec pair-indicators «Каталог акции».
+describe('the set of a pair on a share', () => {
+  // Scenario «Набор пары на акции», with the panels of this group: RSI comes with the technical indicators (task 3.4).
+  it('draws on a share only the indicators a share has', () => {
+    const set = addAll([], ['volume', 'interest', 'funding'], registry);
+
+    expect(ids(shownOn(set, true))).toEqual(['volume']);
+    expect(ids(shownOn(set, false))).toEqual(['volume', 'interest', 'funding']);
+  });
+});
+
+// Change redesign-pair-page, task 2.1: spec pair-indicators «Пункты следующих кусков».
+describe('the indicators of the next pieces', () => {
+  it('lists the indicators of the book, the trades and the model, each with the words of when it comes', () => {
+    const later = registry.filter((entry) => entry.later !== undefined);
+
+    expect(later.map((entry) => [entry.name, laterWords[entry.later!]])).toEqual([
+      ['Карта стакана', 'после стакана'],
+      ['Стены стакана', 'после стакана'],
+      ['Крупные сделки', 'после сделок'],
+      ['Footprint', 'после сделок'],
+      ['VPVR', 'после сделок'],
+      ['Карта ликвидаций', 'после модели'],
+      ['Max Pain', 'после модели'],
+      ['Чистые позиции', 'после модели'],
+    ]);
+  });
+
+  it('does not add one of them', () => {
+    expect(addIndicator(defaultSet(), 'liquidation-map')).toEqual({ refused: 'later' });
+  });
+});
