@@ -27,8 +27,14 @@ namespace ProfitFox.Presentation.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-public class MarketController(ISender sender, LiveCandleHub live) : ControllerBase
+public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pairs, ILogger<MarketController> logger) : ControllerBase
 {
+    /// <summary>
+    ///     What the page reads when the market-data service does not answer (change redesign-pair-page, defect 3b of the
+    ///     stand): the text of the exception stays in the journal.
+    /// </summary>
+    public const string ServiceDown = "Сервис данных не отвечает";
+
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
     /// <param name="sort">A column of the market; the turnover of 24 hours from the largest by default.</param>
@@ -395,7 +401,19 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
             return;
         }
 
-        if (!await live.IsListed(symbol, cancellation))
+        Instrument? listed;
+        try
+        {
+            listed = await pairs.Find(symbol, cancellation);
+        }
+        catch (HistoryUnavailableException exception)
+        {
+            logger.LogWarning(exception, "The live candle of {Symbol} is refused: the market-data service did not answer.", symbol);
+            await Results.Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway).ExecuteAsync(HttpContext);
+            return;
+        }
+
+        if (listed is null)
         {
             await Results.Problem($"{symbol} нет среди торгуемых бессрочных USDT-пар.", statusCode: StatusCodes.Status404NotFound).ExecuteAsync(HttpContext);
             return;
@@ -420,7 +438,8 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
         catch (Exception exception) when (!cancellation.IsCancellationRequested)
         {
             // The feed failed: the page is told, the stream ends, and the page connects again.
-            await Response.WriteAsync($"event: error\ndata: {JsonSerializer.Serialize(new { message = exception.Message }, Json)}\n\n", cancellation);
+            logger.LogWarning(exception, "The live candle of {Symbol} ended: its feed failed.", symbol);
+            await Response.WriteAsync($"event: error\ndata: {JsonSerializer.Serialize(new { message = ServiceDown }, Json)}\n\n", cancellation);
             await Response.Body.FlushAsync(cancellation);
         }
     }
@@ -442,7 +461,8 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
         }
         catch (HistoryUnavailableException exception)
         {
-            return Problem(exception.Message, statusCode: StatusCodes.Status502BadGateway);
+            logger.LogWarning(exception, "A read of the market-data service failed: {Path}.", Request.Path.Value);
+            return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
         }
     }
 }
