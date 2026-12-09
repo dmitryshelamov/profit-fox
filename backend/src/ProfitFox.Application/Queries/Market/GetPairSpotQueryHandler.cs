@@ -346,14 +346,15 @@ internal sealed class GetPairSpotQueryHandler(
         return Math.Sign(value);
     }
 
-    // A read under the limit of the page: out of time, it is still loading.
+    // A read under the limit of the page: out of time, or failed, it is still loading (review of group 11) — its cells are
+    // dashes and the answer is partial, kept briefly and asked again; only the catalog fails the whole tab.
     private static async Task<RecentRead<T>> Within<T>(IReadSteps steps, string step, Func<CancellationToken, Task<RecentRead<T>>> read)
     {
         try
         {
             return await steps.Run(step, read, CancellationToken.None);
         }
-        catch (ReadTimedOutException)
+        catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException)
         {
             return RecentRead<T>.StillLoading;
         }
