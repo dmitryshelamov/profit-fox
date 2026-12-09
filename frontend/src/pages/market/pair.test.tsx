@@ -252,6 +252,12 @@ function fundingOf(overrides: Record<string, unknown> = {}) {
       { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
     ],
     annual: 0.1095,
+    // The payments of 30 days, every 8 hours: the eleventh −0.0450 %, the twenty-first +0.0200 % (spec «График выплат»).
+    recent: Array.from({ length: 90 }, (_, index) => ({
+      time: fourteen - (90 - index) * 8 * hour,
+      rate: index === 10 ? -0.00045 : index === 20 ? 0.0002 : 0.0001,
+      accumulated7d: 0.0021,
+    })),
     ...overrides,
   };
 }
@@ -273,6 +279,10 @@ function paymentsRoute(): FakeRoute {
         return {
           time: fourteen - (number + 1) * 8 * hour,
           rate: number === 1 ? 0.00045 : number === 2 ? -0.00004 : 0.0001,
+          // Spec «Колонки таблицы выплат»: the rate of a year, the sum of 7 days and the price; the fourth without a candle.
+          annual: number === 1 ? 0.49 : number === 2 ? -0.0438 : 0.201,
+          accumulated7d: 0.00214,
+          price: number === 3 ? null : 237.1,
         };
       }),
       hasMore: page < 8,
@@ -5054,12 +5064,13 @@ describe('the panel «Прогнозная ставка фандинга»', () 
 describe('the tab «Фандинг»', () => {
   const tab = () => screen.getByRole('tabpanel', { name: 'Фандинг' });
   const tile = (title: string) => within(tab()).getByRole('group', { name: title });
-  const costRow = (size: string) => {
+  const costRow = (term: string) => {
     const row = within(within(tab()).getByRole('table', { name: 'Цена удержания позиции' }))
       .getAllByRole('row')
-      .find((item) => within(item).queryByRole('rowheader')?.textContent === size)!;
+      .find((item) => within(item).queryByRole('rowheader')?.textContent?.startsWith(term))!;
     return within(row).getAllByRole('cell');
   };
+  const costTexts = (term: string) => costRow(term).map((cell) => cell.textContent);
   const paymentRows = () =>
     within(within(tab()).getByRole('table', { name: 'Выплаты' }))
       .getAllByRole('row')
@@ -5073,9 +5084,9 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('Ставка сейчас')).getByLabelText('Ставка')).toBeInTheDocument(),
+      expect(within(tile('Текущая ставка')).getByLabelText('Ставка')).toBeInTheDocument(),
     );
-    const grid = tile('Ставка сейчас').parentElement!;
+    const grid = tile('Текущая ставка').parentElement!;
     expect(grid).toHaveClass('min-[1200px]:grid-cols-5');
     expect(grid.className).not.toMatch(/(^|\s)(sm|md|lg|xl):grid-cols/);
     const cost = within(tab())
@@ -5089,12 +5100,14 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('За 24 ч')).getByLabelText('Сумма')).toHaveTextContent('+0.0412 %'),
+      expect(within(tile('Накоплено за 24 ч')).getByLabelText('Сумма')).toHaveTextContent(
+        '+0.0412 %',
+      ),
     );
-    expect(tile('За 24 ч')).toHaveTextContent('3 выплаты');
-    expect(within(tile('За 7 д')).getByLabelText('Сумма')).toHaveTextContent('+0.2100 %');
-    expect(tile('За 7 д')).toHaveTextContent('21 выплата');
-    expect(within(tile('За 30 д')).getByLabelText('Сумма')).toHaveTextContent('+0.9000 %');
+    expect(tile('Накоплено за 24 ч')).toHaveTextContent('3 выплаты');
+    expect(within(tile('За 7 дней')).getByLabelText('Сумма')).toHaveTextContent('+0.2100 %');
+    expect(tile('За 7 дней')).toHaveTextContent('21 выплата');
+    expect(within(tile('За 30 дней')).getByLabelText('Сумма')).toHaveTextContent('+0.9000 %');
   });
 
   // Scenario «Пара моложе года».
@@ -5103,7 +5116,7 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() => expect(tile('За год')).toHaveTextContent('за 80 д'));
-    expect(tile('За 30 д')).not.toHaveTextContent('за 30 д');
+    expect(tile('За 30 дней')).not.toHaveTextContent('за 30 д');
   });
 
   // Scenario «Выплат не было».
@@ -5124,9 +5137,9 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('За 24 ч')).getByLabelText('Сумма')).toHaveTextContent(/^0$/),
+      expect(within(tile('Накоплено за 24 ч')).getByLabelText('Сумма')).toHaveTextContent(/^0$/),
     );
-    expect(tile('За 24 ч')).toHaveTextContent('0 выплат');
+    expect(tile('Накоплено за 24 ч')).toHaveTextContent('0 выплат');
   });
 
   // Scenario «Шаг восемь часов».
@@ -5135,10 +5148,12 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('Ставка сейчас')).getByLabelText('Ставка')).toHaveTextContent('+0.0100 %'),
+      expect(within(tile('Текущая ставка')).getByLabelText('Ставка')).toHaveTextContent(
+        '+0.0100 %',
+      ),
     );
-    expect(tile('Ставка сейчас')).toHaveTextContent('каждые 8 ч');
-    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent(
+    expect(tile('Текущая ставка')).toHaveTextContent('раз в 8 ч');
+    expect(within(tile('Текущая ставка')).getByLabelText('До выплаты')).toHaveTextContent(
       /^02:27:5\d$/,
     );
   });
@@ -5151,9 +5166,9 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('Ставка сейчас')).getByLabelText('Шаг')).toHaveTextContent('—'),
+      expect(within(tile('Текущая ставка')).getByLabelText('Шаг')).toHaveTextContent('—'),
     );
-    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent(
+    expect(within(tile('Текущая ставка')).getByLabelText('До выплаты')).toHaveTextContent(
       /^02:27:5\d$/,
     );
   });
@@ -5167,64 +5182,132 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() =>
-      expect(within(tile('Ставка сейчас')).getByLabelText('Шаг')).toHaveTextContent('—'),
+      expect(within(tile('Текущая ставка')).getByLabelText('Шаг')).toHaveTextContent('—'),
     );
-    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent('—');
+    expect(within(tile('Текущая ставка')).getByLabelText('До выплаты')).toHaveTextContent('—');
   });
 
-  // Scenarios «Лонг платит» and «Отрицательный фандинг».
-  it('shows what a position of 1 000, 10 000 and 100 000 $ pays or gets in a long and a short', async () => {
+  // Change redesign-pair-page, task 11.5: the periods of mockup 38 (spec «Годовая ставка», «Текущая ставка и шаг выплат»).
+  const mockup = (overrides: Record<string, unknown> = {}) =>
+    fundingOf({
+      rate: 0.000184,
+      periods: [
+        { days: 1, sum: -0.0005, count: 3, coveredDays: 1 },
+        { days: 7, sum: 0.00214, count: 21, coveredDays: 7 },
+        { days: 30, sum: 0.00552, count: 90, coveredDays: 30 },
+        { days: 365, sum: -0.0128, count: 1095, coveredDays: 365 },
+      ],
+      ...overrides,
+    });
+
+  // Scenarios «Шаг восемь часов», «Тридцать дней», «Семь дней», «Шорты платили за год».
+  it('writes the rates of a year of the current rate, 7 and 30 days, and who paid over the year', async () => {
+    routes([], { 'GET /api/market/pairs/SOLUSDT/funding': () => json(mockup()) });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(tile('Текущая ставка')).toHaveTextContent('раз в 8 ч · 20.1 % годовых'),
+    );
+    expect(tile('За 7 дней')).toHaveTextContent('21 выплата · 11.2 % годовых');
+    expect(tile('За 30 дней')).toHaveTextContent('90 выплат · 6.7 % годовых');
+    expect(within(tile('За год')).getByLabelText('Кто платил')).toHaveTextContent(
+      'шорты платили лонгам',
+    );
+    expect(tile('Накоплено за 24 ч')).not.toHaveTextContent('годовых');
+    expect(tile('За год')).not.toHaveTextContent('годовых');
+    expect(within(tab()).queryByLabelText('Годовая ставка')).toBeNull();
+  });
+
+  it('writes «лонги платили шортам» for a positive year and a negative rate of a year with a minus', async () => {
     routes([], {
       'GET /api/market/pairs/SOLUSDT/funding': () =>
         json(
-          fundingOf({
+          mockup({
             periods: [
-              { days: 1, sum: -0.0005, count: 3, coveredDays: 1 },
-              { days: 7, sum: 0.0021, count: 21, coveredDays: 7 },
-              { days: 30, sum: 0.009, count: 90, coveredDays: 30 },
-              { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
+              { days: 1, sum: 0.0004, count: 3, coveredDays: 1 },
+              { days: 7, sum: -0.00214, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.00552, count: 90, coveredDays: 30 },
+              { days: 365, sum: 0.05, count: 1095, coveredDays: 365 },
             ],
           }),
         ),
     });
     renderApp('/market/SOLUSDT?tab=funding');
 
-    await waitFor(() => expect(costRow('10 000 $')).toHaveLength(6));
-    expect(costRow('10 000 $').map((cell) => cell.textContent)).toEqual([
-      '+5.00 $',
-      '−5.00 $',
-      '−21.00 $',
-      '+21.00 $',
-      '−90.00 $',
-      '+90.00 $',
-    ]);
-    expect(costRow('10 000 $')[2]).toHaveClass('text-err');
-    expect(costRow('10 000 $')[3]).toHaveClass('text-ok');
-    expect(
-      costRow('100 000 $')
-        .slice(0, 2)
-        .map((cell) => cell.textContent),
-    ).toEqual(['+50.00 $', '−50.00 $']);
-    expect(costRow('1 000 $')).toHaveLength(6);
+    await waitFor(() =>
+      expect(within(tile('За год')).getByLabelText('Кто платил')).toHaveTextContent(
+        'лонги платили шортам',
+      ),
+    );
+    expect(tile('За 7 дней')).toHaveTextContent('−11.2 % годовых');
   });
 
-  // Scenarios «Тридцать дней» and «Короткая история» of «Годовая ставка».
-  it('shows the rate of a year from 30 days, and a dash for a short history', async () => {
-    routes();
-    const { unmount } = renderApp('/market/SOLUSDT?tab=funding');
-    await waitFor(() =>
-      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent('+10.95 %'),
-    );
-    unmount();
-
+  // Scenario «Короткая история»: no rate of a year in a tile whose period the history does not cover.
+  it('has no rate of a year in a tile of a period longer than the history, nor in the current one without a step', async () => {
     routes([], {
-      'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf({ annual: null })),
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          mockup({
+            stepHours: null,
+            periods: [
+              { days: 1, sum: 0.0004, count: 3, coveredDays: 1 },
+              { days: 7, sum: 0.00214, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.0036, count: 36, coveredDays: 12 },
+              { days: 365, sum: 0.0036, count: 36, coveredDays: 12 },
+            ],
+          }),
+        ),
     });
     renderApp('/market/SOLUSDT?tab=funding');
 
-    await waitFor(() =>
-      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent('—'),
+    await waitFor(() => expect(tile('За 7 дней')).toHaveTextContent('11.2 % годовых'));
+    expect(tile('За 30 дней')).toHaveTextContent('36 выплат · за 12 д');
+    expect(tile('За 30 дней')).not.toHaveTextContent('годовых');
+    expect(tile('Текущая ставка')).not.toHaveTextContent('годовых');
+  });
+
+  // Scenarios «Сумма по умолчанию», «Лонг платит», «Отрицательный фандинг», «Другая сумма», «Год короче года».
+  it('shows what a long and a short of the chosen sum pay or get over 24 hours, 7 and 30 days and a year', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          mockup({
+            periods: [
+              { days: 1, sum: -0.0005, count: 3, coveredDays: 1 },
+              { days: 7, sum: 0.00214, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.00552, count: 90, coveredDays: 30 },
+              { days: 365, sum: 0, count: 240, coveredDays: 80 },
+            ],
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(costRow('7 дней')).toHaveLength(3));
+    const sizes = within(tab()).getByRole('group', { name: 'Сумма позиции' });
+    expect(within(sizes).getByRole('button', { name: '10 000 $' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
+    expect(tab()).toHaveTextContent('Лонг на 10 000 $');
+    expect(costTexts('24 часа')).toEqual(['получает 5.00 $', 'платит 5.00 $', '-0.0500 %']);
+    expect(costTexts('7 дней')).toEqual(['платит 21.40 $', 'получает 21.40 $', '+0.2140 %']);
+    expect(costRow('7 дней')[0]).toHaveClass('text-err');
+    expect(costRow('7 дней')[1]).toHaveClass('text-ok');
+    expect(costTexts('30 дней')).toEqual(['платит 55.20 $', 'получает 55.20 $', '+0.5520 %']);
+    expect(costTexts('Год')).toEqual(['0.00 $', '0.00 $', '0']);
+    expect(
+      within(within(tab()).getByRole('table', { name: 'Цена удержания позиции' }))
+        .getAllByRole('rowheader')
+        .map((header) => header.textContent),
+    ).toEqual(['24 часа', '7 дней', '30 дней', 'Год · за 80 д']);
+
+    await userEvent.click(within(sizes).getByRole('button', { name: '1 000 $' }));
+
+    expect(costTexts('7 дней')).toEqual(['платит 2.14 $', 'получает 2.14 $', '+0.2140 %']);
+    expect(tab()).toHaveTextContent('Лонг на 1 000 $');
+    await userEvent.click(within(sizes).getByRole('button', { name: '100 000 $' }));
+    expect(costTexts('24 часа')).toEqual(['получает 50.00 $', 'платит 50.00 $', '-0.0500 %']);
   });
 
   // Scenarios «Первая страница» and «Высокая ставка» of «Таблица выплат».
@@ -5237,8 +5320,18 @@ describe('the tab «Фандинг»', () => {
       within(paymentRows()[0]!)
         .getAllByRole('cell')
         .map((cell) => cell.textContent),
-    ).toEqual(['22.11 09:00', '+0.0100 %']);
+    ).toEqual(['22.11 09:00', '+0.0100 %', '20.1 %', '+0.2140 %', '237.10']);
+    expect(
+      within(within(tab()).getByRole('table', { name: 'Выплаты' }))
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual([expect.stringMatching(/^Время, /), 'Ставка', 'Годовых', 'Накоплено за 7 д', 'Цена']);
     expect(within(paymentRows()[1]!).getAllByRole('cell')[1]).toHaveTextContent('+0.0450 %');
+    expect(within(paymentRows()[2]!).getAllByRole('cell')[2]).toHaveTextContent('−4.4 %');
+    expect(within(paymentRows()[2]!).getAllByRole('cell')[2]).toHaveClass('text-err');
+    expect(within(paymentRows()[1]!).getAllByRole('cell')[2]).toHaveClass('font-semibold');
+    // Scenario «Свечи нет».
+    expect(within(paymentRows()[3]!).getAllByRole('cell')[4]).toHaveTextContent('—');
     expect(within(paymentRows()[1]!).getAllByRole('cell')[1]).toHaveClass('font-semibold');
     expect(within(paymentRows()[2]!).getAllByRole('cell')[1]).toHaveClass('text-err');
     expect(within(paymentRows()[0]!).getAllByRole('cell')[1]).not.toHaveClass('font-semibold');
@@ -5315,15 +5408,23 @@ describe('the tab «Фандинг»', () => {
     }
   });
 
-  it('writes a rate of a year that rounds to zero as 0.00 %', async () => {
+  it('writes a rate of a year that rounds to zero as 0.0 %', async () => {
     routes([], {
-      'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf({ annual: -0.0000001 })),
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          mockup({
+            periods: [
+              { days: 1, sum: 0.0004, count: 3, coveredDays: 1 },
+              { days: 7, sum: -0.0000001, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.00552, count: 90, coveredDays: 30 },
+              { days: 365, sum: 0.05, count: 1095, coveredDays: 365 },
+            ],
+          }),
+        ),
     });
     renderApp('/market/SOLUSDT?tab=funding');
 
-    await waitFor(() =>
-      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent(/^0\.00 %$/),
-    );
+    await waitFor(() => expect(tile('За 7 дней')).toHaveTextContent('21 выплата · 0.0 % годовых'));
   });
 
   // Review of group 7: a pair without a single payment covers no day: «0 выплат» without «за 0 д».
@@ -5362,7 +5463,7 @@ describe('the tab «Фандинг»', () => {
     renderApp('/market/SOLUSDT?tab=funding');
 
     await waitFor(() => expect(tile('За год')).toHaveTextContent('2 выплаты · меньше суток'));
-    expect(tile('За 24 ч')).toHaveTextContent('меньше суток');
+    expect(tile('Накоплено за 24 ч')).toHaveTextContent('меньше суток');
   });
 
   // Review of the stand: the funding the service still loads is asked again in 5 seconds, as the table of payments is.
@@ -5386,10 +5487,42 @@ describe('the tab «Фандинг»', () => {
       await act(() => vi.advanceTimersByTimeAsync(5_100));
 
       expect(asked()).toBeGreaterThan(before);
-      await waitFor(() => expect(tile('За 24 ч')).toHaveTextContent('+0.0412 %'));
+      await waitFor(() => expect(tile('Накоплено за 24 ч')).toHaveTextContent('+0.0412 %'));
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Scenarios «График за 30 дней» and «Высокая выплата ярче».
+  it('switches the payments to a chart of 30 days: bars by sign, the high ones brighter, and the line of 7 days', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(paymentRows()).toHaveLength(50));
+    const view = within(tab()).getByRole('group', { name: 'Вид выплат' });
+    expect(within(view).getByRole('button', { name: 'Таблица' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(within(tab()).queryByRole('img', { name: 'График выплат' })).toBeNull();
+
+    await userEvent.click(within(view).getByRole('button', { name: 'График' }));
+
+    const chart = within(tab()).getByRole('img', { name: 'График выплат' });
+    expect(within(tab()).queryByRole('table', { name: 'Выплаты' })).toBeNull();
+    const bars = chart.querySelectorAll('[data-payment]');
+    expect(bars).toHaveLength(90);
+    expect(bars[0]).toHaveClass('fill-ok');
+    expect(bars[0]).not.toHaveAttribute('data-bright');
+    expect(bars[10]).toHaveClass('fill-err');
+    expect(bars[10]).toHaveAttribute('data-bright');
+    expect(bars[20]).not.toHaveAttribute('data-bright');
+    const line = chart.querySelector('[data-line="accumulated"]')!;
+    expect(line.getAttribute('points')!.trim().split(/\s+/)).toHaveLength(90);
+    expect(tab()).toHaveTextContent('накоплено за 7 д');
+
+    await userEvent.click(within(view).getByRole('button', { name: 'Таблица' }));
+    expect(within(tab()).getByRole('table', { name: 'Выплаты' })).toBeInTheDocument();
   });
 
   it('says that the past payments do not tell the future ones', async () => {
