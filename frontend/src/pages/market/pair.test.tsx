@@ -3049,8 +3049,8 @@ describe('the summary of 24 hours of a pair', () => {
         ['Цена', '+4.37 %'],
         ['OI', '-1.2 %'],
         ['Чистые покупки', '+124 млн $'],
-        ['Ликвидации', '10.0 млн $ · лонги 61 %'],
-        ['Лонги', '58 % (+2.1 п.п.)'],
+        ['Ликвидации', '10.0 млн $'],
+        ['Лонги', '58 %'],
         ['Фандинг, выплаты', '+0.0412 %'],
       ]),
     );
@@ -3083,9 +3083,7 @@ describe('the summary of 24 hours of a pair', () => {
     });
     renderApp('/market/SOLUSDT');
 
-    await waitFor(() =>
-      expect(rows()).toContainEqual(['Ликвидации', '10.0 млн $ · лонги 61 % · неполные']),
-    );
+    await waitFor(() => expect(rows()).toContainEqual(['Ликвидации', '10.0 млн $']));
   });
 
   // Scenario «Статуса нет».
@@ -3129,6 +3127,136 @@ describe('the summary of 24 hours of a pair', () => {
 
     expect(await screen.findByLabelText('Цена')).toHaveTextContent('238.42');
     expect(summary()).toHaveTextContent('данных нет');
+  });
+
+  // Change redesign-pair-page, task 11.1: the explanations under the rows (spec pair-summary «Пояснения цены, лонгов и
+  // фандинга в сводке», «Пояснения покупок и ликвидаций в сводке», mockup 34).
+  const notes = () =>
+    Object.fromEntries(
+      within(summary())
+        .getAllByRole('term')
+        .map((term) => [
+          term.textContent,
+          term.parentElement?.querySelector('[aria-label="Пояснение"]')?.textContent ?? null,
+        ]),
+    );
+
+  // Scenarios «Шорты закрывают», «Лонги сутки назад», «Покупок чуть больше», «Доли ликвидаций».
+  it('explains the price by the status, the net buys by the share of buys, the liquidations by their shares and the longs by the day before', async () => {
+    windowRoutes(windowsOfSol());
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(notes()).toEqual({
+        Цена: 'шорты закрывают позиции',
+        OI: null,
+        'Чистые покупки': 'покупки 52 % оборота · покупок чуть больше продаж',
+        Ликвидации: 'лонги 61 %, шорты 39 %',
+        Лонги: 'аккаунтов в лонге, сутки назад 56 %',
+        'Фандинг, выплаты': 'лонги платят шортам',
+      }),
+    );
+  });
+
+  it.each([
+    ['longsOpening', 'лонги набирают позиции'],
+    ['shortsOpening', 'шорты набирают позиции'],
+    ['shortsClosing', 'шорты закрывают позиции'],
+    ['longsClosing', 'лонги закрывают позиции'],
+  ])('explains the price of the status %s as «%s»', async (status, words) => {
+    windowRoutes(
+      windowsOfSol().map((window) => (window.minutes === 1440 ? { ...window, status } : window)),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Цена']).toBe(words));
+  });
+
+  // Scenario «Цена без статуса».
+  it('has no explanation of the price without a status', async () => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 1440 ? { ...window, change: 0.0005, status: null } : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Чистые покупки']).not.toBeUndefined());
+    expect(notes()['Цена']).toBeNull();
+  });
+
+  // Scenarios «Поровну», «Продаж заметно больше» and the bounds of the words: by the whole percent shown.
+  it.each([
+    [0.55, 'покупки 55 % оборота · покупок заметно больше'],
+    [0.546, 'покупки 55 % оборота · покупок заметно больше'],
+    [0.544, 'покупки 54 % оборота · покупок чуть больше продаж'],
+    [0.496, 'покупки 50 % оборота · поровну'],
+    [0.49, 'покупки 49 % оборота · продаж чуть больше покупок'],
+    [0.46, 'покупки 46 % оборота · продаж чуть больше покупок'],
+    [0.45, 'покупки 45 % оборота · продаж заметно больше'],
+    [0.3, 'покупки 30 % оборота · продаж заметно больше'],
+  ])('explains a share of buys of %s as «%s»', async (buyShare, words) => {
+    windowRoutes(
+      windowsOfSol().map((window) => (window.minutes === 1440 ? { ...window, buyShare } : window)),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Чистые покупки']).toBe(words));
+  });
+
+  it('has no explanation of the net buys without the share of buys', async () => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 1440 ? { ...window, buyShare: null } : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Цена']).toBe('шорты закрывают позиции'));
+    expect(notes()['Чистые покупки']).toBeNull();
+  });
+
+  it('writes «неполные» after the shares of the liquidations of a day heard not wholly, and nothing under zero', async () => {
+    let windows: Record<number, LiquidationWindow> = { 1440: [6_100_000, 3_900_000, true] };
+    windowRoutes(windowsOfSol(), {
+      'GET /api/market/pairs/SOLUSDT/liquidations': () => json(liquidationsOf({ windows })),
+    });
+    const { unmount } = renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Ликвидации']).toBe('лонги 61 %, шорты 39 % · неполные'));
+    unmount();
+
+    windows = { 1440: [0, 0] };
+    renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(rows()).toContainEqual(['Ликвидации', '0']));
+    expect(notes()['Ликвидации']).toBeNull();
+  });
+
+  // Scenario «Шорты платят»; a sum of zero has no explanation.
+  it.each([
+    [-0.0001, 'шорты платят лонгам'],
+    [0, null],
+  ])('explains a funding of %s as %s', async (fundingSum, words) => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 1440 ? { ...window, fundingSum } : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Цена']).toBe('шорты закрывают позиции'));
+    expect(notes()['Фандинг, выплаты']).toBe(words);
+  });
+
+  it('explains the longs without the day before when the change of a day is unknown', async () => {
+    windowRoutes(windowsOfSol(), {
+      'GET /api/market/pairs/SOLUSDT/long-short': () =>
+        json(longShortOf(1, Array<number | null>(10).fill(null))),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(notes()['Лонги']).toBe('аккаунтов в лонге'));
+    expect(rows()).toContainEqual(['Лонги', '58 %']);
   });
 
   // Spec pair-summary «Сводка за 24 часа»: the block is renewed with the header, from the same answer.
@@ -3402,8 +3530,8 @@ describe('the long/short ratio of a pair', () => {
         ['Цена', '+4.37 %'],
         ['OI', '-1.2 %'],
         ['Чистые покупки', '+124 млн $'],
-        ['Ликвидации', '10.0 млн $ · лонги 61 %'],
-        ['Лонги', '58 % (+2.1 п.п.)'],
+        ['Ликвидации', '10.0 млн $'],
+        ['Лонги', '58 %'],
         ['Фандинг, выплаты', '+0.0412 %'],
       ]),
     );
