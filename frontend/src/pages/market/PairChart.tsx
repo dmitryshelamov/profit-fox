@@ -150,14 +150,9 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
-  const latest = useRef({
-    marks,
-    onEdge,
-    onPick,
-    indicators,
-    data: { candles, interest, funding },
-  });
-  latest.current = { marks, onEdge, onPick, indicators, data: { candles, interest, funding } };
+  const data = { candles, live, interest, funding, timeframe };
+  const latest = useRef({ marks, onEdge, onPick, indicators, data });
+  latest.current = { marks, onEdge, onPick, indicators, data };
   const shown = useRef<{ first: number | null; count: number }>({ first: null, count: 0 });
   // The room to the right of the last candle the time scale of the chart was last given (task 20.1).
   const offset = useRef<{ chart: IChartApi; value: number } | null>(null);
@@ -240,10 +235,9 @@ export function PairChart({
     // A share and a pair are other charts: the page makes the chart again when one becomes the other.
   }, []);
 
-  // The panels follow the set (change redesign-pair-page): put on, taken off, laid in its order, the chart staying.
-  const panelKeys = panelsOf(indicators)
-    .map((item) => item.key)
-    .join(',');
+  // The indicators follow the set (change redesign-pair-page): put on, taken off, laid in its order, made again with
+  // other parameters, the chart staying.
+  const setKey = JSON.stringify(indicators);
   useEffect(() => {
     const current = drawn.current;
     if (current === null) {
@@ -252,7 +246,7 @@ export function PairChart({
 
     current.panels = syncPanels(current.chart, current.panels, latest.current.indicators, share);
     givePanels(current.panels, latest.current.data);
-  }, [panelKeys, share]);
+  }, [setKey, share]);
 
   // Before this render gives the chart anything (task 23.1): a range in view moved since the library last showed one is
   // the user's, who scrolled or zoomed, and the right edge is meant to stand where they left it. A range the library moved
@@ -328,7 +322,7 @@ export function PairChart({
         low: Number(live.low),
         close: Number(live.close),
       });
-      liveOnPanels(drawn.current.panels, live);
+      liveOnPanels(drawn.current.panels, live, latest.current.data);
     }
   }, [live, candles.length]);
 

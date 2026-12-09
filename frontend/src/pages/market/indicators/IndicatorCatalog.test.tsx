@@ -102,7 +102,14 @@ describe('the window of the catalog of indicators', () => {
   });
 
   // Scenario «Поиск» names RSI and Stoch RSI: they come with the technical indicators (task 3.6).
-  it.todo('leaves «RSI» and «Stoch RSI» for the search «rsi» (task 3.6)');
+  // Scenario «Поиск».
+  it('leaves «RSI» and «Stoch RSI» for the search «rsi»', async () => {
+    open();
+
+    await userEvent.type(within(dialog()).getByRole('searchbox'), 'rsi');
+
+    expect(names()).toEqual(['RSI', 'Stoch RSI']);
+  });
 
   it('leaves the items whose name has the text searched, whatever its case', async () => {
     open();
@@ -198,7 +205,19 @@ describe('the limits of the catalog', () => {
     );
   });
 
-  it.todo('says that there are no more than eight panels when «ATR» is the ninth (task 3.4)');
+  // Scenario «Девятая панель».
+  it('does not put «ATR» on as the ninth panel and says that there are no more than eight', async () => {
+    const { sets } = open({
+      set: on('volume', 'delta', 'cvd', 'interest', 'funding', 'rsi', 'macd', 'obv'),
+    });
+
+    await userEvent.click(within(item('ATR')).getByRole('button', { name: 'Добавить' }));
+
+    expect(sets).toEqual([]);
+    expect(within(dialog()).getByRole('status')).toHaveTextContent(
+      'Панелей под графиком не больше восьми',
+    );
+  });
 });
 
 // Change redesign-pair-page, task 2.6: spec pair-indicators «Шаблоны».
@@ -212,7 +231,14 @@ describe('the templates of the catalog', () => {
     expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
   });
 
-  it.todo('puts «Поток заявок» in place of «Объём» and «ATR» (task 3.4)');
+  // Scenario «Применить шаблон».
+  it('puts «Поток заявок» in place of «Объём» and «ATR»', async () => {
+    const { sets } = open({ set: on('volume', 'atr') });
+
+    await template('Поток заявок');
+
+    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+  });
 
   // Scenario «Шаблон на акции».
   it('shows only «Объём» on of «Охота за ликвидациями» on a share', async () => {
@@ -244,7 +270,11 @@ describe('the catalog of a share', () => {
   it('offers «Объём» and none of the buys, the open interest, the funding, the liquidations and the longs', () => {
     open({ share: true, set: on('volume', 'interest') });
 
-    expect(names()).toEqual(['Объём']);
+    // The volume and the technical indicators (task 3.4).
+    expect(names()).toEqual([
+      'Объём',
+      ...registry.filter((entry) => entry.group === 'technical').map((entry) => entry.name),
+    ]);
     expect(
       within(screen.getByRole('navigation', { name: 'Группы каталога' }))
         .getAllByRole('button')

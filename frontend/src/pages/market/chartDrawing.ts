@@ -1,0 +1,128 @@
+import {
+  HistogramSeries,
+  type IChartApi,
+  type ISeriesApi,
+  LineSeries,
+  LineStyle,
+  type SeriesType,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+
+import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import { chartColors } from '@/preview/CandleChart';
+
+/**
+ * How an indicator of the set is drawn on the chart of a pair (change redesign-pair-page, design.md, decisions 7 and 8):
+ * its series, the points of each from the data of the chart, its last value and how the live candle reaches it.
+ */
+
+/** What the indicators are drawn from: the candles, the live one, the open interest in USDT and the payments. */
+export interface ChartData {
+  readonly candles: readonly ChartCandle[];
+  readonly live: LiveCandle | null;
+  readonly interest: readonly ChartPoint[];
+  readonly funding: readonly ChartPoint[];
+  readonly timeframe: string;
+}
+
+/** A point of a series: its time in seconds, its value and, for some, its color. */
+export interface SeriesPoint {
+  readonly time: UTCTimestamp;
+  readonly value: number;
+  readonly color?: string;
+}
+
+/** The series of an indicator drawn, and what it does with its points besides giving them to its series. */
+export interface Made {
+  readonly series: readonly ISeriesApi<SeriesType>[];
+  readonly give?: (points: readonly (readonly SeriesPoint[])[]) => void;
+}
+
+export interface Drawing {
+  /** What its points are counted from: they are given again when it changes. */
+  readonly source: 'candles' | 'interest' | 'funding';
+  /**
+   * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
+   * with it and the last point of every series put in place; `whole`, counted again and given whole (its points stand
+   * before the last candle too). Without it the indicator waits for the candle to close.
+   */
+  readonly live?: 'volume' | 'last' | 'whole';
+  /**
+   * Makes its series on the pane, those over the candles on the first; `title` is its name with its parameters, `key`
+   * that of its copy on the chart.
+   */
+  readonly make: (
+    chart: IChartApi,
+    pane: number,
+    title: string,
+    key: string,
+    params: Readonly<Record<string, number>>,
+  ) => Made;
+  /** The points of every series, in the order of the series. */
+  readonly points: (data: ChartData, params: Readonly<Record<string, number>>) => SeriesPoint[][];
+  /** Which series tells the last value written in the corner of a panel; the first when not given. */
+  readonly valueSeries?: number;
+  readonly format: (value: number) => string;
+}
+
+export const seconds = (ms: number | string) => (Number(ms) / 1000) as UTCTimestamp;
+
+/** A line of an indicator: a title over the candles shows on the scale with its last value. */
+export function line(
+  chart: IChartApi,
+  pane: number,
+  options: {
+    readonly color: string;
+    readonly format: (value: number) => string;
+    readonly title?: string;
+    readonly width?: 1 | 2;
+    readonly lastValue?: boolean;
+    readonly levels?: readonly number[];
+  },
+): ISeriesApi<'Line'> {
+  const series = chart.addSeries(
+    LineSeries,
+    {
+      color: options.color,
+      lineWidth: options.width ?? 1,
+      priceLineVisible: false,
+      lastValueVisible: options.lastValue ?? true,
+      priceFormat: { type: 'custom', formatter: options.format },
+      ...(options.title !== undefined ? { title: options.title } : {}),
+    },
+    pane,
+  );
+  // The marks of the levels of an oscillator: 30 and 70 of RSI, 20 and 80 of Stochastic.
+  (options.levels ?? []).forEach((price) =>
+    series.createPriceLine({
+      price,
+      color: chartColors.text,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+      title: '',
+    }),
+  );
+  return series;
+}
+
+/** Bars of an indicator; each point carries its color. */
+export function histogram(
+  chart: IChartApi,
+  pane: number,
+  format: (value: number) => string,
+  minMove?: number,
+): ISeriesApi<'Histogram'> {
+  return chart.addSeries(
+    HistogramSeries,
+    {
+      priceFormat: {
+        type: 'custom',
+        formatter: format,
+        ...(minMove !== undefined ? { minMove } : {}),
+      },
+      priceLineVisible: false,
+    },
+    pane,
+  );
+}

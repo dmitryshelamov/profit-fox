@@ -420,11 +420,15 @@ vi.mock('lightweight-charts', async () => {
 
           series.delete(item);
           drawn.liveSeries = series.size;
-          if (item.pane !== null) {
+          if (given.segment === null) {
             drawn.removedSeries.push(item.key);
             delete drawn.series[item.key];
             delete drawn.seriesOptions[item.key];
             delete drawn.scaleMargins[item.key];
+            delete drawn.primitives[item.key];
+          }
+
+          if (item.pane !== null) {
             const empty = ![...series].some((other) => other.pane === item.pane);
             if (empty && !item.pane.keep && paneList.indexOf(item.pane) > 0) {
               paneList.splice(paneList.indexOf(item.pane), 1);

@@ -362,7 +362,19 @@ describe('the indicators of the chart of a share', () => {
     );
   });
 
-  it.todo('draws «Объём» and RSI of «Объём», «OI» and RSI on a share, «Индикаторы · 2» (task 3.4)');
+  // Scenario «Набор пары на акции».
+  it('draws «Объём» and RSI of «Объём», «OI» and RSI on a share, «Индикаторы · 2» on the button', async () => {
+    putIndicators('volume', 'interest', 'rsi');
+    routes(sber({ open: true, nextOpen: null }));
+    renderApp('/market/SBER?timeframe=4h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(9));
+    expect(panelNames()).toEqual(['Объём', 'RSI 14']);
+    expect(drawn.series.interest).toBeUndefined();
+    expect(screen.getByRole('toolbar', { name: 'Управление графиком' })).toHaveTextContent(
+      'Индикаторы · 2',
+    );
+  });
 
   // Scenario «Шаблон на акции».
   it('puts on only «Объём» of «Охота за ликвидациями»', async () => {

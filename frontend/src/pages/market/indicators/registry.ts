@@ -31,6 +31,43 @@ export const laterWords: Readonly<Record<Later, string>> = {
 /** Where an indicator is drawn: over the candles or in a panel under them. */
 export type Place = 'chart' | 'panel';
 
+/**
+ * A parameter of an indicator (spec pair-indicators «Параметры индикатора»): its default and its bounds; a period is a
+ * whole number from 2 to 500.
+ */
+export interface IndicatorParam {
+  readonly name: string;
+  readonly label: string;
+  readonly start: number;
+  readonly min: number;
+  readonly max: number;
+  readonly whole: boolean;
+}
+
+const period = (start: number, name = 'period', label = 'Период'): IndicatorParam => ({
+  name,
+  label,
+  start,
+  min: 2,
+  max: 500,
+  whole: true,
+});
+
+const share = (
+  name: string,
+  label: string,
+  start: number,
+  min: number,
+  max: number,
+): IndicatorParam => ({
+  name,
+  label,
+  start,
+  min,
+  max,
+  whole: false,
+});
+
 export interface IndicatorEntry {
   readonly id: string;
   readonly name: string;
@@ -42,6 +79,8 @@ export interface IndicatorEntry {
   readonly later?: Later;
   /** How many times it may stand on the chart, with other parameters; once when not given. */
   readonly repeat?: number;
+  /** The parameters changed in the catalog, in the order the name of the indicator writes them. */
+  readonly params?: readonly IndicatorParam[];
 }
 
 export const registry: readonly IndicatorEntry[] = [
@@ -50,6 +89,81 @@ export const registry: readonly IndicatorEntry[] = [
   { id: 'cvd', name: 'CVD', group: 'flow', place: 'panel', share: false },
   { id: 'interest', name: 'OI', group: 'interest', place: 'panel', share: false },
   { id: 'funding', name: 'Фандинг, выплаты', group: 'funding', place: 'panel', share: false },
+  // The technical indicators over the candles (spec pair-indicators «Технические индикаторы поверх свечей»).
+  ...(
+    [
+      { id: 'sma', name: 'SMA', repeat: 3, params: [period(20)] },
+      { id: 'ema', name: 'EMA', repeat: 3, params: [period(20)] },
+      {
+        id: 'bollinger',
+        name: 'Боллинджер',
+        params: [period(20), share('deviations', 'Отклонений', 2, 0.1, 10)],
+      },
+      { id: 'vwap', name: 'VWAP' },
+      { id: 'donchian', name: 'Дончиан', params: [period(20)] },
+      {
+        id: 'supertrend',
+        name: 'SuperTrend',
+        params: [period(10), share('multiplier', 'Множитель ATR', 3, 0.1, 20)],
+      },
+      {
+        id: 'sar',
+        name: 'Parabolic SAR',
+        params: [share('step', 'Шаг', 0.02, 0.001, 1), share('most', 'Предел', 0.2, 0.01, 1)],
+      },
+      {
+        id: 'ichimoku',
+        name: 'Ichimoku',
+        params: [
+          period(9, 'tenkan', 'Tenkan'),
+          period(26, 'kijun', 'Kijun'),
+          period(52, 'senkou', 'Senkou B'),
+        ],
+      },
+    ] as const
+  ).map((entry) => ({
+    ...entry,
+    group: 'technical' as const,
+    place: 'chart' as const,
+    share: true,
+  })),
+  // The technical indicators in panels (spec pair-indicators «Технические индикаторы панелями»).
+  ...(
+    [
+      { id: 'rsi', name: 'RSI', params: [period(14)] },
+      {
+        id: 'macd',
+        name: 'MACD',
+        params: [
+          period(12, 'fast', 'Быстрая'),
+          period(26, 'slow', 'Медленная'),
+          period(9, 'signal', 'Сигнальная'),
+        ],
+      },
+      {
+        id: 'stochastic',
+        name: 'Stochastic',
+        params: [period(14), period(3, 'k', '%K'), period(3, 'd', '%D')],
+      },
+      {
+        id: 'stoch-rsi',
+        name: 'Stoch RSI',
+        params: [period(14, 'rsi', 'RSI'), period(14), period(3, 'k', '%K'), period(3, 'd', '%D')],
+      },
+      { id: 'atr', name: 'ATR', params: [period(14)] },
+      { id: 'adx', name: 'ADX', params: [period(14)] },
+      { id: 'cci', name: 'CCI', params: [period(20)] },
+      { id: 'mfi', name: 'MFI', params: [period(14)] },
+      { id: 'obv', name: 'OBV' },
+      { id: 'williams', name: 'Williams %R', params: [period(14)] },
+      { id: 'roc', name: 'ROC', params: [period(12)] },
+    ] as const
+  ).map((entry) => ({
+    ...entry,
+    group: 'technical' as const,
+    place: 'panel' as const,
+    share: true,
+  })),
   // The indicators of the next pieces (spec pair-indicators «Пункты следующих кусков»).
   {
     id: 'book-map',
@@ -116,4 +230,40 @@ export function entryOf(
   from: readonly IndicatorEntry[] = registry,
 ): IndicatorEntry | undefined {
   return from.find((entry) => entry.id === id);
+}
+
+/** The parameters of an indicator on the chart: those changed in the catalog, the others at their defaults. */
+export function paramsOf(
+  item: { readonly id: string; readonly params?: Readonly<Record<string, number>> },
+  from: readonly IndicatorEntry[] = registry,
+): Record<string, number> {
+  return Object.fromEntries(
+    (entryOf(item.id, from)?.params ?? []).map((param) => [
+      param.name,
+      item.params?.[param.name] ?? param.start,
+    ]),
+  );
+}
+
+/** The name of an indicator on the chart with its parameters: «RSI 14», «MACD 12 26 9», «Боллинджер 20 2». */
+export function titleOf(
+  item: { readonly id: string; readonly params?: Readonly<Record<string, number>> },
+  from: readonly IndicatorEntry[] = registry,
+): string {
+  const entry = entryOf(item.id, from);
+  const values = Object.values(paramsOf(item, from));
+  return [entry?.name ?? item.id, ...values.map(String)].join(' ');
+}
+
+/**
+ * Whether `value` may be the parameter: a number within its bounds, a whole one for a period (spec «Параметры
+ * индикатора»).
+ */
+export function fits(param: IndicatorParam, value: number): boolean {
+  return (
+    Number.isFinite(value) &&
+    value >= param.min &&
+    value <= param.max &&
+    (!param.whole || Number.isInteger(value))
+  );
 }

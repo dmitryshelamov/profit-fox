@@ -1,20 +1,19 @@
 import {
   createTextWatermark,
-  HistogramSeries,
   type IChartApi,
   type IPaneApi,
   type ISeriesApi,
   type ITextWatermarkPluginApi,
-  LineSeries,
+  type SeriesType,
   type Time,
-  type UTCTimestamp,
 } from 'lightweight-charts';
 
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type { LiveCandle as Live } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 
+import { type ChartData, type Drawing, histogram, line, type Made, seconds } from './chartDrawing';
 import type { SetItem } from './indicators/catalog';
-import { entryOf } from './indicators/registry';
+import { entryOf, paramsOf, titleOf } from './indicators/registry';
 import {
   cvdLine,
   deltaBars,
@@ -25,10 +24,14 @@ import {
   scaleVolume,
   volumeBar,
 } from './pairSeries';
+import { technicalDrawings } from './technicalDrawings';
+
+export type { ChartData } from './chartDrawing';
 
 /**
- * The panels under the candles of the chart of a pair (change redesign-pair-page, design.md, decision 7): made and taken
- * off by the set of indicators on a chart that stays, each with its name and last value in its top left corner.
+ * The indicators of the set on the chart of a pair (change redesign-pair-page, design.md, decisions 7 and 8): the panels
+ * under the candles, each with its name, parameters and last value in its top left corner, and the lines over the
+ * candles, made and taken off by the set on a chart that stays.
  */
 
 /** A rate of funding at or above this share, by its size, is lit in the panel (spec «OI и фандинг под графиком»). */
@@ -37,77 +40,43 @@ export const highPayment = 0.0003;
 /** The color of the open interest: the token `run` of the theme. */
 const interestColor = '#7AA7FF';
 
-/** The color of the CVD: the token `warn` of the theme. */
-const cvdColor = chartColors.event;
-
-/** What the panels are drawn from: the candles, the open interest in USDT and the payments of funding. */
-export interface PanelData {
-  readonly candles: readonly ChartCandle[];
-  readonly interest: readonly ChartPoint[];
-  readonly funding: readonly ChartPoint[];
-}
-
-type Point = { time: UTCTimestamp; value: number; color?: string };
-
-interface PanelKind {
-  readonly source: keyof PanelData;
-  readonly add: (chart: IChartApi, pane: number) => ISeriesApi<'Histogram'> | ISeriesApi<'Line'>;
-  readonly points: (data: PanelData) => Point[];
-  readonly value: (value: number) => string;
-}
-
-const seconds = (ms: number | string) => (Number(ms) / 1000) as UTCTimestamp;
-
-const histogram =
-  (formatter: (value: number) => string, minMove?: number) => (chart: IChartApi, pane: number) =>
-    chart.addSeries(
-      HistogramSeries,
-      {
-        priceFormat: { type: 'custom', formatter, ...(minMove !== undefined ? { minMove } : {}) },
-        priceLineVisible: false,
-      },
-      pane,
-    );
-
-const line =
-  (color: string, formatter: (value: number) => string) => (chart: IChartApi, pane: number) =>
-    chart.addSeries(
-      LineSeries,
-      { color, lineWidth: 2, priceFormat: { type: 'custom', formatter } },
-      pane,
-    );
-
-/** The panels of the data of a pair there are now, by the id of the indicator in the registry. */
-const kinds: Readonly<Record<string, PanelKind>> = {
+/** The panels of the data of a pair (spec pair-indicators «Панели данных пары»), by the id of the indicator. */
+const dataDrawings: Readonly<Record<string, Drawing>> = {
   volume: {
     source: 'candles',
-    add: histogram(scaleVolume),
-    points: (data) => data.candles.map(volumeBar),
-    value: scaleVolume,
+    live: 'volume',
+    make: (chart, pane) => ({ series: [histogram(chart, pane, scaleVolume)] }),
+    points: (data) => [data.candles.map(volumeBar)],
+    format: scaleVolume,
   },
   delta: {
     source: 'candles',
-    add: histogram(scaleVolume),
-    points: (data) => deltaBars(data.candles),
-    value: scaleVolume,
+    make: (chart, pane) => ({ series: [histogram(chart, pane, scaleVolume)] }),
+    points: (data) => [deltaBars(data.candles)],
+    format: scaleVolume,
   },
   cvd: {
     source: 'candles',
-    add: line(cvdColor, scaleVolume),
-    points: (data) => cvdLine(data.candles),
-    value: scaleVolume,
+    make: (chart, pane) => ({
+      series: [line(chart, pane, { color: chartColors.event, format: scaleVolume, width: 2 })],
+    }),
+    points: (data) => [cvdLine(data.candles)],
+    format: scaleVolume,
   },
   interest: {
     source: 'interest',
-    add: line(interestColor, scaleAmount),
-    points: (data) =>
+    make: (chart, pane) => ({
+      series: [line(chart, pane, { color: interestColor, format: scaleAmount, width: 2 })],
+    }),
+    points: (data) => [
       data.interest.map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
-    value: scaleAmount,
+    ],
+    format: scaleAmount,
   },
   funding: {
     source: 'funding',
-    add: histogram(scaleRate, 0.000001),
-    points: (data) =>
+    make: (chart, pane) => ({ series: [histogram(chart, pane, scaleRate, 0.000001)] }),
+    points: (data) => [
       data.funding.map((point) => {
         const rate = Number(point.value);
         return {
@@ -121,38 +90,58 @@ const kinds: Readonly<Record<string, PanelKind>> = {
                 : chartColors.up,
         };
       }),
-    value: scaleRate,
+    ],
+    format: scaleRate,
   },
 };
 
-/** The indicators of the set the chart draws as panels now: those with a panel of their data. */
+const drawingOf = (item: SetItem): Drawing | undefined =>
+  dataDrawings[item.id] ?? technicalDrawings[item.id];
+
+/** The indicators of the set drawn as panels under the candles, in its order. */
 export function panelsOf(set: readonly SetItem[]): SetItem[] {
-  return set.filter((item) => kinds[item.id] !== undefined);
+  return set.filter((item) => drawingOf(item) !== undefined && entryOf(item.id)?.place === 'panel');
 }
 
-/** The name of a panel: that of its indicator in the registry. */
+/** The indicators of the set drawn over the candles. */
+export function linesOf(set: readonly SetItem[]): SetItem[] {
+  return set.filter((item) => drawingOf(item) !== undefined && entryOf(item.id)?.place === 'chart');
+}
+
+/** The name of an indicator on the chart with its parameters. */
 export function panelName(item: SetItem): string {
-  return entryOf(item.id)?.name ?? item.id;
+  return titleOf(item);
 }
 
-/** A panel drawn: its pane, its series, the name written on it, and the data it was last given. */
+/** What an indicator drawn is: its copy and its parameters. A change of either makes it again. */
+const identityOf = (item: SetItem) => `${item.key}|${JSON.stringify(paramsOf(item))}`;
+
+/**
+ * An indicator drawn: its series, for a panel its pane and the name written on it, and the data it was last given.
+ */
 export interface MadePanel {
   readonly key: string;
+  readonly identity: string;
   readonly item: SetItem;
-  readonly pane: IPaneApi<Time>;
-  readonly series: ISeriesApi<'Histogram'> | ISeriesApi<'Line'>;
-  readonly label: ITextWatermarkPluginApi<Time>;
+  readonly drawing: Drawing;
+  readonly pane: IPaneApi<Time> | null;
+  readonly made: Made;
+  readonly label: ITextWatermarkPluginApi<Time> | null;
   given: unknown;
 }
 
-/** Writes the name of the panel with the last value of `points` in its corner. */
-function writeLabel(panel: MadePanel, points: readonly Point[]): void {
-  const last = points.at(-1);
+/** Writes the name of the panel with the last value of its series in its corner. */
+function writeLabel(panel: MadePanel, points: readonly (readonly { value: number }[])[]): void {
+  if (panel.label === null) {
+    return;
+  }
+
+  const last = points[panel.drawing.valueSeries ?? 0]?.at(-1);
   const name = panelName(panel.item);
   panel.label.applyOptions({
     lines: [
       {
-        text: last === undefined ? name : `${name} · ${kinds[panel.item.id]!.value(last.value)}`,
+        text: last === undefined ? name : `${name} · ${panel.drawing.format(last.value)}`,
         color: chartColors.text,
         fontSize: 11,
       },
@@ -160,9 +149,46 @@ function writeLabel(panel: MadePanel, points: readonly Point[]): void {
   });
 }
 
+function removeSeries(chart: IChartApi, panel: MadePanel): void {
+  panel.made.series.forEach((series) => chart.removeSeries(series));
+}
+
+function make(chart: IChartApi, item: SetItem, pane: IPaneApi<Time> | null): MadePanel {
+  const drawing = drawingOf(item)!;
+  const params = paramsOf(item);
+  const title = titleOf(item);
+  const label =
+    pane === null
+      ? null
+      : createTextWatermark(pane, {
+          horzAlign: 'left',
+          vertAlign: 'top',
+          lines: [{ text: title, color: chartColors.text, fontSize: 11 }],
+        });
+  const made = drawing.make(chart, pane?.paneIndex() ?? 0, title, item.key, params);
+  if (pane !== null) {
+    made.series.forEach((series) =>
+      series.priceScale().applyOptions({ scaleMargins: panelMargins }),
+    );
+    pane.setStretchFactor(paneStretch.panel);
+  }
+
+  return {
+    key: item.key,
+    identity: identityOf(item),
+    item,
+    drawing,
+    pane,
+    made,
+    label,
+    given: null,
+  };
+}
+
 /**
- * The panels of `set` on the chart, in its order under the candles: those drawn in the same order stay, the others are
- * taken off with their panes and made again after them. The candles keep their stretch (`share` for a share of MOEX).
+ * The indicators of `set` on the chart. The panels stand under the candles in its order: those drawn in the same order
+ * stay, the others are taken off with their panes and made again after them. The lines over the candles not in the set
+ * are taken off, those new are made. The candles keep their stretch (`share` for a share of MOEX).
  */
 export function syncPanels(
   chart: IChartApi,
@@ -170,65 +196,104 @@ export function syncPanels(
   set: readonly SetItem[],
   share: boolean,
 ): MadePanel[] {
-  const wanted = panelsOf(set);
+  const madePanels = made.filter((panel) => panel.pane !== null);
+  const madeLines = made.filter((panel) => panel.pane === null);
+  const wantedPanels = panelsOf(set);
+  const wantedLines = linesOf(set);
+
   let kept = 0;
-  while (kept < made.length && kept < wanted.length && made[kept]!.key === wanted[kept]!.key) {
+  while (
+    kept < madePanels.length &&
+    kept < wantedPanels.length &&
+    madePanels[kept]!.identity === identityOf(wantedPanels[kept]!)
+  ) {
     kept += 1;
   }
 
-  made
+  madePanels
     .slice(kept)
     .reverse()
     .forEach((panel) => {
       // `removePane` only cuts the pane out of the list: its series would stay on the chart, in its data and in the
-      // events of the mouse. The series goes first; the pane, kept while empty, after it.
-      chart.removeSeries(panel.series);
-      chart.removePane(panel.pane.paneIndex());
+      // events of the mouse. The series go first; the pane, kept while empty, after them.
+      removeSeries(chart, panel);
+      chart.removePane(panel.pane!.paneIndex());
     });
-  const panels = made.slice(0, kept);
-  wanted.slice(kept).forEach((item) => {
-    // The pane is kept while empty: its name is written on it before its series comes.
-    const pane = chart.addPane(true);
-    const label = createTextWatermark(pane, {
-      horzAlign: 'left',
-      vertAlign: 'top',
-      lines: [{ text: panelName(item), color: chartColors.text, fontSize: 11 }],
-    });
-    const series = kinds[item.id]!.add(chart, pane.paneIndex());
-    series.priceScale().applyOptions({ scaleMargins: panelMargins });
-    pane.setStretchFactor(paneStretch.panel);
-    panels.push({ key: item.key, item, pane, series, label, given: null });
+  const panels = madePanels.slice(0, kept);
+  // The pane is kept while empty: its name is written on it before its series come.
+  wantedPanels.slice(kept).forEach((item) => panels.push(make(chart, item, chart.addPane(true))));
+
+  const identities = new Set(wantedLines.map(identityOf));
+  const lines = madeLines.filter((panel) => {
+    if (identities.has(panel.identity)) {
+      return true;
+    }
+
+    removeSeries(chart, panel);
+    return false;
   });
+  const drawn = new Set(lines.map((panel) => panel.identity));
+  wantedLines
+    .filter((item) => !drawn.has(identityOf(item)))
+    .forEach((item) => lines.push(make(chart, item, null)));
+
   chart.panes()[0]?.setStretchFactor(share ? paneStretch.shareCandles : paneStretch.candles);
-  return panels;
+  return [...panels, ...lines];
 }
 
-/** Gives every panel its data when its source changed since it was last given. */
-export function givePanels(panels: readonly MadePanel[], data: PanelData): void {
+/** Gives the points to the series of an indicator. */
+function give(panel: MadePanel, data: ChartData): void {
+  const points = panel.drawing.points(data, paramsOf(panel.item));
+  panel.made.series.forEach((series, index) =>
+    (series as ISeriesApi<SeriesType>).setData(points[index] ?? []),
+  );
+  panel.made.give?.(points);
+  writeLabel(panel, points);
+}
+
+/** Gives every indicator its data when its source changed since it was last given. */
+export function givePanels(panels: readonly MadePanel[], data: ChartData): void {
   panels.forEach((panel) => {
-    const kind = kinds[panel.item.id]!;
-    const source = data[kind.source];
+    const source = data[panel.drawing.source];
     if (panel.given === source) {
       return;
     }
 
-    const points = kind.points(data);
-    panel.series.setData(points);
+    give(panel, data);
     panel.given = source;
-    writeLabel(panel, points);
   });
 }
 
 /**
- * The live candle on the panels of the volume, in its place without giving the others again: it tells no buy volume, so
- * its bar of the buys less the sells and its CVD come when it closes.
+ * The live candle on the indicators, without giving the closed candles again (spec pair-indicators «Живая свеча»): the
+ * bar of the volume put in place, the technical indicators counted again with it. It tells no buy volume, so its bar of
+ * the buys less the sells and its CVD come when it closes.
  */
-export function liveOnPanels(panels: readonly MadePanel[], live: LiveCandle): void {
-  panels
-    .filter((panel) => panel.item.id === 'volume')
-    .forEach((panel) => {
-      const bar = volumeBar(live);
-      panel.series.update(bar);
-      writeLabel(panel, [bar]);
-    });
+export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: ChartData): void {
+  panels.forEach((panel) => {
+    switch (panel.drawing.live) {
+      case 'volume': {
+        const bar = volumeBar(live);
+        panel.made.series[0]!.update(bar);
+        writeLabel(panel, [[bar]]);
+        return;
+      }
+      case 'last': {
+        const points = panel.drawing.points(data, paramsOf(panel.item));
+        panel.made.series.forEach((series, index) => {
+          const last = points[index]?.at(-1);
+          if (last !== undefined && last.time >= seconds(live.openTime)) {
+            series.update(last);
+          }
+        });
+        writeLabel(panel, points);
+        return;
+      }
+      case 'whole':
+        give(panel, data);
+        return;
+      case undefined:
+        return;
+    }
+  });
 }
