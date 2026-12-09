@@ -157,13 +157,13 @@ describe('the formulas of the technical indicators', () => {
     expect(trend.up[59]).toBe(false);
   });
 
-  it('Parabolic SAR 0.02, 0.2: by Wilder, never inside the two candles before', () => {
+  it('Parabolic SAR 0.02, 0.2: by Wilder as TA-Lib, never inside the candle and the one before', () => {
     const values = parabolicSar(bars, 0.02, 0.2);
 
     expect(values[0]).toBeNull();
     expect(values[1]).toBe(99);
-    expect(values[2]).toBe(99);
-    expect(values[10]).toBeCloseTo(108.275945, 5);
+    expect(values[2]).toBeCloseTo(99.095734, 5);
+    expect(values[10]).toBeCloseTo(107.412992, 5);
     expect(values[30]).toBeCloseTo(96.851204, 5);
     expect(values[59]).toBeCloseTo(104.868532, 5);
   });

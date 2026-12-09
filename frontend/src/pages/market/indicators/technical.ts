@@ -222,8 +222,12 @@ export function supertrend(bars: readonly Bar[], period: number, k: number) {
 }
 
 /**
- * Parabolic SAR by Wilder: the stop moves towards the extreme point by the factor `step`, which grows by `step` with every
- * new extreme up to `most`; it never stands inside the two candles before, and a candle through it turns it.
+ * Parabolic SAR by Wilder, as TA-Lib and the charts of the exchanges count it. The first two candles give the direction:
+ * short when the second low falls further than the second high rises, long otherwise; the stop starts at the extreme of
+ * the first candle against the direction, the extreme point at that of the second with it. The stop moves towards the
+ * extreme point by the factor, `step` at first and growing by `step` with every new extreme, never above `most`; it
+ * never stands inside the candle and the one before. A candle through the stop turns it: the stop goes to the extreme
+ * point, still outside those two candles, and the factor starts again.
  */
 export function parabolicSar(bars: readonly Bar[], step: number, most: number): Values {
   const out = empty(bars.length);
@@ -231,39 +235,53 @@ export function parabolicSar(bars: readonly Bar[], step: number, most: number): 
     return out;
   }
 
-  let up = bars[1]!.close >= bars[0]!.close;
-  let factor = step;
-  let extreme = up ? bars[0]!.high : bars[0]!.low;
-  let sar = up ? bars[0]!.low : bars[0]!.high;
+  const start = Math.min(step, most);
+  const fall = bars[0]!.low - bars[1]!.low;
+  const rise = bars[1]!.high - bars[0]!.high;
+  let long = !(fall > 0 && fall > rise);
+  let factor = start;
+  let extreme = long ? bars[1]!.high : bars[1]!.low;
+  let sar = long ? bars[0]!.low : bars[0]!.high;
+  let high = bars[1]!.high;
+  let low = bars[1]!.low;
   for (let index = 1; index < bars.length; index += 1) {
-    const bar = bars[index]!;
-    const before = [bars[index - 1]!, ...(index >= 2 ? [bars[index - 2]!] : [])];
-    sar += factor * (extreme - sar);
-    if (up) {
-      sar = Math.min(sar, ...before.map((candle) => candle.low));
-      if (bar.low < sar) {
-        up = false;
-        sar = extreme;
-        extreme = bar.low;
-        factor = step;
-      } else if (bar.high > extreme) {
-        extreme = bar.high;
-        factor = Math.min(factor + step, most);
-      }
-    } else {
-      sar = Math.max(sar, ...before.map((candle) => candle.high));
-      if (bar.high > sar) {
-        up = true;
-        sar = extreme;
-        extreme = bar.high;
-        factor = step;
-      } else if (bar.low < extreme) {
-        extreme = bar.low;
-        factor = Math.min(factor + step, most);
-      }
-    }
+    const highBefore = high;
+    const lowBefore = low;
+    high = bars[index]!.high;
+    low = bars[index]!.low;
+    if (long) {
+      if (low <= sar) {
+        long = false;
+        sar = Math.max(extreme, highBefore, high);
+        out[index] = sar;
+        factor = start;
+        extreme = low;
+        sar = Math.max(sar + factor * (extreme - sar), highBefore, high);
+      } else {
+        out[index] = sar;
+        if (high > extreme) {
+          extreme = high;
+          factor = Math.min(factor + step, most);
+        }
 
-    out[index] = sar;
+        sar = Math.min(sar + factor * (extreme - sar), lowBefore, low);
+      }
+    } else if (high >= sar) {
+      long = true;
+      sar = Math.min(extreme, lowBefore, low);
+      out[index] = sar;
+      factor = start;
+      extreme = high;
+      sar = Math.min(sar + factor * (extreme - sar), lowBefore, low);
+    } else {
+      out[index] = sar;
+      if (low < extreme) {
+        extreme = low;
+        factor = Math.min(factor + step, most);
+      }
+
+      sar = Math.max(sar + factor * (extreme - sar), highBefore, high);
+    }
   }
 
   return out;
@@ -441,22 +459,31 @@ export function adx(bars: readonly Bar[], period: number) {
   return { plus, minus, adx: strength };
 }
 
-/** CCI n: the typical price less its SMA n, over 0.015 of their mean deviation. */
+/**
+ * CCI n: the typical price less its SMA n, over 0.015 of their mean deviation. The mean is counted again over every
+ * window, not carried as a running sum, whose rounding grows after a volatile history; a window that stands still — a
+ * mean deviation no larger than the rounding of its mean — gives 0.
+ */
 export function cci(bars: readonly Bar[], period: number): Values {
   const prices = bars.map(typical);
-  const means = sma(prices, period);
-  return means.map((mean, index) => {
-    if (mean === null) {
+  return prices.map((price, index) => {
+    if (index < period - 1) {
       return null;
     }
 
+    let sum = 0;
+    for (let at = index - period + 1; at <= index; at += 1) {
+      sum += prices[at]!;
+    }
+
+    const mean = sum / period;
     let deviation = 0;
     for (let at = index - period + 1; at <= index; at += 1) {
       deviation += Math.abs(prices[at]! - mean);
     }
 
     deviation /= period;
-    return deviation === 0 ? 0 : (prices[index]! - mean) / (0.015 * deviation);
+    return deviation <= 1e-12 * Math.abs(mean) ? 0 : (price - mean) / (0.015 * deviation);
   });
 }
 
