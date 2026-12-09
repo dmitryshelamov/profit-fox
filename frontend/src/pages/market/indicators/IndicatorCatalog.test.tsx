@@ -94,7 +94,8 @@ describe('the window of the catalog of indicators', () => {
       }),
     );
 
-    expect(names()).toEqual(['OI', 'Изменение OI', 'OI свечами']);
+    // «Max Pain» of the piece of the model stands after them, off.
+    expect(names()).toEqual(['OI', 'Изменение OI', 'OI свечами', 'Max Pain']);
     expect(item('Изменение OI')).toHaveTextContent('панель');
   });
 

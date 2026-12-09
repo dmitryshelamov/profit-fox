@@ -86,6 +86,7 @@ const panelNames: Record<string, string> = {
   'Лонги, аккаунты': 'longs',
   Ликвидации: 'liquidations',
   'OI свечами': 'interest-candles',
+  'Изменение OI': 'interest-change',
   'Прогнозная ставка фандинга': 'funding-rate',
 };
 
