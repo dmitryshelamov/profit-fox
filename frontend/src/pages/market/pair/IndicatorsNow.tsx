@@ -37,6 +37,22 @@ function rsiMark(value: Value): readonly [string, string] {
       : ['нейтрально', 'text-text'];
 }
 
+/**
+ * The place of the daily RSI in its year (spec «Место дневного RSI за год»): «выше 93 % значений за год», «за 120 д» for a
+ * shorter history; nothing without it.
+ */
+function placeText(place: PairIndicators['rsiPlace']): string | undefined {
+  if (place == null) {
+    return undefined;
+  }
+
+  const days = Number(place.days);
+  return `выше ${Math.round(Number(place.share) * 100)} % значений ${days >= 365 ? 'за год' : `за ${days} д`}`;
+}
+
+/** A rate of a year in whole percent: `74 %`. */
+const yearPercent = (value: Value) => (none(value) ? '—' : `${Math.round(Number(value) * 100)} %`);
+
 /** A row of the block: its caption, its value in its tone, and a quiet line under them. */
 function Row({
   caption,
@@ -72,7 +88,9 @@ function Part({ title, children }: { readonly title: string; readonly children: 
  * The block «Индикаторы сейчас» of the column of a pair (change redesign-pair-page, spec pair-summary, mockup 41): RSI 14
  * of `1h`, `4h`, `1D` and `1W` with its mark, the distance of the price from the daily SMA 50 and SMA 200 and their
  * order, the pair against BTC over 7 and 30 days in points with its correlation and beta — none on the page of `BTCUSDT`
- * and of a share —, and the volatility: the deviation of the daily changes of 30 days. An empty value is a dash.
+ * and of a share —, and the volatility of a year: the deviation of the daily changes of 30 days times √365, with that of
+ * BTC under it. The daily RSI has its place in its year under it (change redesign-pair-page, task 11.15). An empty value is
+ * a dash.
  */
 export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicators }) {
   const order = none(indicators.order) ? undefined : orders[indicators.order];
@@ -85,13 +103,14 @@ export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicat
       <Part title="RSI 14">
         {indicators.rsi.map((rsi) => {
           const [mark, tone] = rsiMark(rsi.value);
+          const place = rsi.timeframe === '1d' ? placeText(indicators.rsiPlace) : undefined;
           return (
             <Row
               key={rsi.timeframe}
               caption={rsiCaptions[rsi.timeframe] ?? `RSI ${rsi.timeframe}`}
               value={none(rsi.value) ? '—' : Number(rsi.value).toFixed(1)}
               tone={tone}
-              note={mark}
+              note={[mark, place].filter((part) => part !== undefined && part !== '').join(' · ')}
             />
           );
         })}
@@ -136,13 +155,11 @@ export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicat
       )}
       <Part title="Волатильность">
         <Row
-          caption="Волатильность, 30 д"
-          value={
-            none(indicators.volatility)
-              ? '—'
-              : `${(Number(indicators.volatility) * 100).toFixed(1)} %`
-          }
-          note="отклонение дневных изменений"
+          caption="30 дней, годовых"
+          value={yearPercent(indicators.volatility)}
+          {...(none(indicators.btcVolatility)
+            ? {}
+            : { note: `BTC ${yearPercent(indicators.btcVolatility)}` })}
         />
       </Part>
     </div>
