@@ -134,6 +134,17 @@ public sealed class MarketFundingApiTests
         Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/chart/funding-rate?timeframe=1h")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
     }
 
+    // Review of group 7: a failure of the payments is 502 for the funding and its pages too.
+    [Test]
+    public async Task A_failure_of_the_payments_is_502()
+    {
+        await using BenchTestApplication api = Api();
+        _market.Data.FundingFailure = true;
+
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/funding")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/funding/payments?page=1")).StatusCode, Is.EqualTo(HttpStatusCode.BadGateway));
+    }
+
     // Design.md, decision 12: a share has an empty answer.
     [Test]
     public async Task A_share_has_an_empty_answer()

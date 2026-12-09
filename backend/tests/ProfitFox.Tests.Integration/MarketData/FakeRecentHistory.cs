@@ -125,6 +125,11 @@ internal static class FakeRecentHistory
     public static IResult Funding(FakeMarketData data, HttpRequest request, string id)
     {
         Record(data, request, $"funding {id}");
+        if (data.FundingFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
         return Points(
             data,
             request,

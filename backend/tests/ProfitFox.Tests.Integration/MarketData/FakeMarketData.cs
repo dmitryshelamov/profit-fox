@@ -55,6 +55,11 @@ public sealed class FakeMarketData
     /// </summary>
     public bool FundingRateFailure { get; set; }
 
+    /// <summary>
+    ///     Whether the REST of the funding payments answers 500 (change redesign-pair-page, review of group 7).
+    /// </summary>
+    public bool FundingFailure { get; set; }
+
     public StatusCode? Failure { get; set; }
 
     /// <summary>

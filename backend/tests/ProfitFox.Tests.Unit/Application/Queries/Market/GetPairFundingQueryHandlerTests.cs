@@ -107,6 +107,21 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That((funding!.Step, funding.NextPayment), Is.EqualTo(((TimeSpan?)null, (DateTimeOffset?)null)));
     }
 
+    // Review of group 7: the next payment is that of the snapshot of the pair — the time of Bybit the header shows —, also
+    // when the exchange changed the step: from 8 hours to 1 at 16:00, the next payment is at 17:00.
+    [Test]
+    public async Task The_next_payment_is_that_of_the_snapshot_when_it_is_after_now()
+    {
+        var history = new FundingHistory([Payment(Now.AddHours(-10), 0.0001m), Payment(Now.AddHours(-2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history, nextFunding: Now.AddHours(-1)).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+        PairFundingInternal? changed = await Handler(history, nextFunding: Now.AddMinutes(30)).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.NextPayment, Is.EqualTo(Now.AddHours(6)), "a time of the snapshot not after now: counted from the payments");
+        Assert.That(changed!.NextPayment, Is.EqualTo(Now.AddMinutes(30)));
+        Assert.That(changed.Step, Is.EqualTo(Eight), "the step is that of the last two payments");
+    }
+
     // The payment of the step after the last one may not be recorded yet: the next payment is the first step after now.
     [Test]
     public async Task The_next_payment_is_the_first_step_after_now()
@@ -132,6 +147,40 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That(year.Annual, Is.EqualTo(0.009m * 365 / 30));
         Assert.That(none!.Annual, Is.Null);
         Assert.That(none.Periods[2].CoveredDays, Is.EqualTo(12));
+    }
+
+    // Review of group 7: the days covered are whole days the history reaches, rounded down — 29 days and 13 hours are 29,
+    // so a history shorter than 30 days has no rate of a year; the rate of a year needs the first payment 30 days ago.
+    [TestCase(29.5, 29, false)]
+    [TestCase(30, 30, true)]
+    public async Task The_days_covered_are_rounded_down_and_the_rate_of_a_year_needs_30_days(double age, int days, bool annual)
+    {
+        var history = new FundingHistory([Payment(Now.AddDays(-age), 0.0001m), Payment(Now.AddDays(-1).AddHours(2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Periods[2].CoveredDays, Is.EqualTo(days));
+        Assert.That(funding.Annual is not null, Is.EqualTo(annual));
+    }
+
+    [Test]
+    public async Task A_history_of_364_days_and_a_half_covers_364_days_of_the_year()
+    {
+        var history = new FundingHistory([Payment(Now.AddDays(-364.6), 0.0001m), Payment(Now.AddHours(-2), 0.0001m)]);
+
+        PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Periods[3].CoveredDays, Is.EqualTo(364));
+    }
+
+    // A pair without a single payment covers no day: its tiles say «0 выплат» without «за 0 д».
+    [Test]
+    public async Task A_pair_without_payments_covers_no_day()
+    {
+        PairFundingInternal? funding = await Handler(new FundingHistory([])).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(funding!.Periods.Select(period => (period.Count, period.CoveredDays)), Is.All.EqualTo((0, 0)));
+        Assert.That(funding.Annual, Is.Null);
     }
 
     [Test]
@@ -299,11 +348,11 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That(interest!.OpenInterest, Is.EqualTo(new[] { candle }));
     }
 
-    private static GetPairFundingQueryHandler Handler(IRecentHistory history, decimal? rate = null, FakeTimeProvider? clock = null)
+    private static GetPairFundingQueryHandler Handler(IRecentHistory history, decimal? rate = null, FakeTimeProvider? clock = null, DateTimeOffset? nextFunding = null)
     {
         clock ??= new FakeTimeProvider(Now);
         var market = new MemoryMarketPairRepository();
-        market.ReplaceAsync([new MarketPair("SOLUSDT", 238.42m, null, null, null, null, null, null, rate, null, Now)], CancellationToken.None).GetAwaiter().GetResult();
+        market.ReplaceAsync([new MarketPair("SOLUSDT", 238.42m, null, null, null, null, null, null, rate, nextFunding, Now)], CancellationToken.None).GetAwaiter().GetResult();
         return new GetPairFundingQueryHandler(new ChartPairs(new ChartPairsTests.CountedCatalog("SOLUSDT"), clock), history, market, clock, new AnswerMemory(clock));
     }
 
