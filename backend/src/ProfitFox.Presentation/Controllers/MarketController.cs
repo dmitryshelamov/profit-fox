@@ -205,6 +205,24 @@ public class MarketController(ISender sender, LiveCandleHub live) : ControllerBa
     }
 
     /// <summary>
+    ///     The tab «Спот и монета» of the pair (change redesign-pair-page, spec pair-spot «Спот в ответе API»): the basis, the
+    ///     turnovers and the net buys of the contract and of its spot pair, the open interest of the coin; counted again at
+    ///     least every minute. A pair without a spot pair has the open interest of its coin only.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/spot", Name = "GetPairSpot")]
+    [ProducesResponseType<PairSpotResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairSpotResponse>> Spot(string symbol, CancellationToken cancellation)
+    {
+        return await Answer<PairSpotResponse>(async () => await sender.Send(new GetPairSpotQuery(symbol), cancellation) is { } spot
+            ? MarketResponses.Of(symbol, spot)
+            : NotFound(symbol));
+    }
+
+    /// <summary>
     ///     The key levels and «Индикаторы сейчас» of the pair and the place of its open interest in its year (change
     ///     redesign-pair-page, spec pair-summary «Обновление и ответ «Индикаторов сейчас»»): one answer, counted again at
     ///     least every 5 minutes.

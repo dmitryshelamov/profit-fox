@@ -139,6 +139,27 @@ public static class MarketResponses
             chart.HistoryEnd);
     }
 
+    public static PairSpotResponse Of(string symbol, PairSpotInternal spot)
+    {
+        return new PairSpotResponse(
+            symbol,
+            spot.Loading,
+            spot.SpotSymbol,
+            (double?)spot.Basis,
+            spot.BasisMinute?.ToUnixTimeMilliseconds(),
+            (double?)spot.ContractTurnover,
+            (double?)spot.SpotTurnover,
+            [.. spot.Periods.Select(period => new SpotPeriodResponse(period.Hours, (double?)period.ContractNetBuys, (double?)period.SpotNetBuys, period.Leader switch
+            {
+                SpotLeader.BothBuy => "bothBuy",
+                SpotLeader.BothSell => "bothSell",
+                SpotLeader.FuturesBuySpotSells => "futuresBuySpotSells",
+                SpotLeader.SpotBuysFuturesSells => "spotBuysFuturesSells",
+                _ => null
+            }))],
+            [.. spot.Interest.Select(contract => new CoinInterestResponse(contract.Symbol, contract.Quote, (double?)contract.Coins, (double?)contract.Usd, (double?)contract.Share))]);
+    }
+
     public static PairIndicatorsResponse Of(string symbol, PairIndicatorsInternal indicators)
     {
         return new PairIndicatorsResponse(
