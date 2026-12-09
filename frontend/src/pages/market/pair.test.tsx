@@ -2914,6 +2914,22 @@ describe('the long/short ratio of a pair', () => {
     expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—');
   });
 
+  // Change redesign-pair-page, review of group 6: a feed of the pair silent for more than a day gives no last point, but the
+  // history of the chart has points — the panel draws them and says nothing of the exchange.
+  it('says nothing of the exchange when the chart has points of the ratio and the last day has none', async () => {
+    putIndicators('volume', 'longs');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/long-short': () =>
+        json(longShortOf(null, Array<number | null>(10).fill(null))),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.series.longs).toHaveLength(500));
+    const panel = screen.getByRole('group', { name: 'Панель «Лонги, аккаунты»' });
+    await waitFor(() => expect(screen.getByLabelText('Лонги / шорты')).toHaveTextContent('—'));
+    expect(panel).not.toHaveTextContent('Биржа не сообщает');
+  });
+
   // Spec pair-indicators «Панель без данных» for the panel of the ratio.
   it('keeps the panel in its place with the failure and «Повторить» when the ratio of the chart fails', async () => {
     let fail = true;
