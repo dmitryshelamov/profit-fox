@@ -3398,13 +3398,31 @@ describe('the key levels and the indicators now of a pair', () => {
   });
 
   // Spec pair-page-layout «Сбой одного источника».
+  // Review of group 8: the blocks show their figures first, so that «данных нет» after the failure is that of the failure.
   it('says that the two blocks have no data when their request fails, and the summary stays', async () => {
-    windowRoutes(windowsOfSol());
-    renderApp('/market/SOLUSDT');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let fail = false;
+      windowRoutes(windowsOfSol(), {
+        'GET /api/market/pairs/SOLUSDT/indicators': () =>
+          fail ? json({ title: 'сервис данных не ответил' }, 502) : json(indicatorsOf()),
+      });
+      renderApp('/market/SOLUSDT');
+      await waitFor(() => expect(levelRows()).toHaveLength(7));
+      expect(row('RSI 1h')?.[1]).toBe('74.2');
 
-    await waitFor(() => expect(block('Сводка за 24 ч')).toHaveTextContent('+4.37 %'));
-    await waitFor(() => expect(block('Ключевые уровни')).toHaveTextContent('данных нет'));
-    expect(block('Индикаторы сейчас')).toHaveTextContent('данных нет');
+      fail = true;
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      await waitFor(() => expect(block('Ключевые уровни')).toHaveTextContent('данных нет'));
+      expect(within(block('Ключевые уровни')).queryAllByRole('listitem')).toHaveLength(0);
+      expect(block('Индикаторы сейчас')).toHaveTextContent('данных нет');
+      expect(within(block('Индикаторы сейчас')).queryAllByRole('term')).toHaveLength(0);
+      expect(block('Сводка за 24 ч')).toHaveTextContent('+4.37 %');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The common rule of the panels: a request that failed is asked again at the next renewal.
