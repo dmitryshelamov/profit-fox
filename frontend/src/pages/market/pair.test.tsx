@@ -622,6 +622,17 @@ describe('the windows of a pair', () => {
     expect(windowRow('Цена').slice(2)).toEqual(['—', '—', '—', '—', '—']);
   });
 
+  // Change redesign-pair-page: the tab «Окна» of a pair whose page failed says that it has no data.
+  it('says on «Окна» that there is no data when the page of the pair failed', async () => {
+    routes([], { 'GET /api/market/pairs/SOLUSDT': () => json({ status: 500 }, 500) });
+    renderApp('/market/SOLUSDT?tab=windows');
+
+    const panel = await screen.findByRole('tabpanel', { name: 'Окна' });
+    // The page asks the pair once more after a failure (the retry of the queries), a second later.
+    await waitFor(() => expect(panel).toHaveTextContent('данных нет'), { timeout: 3000 });
+    expect(screen.queryByRole('table', { name: 'Окна пары' })).toBeNull();
+  });
+
   it('shows no table while the snapshot has no windows', async () => {
     windowRoutes(null);
     renderApp('/market/SOLUSDT?tab=windows');

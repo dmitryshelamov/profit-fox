@@ -240,7 +240,12 @@ function PairBody({
           {tab === 'ideas' ? (
             <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
           ) : tab === 'windows' ? (
-            pair && <PairWindows symbol={symbol} pair={pair} />
+            pair ? (
+              <PairWindows symbol={symbol} pair={pair} />
+            ) : (
+              // The page of the pair failed: the tab says it has no data and is asked again with the page.
+              known && <NoData />
+            )
           ) : (
             <NoData />
           )}
