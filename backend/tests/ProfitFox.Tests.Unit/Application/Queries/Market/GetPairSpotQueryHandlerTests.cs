@@ -217,6 +217,80 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(history.Reads, Has.Count.GreaterThan(asked), "asked again in seconds");
     }
 
+    // Review of group 11, scenarios «Спот моложе периода» and «Прошлый период не покрыт»: candles that cover less than 90 %
+    // of the length of a period give a dash, each market apart.
+    [Test]
+    public async Task A_period_its_candles_cover_less_than_90_percent_of_is_a_dash()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, SpotSince = Now.AddDays(-10) };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        SpotPeriodInternal Period(int minutes) => spot!.Periods.Single(period => period.Minutes == minutes);
+        Assert.That(Period(10080).SpotNetBuys, Is.Not.Null);
+        Assert.That(Period(10080).SpotChange, Is.Null, "the 7 days before are covered for 3 days");
+        Assert.That(new[] { 43200, 129600, 525600 }.Select(minutes => Period(minutes).SpotNetBuys), Has.All.Null);
+        Assert.That(spot!.Periods.Select(period => period.ContractNetBuys), Has.All.Not.Null);
+    }
+
+    // Review of group 11, scenario «Прошлый период около нуля»: a period before under 1 % of its turnover gives no change.
+    [Test]
+    public async Task A_period_before_under_1_percent_of_its_turnover_gives_no_change()
+    {
+        DateTimeOffset hour = new DateTimeOffset(Now.UtcTicks - (Now.UtcTicks % TimeSpan.TicksPerMinute), TimeSpan.Zero).AddHours(-1);
+        var history = new SpotHistory
+        {
+            ContractTurnover = 500_000_000m / 12,
+            BuyShareOf = (id, open) => id == "SOLUSDT-id" ? open >= hour ? 0.505m : 0.5m + (1_000m / 1_000_000_000m) : 0.5m
+        };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods[2].ContractNetBuys, Is.EqualTo(5_000_000m).Within(1m));
+        Assert.That(spot.Periods[2].ContractChange, Is.Null);
+    }
+
+    // Review of group 11, scenario «Повтор только несостоявшегося»: the reads that came are kept, each on its own.
+    [Test]
+    public async Task A_partial_answer_asks_again_only_the_read_that_failed()
+    {
+        var history = new SpotHistory { FailHours = true };
+        var clock = new FakeTimeProvider(Now);
+        GetPairSpotQueryHandler handler = Handler(history, clock: clock);
+
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        int before = history.Reads.Count;
+        history.FailHours = false;
+        clock.Advance(AnswerMemory.BriefKeep);
+        PairSpotInternal? later = await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(history.Reads.Skip(before).Select(read => (read.Id, read.Interval)), Is.EquivalentTo(new[] { ("SOLUSDT-id", TimeSpan.FromHours(1)), ("spot-sol", TimeSpan.FromHours(1)) }));
+        Assert.That(later!.Loading, Is.False);
+        Assert.That(later.Periods.Select(period => period.SpotNetBuys), Has.All.Not.Null);
+    }
+
+    // Review of group 11: a daily read of the first 2 minutes of a UTC day is kept 60 seconds — the candle of yesterday may
+    // still be written —, one after them to the end of the day.
+    [Test]
+    public async Task A_daily_read_of_the_first_2_minutes_of_a_day_is_kept_60_seconds()
+    {
+        var history = new SpotHistory();
+        DateTimeOffset midnight = new DateTimeOffset(Now.Date, TimeSpan.Zero).AddDays(1);
+        var clock = new FakeTimeProvider(midnight.AddMinutes(1));
+        GetPairSpotQueryHandler handler = Handler(history, clock: clock);
+        int Days() => history.Reads.Count(read => read.Interval == TimeSpan.FromDays(1));
+
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(61));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        int early = Days();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(early, Is.EqualTo(8), "the read of 00:01 is read again after a minute");
+        Assert.That(Days(), Is.EqualTo(8), "the read of 00:02 and later is kept to the end of the day");
+    }
+
     // Design.md, decision 13: the daily reads are kept until the day changes, the closed days not changing.
     [Test]
     public async Task The_daily_reads_are_kept_until_the_day_changes()
@@ -544,7 +618,10 @@ public sealed class GetPairSpotQueryHandlerTests
         public Func<string, DateTimeOffset, decimal>? BuyShareOf { get; init; }
 
         // The hourly reads fail as a service that did not answer, or stay loading.
-        public bool FailHours { get; init; }
+        public bool FailHours { get; set; }
+
+        // The spot has no candles before this time: a young spot pair.
+        public DateTimeOffset? SpotSince { get; init; }
 
         public bool HoursLoading { get; init; }
 
@@ -606,6 +683,11 @@ public sealed class GetPairSpotQueryHandlerTests
             for (int back = limit; back >= 1; back--)
             {
                 DateTimeOffset open = end - (back * interval);
+                if (spot && SpotSince is { } listed && open < listed)
+                {
+                    continue;
+                }
+
                 decimal volume = turnover / price;
                 decimal share = BuyShareOf?.Invoke(instrumentId, open) ?? (spot ? SpotBuyShare : ContractBuyShare);
                 decimal? buy = spot && BuyKnownSince is { } since && open < since ? null : volume * share;
