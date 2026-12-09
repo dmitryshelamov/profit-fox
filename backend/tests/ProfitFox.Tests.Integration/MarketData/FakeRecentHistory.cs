@@ -160,6 +160,68 @@ internal static class FakeRecentHistory
         return Points(data, request, id, InterestStep, time => new { time = Text(time), @long = 0.5812m, @short = 0.4188m });
     }
 
+    /// <summary>
+    ///     The liquidations of an instrument as the service answers them (change redesign-pair-page, task 5.1): without
+    ///     <c>interval</c> the stored minutes, with <c>interval</c> of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c> or
+    ///     <c>1d</c> a row per interval with a stored minute, the sums of its minutes and <c>isValid</c> false when one of
+    ///     them is; at most 1000 rows, <c>continueFrom</c> the start of the first row left out. Another interval, or a window
+    ///     off the starts of the intervals in UTC: <c>400</c>.
+    /// </summary>
+    public static IResult Liquidations(FakeMarketData data, HttpRequest request, string id)
+    {
+        string? interval = request.Query["interval"];
+        Record(data, request, $"liquidations {id} {interval}");
+        if (data.LiquidationsFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        var step = TimeSpan.FromMinutes(1);
+        if (request.Query.ContainsKey("interval"))
+        {
+            if (interval is "1m" || Step(interval) is not { } given)
+            {
+                return BadRequest("The interval must be one of 5m, 15m, 1h, 4h, 1d.");
+            }
+
+            step = given;
+        }
+
+        if (Window(request) is not ({ } from, { } to) || from >= to)
+        {
+            return BadRequest("from and to are required, from before to");
+        }
+
+        if (Floor(from, step) != from || Floor(to, step) != to)
+        {
+            return BadRequest("The window must start and end where intervals start, in UTC.");
+        }
+
+        if (data.Loading.Contains(id))
+        {
+            return Results.Json(new { loading = true, minutes = Array.Empty<object>() }, statusCode: StatusCodes.Status202Accepted);
+        }
+
+        List<IGrouping<DateTimeOffset, FakeLiquidation>> rows =
+        [
+            .. (data.Liquidations.TryGetValue(id, out List<FakeLiquidation>? minutes) ? minutes : [])
+                .Where(minute => minute.Minute >= from && minute.Minute < to)
+                .GroupBy(minute => Floor(minute.Minute, step))
+                .OrderBy(row => row.Key)
+        ];
+        return Results.Json(new
+        {
+            minutes = rows.Take(MaxItems).Select(row => new
+            {
+                time = Text(row.Key),
+                longs = new { volume = row.Sum(minute => minute.Longs / 100m), turnover = row.Sum(minute => minute.Longs), count = row.Sum(minute => minute.LongCount) },
+                shorts = new { volume = row.Sum(minute => minute.Shorts / 100m), turnover = row.Sum(minute => minute.Shorts), count = row.Sum(minute => minute.ShortCount) },
+                isValid = row.All(minute => minute.Valid)
+            }),
+            continueFrom = rows.Count > MaxItems ? Text(rows[MaxItems].Key) : null
+        });
+    }
+
     // A page of points every step from the coverage, with where to read on when more than a page is in the window.
     private static IResult Points(FakeMarketData data, HttpRequest request, string id, TimeSpan step, Func<DateTimeOffset, object> point)
     {

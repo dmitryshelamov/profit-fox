@@ -39,6 +39,17 @@ public sealed class FakeMarketData
     /// </summary>
     public bool LongShortRestFailure { get; set; }
 
+    /// <summary>
+    ///     The stored minutes of liquidations of each instrument (change redesign-pair-page, task 5.2): only minutes with a
+    ///     record, as the service keeps them.
+    /// </summary>
+    public Dictionary<string, List<FakeLiquidation>> Liquidations { get; } = [];
+
+    /// <summary>
+    ///     Whether the REST of the liquidations answers 500 (change redesign-pair-page, task 5.2).
+    /// </summary>
+    public bool LiquidationsFailure { get; set; }
+
     public StatusCode? Failure { get; set; }
 
     /// <summary>

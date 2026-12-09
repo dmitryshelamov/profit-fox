@@ -65,4 +65,31 @@ public interface IRecentHistory
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
     /// <exception cref="Exceptions.ReadTimedOutException">An attempt did not end within the limit of <paramref name="steps" />.</exception>
     Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null);
+
+    /// <summary>
+    ///     The liquidations of the pair by minute at minutes opened in [<paramref name="from" />, <paramref name="to" />),
+    ///     oldest first, the bounds on whole minutes (change redesign-pair-page, spec pair-liquidations «Ликвидации в окне»).
+    ///     The service keeps only minutes with a record: a minute without liquidations has none. With
+    ///     <paramref name="steps" />, the read runs under the limit of the page.
+    /// </summary>
+    /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
+    /// <exception cref="Exceptions.ReadTimedOutException">The read did not end within the limit of <paramref name="steps" />.</exception>
+    Task<RecentRead<LiquidationSum>> LiquidationMinutes(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        throw new NotSupportedException("This recent history does not read liquidations.");
+    }
+
+    /// <summary>
+    ///     The sums of the liquidations of the pair by <paramref name="interval" /> (<c>5m</c>, <c>15m</c>, <c>1h</c>,
+    ///     <c>4h</c>, <c>1d</c>) at intervals opened in [<paramref name="from" />, <paramref name="to" />), oldest first,
+    ///     the bounds on the starts of the intervals in UTC (design.md, decision 3; spec pair-liquidations «Ликвидации по
+    ///     свечам»). An interval without a stored minute has none; one with a minute heard not wholly is not
+    ///     <see cref="LiquidationSum.Valid" />. With <paramref name="steps" />, the read runs under the limit of the page.
+    /// </summary>
+    /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer.</exception>
+    /// <exception cref="Exceptions.ReadTimedOutException">The read did not end within the limit of <paramref name="steps" />.</exception>
+    Task<RecentRead<LiquidationSum>> LiquidationSums(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        throw new NotSupportedException("This recent history does not read liquidations.");
+    }
 }
