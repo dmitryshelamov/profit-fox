@@ -3703,7 +3703,7 @@ describe('the key levels and the indicators now of a pair', () => {
     );
     renderApp('/market/SOLUSDT');
 
-    await waitFor(() => expect(row('SMA 50')?.[2]).toBe('SMA 50: 67 805.8'));
+    await waitFor(() => expect(row('SMA 50')?.[2]).toBe('SMA 50: 67\u00a0805.8'));
     expect(row('SMA 200')?.[2]).toBe('SMA 200: 187.50');
   });
 
