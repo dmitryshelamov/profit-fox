@@ -307,7 +307,7 @@ export function PairFunding({ symbol }: { readonly symbol: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 min-[1200px]:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-3 min-[1200px]:grid-cols-5">
         <NowTile funding={funding} />
         {periodTitles.map(([days, title]) => {
           const period = funding.periods.find((item) => Number(item.days) === days);

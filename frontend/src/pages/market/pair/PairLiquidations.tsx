@@ -164,7 +164,7 @@ export function PairLiquidations({
     liquidations.windows.find((window) => Number(window.minutes) === minutes);
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-[1200px]:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2 min-[1200px]:grid-cols-4">
         {periods.map(([minutes, title]) => {
           const window = windowOf(minutes);
           return window === undefined ? null : (
