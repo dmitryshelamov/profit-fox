@@ -1,5 +1,7 @@
 import {
   amountIn,
+  changeText,
+  changeTone,
   buyShareText,
   buyShareTone,
   clockText,
@@ -9,6 +11,8 @@ import {
   liquidationText,
   momentText,
   netBuysText,
+  pointsText,
+  pointsTone,
   priceIn,
   pumpAgeText,
   pumpBadgeText,
@@ -169,5 +173,26 @@ describe('the units of an amount at their edges', () => {
     expect(netBuysText(99_499)).toBe('+99 тыс');
     expect(netBuysText(-999_960_000)).toBe('-1.00 млрд');
     expect(netBuysText(999_400_000)).toBe('+999 млн');
+  });
+});
+
+// Review of the stand: a change that rounds to zero is written without a sign and gets no colour.
+describe('a change that rounds to zero', () => {
+  it('has no sign', () => {
+    expect(changeText(0.00001)).toBe('0.00 %');
+    expect(changeText(-0.00001)).toBe('0.00 %');
+    expect(changeText(-0.0004, 1)).toBe('0.0 %');
+    expect(changeText(-0.0006, 1)).toBe('-0.1 %');
+    expect(pointsText(-0.0004)).toBe('0.0 п.п.');
+    expect(pointsText(0.0004)).toBe('0.0 п.п.');
+    expect(pointsText(-0.002)).toBe('-0.2 п.п.');
+  });
+
+  it('has no colour', () => {
+    expect(changeTone(-0.00001)).toBe('text-text');
+    expect(changeTone(-0.0004, 1)).toBe('text-text');
+    expect(changeTone(-0.0006, 1)).toBe('text-err');
+    expect(pointsTone(0.0004)).toBe('text-text');
+    expect(pointsTone(0.002)).toBe('text-ok');
   });
 });

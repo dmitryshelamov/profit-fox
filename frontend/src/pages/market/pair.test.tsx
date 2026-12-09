@@ -938,8 +938,9 @@ describe('the windows of a pair', () => {
       '+51 млн',
       '+124 млн',
     ]);
+    // Review of the stand: a change that rounds to zero has no sign.
     expect(windowRow('OI')).toEqual([
-      '+0.0 %',
+      '0.0 %',
       '+0.1 %',
       '+0.2 %',
       '+0.4 %',
@@ -1018,6 +1019,25 @@ describe('the windows of a pair', () => {
     expect(windowCell('Ликвидации лонгов, $', 60)).toHaveClass('align-top');
     // The captions of the rows stand at the top too, on the line of the numbers.
     expect(screen.getByRole('rowheader', { name: 'Цена' })).toHaveClass('align-top');
+  });
+
+  // Review of the stand: a change that rounds to zero is written without a sign and without a colour.
+  it('writes a change that rounds to zero without a sign and a colour', async () => {
+    windowRoutes(
+      windowsOfSol().map((window) =>
+        window.minutes === 15
+          ? { ...window, change: -0.00001, openInterestChange: -0.0001 }
+          : window,
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=windows');
+
+    await screen.findByRole('table', { name: 'Окна пары' });
+    expect(windowCell('Цена', 15)).toHaveTextContent('0.00 %');
+    expect(windowCell('Цена', 15)).toHaveClass('text-text');
+    expect(windowCell('OI', 15)).toHaveTextContent(/^0\.0 %$/);
+    expect(windowCell('OI', 15)).toHaveClass('text-text');
+    expect(windowCell('OI', 5)).toHaveClass('text-text');
   });
 
   it('colours the price, the net buys and the open interest by their sign and the share of buys by its side of 50 %', async () => {
@@ -3341,7 +3361,7 @@ describe('the long/short ratio of a pair', () => {
     await screen.findByRole('table', { name: 'Окна пары' });
     await waitFor(() =>
       expect(windowRow('Лонги, аккаунты')).toEqual([
-        '+0.0 п.п.',
+        '0.0 п.п.',
         '+0.1 п.п.',
         '-0.2 п.п.',
         '+0.4 п.п.',
