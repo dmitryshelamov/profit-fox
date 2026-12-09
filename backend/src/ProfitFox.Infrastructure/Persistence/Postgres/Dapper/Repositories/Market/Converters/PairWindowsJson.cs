@@ -47,7 +47,7 @@ internal static class PairWindowsJson
     // The minutes of the window; the hours of a row of the form before, never written now.
     private sealed record Row(
         [property: JsonPropertyName("minutes")] int? Minutes,
-        [property: JsonPropertyName("hours")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Hours,
+        [property: JsonPropertyName("hours"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Hours,
         [property: JsonPropertyName("change")] decimal? Change,
         [property: JsonPropertyName("turnover")] decimal? Turnover,
         [property: JsonPropertyName("volume")] decimal? Volume,
