@@ -16,10 +16,11 @@ using ProfitFox.Tests.Unit.Application.Services.Market;
 namespace ProfitFox.Tests.Unit.Application.Queries.Market;
 
 /// <summary>
-///     Change redesign-pair-page, task 9.3: the tab «Спот и монета» of a pair (spec pair-spot) — the basis on the last common
-///     closed minute, the turnovers of 24 hours, the net buys of the contract and of the spot over 1, 4 and 24 hours with
-///     the word of who leads the price, the open interest of the coin over its contracts in USDT and USDC — and the answer
-///     kept 60 seconds (design.md, decision 6).
+///     Change redesign-pair-page, tasks 9.3 and 11.16: the tab «Спот и монета» of a pair (spec pair-spot) — the basis on the
+///     last common closed minute, the turnovers of 24 hours, the net buys of the contract and of the spot over eleven periods
+///     from 5 minutes to a year, counted from the candles of both markets, with their changes to the period before and the
+///     word of who leads the price, the open interest of the coin over its contracts in USDT and USDC — and the answer kept 60
+///     seconds (design.md, decisions 6 and 13).
 /// </summary>
 public sealed class GetPairSpotQueryHandlerTests
 {
@@ -83,19 +84,136 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(spot.SpotTurnover, Is.EqualTo(380_000_000m).Within(0.0001m));
     }
 
-    // Scenario «Сутки»: on the contract the buyers started 1 580 of 3 100 million — +60 million; the net buys of the contract
-    // are those of the windows of its snapshot.
+    // Scenarios «Сутки» and «Одиннадцать периодов»: on the contract the buyers started 1 580 of 3 100 million over a day —
+    // +60 million; both markets are counted from their candles (design.md, decision 13).
     [Test]
-    public async Task The_net_buys_of_the_contract_are_those_of_its_windows_and_of_the_spot_are_counted_from_its_candles()
+    public async Task The_net_buys_of_both_markets_are_counted_from_their_candles_over_eleven_periods()
     {
         // On the spot the buyers start 60 % of the volume of every candle: the net buys are 20 % of the turnover.
-        var history = new SpotHistory { SpotTurnover = 1_000_000m, SpotBuyShare = 0.6m };
+        var history = new SpotHistory { SpotTurnover = 1_000_000m, SpotBuyShare = 0.6m, ContractBuyShare = 0.5m + (60m / 6200m) };
 
         PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
-        Assert.That(spot!.Periods.Select(period => period.Hours), Is.EqualTo(new[] { 1, 4, 24 }));
-        Assert.That(spot.Periods[2].ContractNetBuys, Is.EqualTo(60_000_000m));
-        Assert.That(spot.Periods.Select(period => period.SpotNetBuys), Is.EqualTo(new decimal?[] { 12 * 200_000m, 48 * 200_000m, 288 * 200_000m }));
+        Assert.That(spot!.Periods.Select(period => period.Minutes), Is.EqualTo(new[] { 5, 15, 60, 240, 720, 1440, 4320, 10080, 43200, 129600, 525600 }));
+        Assert.That(spot.Periods[5].ContractNetBuys, Is.EqualTo(60_000_000m).Within(1m));
+        Assert.That(spot.Periods.Select(period => period.SpotNetBuys), Is.EqualTo(new decimal?[] { 1, 3, 12, 48, 144, 288, 864, 2016, 8640, 25920, 105120 }.Select(fives => fives * 200_000m)).Within(0.01m));
+        Assert.That(spot.Periods.Select(period => period.SpotChange), Has.All.EqualTo(0m), "the same buys as the period before");
+    }
+
+    // The reads of each market: 1m for the minutes and the hour, 5m for 4 to 24 hours, 1h for 3 and 7 days, 4h for 30 days,
+    // 1d for 90 days and the year and 1d for the year before it.
+    [Test]
+    public async Task Each_market_is_read_by_six_reads_of_candles()
+    {
+        var history = new SpotHistory();
+
+        await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        var day = new DateTimeOffset(Now.Date, TimeSpan.Zero);
+        foreach (string id in new[] { "SOLUSDT-id", "spot-sol" })
+        {
+            Assert.That(history.Reads.Where(read => read.Id == id).Select(read => (read.Interval, read.Limit)), Is.EquivalentTo(new[]
+            {
+                (TimeSpan.FromMinutes(1), 120), (FiveMinutes, 576), (TimeSpan.FromHours(1), 336), (TimeSpan.FromHours(4), 360), (TimeSpan.FromDays(1), 365), (TimeSpan.FromDays(1), 365)
+            }), id);
+            Assert.That(history.Reads.Where(read => read.Id == id && read.Interval == TimeSpan.FromDays(1)).Select(read => read.Before), Is.EquivalentTo(new[] { Now, day.AddDays(-365) }), id);
+        }
+    }
+
+    // Scenario «Час к прошлому часу»: +28.8 million after +15.65 million is +84 %.
+    [Test]
+    public async Task The_change_is_that_to_the_net_buys_of_the_period_before()
+    {
+        DateTimeOffset hour = new DateTimeOffset(Now.UtcTicks - (Now.UtcTicks % TimeSpan.TicksPerMinute), TimeSpan.Zero).AddHours(-1);
+        var history = new SpotHistory
+        {
+            ContractTurnover = 5_000_000m,
+            BuyShareOf = (id, open) => id == "SOLUSDT-id" ? open >= hour ? 0.74m : 0.5m + (15.65m / 120m) : 0.5m
+        };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        SpotPeriodInternal oneHour = spot!.Periods[2];
+        Assert.That(oneHour.ContractNetBuys, Is.EqualTo(28_800_000m).Within(1m));
+        Assert.That(oneHour.ContractChange, Is.EqualTo((28.8m - 15.65m) / 15.65m).Within(0.000001m));
+        Assert.That(Math.Round(oneHour.ContractChange!.Value * 100), Is.EqualTo(84m));
+    }
+
+    // Scenario «Прошлый период в минусе»: +5 million after −10 million is +150 %.
+    [Test]
+    public async Task A_change_to_a_negative_period_is_by_its_size()
+    {
+        var end = new DateTimeOffset(Now.UtcTicks - (Now.UtcTicks % FiveMinutes.Ticks), TimeSpan.Zero);
+        var history = new SpotHistory
+        {
+            SpotTurnover = 1_000_000m,
+            BuyShareOf = (id, open) => id == "spot-sol" ? open >= end.AddHours(-4) ? 0.5m + (5m / 96m) : open >= end.AddHours(-8) ? 0.5m - (10m / 96m) : 0.5m : 0.5m
+        };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods[3].SpotNetBuys, Is.EqualTo(5_000_000m).Within(1m));
+        Assert.That(spot.Periods[3].SpotChange, Is.EqualTo(1.5m).Within(0.000001m));
+    }
+
+    [Test]
+    public async Task A_period_before_of_zero_gives_no_change()
+    {
+        var history = new SpotHistory { BuyShareOf = (_, _) => 0.5m };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods.Select(period => (period.ContractChange, period.SpotChange)), Has.All.EqualTo(((decimal?)null, (decimal?)null)));
+        Assert.That(spot.Periods.Select(period => period.SpotNetBuys), Has.All.EqualTo(0m));
+    }
+
+    // Scenario «Прошлый период пуст»: the year before told its buys for 35 of its days — no change, the year shown.
+    [Test]
+    public async Task A_period_before_short_of_its_buys_gives_no_change_and_the_period_is_shown()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, BuyKnownSince = Now.AddDays(-400) };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        SpotPeriodInternal year = spot!.Periods[^1];
+        Assert.That(year.SpotNetBuys, Is.Not.Null);
+        Assert.That(year.SpotChange, Is.Null);
+        Assert.That(spot.Periods[^2].SpotChange, Is.EqualTo(0m), "90 days and the 90 before told their buys");
+    }
+
+    // Spec «Изменение чистых покупок»: the rule of 90 % holds for every period alone.
+    [Test]
+    public async Task The_rule_of_90_percent_holds_for_every_period_alone()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, BuyKnownSince = Now - TimeSpan.FromHours(6) };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods.Take(4).Select(period => period.SpotNetBuys), Has.All.Not.Null);
+        Assert.That(spot.Periods.Take(3).Select(period => period.SpotChange), Has.All.EqualTo(0m));
+        Assert.That(spot.Periods[3].SpotChange, Is.Null, "the 4 hours before end 8 hours ago");
+        Assert.That(spot.Periods.Skip(4).Select(period => period.SpotNetBuys), Has.All.Null);
+    }
+
+    // Design.md, decision 13: the daily reads are kept until the day changes, the closed days not changing.
+    [Test]
+    public async Task The_daily_reads_are_kept_until_the_day_changes()
+    {
+        var history = new SpotHistory();
+        var clock = new FakeTimeProvider(Now);
+        GetPairSpotQueryHandler handler = Handler(history, clock: clock);
+        int Days() => history.Reads.Count(read => read.Interval == TimeSpan.FromDays(1));
+
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        clock.Advance(TimeSpan.FromHours(2));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        int sameDay = Days();
+        clock.Advance(TimeSpan.FromHours(8));
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(sameDay, Is.EqualTo(4));
+        Assert.That(Days(), Is.EqualTo(8));
+        Assert.That(history.Reads.Count(read => read.Interval == FiveMinutes), Is.EqualTo(6), "the other reads every answer");
     }
 
     // Scenario «Покупки неизвестны».
@@ -106,22 +224,22 @@ public sealed class GetPairSpotQueryHandlerTests
 
         PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
-        Assert.That(spot!.Periods[0].SpotNetBuys, Is.Not.Null);
-        Assert.That(spot.Periods[1].SpotNetBuys, Is.Not.Null);
-        Assert.That(spot.Periods[2].SpotNetBuys, Is.Null);
+        Assert.That(spot!.Periods[2].SpotNetBuys, Is.Not.Null);
+        Assert.That(spot.Periods[3].SpotNetBuys, Is.Not.Null);
+        Assert.That(spot.Periods[5].SpotNetBuys, Is.Null);
     }
 
     // Scenario «Рост на фьючерсе»: over 4 hours the contract +18 million of 620, the spot −4 million of 50.
     [Test]
     public async Task Buys_of_the_contract_and_sales_of_the_spot_are_the_futures_buying_and_the_spot_selling()
     {
-        var history = new SpotHistory { SpotTurnover = 50_000_000m / 48, SpotBuyShare = 0.46m };
+        var history = new SpotHistory { SpotTurnover = 50_000_000m / 48, SpotBuyShare = 0.46m, ContractTurnover = 620_000_000m / 48, ContractBuyShare = 0.5m + (18m / 1240m) };
 
         PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
-        Assert.That(spot!.Periods[1].ContractNetBuys, Is.EqualTo(18_000_000m));
-        Assert.That(spot.Periods[1].SpotNetBuys, Is.EqualTo(-4_000_000m).Within(0.01m));
-        Assert.That(spot.Periods[1].Leader, Is.EqualTo(SpotLeader.FuturesBuySpotSells));
+        Assert.That(spot!.Periods[3].ContractNetBuys, Is.EqualTo(18_000_000m).Within(1m));
+        Assert.That(spot.Periods[3].SpotNetBuys, Is.EqualTo(-4_000_000m).Within(0.01m));
+        Assert.That(spot.Periods[3].Leader, Is.EqualTo(SpotLeader.FuturesBuySpotSells));
     }
 
     [TestCase(0.6, 0.6, SpotLeader.BothBuy)]
@@ -183,11 +301,10 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(spot!.SpotSymbol, Is.Null);
         Assert.That(spot.Basis, Is.Null);
         Assert.That(spot.SpotTurnover, Is.Null);
-        Assert.That(spot.Periods.Select(period => period.SpotNetBuys), Has.All.Null);
-        Assert.That(spot.Periods.Select(period => period.ContractNetBuys), Has.All.Not.Null);
+        Assert.That(spot.Periods.Select(period => (period.ContractNetBuys, period.SpotNetBuys)), Has.All.EqualTo(((decimal?)null, (decimal?)null)));
         Assert.That(spot.Interest, Has.Count.EqualTo(2));
         Assert.That(history.Asked, Has.None.Contains("spot-sol"));
-        Assert.That(history.Asked, Has.None.StartsWith("candles SOLUSDT-id 1m"), "review of group 9: the minutes of the contract only serve the basis");
+        Assert.That(history.Asked, Has.None.StartsWith("candles"), "without a spot pair the table is not shown: no candles are read");
     }
 
     // Review of group 9: without a spot pair the minutes of the contract are not read, and they keep no answer loading.
@@ -266,7 +383,8 @@ public sealed class GetPairSpotQueryHandlerTests
         await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
 
         Assert.That(still, Is.EqualTo(once));
-        Assert.That(history.Asked, Has.Count.EqualTo(2 * once));
+        // The daily reads of both markets are kept for the day (decision 13).
+        Assert.That(history.Asked, Has.Count.EqualTo((2 * once) - 4));
     }
 
     // While the candles of the spot load, the rest of the answer comes, and the answer is asked again in seconds.
@@ -395,6 +513,14 @@ public sealed class GetPairSpotQueryHandlerTests
     {
         public List<string> Asked { get; } = [];
 
+        public List<(string Id, TimeSpan Interval, DateTimeOffset Before, int Limit)> Reads { get; } = [];
+
+        public decimal ContractTurnover { get; init; } = 3_100_000_000m / 288;
+
+        public decimal ContractBuyShare { get; init; } = 0.5m;
+
+        public Func<string, DateTimeOffset, decimal>? BuyShareOf { get; init; }
+
         public Dictionary<string, List<(DateTimeOffset Open, decimal Close)>> Minutes { get; } = [];
 
         public decimal SpotTurnover { get; init; } = 1_000_000m;
@@ -414,32 +540,39 @@ public sealed class GetPairSpotQueryHandlerTests
             lock (Asked)
             {
                 Asked.Add($"candles {instrumentId} {interval.TotalMinutes}m {limit}");
+                Reads.Add((instrumentId, interval, before, limit));
             }
 
-            if (interval == TimeSpan.FromMinutes(1))
-            {
-                if (MinutesLoading)
-                {
-                    return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
-                }
-
-                List<HistoryCandle> minutes = [.. Minutes.GetValueOrDefault(instrumentId, []).Where(minute => minute.Open + interval <= before).Select(minute => Candle(minute.Open, minute.Close, 10, 5))];
-                return Task.FromResult(new RecentRead<HistoryCandle>(false, minutes));
-            }
-
-            if (SpotLoading)
+            if (interval == TimeSpan.FromMinutes(1) && MinutesLoading)
             {
                 return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
             }
 
+            if (interval == TimeSpan.FromMinutes(1) && Minutes.TryGetValue(instrumentId, out List<(DateTimeOffset Open, decimal Close)>? told))
+            {
+                List<HistoryCandle> minutes = [.. told.Where(minute => minute.Open + interval <= before).Select(minute => Candle(minute.Open, minute.Close, 10, 5))];
+                return Task.FromResult(new RecentRead<HistoryCandle>(false, minutes));
+            }
+
+            if (interval != TimeSpan.FromMinutes(1) && SpotLoading)
+            {
+                return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
+            }
+
+            // The candles of either market: the spot at 238.20, the contract at 238.42; the turnover of 5 minutes spread by
+            // the length of the candle; the buy volume of the spot unknown before BuyKnownSince.
+            bool spot = instrumentId.StartsWith("spot-", StringComparison.Ordinal);
+            decimal price = spot ? 238.20m : 238.42m;
+            decimal turnover = (spot ? SpotTurnover : ContractTurnover) * (decimal)(interval / FiveMinutes);
             var end = new DateTimeOffset(before.UtcTicks - (before.UtcTicks % interval.Ticks), TimeSpan.Zero);
             List<HistoryCandle> candles = [];
             for (int back = limit; back >= 1; back--)
             {
                 DateTimeOffset open = end - (back * interval);
-                decimal volume = SpotTurnover / 238.20m;
-                decimal? buy = BuyKnownSince is { } since && open < since ? null : volume * SpotBuyShare;
-                candles.Add(Candle(open, 238.20m, volume, buy) with { Turnover = Text(SpotTurnover) });
+                decimal volume = turnover / price;
+                decimal share = BuyShareOf?.Invoke(instrumentId, open) ?? (spot ? SpotBuyShare : ContractBuyShare);
+                decimal? buy = spot && BuyKnownSince is { } since && open < since ? null : volume * share;
+                candles.Add(Candle(open, price, volume, buy) with { Turnover = Text(turnover) });
             }
 
             return Task.FromResult(new RecentRead<HistoryCandle>(false, candles));
