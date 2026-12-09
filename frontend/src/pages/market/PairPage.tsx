@@ -223,34 +223,32 @@ function PairBody({
         />
         <PairColumn className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0" />
       </div>
-      {known && (
-        // The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so
-        // the chart stays as it is.
-        <section className="flex flex-col gap-4">
-          <Tabs
-            label="Вкладки пары"
-            className="border-b border-line"
-            value={tab}
-            tabs={tabs.map((item) => ({
-              value: item.value,
-              label: item.label,
-              ...(item.value === 'ideas' && ideasState.ideas.data
-                ? { count: Number(ideasState.ideas.data.total) }
-                : {}),
-            }))}
-            onChange={(next) => onSearch({ tab: next === 'ideas' ? undefined : next })}
-          />
-          <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
-            {tab === 'ideas' ? (
-              <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
-            ) : tab === 'windows' ? (
-              pair && <PairWindows symbol={symbol} pair={pair} />
-            ) : (
-              <NoData />
-            )}
-          </div>
-        </section>
-      )}
+      {/* The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so the
+          chart stays as it is. Until the page of the instrument answers they are those of a pair. */}
+      <section className="flex flex-col gap-4">
+        <Tabs
+          label="Вкладки пары"
+          className="border-b border-line"
+          value={tab}
+          tabs={tabs.map((item) => ({
+            value: item.value,
+            label: item.label,
+            ...(item.value === 'ideas' && ideasState.ideas.data
+              ? { count: Number(ideasState.ideas.data.total) }
+              : {}),
+          }))}
+          onChange={(next) => onSearch({ tab: next === 'ideas' ? undefined : next })}
+        />
+        <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
+          {tab === 'ideas' ? (
+            <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
+          ) : tab === 'windows' ? (
+            pair && <PairWindows symbol={symbol} pair={pair} />
+          ) : (
+            <NoData />
+          )}
+        </div>
+      </section>
     </>
   );
 }
