@@ -2379,6 +2379,50 @@ describe('the catalog of indicators on the page of a pair', () => {
     expect(drawn.series.funding).toBeUndefined();
   });
 
+  // Change redesign-pair-page, task 2.8: spec pair-indicators «Панель без данных», scenario «Ликвидации не пришли» on the
+  // panel «OI» whose request fails.
+  it('keeps the panel «OI» in its place with the failure and «Повторить», the candles and the other panels drawn', async () => {
+    let fail = true;
+    putIndicators('volume', 'interest', 'cvd');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) =>
+        fail ? json({ title: 'сервис данных не ответил' }, 502) : interestRoute()(request),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «OI»' });
+    const alert = await within(panel).findByRole(
+      'alert',
+      { name: 'OI графика' },
+      { timeout: 3_000 },
+    );
+    expect(alert).toHaveTextContent('Стенд не отдал OI: сервис данных не ответил');
+    expect(panelNames()).toEqual(['Объём', 'OI', 'CVD']);
+    expect(drawn.candles).toHaveLength(500);
+    expect(drawn.series.volume).toHaveLength(500);
+    expect(drawn.series.cvd).toHaveLength(500);
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect(within(panel).queryByRole('alert')).toBeNull();
+  });
+
+  it('tells nothing of the failed open interest while its panel is off', async () => {
+    putIndicators('volume');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
+        json({ title: 'сервис данных не ответил' }, 502),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(screen.queryByRole('alert', { name: 'OI графика' })).toBeNull();
+    expect(panelNames()).toEqual(['Объём']);
+  });
+
   it('closes the catalog by Escape', async () => {
     routes();
     renderApp('/market/SOLUSDT');
