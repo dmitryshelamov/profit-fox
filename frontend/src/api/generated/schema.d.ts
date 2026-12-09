@@ -484,6 +484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairIndicators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1206,6 +1222,22 @@ export interface components {
             token: null | string;
             brokerAccount: null | string;
         };
+        AgainstBtcResponse: {
+            /** Format: double */
+            change7d: null | number | string;
+            /** Format: double */
+            change30d: null | number | string;
+            /** Format: double */
+            correlation: null | number | string;
+            /** Format: double */
+            beta: null | number | string;
+        };
+        AverageResponse: {
+            /** Format: double */
+            value: number | string;
+            /** Format: double */
+            distance: number | string;
+        };
         BacktestPairResponse: {
             pair: string;
             numbers: components["schemas"]["SetNumbersResponse"];
@@ -1872,12 +1904,24 @@ export interface components {
             symbol: string;
         };
         JsonElement: unknown;
+        KeyLevelResponse: {
+            /** Format: double */
+            price: number | string;
+            /** Format: double */
+            distance: number | string;
+            marks: components["schemas"]["LevelMarkResponse"][];
+        };
         LabelWeightRequest: {
             text: null | string;
             /** Format: double */
             longWeight: null | number | string;
             /** Format: double */
             shortWeight: null | number | string;
+        };
+        LevelMarkResponse: {
+            side: string;
+            /** Format: int32 */
+            days: number | string;
         };
         LiveCandleResponse: {
             /** Format: int64 */
@@ -2017,6 +2061,22 @@ export interface components {
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
             historyEnd: boolean;
+        };
+        PairIndicatorsResponse: {
+            symbol: string;
+            loading: boolean;
+            /** Format: double */
+            price: null | number | string;
+            levels: components["schemas"]["KeyLevelResponse"][];
+            rsi: components["schemas"]["RsiNowResponse"][];
+            sma50: null | components["schemas"]["AverageResponse"];
+            sma200: null | components["schemas"]["AverageResponse"];
+            order: null | string;
+            againstBtc: null | components["schemas"]["AgainstBtcResponse"];
+            /** Format: double */
+            volatility: null | number | string;
+            /** Format: double */
+            interestPlace: null | number | string;
         };
         PairLongShortResponse: {
             symbol: string;
@@ -2334,6 +2394,11 @@ export interface components {
             sessionOpen?: null | boolean;
             /** Format: int64 */
             opens?: null | number | string;
+        };
+        RsiNowResponse: {
+            timeframe: string;
+            /** Format: double */
+            value: null | number | string;
         };
         SaveFilterRequest: {
             name: null | string;
@@ -4493,6 +4558,52 @@ export interface operations {
                     "text/plain": components["schemas"]["ErrorResponse"];
                     "application/json": components["schemas"]["ErrorResponse"];
                     "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairIndicators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairIndicatorsResponse"];
+                    "application/json": components["schemas"]["PairIndicatorsResponse"];
+                    "text/json": components["schemas"]["PairIndicatorsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Bad Gateway */
