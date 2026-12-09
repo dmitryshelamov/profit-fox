@@ -157,7 +157,8 @@ public static class MarketResponses
                 SpotLeader.SpotBuysFuturesSells => "spotBuysFuturesSells",
                 _ => null
             }))],
-            [.. spot.Interest.Select(contract => new CoinInterestResponse(contract.Symbol, contract.Quote, (double?)contract.Coins, (double?)contract.Usd, (double?)contract.Share))]);
+            [.. spot.Interest.Select(contract => new CoinInterestResponse(contract.Symbol, contract.Quote, (double?)contract.Coins, (double?)contract.Usd, (double?)contract.Share))],
+            spot.Coin);
     }
 
     public static PairIndicatorsResponse Of(string symbol, PairIndicatorsInternal indicators)

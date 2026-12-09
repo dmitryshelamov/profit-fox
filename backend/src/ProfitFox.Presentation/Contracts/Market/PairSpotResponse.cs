@@ -7,7 +7,8 @@ namespace ProfitFox.Presentation.Contracts.Market;
 ///     spot pair, null without one; the basis, a fraction, on the closes of the minute <see cref="BasisMinute" /> in
 ///     milliseconds; the turnovers of 24 hours of the contract and of the spot in USDT; the net buys of 1, 4 and 24 hours
 ///     with who leads the price (<c>bothBuy</c>, <c>bothSell</c>, <c>futuresBuySpotSells</c>, <c>spotBuysFuturesSells</c>);
-///     the open interest of the coin by its contracts. An empty value comes as null, not left out; <see cref="Loading" />
+///     the open interest of the coin by its contracts, in coins of <see cref="Coin" /> — that of the spot, without the
+///     multiplier of a contract of 1000 coins. An empty value comes as null, not left out; <see cref="Loading" />
 ///     while a read still loads, with what came.
 /// </summary>
 public sealed record PairSpotResponse(
@@ -19,7 +20,8 @@ public sealed record PairSpotResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? ContractTurnover,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? SpotTurnover,
     IReadOnlyList<SpotPeriodResponse> Periods,
-    IReadOnlyList<CoinInterestResponse> Interest);
+    IReadOnlyList<CoinInterestResponse> Interest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Coin);
 
 /// <summary>
 ///     The net buys of a period of <see cref="Hours" /> in USDT, of the contract and of the spot, and who leads the price.
