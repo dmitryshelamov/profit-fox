@@ -586,6 +586,7 @@ public sealed class MarketBookTests
     /// <param name="end">The end of the windows: the close of the last minute, as hh:mm of the day.</param>
     /// <param name="minutes">The window.</param>
     /// <param name="points">The times of the points of open interest, as hh:mm of the day.</param>
+    /// <param name="counted">Whether the window has its change of the open interest and its status.</param>
     [TestCase("14:37", 15, new[] { "14:20", "14:24" }, false, TestName = "15 minutes, 14:20 to 14:24: 4 minutes is under half the window")]
     [TestCase("14:37", 15, new[] { "14:20", "14:35" }, true, TestName = "15 minutes, 14:20 to 14:35: 15 minutes")]
     [TestCase("14:37", 15, new[] { "14:20", "14:30" }, true, TestName = "15 minutes, 14:20 to 14:30, a point missed: 10 minutes")]
