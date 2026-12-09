@@ -207,6 +207,75 @@ function liquidationsChartRoute(
   };
 }
 
+/**
+ * The predicted funding rate of the window of a page of the chart (change redesign-pair-page): 0.0050 % on every candle
+ * but 0.0081 % on the one before the last and 0.0100 % on the last, as scenario «Ставка растёт к выплате»; the first page,
+ * asked without an end, ends at `firstEnd` and has its current candle too.
+ */
+function fundingRateRoute(step = hour, firstEnd: () => number = () => fourteen): FakeRoute {
+  return (request) => {
+    const query = new URL(request.url).searchParams;
+    const end = query.get('before');
+    const before = end === null ? firstEnd() : Number(end);
+    const candles = candlesBefore(before, step, 500);
+    return json({
+      symbol: 'SOLUSDT',
+      timeframe: query.get('timeframe'),
+      loading: false,
+      points: [
+        ...candles.map((candle, index) => ({
+          time: candle.openTime,
+          value: index === candles.length - 1 ? 0.000081 : 0.00005,
+        })),
+        ...(end === null ? [{ time: before, value: 0.0001 }] : []),
+      ],
+    });
+  };
+}
+
+/** The funding of the pair for its tab (change redesign-pair-page, spec pair-funding-costs). */
+function fundingOf(overrides: Record<string, unknown> = {}) {
+  return {
+    symbol: 'SOLUSDT',
+    loading: false,
+    rate: 0.0001,
+    nextPayment: Date.now() + (2 * 3600 + 27 * 60 + 55) * 1000,
+    stepHours: 8,
+    periods: [
+      { days: 1, sum: 0.000412, count: 3, coveredDays: 1 },
+      { days: 7, sum: 0.0021, count: 21, coveredDays: 7 },
+      { days: 30, sum: 0.009, count: 90, coveredDays: 30 },
+      { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
+    ],
+    annual: 0.1095,
+    ...overrides,
+  };
+}
+
+/**
+ * A page of the payments of the pair, 50 a page from 400, the newest first: the second of the first page is high,
+ * `+0.0450 %`, the third negative.
+ */
+function paymentsRoute(): FakeRoute {
+  return (request) => {
+    const page = Number(new URL(request.url).searchParams.get('page') ?? 1);
+    return json({
+      symbol: 'SOLUSDT',
+      loading: false,
+      page,
+      pageSize: 50,
+      items: Array.from({ length: 50 }, (_, index) => {
+        const number = (page - 1) * 50 + index;
+        return {
+          time: fourteen - (number + 1) * 8 * hour,
+          rate: number === 1 ? 0.00045 : number === 2 ? -0.00004 : 0.0001,
+        };
+      }),
+      hasMore: page < 8,
+    });
+  };
+}
+
 function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
@@ -226,6 +295,9 @@ function routes(ideas: readonly Idea[] = [], extra: Record<string, FakeRoute> = 
     'GET /api/market/pairs/SOLUSDT/long-short': () => json(longShortOf(4)),
     'GET /api/market/pairs/SOLUSDT/liquidations': () => json(liquidationsOf()),
     'GET /api/market/pairs/SOLUSDT/chart/liquidations': liquidationsChartRoute(),
+    'GET /api/market/pairs/SOLUSDT/chart/funding-rate': fundingRateRoute(),
+    'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf()),
+    'GET /api/market/pairs/SOLUSDT/funding/payments': paymentsRoute(),
     'GET /api/market/pairs/SOLUSDT/ideas': () =>
       json({ items: ideas, total: ideas.length, page: 1, pageSize: 50, filterGone: false }),
     ...extra,
@@ -4378,5 +4450,387 @@ describe('the tab «Ликвидации»', () => {
 
     await screen.findByLabelText('Цена');
     await waitFor(() => expect(tab()).toHaveTextContent('данных нет'));
+  });
+});
+
+// Change redesign-pair-page, task 7.4: spec pair-indicators «OI свечами».
+describe('the panel «OI свечами»', () => {
+  // Scenario «Час из двенадцати точек»: the candle of open interest of the server in USDT on the close of the candle.
+  it('draws a candle of open interest on every candle with a point inside, in USDT', async () => {
+    putIndicators('volume', 'interest-candles');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': (request) => {
+        const before = Number(new URL(request.url).searchParams.get('before') ?? fourteen);
+        const candles = candlesBefore(before, hour, 500);
+        return json({
+          symbol: 'SOLUSDT',
+          timeframe: '1h',
+          loading: false,
+          // The candle before the last has no point inside: it has no candle of open interest.
+          openInterest: candles
+            .filter((_, index) => index !== candles.length - 2)
+            .map((candle) => ({
+              time: candle.openTime,
+              value: 4_830_000,
+              open: 4_660_000,
+              high: 4_915_000,
+              low: 4_576_000,
+            })),
+        });
+      },
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.series['interest-candles']).toHaveLength(499));
+    const series = drawn.series['interest-candles'] as {
+      time: number;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+    }[];
+    expect(series.at(-1)).toEqual({
+      time: (fourteen - hour) / 1000,
+      open: 4_660_000 * 236,
+      high: 4_915_000 * 236,
+      low: 4_576_000 * 236,
+      close: 4_830_000 * 236,
+    });
+    expect(series.map((point) => point.time)).not.toContain((fourteen - 2 * hour) / 1000);
+    expect(drawn.candles).toHaveLength(500);
+  });
+
+  // Spec market-overview «OI и фандинг под графиком»: the line of OI draws the close, as before.
+  it('leaves the line «OI» drawn from the closes', async () => {
+    putIndicators('volume', 'interest', 'interest-candles');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(drawn.series.interest).toHaveLength(500));
+    expect((drawn.series.interest as { value: number }[]).at(-1)!.value).toBe(24_000 * 236);
+    expect(panelNames()).toEqual(['Объём', 'OI', 'OI свечами']);
+  });
+});
+
+// Change redesign-pair-page, task 7.4: spec pair-indicators «Прогнозная ставка фандинга», «Ранние страницы», «Панель без
+// данных».
+describe('the panel «Прогнозная ставка фандинга»', () => {
+  const values = () => (drawn.series['funding-rate'] as { time: number; value: number }[]) ?? [];
+  const firstPages = (requests: readonly Request[]) =>
+    requests
+      .map((request) => new URL(request.url))
+      .filter(
+        (url) => url.pathname.endsWith('/chart/funding-rate') && !url.searchParams.has('before'),
+      ).length;
+
+  // Scenario «Ставка растёт к выплате», with the line of zero.
+  it('draws the last rate of every candle as a line with a line at zero', async () => {
+    putIndicators('volume', 'funding-rate');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    await waitFor(() => expect(values()).toHaveLength(500));
+    expect(values().slice(-2)).toEqual([
+      { time: (fourteen - 2 * hour) / 1000, value: 0.00005 },
+      { time: (fourteen - hour) / 1000, value: 0.000081 },
+    ]);
+    expect(drawn.lines.map((line) => line.price)).toEqual([0]);
+    expect(drawn.paneLabels[2]).toBe('Прогнозная ставка фандинга · 0.0081 %');
+  });
+
+  it('draws the rate of the current candle with the live candle', async () => {
+    putIndicators('volume', 'funding-rate');
+    routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(values()).toHaveLength(500));
+
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        openTime: fourteen,
+        open: 236,
+        high: 237,
+        low: 235,
+        close: 236.5,
+        volume: 12,
+        closed: false,
+        updatedAt: fourteen + 60_000,
+      }),
+    );
+
+    await waitFor(() => expect(values().at(-1)).toEqual({ time: fourteen / 1000, value: 0.0001 }));
+  });
+
+  // Review of group 5: the first page read again moved with the time keeps the rates of the candles it no longer has.
+  it('keeps the rates of the candles the first page read again no longer has', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let end = fourteen;
+      putIndicators('volume', 'funding-rate');
+      const requests = routes([], {
+        'GET /api/market/pairs/SOLUSDT/chart/funding-rate': fundingRateRoute(hour, () => end),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(values()).toHaveLength(500));
+      const oldest = (fourteen - 500 * hour) / 1000;
+
+      end = fourteen + 2 * hour;
+      const asked = firstPages(requests);
+      await act(() => vi.advanceTimersByTimeAsync(15_100));
+      await waitFor(() => expect(firstPages(requests)).toBeGreaterThan(asked));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+
+      expect(values().map((point) => point.time)).toContain(oldest);
+      expect(values()).toHaveLength(500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Scenario «Ранние страницы».
+  it('reads the rate of an earlier page of candles with the same end', async () => {
+    putIndicators('volume', 'funding-rate');
+    const requests = routes();
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(values()).toHaveLength(500));
+
+    await scrollChart({ from: 3, to: 120 });
+    act(() => drawn.rangeChange?.({ from: 3, to: 120 }));
+
+    await waitFor(() => expect(values()).toHaveLength(1000));
+    const before = requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname.endsWith('/chart/funding-rate'))
+      .map((url) => url.searchParams.get('before'));
+    expect(before).toContain(String(fourteen - 500 * hour));
+  });
+
+  it('keeps the panel in its place with the failure and «Повторить»', async () => {
+    let fail = true;
+    putIndicators('volume', 'funding-rate');
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/chart/funding-rate': (request) =>
+        fail ? json({ title: 'сервис данных не ответил' }, 502) : fundingRateRoute()(request),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+
+    const panel = await screen.findByRole('group', { name: 'Панель «Прогнозная ставка фандинга»' });
+    const alert = await within(panel).findByRole(
+      'alert',
+      { name: 'Ставка фандинга графика' },
+      { timeout: 3_000 },
+    );
+    expect(alert).toHaveTextContent('Стенд не отдал ставку фандинга: сервис данных не ответил');
+    expect(drawn.candles).toHaveLength(500);
+
+    fail = false;
+    await userEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+    await waitFor(() => expect(values()).toHaveLength(500));
+    expect(within(panel).queryByRole('alert')).toBeNull();
+  });
+});
+
+// Change redesign-pair-page, task 7.4: spec pair-funding-costs; mockup 38.
+describe('the tab «Фандинг»', () => {
+  const tab = () => screen.getByRole('tabpanel', { name: 'Фандинг' });
+  const tile = (title: string) => within(tab()).getByRole('group', { name: title });
+  const costRow = (size: string) => {
+    const row = within(within(tab()).getByRole('table', { name: 'Цена удержания позиции' }))
+      .getAllByRole('row')
+      .find((item) => within(item).queryByRole('rowheader')?.textContent === size)!;
+    return within(row).getAllByRole('cell');
+  };
+  const paymentRows = () =>
+    within(within(tab()).getByRole('table', { name: 'Выплаты' }))
+      .getAllByRole('row')
+      .slice(1);
+
+  // Scenario «Три выплаты за сутки», and the other periods.
+  it('shows the sums of 24 hours, 7, 30 and 365 days with the number of payments', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('За 24 ч')).getByLabelText('Сумма')).toHaveTextContent('+0.0412 %'),
+    );
+    expect(tile('За 24 ч')).toHaveTextContent('3 выплаты');
+    expect(within(tile('За 7 д')).getByLabelText('Сумма')).toHaveTextContent('+0.2100 %');
+    expect(tile('За 7 д')).toHaveTextContent('21 выплата');
+    expect(within(tile('За 30 д')).getByLabelText('Сумма')).toHaveTextContent('+0.9000 %');
+  });
+
+  // Scenario «Пара моложе года».
+  it('writes over how many days the sum of a year is counted for a pair younger than a year', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(tile('За год')).toHaveTextContent('за 80 д'));
+    expect(tile('За 30 д')).not.toHaveTextContent('за 30 д');
+  });
+
+  // Scenario «Выплат не было».
+  it('shows 0 and «0 выплат» for a day without payments', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          fundingOf({
+            periods: [
+              { days: 1, sum: 0, count: 0, coveredDays: 1 },
+              { days: 7, sum: 0.0021, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.009, count: 90, coveredDays: 30 },
+              { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
+            ],
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('За 24 ч')).getByLabelText('Сумма')).toHaveTextContent(/^0$/),
+    );
+    expect(tile('За 24 ч')).toHaveTextContent('0 выплат');
+  });
+
+  // Scenario «Шаг восемь часов».
+  it('shows the rate of the next payment, its step and the time to it', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('Ставка сейчас')).getByLabelText('Ставка')).toHaveTextContent('+0.0100 %'),
+    );
+    expect(tile('Ставка сейчас')).toHaveTextContent('каждые 8 ч');
+    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent(
+      /^02:27:5\d$/,
+    );
+  });
+
+  // Spec «Текущая ставка и шаг выплат»: with one payment known the step and the time to the payment are dashes.
+  it('puts dashes for the step and the time to the payment with one payment known', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(fundingOf({ stepHours: null, nextPayment: null })),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tile('Ставка сейчас')).getByLabelText('Шаг')).toHaveTextContent('—'),
+    );
+    expect(within(tile('Ставка сейчас')).getByLabelText('До выплаты')).toHaveTextContent('—');
+  });
+
+  // Scenarios «Лонг платит» and «Отрицательный фандинг».
+  it('shows what a position of 1 000, 10 000 and 100 000 $ pays or gets in a long and a short', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          fundingOf({
+            periods: [
+              { days: 1, sum: -0.0005, count: 3, coveredDays: 1 },
+              { days: 7, sum: 0.0021, count: 21, coveredDays: 7 },
+              { days: 30, sum: 0.009, count: 90, coveredDays: 30 },
+              { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
+            ],
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(costRow('10 000 $')).toHaveLength(6));
+    expect(costRow('10 000 $').map((cell) => cell.textContent)).toEqual([
+      '+5.00 $',
+      '−5.00 $',
+      '−21.00 $',
+      '+21.00 $',
+      '−90.00 $',
+      '+90.00 $',
+    ]);
+    expect(costRow('10 000 $')[2]).toHaveClass('text-err');
+    expect(costRow('10 000 $')[3]).toHaveClass('text-ok');
+    expect(
+      costRow('100 000 $')
+        .slice(0, 2)
+        .map((cell) => cell.textContent),
+    ).toEqual(['+50.00 $', '−50.00 $']);
+    expect(costRow('1 000 $')).toHaveLength(6);
+  });
+
+  // Scenarios «Тридцать дней» and «Короткая история» of «Годовая ставка».
+  it('shows the rate of a year from 30 days, and a dash for a short history', async () => {
+    routes();
+    const { unmount } = renderApp('/market/SOLUSDT?tab=funding');
+    await waitFor(() =>
+      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent('+10.95 %'),
+    );
+    unmount();
+
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () => json(fundingOf({ annual: null })),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() =>
+      expect(within(tab()).getByLabelText('Годовая ставка')).toHaveTextContent('—'),
+    );
+  });
+
+  // Scenarios «Первая страница» and «Высокая ставка» of «Таблица выплат».
+  it('shows the payments 50 a page, the newest first, a high rate lit and a negative one red', async () => {
+    const requests = routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(paymentRows()).toHaveLength(50));
+    expect(
+      within(paymentRows()[0]!)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['22.11 09:00', '+0.0100 %']);
+    expect(within(paymentRows()[1]!).getAllByRole('cell')[1]).toHaveTextContent('+0.0450 %');
+    expect(within(paymentRows()[1]!).getAllByRole('cell')[1]).toHaveClass('font-semibold');
+    expect(within(paymentRows()[2]!).getAllByRole('cell')[1]).toHaveClass('text-err');
+    expect(within(paymentRows()[0]!).getAllByRole('cell')[1]).not.toHaveClass('font-semibold');
+
+    await userEvent.click(within(tab()).getByRole('button', { name: 'Дальше' }));
+
+    await waitFor(() =>
+      expect(within(paymentRows()[0]!).getAllByRole('cell')[0]).toHaveTextContent('05.11 01:00'),
+    );
+    expect(
+      requests
+        .map((request) => new URL(request.url))
+        .filter((url) => url.pathname.endsWith('/funding/payments'))
+        .map((url) => url.searchParams.get('page')),
+    ).toContain('2');
+  });
+
+  // Design.md, decision 11: the content of a tab is asked only while it is open.
+  it('asks the funding of the tab only while it is open', async () => {
+    const requests = routes();
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    expect(
+      requests.filter((request) => new URL(request.url).pathname.includes('/funding')),
+    ).toHaveLength(0);
+  });
+
+  // Spec pair-page-layout «Сбой одного источника».
+  it('says it has no data when the funding failed', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json({ title: 'сервис данных не ответил' }, 502),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await screen.findByLabelText('Цена');
+    await waitFor(() => expect(tab()).toHaveTextContent('данных нет'));
+  });
+
+  it('says that the past payments do not tell the future ones', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(paymentRows()).toHaveLength(50));
+    expect(tab()).toHaveTextContent('По прошлым выплатам Bybit; будущие ставки будут другими');
   });
 });

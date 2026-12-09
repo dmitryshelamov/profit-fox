@@ -85,6 +85,8 @@ const panelNames: Record<string, string> = {
   'Фандинг, выплаты': 'funding',
   'Лонги, аккаунты': 'longs',
   Ликвидации: 'liquidations',
+  'OI свечами': 'interest-candles',
+  'Прогнозная ставка фандинга': 'funding-rate',
 };
 
 /** Forgets what the fake chart was given: the state of one test does not reach the next. */

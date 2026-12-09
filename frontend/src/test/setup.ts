@@ -365,13 +365,14 @@ vi.mock('lightweight-charts', async () => {
 
                 drawn.series[key] = data;
                 drawn.given[key] = (drawn.given[key] ?? 0) + 1;
-                if (type === 'Candlestick') {
+                // The candles of the chart are those over the first pane: «OI свечами» stands in a panel of its own.
+                if (type === 'Candlestick' && onPane === null) {
                   drawn.candles = data;
                   drawn.setData += 1;
                 }
               }),
               update: vi.fn((bar: { time: number }) => {
-                if (type === 'Candlestick') {
+                if (type === 'Candlestick' && onPane === null) {
                   drawn.updates.push(bar);
                 } else {
                   drawn.series[key] = [
