@@ -60,9 +60,52 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
         return ParseCoin(await Answer("api/instruments/bybit", cancellation), symbol);
     }
 
+    /// <summary>
+    ///     The instruments of the coin of the USDT perpetual <paramref name="symbol" /> in a catalog answer (change
+    ///     redesign-pair-page, design.md, decision 10): by the fields of the catalog — the base coin <c>listing.baseAsset</c>,
+    ///     the quote, the category and the type of the contract —, not by the symbol, the listed spot pair of the coin quoted
+    ///     in USDT and the listed linear perpetual quoted in USDC. Null when the symbol is no listed USDT perpetual with a base
+    ///     coin.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The answer is not a JSON array.</exception>
     public static CoinInstruments? ParseCoin(string json, string symbol)
     {
-        throw new NotImplementedException();
+        using JsonDocument document = Document(json, "pairs");
+        List<Listed> listed = [];
+        foreach (JsonElement item in document.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("listing", out JsonElement listing)
+                || Delisted(item)
+                || Text(listing, "status") != "Trading"
+                || Text(item, "id") is not { Length: > 0 } id
+                || Text(listing, "symbol") is not { Length: > 0 } name
+                || Text(listing, "category") is not { } category
+                || Text(listing, "quoteAsset") is not { } quote
+                || Text(listing, "baseAsset") is not { Length: > 0 } coin)
+            {
+                continue;
+            }
+
+            listed.Add(new Listed(id, name, category, Text(listing, "contractType"), quote, coin));
+        }
+
+        if (listed.FirstOrDefault(item => item.Symbol == symbol && item.IsPerpetual && item.Quote == "USDT") is not { } pair)
+        {
+            return null;
+        }
+
+        Listed? spot = listed.FirstOrDefault(item => item.Base == pair.Base && item.Category == "Spot" && item.Quote == "USDT");
+        Listed? usdc = listed.FirstOrDefault(item => item.Base == pair.Base && item.IsPerpetual && item.Quote == "USDC");
+        return new CoinInstruments(pair.Base, spot?.Instrument, usdc?.Instrument);
+    }
+
+    // A listed item of the catalog of Bybit with the fields a coin is matched by.
+    private sealed record Listed(string Id, string Symbol, string Category, string? Contract, string Quote, string Base)
+    {
+        public bool IsPerpetual => Category == "Linear" && Contract == "LinearPerpetual";
+
+        public Instrument Instrument => new Instrument(Id, Symbol);
     }
 
     /// <summary>
