@@ -259,9 +259,13 @@ function CostTable({ periods }: { readonly periods: readonly Period[] }) {
 const chartWidth = 600;
 const chartHeight = 160;
 
+/** The width of the scale of the line of 7 days right of the chart, in pixels. */
+const scaleWidth = 72;
+
 /**
  * The payments of the last 30 days as bars from zero — green above it, red below, those of 0.03 % and more by their size
- * brighter — and the line of the sum of their 7 days on a scale of its own (spec «График выплат»).
+ * brighter — and the line of the sum of their 7 days on a scale of its own, written on the right in its color — its
+ * maximum, zero and minimum — with its zero dashed (spec «График выплат», review of group 11).
  */
 function PaymentsChart({ recent }: { readonly recent: readonly Recent[] }) {
   if (recent.length === 0) {
@@ -280,45 +284,90 @@ function PaymentsChart({ recent }: { readonly recent: readonly Recent[] }) {
   const sumY = scale(sums);
   const step = chartWidth / recent.length;
   const zero = rateY(0);
+  // The labels of the scale of the line: its maximum, zero and minimum, each once.
+  const marks = [Math.max(0, ...sums), 0, Math.min(0, ...sums)].filter(
+    (value, index, all) => all.indexOf(value) === index,
+  );
   return (
     <div className="flex flex-col gap-1">
-      <svg
-        role="img"
-        aria-label="График выплат"
-        viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-        preserveAspectRatio="none"
-        className="h-40 w-full"
-      >
-        <line x1={0} x2={chartWidth} y1={zero} y2={zero} className="stroke-line" strokeWidth={1} />
-        {recent.map((payment, index) => {
-          const rate = rates[index]!;
-          const bright = Math.abs(rate) >= highPayment;
-          const y = rateY(rate);
-          return (
-            <rect
-              key={Number(payment.time)}
-              data-payment=""
-              {...(bright ? { 'data-bright': '' } : {})}
-              x={index * step + step * 0.15}
-              width={step * 0.7}
-              y={Math.min(y, zero)}
-              height={Math.max(Math.abs(zero - y), 0.5)}
-              className={rate >= 0 ? 'fill-ok' : 'fill-err'}
-              opacity={bright ? 1 : 0.45}
+      <div className="flex gap-1">
+        <svg
+          role="img"
+          aria-label="График выплат"
+          viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+          preserveAspectRatio="none"
+          className="h-40 min-w-0 flex-1"
+        >
+          <line
+            x1={0}
+            x2={chartWidth}
+            y1={zero}
+            y2={zero}
+            className="stroke-line"
+            strokeWidth={1}
+          />
+          <line
+            data-line="accumulated-zero"
+            x1={0}
+            x2={chartWidth}
+            y1={sumY(0)}
+            y2={sumY(0)}
+            className="stroke-warn"
+            strokeOpacity={0.6}
+            strokeWidth={1}
+            strokeDasharray="4 4"
+            vectorEffect="non-scaling-stroke"
+          />
+          {recent.map((payment, index) => {
+            const rate = rates[index]!;
+            const bright = Math.abs(rate) >= highPayment;
+            const y = rateY(rate);
+            return (
+              <rect
+                key={Number(payment.time)}
+                data-payment=""
+                {...(bright ? { 'data-bright': '' } : {})}
+                x={index * step + step * 0.15}
+                width={step * 0.7}
+                y={Math.min(y, zero)}
+                height={Math.max(Math.abs(zero - y), 0.5)}
+                className={rate >= 0 ? 'fill-ok' : 'fill-err'}
+                opacity={bright ? 1 : 0.45}
+              >
+                <title>{`${momentText(payment.time)} · ${fundingSumText(rate)}`}</title>
+              </rect>
+            );
+          })}
+          <polyline
+            data-line="accumulated"
+            points={sums.map((sum, index) => `${index * step + step / 2},${sumY(sum)}`).join(' ')}
+            fill="none"
+            className="stroke-warn"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        {/* A drawing of its own at the size it is shown, so that the labels are not stretched with the chart. */}
+        <svg
+          aria-label="Шкала накопленного"
+          viewBox={`0 0 ${scaleWidth} ${chartHeight}`}
+          width={scaleWidth}
+          height={chartHeight}
+          className="h-40 shrink-0"
+        >
+          {marks.map((value) => (
+            <text
+              key={value}
+              x={4}
+              y={Math.min(chartHeight - 6, Math.max(6, sumY(value)))}
+              dominantBaseline="middle"
+              className="fill-warn font-mono text-[10px]"
             >
-              <title>{`${momentText(payment.time)} · ${fundingSumText(rate)}`}</title>
-            </rect>
-          );
-        })}
-        <polyline
-          data-line="accumulated"
-          points={sums.map((sum, index) => `${index * step + step / 2},${sumY(sum)}`).join(' ')}
-          fill="none"
-          className="stroke-warn"
-          strokeWidth={1.5}
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
+              {fundingSumText(value)}
+            </text>
+          ))}
+        </svg>
+      </div>
       <p className="text-[11px] text-faint">
         {`Столбцы — выплаты за 30 д · линия — накоплено за 7 д, ${fundingSumText(sums[sums.length - 1])} на последней`}
       </p>
@@ -343,6 +392,8 @@ function Payments({
   const payments = useQuery({
     queryKey: ['pair-funding-payments', symbol, page],
     queryFn: () => getPairFundingPayments(symbol, page),
+    // No page of the table is asked while the chart is chosen (review of group 11).
+    enabled: !chart,
     placeholderData: keepPreviousData,
     // Payments the service still loads are asked again in 5 seconds (review of group 7).
     refetchInterval: (query) =>
