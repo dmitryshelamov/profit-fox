@@ -192,13 +192,18 @@ function liquidationsText(liquidations: PairLiquidations | undefined): string | 
 
 /**
  * Under the liquidations: the shares of longs and shorts, «лонги 61 %, шорты 39 %», and «неполные» for a day heard not
- * wholly; nothing for a day without liquidations.
+ * wholly; under a zero «неполные» alone, or nothing for a day heard wholly.
  */
 function liquidationsNote(liquidations: PairLiquidations | undefined): string | null {
   const day = liquidationDayOf(liquidations);
-  const sum = day === undefined ? 0 : Number(day.longs) + Number(day.shorts);
-  if (day === undefined || sum === 0) {
+  if (day === undefined) {
     return null;
+  }
+
+  // A zero heard not wholly keeps «неполные» (review of group 11).
+  const sum = Number(day.longs) + Number(day.shorts);
+  if (sum === 0) {
+    return day.incomplete ? 'неполные' : null;
   }
 
   const longs = Math.round((Number(day.longs) / sum) * 100);
