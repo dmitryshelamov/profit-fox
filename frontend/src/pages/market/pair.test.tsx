@@ -254,7 +254,6 @@ function fundingOf(overrides: Record<string, unknown> = {}) {
       { days: 30, sum: 0.009, count: 90, coveredDays: 30 },
       { days: 365, sum: 0.05, count: 240, coveredDays: 80 },
     ],
-    annual: 0.1095,
     // The payments of 30 days, every 8 hours: the eleventh −0.0450 %, the twenty-first +0.0200 % (spec «График выплат»).
     recent: Array.from({ length: 90 }, (_, index) => ({
       time: fourteen - (90 - index) * 8 * hour,
@@ -5723,7 +5722,6 @@ describe('the tab «Фандинг»', () => {
       'GET /api/market/pairs/SOLUSDT/funding': () =>
         json(
           fundingOf({
-            annual: null,
             periods: [1, 7, 30, 365].map((days) => ({ days, sum: 0, count: 0, coveredDays: 0 })),
           }),
         ),
@@ -5740,7 +5738,6 @@ describe('the tab «Фандинг»', () => {
       'GET /api/market/pairs/SOLUSDT/funding': () =>
         json(
           fundingOf({
-            annual: null,
             periods: [1, 7, 30, 365].map((days) => ({
               days,
               sum: 0.0002,
@@ -5813,6 +5810,68 @@ describe('the tab «Фандинг»', () => {
 
     await userEvent.click(within(view).getByRole('button', { name: 'Таблица' }));
     expect(within(tab()).getByRole('table', { name: 'Выплаты' })).toBeInTheDocument();
+  });
+
+  // Review of group 11, scenario «Шкала накопленного»: the line of the sum of 7 days has its own scale on the right — its
+  // maximum, zero and minimum in its color — and its zero dashed.
+  it('writes the scale of the line of 7 days on the right and dashes its zero', async () => {
+    routes([], {
+      'GET /api/market/pairs/SOLUSDT/funding': () =>
+        json(
+          fundingOf({
+            recent: [-0.000237, 0.0001, 0.000848].map((accumulated7d, index) => ({
+              time: fourteen - (3 - index) * 8 * hour,
+              rate: 0.0001,
+              accumulated7d,
+            })),
+          }),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=funding');
+
+    await waitFor(() => expect(paymentRows()).toHaveLength(50));
+    await userEvent.click(
+      within(within(tab()).getByRole('group', { name: 'Вид выплат' })).getByRole('button', {
+        name: 'График',
+      }),
+    );
+
+    const scale = within(tab()).getByLabelText('Шкала накопленного');
+    expect([...scale.querySelectorAll('text')].map((label) => label.textContent)).toEqual([
+      '+0.0848 %',
+      '0',
+      '-0.0237 %',
+    ]);
+    expect(scale.querySelector('text')).toHaveClass('fill-warn');
+    const zero = within(tab())
+      .getByRole('img', { name: 'График выплат' })
+      .querySelector('[data-line="accumulated-zero"]')!;
+    expect(zero).toHaveAttribute('stroke-dasharray');
+  });
+
+  // Review of group 11: no page of the table is asked while the chart is chosen.
+  it('asks no page of the table while the chart is chosen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const requests = routes();
+      const asked = () =>
+        requests.filter((request) => new URL(request.url).pathname.endsWith('/funding/payments'))
+          .length;
+      renderApp('/market/SOLUSDT?tab=funding');
+      await waitFor(() => expect(paymentRows()).toHaveLength(50));
+
+      await userEvent.click(
+        within(within(tab()).getByRole('group', { name: 'Вид выплат' })).getByRole('button', {
+          name: 'График',
+        }),
+      );
+      const before = asked();
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+
+      expect(asked()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says that the past payments do not tell the future ones', async () => {
