@@ -185,7 +185,9 @@ internal sealed class GetPairSpotQueryHandler(
         List<Task<RecentRead<HistoryCandle>>> shorter =
         [
             .. Reads.Select(read => memory.Get(
-                $"spot-read:{instrument.Id}:{read.Interval.Ticks}",
+                // Kept no longer than its last candle is the last closed one: a read of a minute before would end a period of
+                // now a minute short (closing review of group 11).
+                $"spot-read:{instrument.Id}:{read.Interval.Ticks}:{Floor(now, read.Interval).Ticks}",
                 ReadKeep,
                 () => Within(steps, $"spot-{read.Interval.TotalMinutes}m", token => history.Candles(instrument.Id, read.Interval, now, read.Limit, token)),
                 candles => candles.Loading,
@@ -269,7 +271,8 @@ internal sealed class GetPairSpotQueryHandler(
     }
 
     // The totals of the candles of a read opened in [start, end): the turnover, the volume, the volume whose buys are known,
-    // the net buys and the time the candles cover — what the service says it covers, or the candles there are without it.
+    // the net buys and the time the candles cover — what the service says it covers from the first candle of the read on, or
+    // the candles there are without it.
     private readonly record struct Totals(decimal Turnover, decimal Volume, decimal Known, decimal Net, TimeSpan Covered)
     {
         public static Totals Of(RecentRead<HistoryCandle> read, TimeSpan interval, DateTimeOffset start, DateTimeOffset end, DateTimeOffset now)
@@ -297,8 +300,12 @@ internal sealed class GetPairSpotQueryHandler(
                 }
             }
 
+            // The service tells as covered the whole window it synced, from before the listing of a young pair (CLEARUSDT on
+            // 2026-12-10: 20 daily candles, a year covered): the coverage starts no earlier than the first candle of the read.
+            DateTimeOffset? listed = read.Items.Count == 0 ? null : read.Items.Min(candle => candle.OpenTime);
+            DateTimeOffset from = listed is { } first ? Max(start, first) : end;
             TimeSpan covered = read.Coverage is { } ranges
-                ? ranges.Aggregate(TimeSpan.Zero, (sum, range) => sum + Max(TimeSpan.Zero, Min(range.Until, end) - Max(range.From, start)))
+                ? ranges.Aggregate(TimeSpan.Zero, (sum, range) => sum + Max(TimeSpan.Zero, Min(range.Until, end) - Max(range.From, from)))
                 : interval * inside.Count;
             return new Totals(turnover, volume, known, net, covered);
         }
