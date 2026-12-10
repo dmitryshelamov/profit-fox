@@ -230,7 +230,7 @@ public sealed class IndicatorsNowTests
 
         RsiPlace? place = IndicatorsNow.Place(values);
 
-        Assert.That(place, Is.EqualTo(new RsiPlace(340m / 365, 365, 365)));
+        Assert.That(place, Is.EqualTo(new RsiPlace(340m / 365, 365, 365) { Percent = 93 }));
         Assert.That(Math.Floor(place!.Share * 100), Is.EqualTo(93m));
     }
 
@@ -240,8 +240,8 @@ public sealed class IndicatorsNowTests
     {
         List<decimal> values = [.. Enumerable.Range(0, 366).Select(index => (decimal)index)];
 
-        Assert.That(IndicatorsNow.Place(values), Is.EqualTo(new RsiPlace(1m, 365, 365)));
-        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 366).Select(index => (decimal)(366 - index))]), Is.EqualTo(new RsiPlace(0m, 365, 365)));
+        Assert.That(IndicatorsNow.Place(values), Is.EqualTo(new RsiPlace(1m, 365, 365) { Percent = 100 }));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 366).Select(index => (decimal)(366 - index))]), Is.EqualTo(new RsiPlace(0m, 365, 365) { Percent = 0 }));
     }
 
     // Scenarios «RSI за неполный год» and «RSI меньше месяца»: the days before the current one are counted.
@@ -251,9 +251,9 @@ public sealed class IndicatorsNowTests
         List<decimal> young = [.. Enumerable.Range(0, 121).Select(index => index < 96 ? 10m : 90m)];
         young[^1] = 50m;
 
-        Assert.That(IndicatorsNow.Place(young), Is.EqualTo(new RsiPlace(96m / 120, 120, 365)));
+        Assert.That(IndicatorsNow.Place(young), Is.EqualTo(new RsiPlace(96m / 120, 120, 365) { Percent = 80 }));
         Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 30).Select(index => (decimal)index)]), Is.Null, "29 days before");
-        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 31).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(1m, 30, 365)));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 31).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(1m, 30, 365) { Percent = 100 }));
     }
 
     // Closing review of group 11: the whole percent is counted on the server by whole numbers — 29 of 100 is 29, which the
@@ -277,7 +277,7 @@ public sealed class IndicatorsNowTests
         List<decimal> values = [.. Enumerable.Range(0, 301).Select(index => index < 301 - 253 ? 90m : index < 301 - 253 + 126 ? 10m : 90m)];
         values[^1] = 50m;
 
-        Assert.That(IndicatorsNow.Place(values, 252), Is.EqualTo(new RsiPlace(126m / 252, 252, 252)));
+        Assert.That(IndicatorsNow.Place(values, 252), Is.EqualTo(new RsiPlace(126m / 252, 252, 252) { Percent = 50 }));
     }
 
     // Scenario «Волатильность акции»: a deviation of 2 % a trading day is 32 % a year by √252.
