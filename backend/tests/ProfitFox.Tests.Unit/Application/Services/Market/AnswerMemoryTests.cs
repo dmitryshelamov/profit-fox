@@ -60,26 +60,48 @@ public sealed class AnswerMemoryTests
     }
 
     // Review of group 11: a read is started outside the lock of the memory — the part of a read before its first wait does
-    // not hold the answers of other keys, on another thread, for its time.
+    // not hold the answers of other keys, on another thread. The other key is awaited while the first read is still held:
+    // the test waits for signals, not for a time (closing review of group 11).
     [Test]
     public async Task A_read_that_blocks_before_its_first_wait_does_not_hold_another_key()
     {
         var memory = new AnswerMemory(TimeProvider.System);
         using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         Task<int> slow = Task.Run(() => memory.Get("slow", TimeSpan.FromMinutes(1), () =>
         {
             started.Set();
-            Thread.Sleep(TimeSpan.FromSeconds(2));
+            release.Wait(TimeSpan.FromSeconds(30));
             return Task.FromResult(1);
         }, null, CancellationToken.None));
-        started.Wait(TimeSpan.FromSeconds(5));
+        Assert.That(started.Wait(TimeSpan.FromSeconds(30)), Is.True);
 
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        int other = await Task.Run(() => memory.Get("other", TimeSpan.FromMinutes(1), () => Task.FromResult(2), null, CancellationToken.None));
-        TimeSpan took = watch.Elapsed;
+        Task<int> other = Task.Run(() => memory.Get("other", TimeSpan.FromMinutes(1), () => Task.FromResult(2), null, CancellationToken.None));
+        bool came = await Task.WhenAny(other, Task.Delay(TimeSpan.FromSeconds(20))) == other;
+        release.Set();
 
-        Assert.That(other, Is.EqualTo(2));
-        Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(1)), "the other key waited for the lock");
+        Assert.That(came, Is.True, "the other key waited for the lock of the first read");
+        Assert.That(await other, Is.EqualTo(2));
         Assert.That(await slow, Is.EqualTo(1));
+    }
+
+    // Closing review of group 11: a read under way for more than 2 minutes is out of time — the next request starts a new
+    // read and does not wait for the old one; the memory tells the oldest read under way and its age.
+    [Test]
+    public async Task A_read_under_way_for_more_than_2_minutes_is_left_and_read_again()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var memory = new AnswerMemory(clock);
+        var never = new TaskCompletionSource<int>();
+
+        Task<int> first = memory.Get("spot", TimeSpan.FromMinutes(1), () => never.Task, null, CancellationToken.None);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.That(memory.Oldest(), Is.EqualTo(("spot", TimeSpan.FromSeconds(30))));
+        clock.Advance(TimeSpan.FromSeconds(91));
+        int second = await memory.Get("spot", TimeSpan.FromMinutes(1), () => Task.FromResult(7), null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(second, Is.EqualTo(7));
+        Assert.That(first.IsCompleted, Is.False);
+        Assert.That(memory.Oldest(), Is.Null, "the read left is not one under way any more");
     }
 }
