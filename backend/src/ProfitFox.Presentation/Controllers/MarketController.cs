@@ -450,11 +450,24 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
         return Problem($"{symbol} нет среди торгуемых бессрочных USDT-пар.", statusCode: StatusCodes.Status404NotFound);
     }
 
+    /// <summary>
+    ///     How long a request of the page of a pair waits for its answer, of real time (spec pair-page-layout «Общий срок
+    ///     запроса страницы пары»): each read has a limit of 10 seconds, but the reads of one request go one after another —
+    ///     the list of pairs, the catalog of coins, the candles —, and a service that answers each just inside the limit added
+    ///     them up to minutes on the stand (review of group 11). The read goes on, and its answer is kept for the next request.
+    /// </summary>
+    public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(14);
+
     private async Task<ActionResult<T>> Answer<T>(Func<Task<ActionResult<T>>> act)
     {
         try
         {
-            return await act();
+            return await act().WaitAsync(Deadline, TimeProvider.System);
+        }
+        catch (TimeoutException exception)
+        {
+            Write(exception, (HttpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? Request.Path.Value ?? "");
+            return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
         }
         catch (IdeasRequestException exception)
         {

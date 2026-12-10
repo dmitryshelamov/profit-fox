@@ -85,6 +85,9 @@ public sealed class AnswerMemory(TimeProvider time, int most = AnswerMemory.Defa
 
     private async Task<object?> Run<T>(Entry entry, TimeSpan keep, Func<Task<T>> read, Func<T, bool>? brief)
     {
+        // The read starts after the lock is left (review of group 11): the part of a read before its first wait — a client that
+        // blocks, a lock of its own — holds no other key, and no request of another pair waits for it.
+        await Task.Yield();
         try
         {
             T answer = await read();
