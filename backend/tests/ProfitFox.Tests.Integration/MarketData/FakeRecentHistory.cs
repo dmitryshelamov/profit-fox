@@ -101,17 +101,35 @@ internal static class FakeRecentHistory
 
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
             (decimal High, decimal Low, decimal Close)? prices = data.PricesAt?.Invoke(id, open, step);
-            candles.Add(new
-            {
-                openTime = Text(open),
-                open = 100.5m,
-                high = prices?.High ?? 101m,
-                low = prices?.Low ?? 100m,
-                close = prices?.Close ?? close,
-                volume,
-                turnover = volume * close,
-                buyVolume = volume * 0.48m
-            });
+            // A candle bigger than a minute with some minutes of unknown buys has no buyVolume and tells its known part
+            // (market-data v24); a service older than v24 tells no known part.
+            decimal sided = step == TimeSpan.FromMinutes(1) ? volume : volume * data.SidedShare;
+            decimal? buyVolume = sided == volume ? volume * 0.48m : null;
+            candles.Add(data.WithoutSidedVolumes
+                ? (object)new
+                {
+                    openTime = Text(open),
+                    open = 100.5m,
+                    high = prices?.High ?? 101m,
+                    low = prices?.Low ?? 100m,
+                    close = prices?.Close ?? close,
+                    volume,
+                    turnover = volume * close,
+                    buyVolume
+                }
+                : new
+                {
+                    openTime = Text(open),
+                    open = 100.5m,
+                    high = prices?.High ?? 101m,
+                    low = prices?.Low ?? 100m,
+                    close = prices?.Close ?? close,
+                    volume,
+                    turnover = volume * close,
+                    buyVolume,
+                    sidedVolume = sided,
+                    sidedBuyVolume = sided * 0.48m
+                });
         }
 
         if (run is { } last)

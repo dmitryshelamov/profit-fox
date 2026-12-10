@@ -57,6 +57,40 @@ public sealed class RestRecentHistoryTests
         Assert.That(read.Coverage!.Any(range => range.Contains(Midnight.AddMinutes(20), Midnight.AddMinutes(30))), Is.True);
     }
 
+    /// <summary>
+    ///     Change redesign-pair-page, group 12: from v24 the service tells for each candle the volume of its minutes whose buy
+    ///     volume is known and their buy volume; a candle with a minute of unknown buys has no buy volume of its own.
+    /// </summary>
+    [Test]
+    public async Task The_candles_come_with_the_volume_and_the_buys_of_their_minutes_whose_buys_are_known()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.SidedShare = 0.78m;
+        var history = new RestRecentHistory(server.Http);
+
+        RecentRead<HistoryCandle> read = await history.Candles("btc", TimeSpan.FromHours(1), Midnight, 2, CancellationToken.None);
+
+        HistoryCandle candle = read.Items[0];
+        Assert.That(candle.BuyVolume, Is.Null);
+        Assert.That(decimal.Parse(candle.SidedVolume!, System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(750m * 0.78m), "12.5 a minute over an hour, 78 % known");
+        Assert.That(decimal.Parse(candle.SidedBuyVolume!, System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(750m * 0.78m * 0.48m));
+    }
+
+    // Group 12: a service older than v24 tells no sided volumes, and the read has none.
+    [Test]
+    public async Task Candles_of_a_service_older_than_v24_have_no_sided_volumes()
+    {
+        await using MarketDataServer server = await MarketDataServer.Start();
+        server.Data.WithoutSidedVolumes = true;
+        var history = new RestRecentHistory(server.Http);
+
+        RecentRead<HistoryCandle> read = await history.Candles("btc", TimeSpan.FromHours(1), Midnight, 2, CancellationToken.None);
+
+        Assert.That(read.Items.Select(candle => candle.SidedVolume), Has.All.Null);
+        Assert.That(read.Items.Select(candle => candle.SidedBuyVolume), Has.All.Null);
+        Assert.That(read.Items[0].BuyVolume, Is.Not.Null);
+    }
+
     [Test]
     public async Task The_client_asks_for_an_aligned_window_with_from_and_to_and_without_a_limit()
     {

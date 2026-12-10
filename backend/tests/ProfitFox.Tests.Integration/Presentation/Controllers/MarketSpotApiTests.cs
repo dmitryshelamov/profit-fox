@@ -84,6 +84,23 @@ public sealed class MarketSpotApiTests
         Assert.That(answer.GetProperty("interest").EnumerateArray().Select(contract => contract.GetProperty("symbol").GetString()), Is.EqualTo(new[] { "BTCUSDT", "BTCPERP" }));
     }
 
+    // Change redesign-pair-page, group 12: candles of 5 minutes whose buys are known for 95 % of their volume and that have no
+    // buy volume of their own give the net buys of that part — before v24 the periods were empty.
+    [Test]
+    public async Task Candles_with_95_percent_of_their_buys_known_give_the_net_buys_of_that_part()
+    {
+        _market.Data.SidedShare = 0.95m;
+        await using BenchTestApplication api = Api();
+
+        JsonElement answer = await Answer(api, "BTCUSDT");
+
+        JsonElement[] fiveMinutes = [.. answer.GetProperty("periods").EnumerateArray().Skip(3).Take(3)];
+        double[] expected = [-0.04 * 0.95 * 48 * 62.5 * 100.25, -0.04 * 0.95 * 144 * 62.5 * 100.25, -0.04 * 0.95 * 288 * 62.5 * 100.25];
+        Assert.That(fiveMinutes.Select(period => period.GetProperty("spotNetBuys").ValueKind), Has.All.EqualTo(JsonValueKind.Number));
+        Assert.That(fiveMinutes.Select(period => period.GetProperty("spotNetBuys").GetDouble()), Is.EqualTo(expected).Within(1e-6));
+        Assert.That(fiveMinutes.Select(period => period.GetProperty("contractNetBuys").GetDouble()), Is.EqualTo(expected).Within(1e-6));
+    }
+
     // Task 9.6: the turnover of the contract of the tab is that of the header.
     [Test]
     public async Task The_turnover_of_the_contract_of_the_tab_is_that_of_the_header()

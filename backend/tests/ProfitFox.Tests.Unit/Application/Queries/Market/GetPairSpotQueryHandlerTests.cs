@@ -182,6 +182,47 @@ public sealed class GetPairSpotQueryHandlerTests
     }
 
     // Spec «Изменение чистых покупок»: the rule of 90 % holds for every period alone.
+    // Change redesign-pair-page, group 12: a candle bigger than a minute whose buys are unknown for some of its minutes
+    // (SOLUSDT, the hour of 2026-12-04 13:00: buyVolume null, 809 849.7 of 1 039 392.6 known) counts its known part — its
+    // price times twice the known buys less the known volume —, not scaled up to the whole candle.
+    [Test]
+    public async Task A_candle_bigger_than_a_minute_counts_the_part_of_its_volume_whose_buys_are_known()
+    {
+        var history = new SpotHistory { SpotTurnover = 1_000_000m, SpotBuyShare = 0.6m, KnownShare = 0.95m };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        decimal[] fives = [1, 3, 12, 48, 144, 288, 864, 2016, 8640, 25920, 105120];
+        Assert.That(spot!.Periods.Take(3).Select(period => period.SpotNetBuys), Is.EqualTo(fives.Take(3).Select(five => (decimal?)(five * 200_000m))).Within(0.01m), "the minutes are known whole");
+        Assert.That(spot.Periods.Skip(3).Select(period => period.SpotNetBuys), Is.EqualTo(fives.Skip(3).Select(five => (decimal?)(five * 190_000m))).Within(0.01m), "95 % of the volume, 20 % of it net bought");
+    }
+
+    // Group 12: the rule of 90 % holds for the known volume summed over the candles of the period.
+    [Test]
+    public async Task Candles_with_85_percent_of_their_volume_known_give_an_empty_value()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, KnownShare = 0.85m };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods.Take(3).Select(period => period.SpotNetBuys), Has.All.Not.Null);
+        Assert.That(spot.Periods.Skip(3).Select(period => period.SpotNetBuys), Has.All.Null);
+    }
+
+    // Group 12 (design.md): a service older than v24 tells no sided volumes — the net buys are empty, not zero buys, even
+    // where the whole candle has its buy volume.
+    [Test]
+    public async Task Candles_without_the_sided_volumes_give_empty_net_buys_not_zero()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, WithoutSided = true };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(spot!.Periods.Select(period => period.SpotNetBuys), Has.All.Null);
+        Assert.That(spot.Periods.Select(period => period.ContractNetBuys), Has.All.Null);
+        Assert.That(spot.SpotTurnover, Is.Not.Null, "the turnover does not need the buys");
+    }
+
     [Test]
     public async Task The_rule_of_90_percent_holds_for_every_period_alone()
     {
@@ -670,6 +711,13 @@ public sealed class GetPairSpotQueryHandlerTests
 
         public DateTimeOffset? BuyKnownSince { get; init; }
 
+        // The share of the volume of a candle bigger than a minute whose buys are known: under 1 the candle has no buy volume
+        // and tells its known part in the sided volumes (market-data v24).
+        public decimal KnownShare { get; init; } = 1;
+
+        // The candles come without the sided volumes, as from a service older than v24.
+        public bool WithoutSided { get; init; }
+
         public bool SpotLoading { get; set; }
 
         public bool MinutesLoading { get; init; }
@@ -728,6 +776,12 @@ public sealed class GetPairSpotQueryHandlerTests
                 decimal volume = turnover / price;
                 decimal share = BuyShareOf?.Invoke(instrumentId, open) ?? (spot ? SpotBuyShare : ContractBuyShare);
                 decimal? buy = spot && BuyKnownSince is { } since && open < since ? null : volume * share;
+                if (interval > TimeSpan.FromMinutes(1) && KnownShare < 1 && buy is not null)
+                {
+                    candles.Add(Candle(open, price, volume, null) with { Turnover = Text(turnover), SidedVolume = Text(volume * KnownShare), SidedBuyVolume = Text(volume * KnownShare * share) });
+                    continue;
+                }
+
                 candles.Add(Candle(open, price, volume, buy) with { Turnover = Text(turnover) });
             }
 
@@ -765,9 +819,11 @@ public sealed class GetPairSpotQueryHandlerTests
             throw new NotSupportedException();
         }
 
-        private static HistoryCandle Candle(DateTimeOffset open, decimal close, decimal volume, decimal? buy)
+        // A candle as the service tells it: a known buy volume is that of all its minutes, an unknown one of none of them.
+        private HistoryCandle Candle(DateTimeOffset open, decimal close, decimal volume, decimal? buy)
         {
-            return new HistoryCandle(open, Text(close), Text(close), Text(close), Text(close), Text(volume), Text(volume * close), buy is { } bought ? Text(bought) : null);
+            var candle = new HistoryCandle(open, Text(close), Text(close), Text(close), Text(close), Text(volume), Text(volume * close), buy is { } bought ? Text(bought) : null);
+            return WithoutSided ? candle : candle with { SidedVolume = buy is null ? "0" : Text(volume), SidedBuyVolume = buy is { } known ? Text(known) : "0" };
         }
 
         private static string Text(decimal value)

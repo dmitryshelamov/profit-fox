@@ -145,6 +145,18 @@ public sealed class FakeMarketData
     public Func<string, bool>? FailWhen { get; set; }
 
     /// <summary>
+    ///     The share of the volume of a candle bigger than a minute whose buys are known (market-data v24, change
+    ///     redesign-pair-page, group 12): under 1 the candle has no <c>buyVolume</c> and tells that share in
+    ///     <c>sidedVolume</c> and its buys in <c>sidedBuyVolume</c>.
+    /// </summary>
+    public decimal SidedShare { get; set; } = 1;
+
+    /// <summary>
+    ///     Whether the candles come without <c>sidedVolume</c> and <c>sidedBuyVolume</c>, as from a service older than v24.
+    /// </summary>
+    public bool WithoutSidedVolumes { get; set; }
+
+    /// <summary>
     ///     Whether the catalog of Bybit was answered once.
     /// </summary>
     public bool CatalogAnswered { get; set; }
