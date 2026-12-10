@@ -35,6 +35,9 @@ internal sealed class GetPairIndicatorsQueryHandler(
     private const int Hours = 721;
     private const int Days = 500;
     private const int InterestDays = 366;
+
+    // The trading days of a year of a share.
+    private const int ShareYear = 252;
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
     private static readonly TimeSpan Day = TimeSpan.FromDays(1);
 
@@ -109,11 +112,12 @@ internal sealed class GetPairIndicatorsQueryHandler(
             Average(sma200, price),
             IndicatorsNow.Order(price, sma50, sma200),
             against,
-            IndicatorsNow.Volatility(read.Days),
+            // A share has trading days only: a year of 252 (review of group 11).
+            IndicatorsNow.Volatility(read.Days, share ? ShareYear : 365),
             interest is null ? null : IndicatorsNow.InterestPlace(interest))
         {
             Partial = partial,
-            RsiPlace = IndicatorsNow.Place(IndicatorsNow.RsiSeries(dayCloses)),
+            RsiPlace = IndicatorsNow.Place(IndicatorsNow.RsiSeries(dayCloses), share ? ShareYear : 365),
             BtcVolatility = btc is { } days ? IndicatorsNow.Volatility(days.Days) : null
         };
     }

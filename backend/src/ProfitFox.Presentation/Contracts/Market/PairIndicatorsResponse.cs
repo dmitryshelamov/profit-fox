@@ -37,9 +37,10 @@ public sealed record PairIndicatorsResponse(
 }
 
 /// <summary>
-///     The share of the daily values of RSI of the year below the current one, a fraction, and how many values the year has.
+///     The share of the daily values of RSI of the days before below the current one, a fraction, how many such days there
+///     were and how many make a year: 365, 252 trading days for a share.
 /// </summary>
-public sealed record RsiPlaceResponse(double Share, int Days);
+public sealed record RsiPlaceResponse(double Share, int Days, int Year);
 
 /// <summary>
 ///     A key level: its price, its distance from the price, a fraction, and what it is — <c>high</c> or <c>low</c> of 1, 7

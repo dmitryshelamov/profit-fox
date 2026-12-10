@@ -182,7 +182,7 @@ public static class MarketResponses
             (double?)indicators.Volatility,
             (double?)indicators.InterestPlace)
         {
-            RsiPlace = indicators.RsiPlace is { } place ? new RsiPlaceResponse((double)place.Share, place.Days) : null,
+            RsiPlace = indicators.RsiPlace is { } place ? new RsiPlaceResponse((double)place.Share, place.Days, place.Year) : null,
             BtcVolatility = (double?)indicators.BtcVolatility
         };
     }
