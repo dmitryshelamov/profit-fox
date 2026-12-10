@@ -134,9 +134,10 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That(funding!.NextPayment, Is.EqualTo(Now.AddHours(6)));
     }
 
-    // Scenarios «Тридцать дней» and «Короткая история» of «Годовая ставка».
+    // Scenarios «Тридцать дней» and «Короткая история» of «Годовая ставка»: the tab counts the rate of a year from the sum and
+    // the days covered (review of group 11: the answer has no rate of a year of its own).
     [Test]
-    public async Task The_rate_of_a_year_is_that_of_30_days_times_365_over_30_and_none_for_a_shorter_history()
+    public async Task The_sum_of_30_days_and_the_days_a_shorter_history_covers()
     {
         var full = new FundingHistory(Every(Now.AddDays(-90), 0.0001m));
         var young = new FundingHistory(Every(Now.AddDays(-12).AddHours(-2), 0.0001m));
@@ -145,23 +146,20 @@ public sealed class GetPairFundingQueryHandlerTests
         PairFundingInternal? none = await Handler(young).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
 
         Assert.That(year!.Periods[2].Sum, Is.EqualTo(0.009m));
-        Assert.That(year.Annual, Is.EqualTo(0.009m * 365 / 30));
-        Assert.That(none!.Annual, Is.Null);
-        Assert.That(none.Periods[2].CoveredDays, Is.EqualTo(12));
+        Assert.That(year.Periods[2].CoveredDays, Is.EqualTo(30));
+        Assert.That(none!.Periods[2].CoveredDays, Is.EqualTo(12));
     }
 
-    // Review of group 7: the days covered are whole days the history reaches, rounded down — 29 days and 13 hours are 29,
-    // so a history shorter than 30 days has no rate of a year; the rate of a year needs the first payment 30 days ago.
-    [TestCase(29.5, 29, false)]
-    [TestCase(30, 30, true)]
-    public async Task The_days_covered_are_rounded_down_and_the_rate_of_a_year_needs_30_days(double age, int days, bool annual)
+    // Review of group 7: the days covered are whole days the history reaches, rounded down — 29 days and 13 hours are 29.
+    [TestCase(29.5, 29)]
+    [TestCase(30, 30)]
+    public async Task The_days_covered_are_rounded_down(double age, int days)
     {
         var history = new FundingHistory([Payment(Now.AddDays(-age), 0.0001m), Payment(Now.AddDays(-1).AddHours(2), 0.0001m)]);
 
         PairFundingInternal? funding = await Handler(history).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
 
         Assert.That(funding!.Periods[2].CoveredDays, Is.EqualTo(days));
-        Assert.That(funding.Annual is not null, Is.EqualTo(annual));
     }
 
     [Test]
@@ -181,7 +179,6 @@ public sealed class GetPairFundingQueryHandlerTests
         PairFundingInternal? funding = await Handler(new FundingHistory([])).Handle(new GetPairFundingQuery("SOLUSDT"), CancellationToken.None);
 
         Assert.That(funding!.Periods.Select(period => (period.Count, period.CoveredDays)), Is.All.EqualTo((0, 0)));
-        Assert.That(funding.Annual, Is.Null);
     }
 
     [Test]
@@ -396,6 +393,47 @@ public sealed class GetPairFundingQueryHandlerTests
 
         Assert.That(page!.Items[0].Price, Is.EqualTo(250.5m));
         Assert.That(page.Items[1].Price, Is.EqualTo(OpenOf(payment.AddHours(-8))));
+        // Review of group 11: one candle of a minute, the first of the hour, is read.
+        Assert.That(history.Reads.Single(read => read.Kind == "candles-1m"), Is.EqualTo(("candles-1m", payment, payment.AddMinutes(1))));
+    }
+
+    // Review of group 11, scenario «Свечи цены не пришли»: the candles of the prices that fail or load leave dashes in the
+    // column «Цена», and the table comes.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Candles_of_the_prices_that_fail_or_load_leave_dashes_and_the_table_comes(bool fails)
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-20), 0.0001m))
+        {
+            CandlesFailure = fails ? new HistoryUnavailableException("the fake service failed") : null,
+            CandlesLoading = !fails
+        };
+
+        PairFundingPaymentsInternal? page = await PaymentsHandler(history).Handle(new GetPairFundingPaymentsQuery("SOLUSDT", 1), CancellationToken.None);
+
+        Assert.That(page!.Loading, Is.False);
+        Assert.That(page.Items, Has.Count.EqualTo(50));
+        Assert.That(page.Items.Select(item => item.Price), Is.All.Null);
+        Assert.That(page.Items[0].Accumulated7d, Is.EqualTo(0.0021m));
+    }
+
+    // Review of group 11: the payments of a page of the chart that fail or load leave the line without dots.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Payments_of_a_page_of_the_chart_that_fail_or_load_leave_the_line_without_dots(bool fails)
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-3), 0.0001m))
+        {
+            Failure = fails ? new HistoryUnavailableException("the fake service failed") : null,
+            Loading = !fails,
+            Rates = [new FundingRatePoint(Now.AddHours(-2), 0.0001m)]
+        };
+
+        PairChartFundingRateInternal? chart = await ChartHandler(history, new FakeTimeProvider(Now)).Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", null), CancellationToken.None);
+
+        Assert.That(chart!.Loading, Is.False);
+        Assert.That(chart.Points, Has.Count.EqualTo(1));
+        Assert.That(chart.Payments, Is.Empty);
     }
 
     // Scenario «Ставка растёт к выплате»: the last point of every candle, the current one of the first page too.
@@ -551,6 +589,10 @@ public sealed class GetPairFundingQueryHandlerTests
 
         public IReadOnlyList<HistoryCandle> MinuteCandles { get; init; } = [];
 
+        public Exception? CandlesFailure { get; init; }
+
+        public bool CandlesLoading { get; init; }
+
         public Exception? Failure { get; set; }
 
         public bool Loading { get; init; }
@@ -591,6 +633,16 @@ public sealed class GetPairFundingQueryHandlerTests
         public Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
         {
             Reads.Add(($"candles-{(interval == TimeSpan.FromHours(1) ? "1h" : interval == TimeSpan.FromMinutes(1) ? "1m" : interval.ToString())}", before - (interval * limit), before));
+            if (CandlesFailure is not null)
+            {
+                throw CandlesFailure;
+            }
+
+            if (CandlesLoading)
+            {
+                return Task.FromResult(RecentRead<HistoryCandle>.StillLoading);
+            }
+
             IReadOnlyList<HistoryCandle> candles = interval == TimeSpan.FromHours(1) ? HourCandles : interval == TimeSpan.FromMinutes(1) ? MinuteCandles : [];
             return Task.FromResult(new RecentRead<HistoryCandle>(Loading: false, [.. candles.Where(candle => candle.OpenTime + interval <= before).OrderBy(candle => candle.OpenTime).TakeLast(limit)]));
         }

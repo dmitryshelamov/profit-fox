@@ -66,7 +66,8 @@ public sealed class MarketFundingApiTests
         Assert.That(periods[2].GetProperty("coveredDays").GetInt32(), Is.EqualTo(30));
         // The history of the fake starts on 2026-01-05: the year covers 329 days.
         Assert.That(periods[3].GetProperty("coveredDays").GetInt32(), Is.EqualTo(329));
-        Assert.That(answer.GetProperty("annual").GetDouble(), Is.EqualTo(periods[2].GetProperty("sum").GetDouble() * 365 / 30).Within(1e-12));
+        // Review of group 11: the tab counts the rate of a year; the answer has none.
+        Assert.That(answer.TryGetProperty("annual", out _), Is.False);
     }
 
     // Spec «Таблица выплат» over the API.
