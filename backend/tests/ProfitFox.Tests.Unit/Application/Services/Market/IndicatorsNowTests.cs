@@ -220,39 +220,61 @@ public sealed class IndicatorsNowTests
         Assert.That(Math.Round(volatility!.Value * 100), Is.EqualTo(74m));
     }
 
-    // Scenario «RSI дня высоко»: over 339 of the 365 values of the year.
+    // Scenario «RSI дня высоко» (review of group 11): over 340 of the 365 values of the days before, the current one not
+    // among them.
     [Test]
-    public void A_value_over_339_of_365_is_over_93_percent_of_the_year()
+    public void A_value_over_340_of_the_365_days_before_is_over_93_percent_of_the_year()
     {
-        List<decimal> values = [.. Enumerable.Range(0, 400).Select(index => index < 400 - 365 ? 90m : 0m)];
-        for (int index = 400 - 365; index < 400 - 365 + 339; index++)
-        {
-            values[index] = 40m;
-        }
-
-        for (int index = 400 - 365 + 339; index < 399; index++)
-        {
-            values[index] = 70m;
-        }
-
+        List<decimal> values = [.. Enumerable.Range(0, 400).Select(index => index < 400 - 366 ? 90m : index < 400 - 366 + 340 ? 40m : 70m)];
         values[^1] = 62.8m;
 
         RsiPlace? place = IndicatorsNow.Place(values);
 
-        Assert.That(place, Is.EqualTo(new RsiPlace(339m / 365, 365)));
-        Assert.That(Math.Round(place!.Share * 100), Is.EqualTo(93m));
+        Assert.That(place, Is.EqualTo(new RsiPlace(340m / 365, 365, 365)));
+        Assert.That(Math.Floor(place!.Share * 100), Is.EqualTo(93m));
     }
 
-    // Scenarios «RSI за неполный год» and «RSI меньше месяца».
+    // Scenario «Максимум года»: over all the days before is a share of one, not over 100 % with the current one counted.
+    [Test]
+    public void A_value_over_all_the_days_before_is_a_share_of_one()
+    {
+        List<decimal> values = [.. Enumerable.Range(0, 366).Select(index => (decimal)index)];
+
+        Assert.That(IndicatorsNow.Place(values), Is.EqualTo(new RsiPlace(1m, 365, 365)));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 366).Select(index => (decimal)(366 - index))]), Is.EqualTo(new RsiPlace(0m, 365, 365)));
+    }
+
+    // Scenarios «RSI за неполный год» and «RSI меньше месяца»: the days before the current one are counted.
     [Test]
     public void A_short_history_tells_its_days_and_one_shorter_than_30_has_no_place()
     {
-        List<decimal> young = [.. Enumerable.Range(0, 120).Select(index => index < 96 ? 10m : 90m)];
+        List<decimal> young = [.. Enumerable.Range(0, 121).Select(index => index < 96 ? 10m : 90m)];
         young[^1] = 50m;
 
-        Assert.That(IndicatorsNow.Place(young), Is.EqualTo(new RsiPlace(96m / 120, 120)));
-        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 29).Select(index => (decimal)index)]), Is.Null);
-        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 30).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(29m / 30, 30)));
+        Assert.That(IndicatorsNow.Place(young), Is.EqualTo(new RsiPlace(96m / 120, 120, 365)));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 30).Select(index => (decimal)index)]), Is.Null, "29 days before");
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 31).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(1m, 30, 365)));
+    }
+
+    // Scenario «Год акции»: a year of a share is 252 trading days.
+    [Test]
+    public void The_year_of_a_share_is_252_trading_days()
+    {
+        List<decimal> values = [.. Enumerable.Range(0, 301).Select(index => index < 301 - 253 ? 90m : index < 301 - 253 + 126 ? 10m : 90m)];
+        values[^1] = 50m;
+
+        Assert.That(IndicatorsNow.Place(values, 252), Is.EqualTo(new RsiPlace(126m / 252, 252, 252)));
+    }
+
+    // Scenario «Волатильность акции»: a deviation of 2 % a trading day is 32 % a year by √252.
+    [Test]
+    public void The_volatility_of_a_share_is_by_the_root_of_252()
+    {
+        decimal[] moves = [.. Enumerable.Range(0, 60).Select(index => index % 2 == 0 ? 0.02m : -0.02m)];
+
+        decimal? volatility = IndicatorsNow.Volatility(Walk(moves, 1, Day), 252);
+
+        Assert.That(Math.Round(volatility!.Value * 100), Is.EqualTo(32m));
     }
 
     // The daily RSI of every closed day the period allows, the last one that of the block.

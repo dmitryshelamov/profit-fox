@@ -118,7 +118,8 @@ public sealed class GetPairIndicatorsQueryHandlerTests
         Assert.That(indicators!.AgainstBtc, Is.Null);
         Assert.That(indicators.InterestPlace, Is.Null);
         Assert.That(indicators.BtcVolatility, Is.Null);
-        Assert.That(indicators.RsiPlace, Is.Not.Null);
+        Assert.That(indicators.RsiPlace!.Year, Is.EqualTo(252), "a year of a share is 252 trading days");
+        Assert.That(indicators.Volatility, Is.Not.Null);
         Assert.That(indicators.Rsi[0].Value, Is.Not.Null);
         Assert.That(history.Asked, Is.EquivalentTo(new[] { ("SBER-id", "share 1h", 721), ("SBER-id", "share 1d", 500) }));
     }
