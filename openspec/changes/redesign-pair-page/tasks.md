@@ -295,9 +295,13 @@
 
 ## 10. Проверка релизной ветки
 
-- [ ] 10.1 `dotnet test backend`, `npm run typecheck`, `npm run lint`, `npm run test`, `npm run format:check` на
+- [x] 10.1 `dotnet test backend`, `npm run typecheck`, `npm run lint`, `npm run test`, `npm run format:check` на
   `release/pair-page` после вливания `main`. Проверка: все зелёные, вывод записан в описании PR релиза.
-- [ ] 10.2 `openspec validate redesign-pair-page --strict`. Проверка: «is valid».
+  - 2026-12-10: `release/pair-page` перемотана на `a6789676` (группы 1–9, 11, 12 одной цепочкой; `main` `e63fcbfe`
+    внутри, расхождений нет). Бэкенд: Unit 1846 из 1846, Integration 1756 из 1756 (7 мин 37 с). Фронтенд: typecheck, lint
+    и Prettier чистые, 53 файла, 1204 теста из 1204. PR релиза ещё нет: числа перенести в его описание.
+- [x] 10.2 `openspec validate redesign-pair-page --strict`. Проверка: «is valid».
+  - 2026-12-10: «Change 'redesign-pair-page' is valid» на `a6789676`.
 - [x] 10.3 Просмотр на локальном стенде против сервиса данных: страницы `BTCUSDT`, `SOLUSDT`, пары без спота и акции
   `SBER` на 1440 и 1024 px, все вкладки, все шаблоны, восемь панелей, смена таймфрейма, прокрутка на 2000 свечей назад.
   Проверка: снимки страниц рядом с макетами 34, 36, 38, 40, 41, 42 приложены к PR релиза, расхождения перечислены.
