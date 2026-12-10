@@ -23,4 +23,10 @@ public sealed record PairChartFundingRateInternal(TimeSpan Timeframe, bool Loadi
     ///     фандинга»: the dots of the payments).
     /// </summary>
     public IReadOnlyList<DateTimeOffset> Payments { get; init; } = [];
+
+    /// <summary>
+    ///     Whether the payments failed or still load: the line has no dots, and the answer is kept as briefly as a failure
+    ///     (closing review of group 11).
+    /// </summary>
+    public bool Partial { get; init; }
 }

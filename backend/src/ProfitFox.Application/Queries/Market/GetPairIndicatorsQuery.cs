@@ -44,6 +44,12 @@ public sealed record PairIndicatorsInternal(
     ///     share.
     /// </summary>
     public decimal? BtcVolatility { get; init; }
+
+    /// <summary>
+    ///     The days of a year of the volatility and of the place of RSI: 365, 252 trading days for a share (closing review of
+    ///     group 11: the page takes its captions from here, not from the answer of the pair that may still load).
+    /// </summary>
+    public int YearDays { get; init; } = 365;
 }
 
 /// <summary>

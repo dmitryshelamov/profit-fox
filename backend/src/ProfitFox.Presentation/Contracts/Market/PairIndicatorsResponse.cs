@@ -34,13 +34,24 @@ public sealed record PairIndicatorsResponse(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public double? BtcVolatility { get; init; }
+
+    /// <summary>
+    ///     The days of a year of the volatility and of the place of RSI: 365, 252 trading days for a share.
+    /// </summary>
+    public int YearDays { get; init; } = 365;
 }
 
 /// <summary>
 ///     The share of the daily values of RSI of the days before below the current one, a fraction, how many such days there
 ///     were and how many make a year: 365, 252 trading days for a share.
 /// </summary>
-public sealed record RsiPlaceResponse(double Share, int Days, int Year);
+public sealed record RsiPlaceResponse(double Share, int Days, int Year)
+{
+    /// <summary>
+    ///     The whole percent of the share, rounded down by whole numbers on the server.
+    /// </summary>
+    public int Percent { get; init; }
+}
 
 /// <summary>
 ///     A key level: its price, its distance from the price, a fraction, and what it is — <c>high</c> or <c>low</c> of 1, 7

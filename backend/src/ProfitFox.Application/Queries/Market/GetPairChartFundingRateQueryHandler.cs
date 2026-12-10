@@ -45,7 +45,7 @@ internal sealed class GetPairChartFundingRateQueryHandler(ChartPairs pairs, IRec
             $"funding-rate-chart:{pair.Id}:{timeframe.Ticks}:{end}",
             GetPairFundingQueryHandler.Keep,
             () => Read(pair, request.Symbol, timeframe, request.Before),
-            answer => answer.Loading,
+            answer => answer.Loading || answer.Partial,
             cancellationToken);
     }
 
@@ -75,7 +75,8 @@ internal sealed class GetPairChartFundingRateQueryHandler(ChartPairs pairs, IRec
             ? new PairChartFundingRateInternal(timeframe, Loading: true, [])
             : new PairChartFundingRateInternal(timeframe, Loading: false, [.. read.Items.OrderBy(point => point.Time)])
             {
-                Payments = [.. payments.Items.Select(payment => Floor(payment.Time, timeframe)).Distinct().Order()]
+                Payments = [.. payments.Items.Select(payment => Floor(payment.Time, timeframe)).Distinct().Order()],
+                Partial = payments.Loading
             };
     }
 
@@ -87,7 +88,7 @@ internal sealed class GetPairChartFundingRateQueryHandler(ChartPairs pairs, IRec
         }
         catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException)
         {
-            return new RecentRead<HistoryPayment>(Loading: false, []);
+            return RecentRead<HistoryPayment>.StillLoading;
         }
     }
 

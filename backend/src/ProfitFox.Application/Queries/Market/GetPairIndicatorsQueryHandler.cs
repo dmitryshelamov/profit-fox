@@ -118,7 +118,8 @@ internal sealed class GetPairIndicatorsQueryHandler(
         {
             Partial = partial,
             RsiPlace = IndicatorsNow.Place(IndicatorsNow.RsiSeries(dayCloses), share ? ShareYear : 365),
-            BtcVolatility = btc is { } days ? IndicatorsNow.Volatility(days.Days) : null
+            BtcVolatility = btc is { } days ? IndicatorsNow.Volatility(days.Days) : null,
+            YearDays = share ? ShareYear : 365
         };
     }
 
@@ -139,7 +140,18 @@ internal sealed class GetPairIndicatorsQueryHandler(
             return null;
         }
 
-        TradingCalendar calendar = await calendars.Get(Exchange.TInvest, CancellationToken.None);
+        // The calendar under the limit of the page (closing review of group 11): one that hangs or fails gives an answer that
+        // loads, as the other reads of the indicators.
+        TradingCalendar calendar;
+        try
+        {
+            calendar = await steps.Run("indicators-calendar", async token => await calendars.Get(Exchange.TInvest, token), CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException)
+        {
+            return null;
+        }
+
         Task<RecentRead<HistoryCandle>> hours = Within(steps, "indicators-1h", token => history.ShareCandles(share.Id, calendar, Hour, now, Hours, token));
         Task<RecentRead<HistoryCandle>> days = Within(steps, "indicators-1d", token => history.ShareCandles(share.Id, calendar, Day, now, Days, token));
         await Task.WhenAll(hours, days);

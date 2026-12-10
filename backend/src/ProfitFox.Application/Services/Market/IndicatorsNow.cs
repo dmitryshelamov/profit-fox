@@ -45,7 +45,14 @@ public enum SmaOrder
 ///     fraction — one over all of them, zero over none —, how many such days there were and how many make a year: 365, 252
 ///     trading days for a share.
 /// </summary>
-public sealed record RsiPlace(decimal Share, int Days, int Year);
+public sealed record RsiPlace(decimal Share, int Days, int Year)
+{
+    /// <summary>
+    ///     The whole percent of the share, rounded down by whole numbers (closing review of group 11: the double of the
+    ///     browser floored 29 of 100 to 28).
+    /// </summary>
+    public int Percent { get; init; }
+}
 
 /// <summary>
 ///     The key levels and «Индикаторы сейчас» of a pair counted from its candles (change redesign-pair-page, spec
@@ -173,7 +180,8 @@ public static class IndicatorsNow
 
         decimal current = values[^1];
         IReadOnlyList<decimal> before = [.. values.Take(values.Count - 1).TakeLast(year)];
-        return before.Count < 30 ? null : new RsiPlace((decimal)before.Count(value => value < current) / before.Count, before.Count, year);
+        int below = before.Count(value => value < current);
+        return before.Count < 30 ? null : new RsiPlace((decimal)below / before.Count, before.Count, year) { Percent = below * 100 / before.Count };
     }
 
     /// <summary>
