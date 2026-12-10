@@ -233,6 +233,40 @@ public sealed class GetPairSpotQueryHandlerTests
         Assert.That(spot!.Periods.Select(period => period.ContractNetBuys), Has.All.Not.Null);
     }
 
+    // Closing review of group 11: the service tells as covered the whole window it synced, from before the listing of a young
+    // pair (CLEARUSDT on 2026-12-10: 20 daily candles, covered a year) — the coverage counts from the first candle.
+    [Test]
+    public async Task A_young_spot_is_covered_from_its_first_candle_whatever_the_service_says()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, SpotSince = Now.AddDays(-10), CoverWhole = true };
+
+        PairSpotInternal? spot = await Handler(history).Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        SpotPeriodInternal Period(int minutes) => spot!.Periods.Single(period => period.Minutes == minutes);
+        Assert.That(Period(10080).SpotNetBuys, Is.Not.Null);
+        Assert.That(Period(10080).SpotChange, Is.Null);
+        Assert.That(new[] { 43200, 129600, 525600 }.Select(minutes => Period(minutes).SpotNetBuys), Has.All.Null);
+        Assert.That(spot!.Periods.Select(period => period.ContractNetBuys), Has.All.Not.Null);
+    }
+
+    // Closing review of group 11: a read kept from a minute before ends a minute earlier than the periods of now — it is not
+    // kept past the end of its candle, or «5 минут» would hold 4 minutes and «15 минут» 14.
+    [Test]
+    public async Task A_read_kept_from_a_minute_before_is_read_again_when_its_candle_closed()
+    {
+        var history = new SpotHistory { SpotBuyShare = 0.6m, FailHours = true };
+        var clock = new FakeTimeProvider(Now);
+        GetPairSpotQueryHandler handler = Handler(history, clock: clock);
+
+        await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+        history.FailHours = false;
+        clock.Advance(TimeSpan.FromSeconds(56));
+        PairSpotInternal? later = await handler.Handle(new GetPairSpotQuery("SOLUSDT"), CancellationToken.None);
+
+        Assert.That(later!.Periods[0].SpotNetBuys, Is.EqualTo(5 * 40_000m).Within(0.01m), "five minutes of 200 000 bought by 60 %");
+        Assert.That(later.Periods[1].SpotChange, Is.EqualTo(0m), "15 minutes against 15");
+    }
+
     // Review of group 11, scenario «Прошлый период около нуля»: a period before under 1 % of its turnover gives no change.
     [Test]
     public async Task A_period_before_under_1_percent_of_its_turnover_gives_no_change()
@@ -623,6 +657,9 @@ public sealed class GetPairSpotQueryHandlerTests
         // The spot has no candles before this time: a young spot pair.
         public DateTimeOffset? SpotSince { get; init; }
 
+        // The service tells the whole window read as covered, as the real one does for a young pair.
+        public bool CoverWhole { get; init; }
+
         public bool HoursLoading { get; init; }
 
         public Dictionary<string, List<(DateTimeOffset Open, decimal Close)>> Minutes { get; } = [];
@@ -694,7 +731,8 @@ public sealed class GetPairSpotQueryHandlerTests
                 candles.Add(Candle(open, price, volume, buy) with { Turnover = Text(turnover) });
             }
 
-            return Task.FromResult(new RecentRead<HistoryCandle>(false, candles));
+            var read = new RecentRead<HistoryCandle>(false, candles);
+            return Task.FromResult(CoverWhole ? read with { Coverage = [new TimeRange(end - (limit * interval), end)] } : read);
         }
 
         public Task<RecentRead<OpenInterestPoint>> OpenInterest(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
