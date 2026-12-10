@@ -38,8 +38,9 @@ function rsiMark(value: Value): readonly [string, string] {
 }
 
 /**
- * The place of the daily RSI in its year (spec «Место дневного RSI за год»): «выше 93 % значений за год», «за 120 д» for a
- * shorter history; nothing without it.
+ * The place of the daily RSI among the days before it (spec «Место дневного RSI за год», review of group 11): «выше 93 %
+ * значений за год» rounded down, «максимум за год» over all of them, «минимум за год» over none; «за 120 д» for a history
+ * shorter than a year — 365 days, 252 trading days of a share; nothing without it.
  */
 function placeText(place: PairIndicators['rsiPlace']): string | undefined {
   if (place == null) {
@@ -47,7 +48,13 @@ function placeText(place: PairIndicators['rsiPlace']): string | undefined {
   }
 
   const days = Number(place.days);
-  return `выше ${Math.round(Number(place.share) * 100)} % значений ${days >= 365 ? 'за год' : `за ${days} д`}`;
+  const term = days >= Number(place.year) ? 'за год' : `за ${days} д`;
+  const share = Number(place.share);
+  return share >= 1
+    ? `максимум ${term}`
+    : share <= 0
+      ? `минимум ${term}`
+      : `выше ${Math.floor(share * 100)} % значений ${term}`;
 }
 
 /** A rate of a year in whole percent: `74 %`. */
@@ -92,7 +99,14 @@ function Part({ title, children }: { readonly title: string; readonly children: 
  * BTC under it. The daily RSI has its place in its year under it (change redesign-pair-page, task 11.15). An empty value is
  * a dash.
  */
-export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicators }) {
+export function IndicatorsNow({
+  indicators,
+  share = false,
+}: {
+  readonly indicators: PairIndicators;
+  /** A share of MOEX: its volatility is of 30 trading days (review of group 11). */
+  readonly share?: boolean;
+}) {
   const order = none(indicators.order) ? undefined : orders[indicators.order];
   const btc = indicators.againstBtc ?? null;
   const against = (value: Value) =>
@@ -155,7 +169,7 @@ export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicat
       )}
       <Part title="Волатильность">
         <Row
-          caption="30 дней, годовых"
+          caption={share ? '30 торговых дней, годовых' : '30 дней, годовых'}
           value={yearPercent(indicators.volatility)}
           {...(none(indicators.btcVolatility)
             ? {}

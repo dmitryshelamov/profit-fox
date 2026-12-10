@@ -69,7 +69,9 @@ export function PairColumn({
         ) : undefined}
       </ColumnBlock>
       <ColumnBlock title="Индикаторы сейчас">
-        {ready && ready.rsi.length > 0 ? <IndicatorsNow indicators={ready} /> : undefined}
+        {ready && ready.rsi.length > 0 ? (
+          <IndicatorsNow indicators={ready} share={pair?.exchange === 'tinvest'} />
+        ) : undefined}
       </ColumnBlock>
     </aside>
   );
