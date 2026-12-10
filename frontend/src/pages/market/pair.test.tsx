@@ -3823,7 +3823,7 @@ function indicatorsOf(overrides: Record<string, unknown> = {}) {
     // A rate of a year (change redesign-pair-page, task 11.13): a deviation of 3.87 % a day, and that of BTC.
     volatility: 0.7394,
     btcVolatility: 0.41,
-    rsiPlace: { share: 339 / 365, days: 365 },
+    rsiPlace: { share: 340 / 365, days: 365, year: 365 },
     interestPlace: 0.94,
     ...overrides,
   };
@@ -3951,7 +3951,7 @@ describe('the key levels and the indicators now of a pair', () => {
 
   // Scenarios «RSI за неполный год» and «RSI меньше месяца»: the place of the daily RSI by the days it is counted over.
   it('writes over how many days the place of the daily RSI is counted, and nothing without it', async () => {
-    withIndicators(indicatorsOf({ rsiPlace: { share: 0.8, days: 120 } }));
+    withIndicators(indicatorsOf({ rsiPlace: { share: 0.8, days: 120, year: 365 } }));
     const { unmount } = renderApp('/market/SOLUSDT');
 
     await waitFor(() =>
@@ -3973,6 +3973,18 @@ describe('the key levels and the indicators now of a pair', () => {
     );
     renderApp('/market/SOLUSDT');
     await waitFor(() => expect(row('RSI 1D')).toEqual(['RSI 1D', '55.0', 'нейтрально']));
+  });
+
+  // Review of group 11, scenario «Максимум года»: over all the days before, under none, and the percent rounded down.
+  it.each([
+    [1, 'перепродан · максимум за год'],
+    [0, 'перепродан · минимум за год'],
+    [0.9299, 'перепродан · выше 92 % значений за год'],
+  ])('writes the place %s of the daily RSI as «%s»', async (place, words) => {
+    withIndicators(indicatorsOf({ rsiPlace: { share: place, days: 365, year: 365 } }));
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() => expect(row('RSI 1D')).toEqual(['RSI 1D', '28.4', words]));
   });
 
   // Scenario «Страница BTC».
@@ -4025,6 +4037,7 @@ describe('the key levels and the indicators now of a pair', () => {
             againstBtc: null,
             interestPlace: null,
             btcVolatility: null,
+            rsiPlace: { share: 0.5, days: 252, year: 252 },
           }),
         ),
     });
@@ -4033,7 +4046,9 @@ describe('the key levels and the indicators now of a pair', () => {
     await waitFor(() => expect(levelRows()).toHaveLength(7));
     expect(row('RSI 1h')?.[1]).toBe('74.2');
     expect(row('SMA 50')?.[1]).toBe('+7.9 %');
-    expect(row('30 дней, годовых')).toEqual(['30 дней, годовых', '74 %', '']);
+    // Review of group 11, scenarios «Волатильность акции» and «Год акции»: 30 trading days, a year of 252 of them.
+    expect(row('30 торговых дней, годовых')).toEqual(['30 торговых дней, годовых', '74 %', '']);
+    expect(row('RSI 1D')?.[2]).toBe('перепродан · выше 50 % значений за год');
     expect(indicatorRows().map((item) => item[0])).not.toContain('К BTC за 7 д');
   });
 
