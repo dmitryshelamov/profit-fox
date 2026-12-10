@@ -11,8 +11,7 @@ public sealed record GetPairFundingQuery(string Symbol) : IRequest<PairFundingIn
 /// <summary>
 ///     The rate of the next payment, a fraction, null without a snapshot of the pair; the time of the next payment and the
 ///     step of the payments, null with fewer than two payments known; the sums of the rates of the payments of 1, 7, 30 and
-///     365 days; the rate of a year — the sum of 30 days times 365 / 30, null for a history shorter than 30 days;
-///     <see cref="Loading" /> while the service loads the payments. A share of MOEX has nothing. Null for a pair outside the
+///     365 days (the tab counts the rates of a year from them, review of group 11); <see cref="Loading" /> while the service loads the payments. A share of MOEX has nothing. Null for a pair outside the
 ///     set.
 /// </summary>
 public sealed record PairFundingInternal(
@@ -20,8 +19,7 @@ public sealed record PairFundingInternal(
     decimal? Rate,
     DateTimeOffset? NextPayment,
     TimeSpan? Step,
-    IReadOnlyList<FundingPeriodInternal> Periods,
-    decimal? Annual)
+    IReadOnlyList<FundingPeriodInternal> Periods)
 {
     /// <summary>
     ///     The payments of the last 30 days, oldest first, with the sums of the 7 days up to each (spec «График выплат»).

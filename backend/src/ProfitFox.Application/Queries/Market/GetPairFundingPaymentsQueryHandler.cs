@@ -45,7 +45,7 @@ internal sealed class GetPairFundingPaymentsQueryHandler(ChartPairs pairs, IRece
             return new PairFundingPaymentsInternal(Loading: false, page, [], HasMore: false);
         }
 
-        return await memory.Get($"funding-payments:{pair.Id}:{page}", GetPairFundingQueryHandler.Keep, () => Read(pair, request.Symbol, page), answer => answer.Loading, cancellationToken);
+        return await memory.Get($"funding-payments:{pair.Id}:{page}", GetPairFundingQueryHandler.Keep, () => Read(pair, request.Symbol, page), answer => answer.Loading || answer.Partial, cancellationToken);
     }
 
     private async Task<PairFundingPaymentsInternal> Read(Instrument pair, string symbol, int page)
@@ -84,14 +84,10 @@ internal sealed class GetPairFundingPaymentsQueryHandler(ChartPairs pairs, IRece
                 return new PairFundingPaymentsInternal(Loading: false, page, [], HasMore: false);
             }
 
+            // The candles of the prices are a helper read (review of group 11): failing or loading they leave dashes in «Цена».
             Dictionary<DateTimeOffset, decimal>? prices = await Prices(pair, steps, payments[first + count - 1].Time, payments[first].Time, now);
-            if (prices is null)
-            {
-                return new PairFundingPaymentsInternal(Loading: true, page, [], HasMore: false);
-            }
-
-            IReadOnlyList<FundingPaymentRowInternal> items = [.. Enumerable.Range(first, count).Select(index => Row(payments, index, prices))];
-            return new PairFundingPaymentsInternal(Loading: false, page, items, HasMore: payments.Count > page * PageSize);
+            IReadOnlyList<FundingPaymentRowInternal> items = [.. Enumerable.Range(first, count).Select(index => Row(payments, index, prices ?? []))];
+            return new PairFundingPaymentsInternal(Loading: false, page, items, HasMore: payments.Count > page * PageSize) { Partial = prices is null };
         }
         catch (ReadTimedOutException)
         {
@@ -123,8 +119,20 @@ internal sealed class GetPairFundingPaymentsQueryHandler(ChartPairs pairs, IRece
     }
 
     // The opens of the hourly candles from the hour of the oldest payment to that of the newest, by the hour; the hour not
-    // closed yet by its first minute. Null while the service loads them.
+    // closed yet by its first minute, one candle read once it closed. Null while the service loads them, or when it failed.
     private async Task<Dictionary<DateTimeOffset, decimal>?> Prices(Instrument pair, IReadSteps steps, DateTimeOffset oldest, DateTimeOffset newest, DateTimeOffset now)
+    {
+        try
+        {
+            return await ReadPrices(pair, steps, oldest, newest, now);
+        }
+        catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<Dictionary<DateTimeOffset, decimal>?> ReadPrices(Instrument pair, IReadSteps steps, DateTimeOffset oldest, DateTimeOffset newest, DateTimeOffset now)
     {
         DateTimeOffset current = Floor(now, Hour);
         DateTimeOffset newestHour = Floor(newest, Hour);
@@ -145,10 +153,9 @@ internal sealed class GetPairFundingPaymentsQueryHandler(ChartPairs pairs, IRece
             }
         }
 
-        if (newestHour >= current)
+        if (newestHour >= current && now >= current + Minute)
         {
-            int minutes = Math.Max(1, (int)((now - current).Ticks / Minute.Ticks));
-            RecentRead<HistoryCandle> first = await steps.Run("funding-payments-minutes", token => history.Candles(pair.Id, Minute, Floor(now, Minute), minutes, token), CancellationToken.None);
+            RecentRead<HistoryCandle> first = await steps.Run("funding-payments-minutes", token => history.Candles(pair.Id, Minute, current + Minute, 1, token), CancellationToken.None);
             if (first.Loading)
             {
                 return null;

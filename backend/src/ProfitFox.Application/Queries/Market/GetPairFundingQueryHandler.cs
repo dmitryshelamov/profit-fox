@@ -17,8 +17,8 @@ namespace ProfitFox.Application.Queries.Market;
 ///     last year and a day, read at once; a period holds those later than its start and not later than now, and a pair whose
 ///     first payment is later than the start of a period tells the whole days its history covers. The step is the time
 ///     between the last two payments; the next payment and its rate are those of the snapshot of the pair, as in the header,
-///     the next payment counted as the first step after now when the snapshot has none after now; the rate of a year is that
-///     of 30 days times 365 / 30 when the first payment was 30 days ago or earlier.
+///     the next payment counted as the first step after now when the snapshot has none after now; the tab counts the rates of
+///     a year from the sums and the days covered (review of group 11).
 ///     The answer is kept 60 seconds (design.md, decision 6), one that loads or failed 5.
 /// </summary>
 internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistory history, IMarketPairRepository snapshots, TimeProvider time, AnswerMemory memory, PageReads? reads = null)
@@ -45,7 +45,7 @@ internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistor
         // A share of MOEX has no funding: nothing is asked of the service.
         if (pair.Exchange == Exchange.TInvest)
         {
-            return new PairFundingInternal(Loading: false, null, null, null, [], null);
+            return new PairFundingInternal(Loading: false, null, null, null, []);
         }
 
         return await memory.Get($"funding:{pair.Id}", Keep, () => Read(pair, request.Symbol), answer => answer.Loading, cancellationToken);
@@ -69,7 +69,7 @@ internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistor
 
         if (read.Loading)
         {
-            return new PairFundingInternal(Loading: true, null, null, null, [], null);
+            return new PairFundingInternal(Loading: true, null, null, null, []);
         }
 
         List<(DateTimeOffset Time, decimal Rate)> payments = [.. read.Items.Where(payment => payment.Time <= now).Select(payment => (payment.Time, Rate(payment.Rate))).OrderBy(payment => payment.Time)];
@@ -85,14 +85,12 @@ internal sealed class GetPairFundingQueryHandler(ChartPairs pairs, IRecentHistor
                 return new FundingPeriodInternal(days, rates.Sum(), rates.Count, first is null ? 0 : covered);
             })
         ];
-        // The rate of a year needs the first payment 30 days ago or earlier (spec «Годовая ставка»).
-        decimal? annual = first is { } oldest && oldest <= now.AddDays(-30) ? periods[2].Sum * 365 / 30 : null;
         (TimeSpan? step, DateTimeOffset? counted) = Next(payments, now);
         MarketPair? snapshot = (await snapshots.FindAsync(symbol, CancellationToken.None))?.Pair;
         // The next payment is that of the snapshot, the time the header shows (review of group 7; the scanner counts it from
         // the payments, design.md, decision 4); counted from the payments when the snapshot has none after now.
         DateTimeOffset? next = snapshot?.NextFunding is { } told && told > now ? told : counted;
-        return new PairFundingInternal(Loading: false, snapshot?.FundingRate, next, step, periods, annual) { Recent = Recent(payments, now) };
+        return new PairFundingInternal(Loading: false, snapshot?.FundingRate, next, step, periods) { Recent = Recent(payments, now) };
     }
 
     // The payments of the last 30 days, oldest first, each with the sum of the rates of the 7 days up to it (spec «График

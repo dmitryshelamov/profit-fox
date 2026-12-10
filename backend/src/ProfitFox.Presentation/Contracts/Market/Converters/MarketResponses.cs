@@ -232,7 +232,6 @@ public static class MarketResponses
             funding.NextPayment?.ToUnixTimeMilliseconds(),
             funding.Step?.TotalHours,
             [.. funding.Periods.Select(period => new FundingPeriodResponse(period.Days, (double)period.Sum, period.Count, period.CoveredDays))],
-            (double?)funding.Annual,
             [.. funding.Recent.Select(payment => new FundingRecentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate, (double)payment.Accumulated7d))]);
     }
 

@@ -18,7 +18,14 @@ public sealed record GetPairFundingPaymentsQuery(string Symbol, int Page) : IReq
 ///     The payments of the page, the newest first, and whether older ones are there for the next page;
 ///     <see cref="Loading" /> while the service loads them. A share of MOEX has none. Null for a pair outside the set.
 /// </summary>
-public sealed record PairFundingPaymentsInternal(bool Loading, int Page, IReadOnlyList<FundingPaymentRowInternal> Items, bool HasMore);
+public sealed record PairFundingPaymentsInternal(bool Loading, int Page, IReadOnlyList<FundingPaymentRowInternal> Items, bool HasMore)
+{
+    /// <summary>
+    ///     Whether the candles of the prices failed or still load: the column «Цена» has dashes, and the page is kept as briefly
+    ///     as a failure (review of group 11).
+    /// </summary>
+    public bool Partial { get; init; }
+}
 
 /// <summary>
 ///     A row of the table of the payments (spec pair-funding-costs «Колонки таблицы выплат»): the time and the rate, a

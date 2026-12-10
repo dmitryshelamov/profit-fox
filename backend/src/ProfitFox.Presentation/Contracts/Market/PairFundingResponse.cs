@@ -6,8 +6,7 @@ namespace ProfitFox.Presentation.Contracts.Market;
 ///     The funding of a pair for its tab «Фандинг» (change redesign-pair-page, spec pair-funding-costs «Фандинг в ответе
 ///     API»): the rate of the next payment, a fraction; the time of the next payment in milliseconds and the step of the
 ///     payments in hours, null with fewer than two payments known; the sums of the rates of the payments of 1, 7, 30 and 365
-///     days with how many there were and the days the history covers; the rate of a year, null for a history shorter than 30
-///     days; the payments of the last 30 days, oldest first, with the sums of their 7 days (spec «График выплат»). An empty
+///     days with how many there were and the days the history covers; the payments of the last 30 days, oldest first, with the sums of their 7 days (spec «График выплат»). An empty
 ///     value comes as null, not left out; <see cref="Loading" /> while the service loads the payments. A share of MOEX has no
 ///     period.
 /// </summary>
@@ -18,7 +17,6 @@ public sealed record PairFundingResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] long? NextPayment,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? StepHours,
     IReadOnlyList<FundingPeriodResponse> Periods,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Annual,
     IReadOnlyList<FundingRecentResponse> Recent);
 
 /// <summary>

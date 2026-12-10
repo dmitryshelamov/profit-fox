@@ -61,7 +61,7 @@ internal sealed class GetPairChartFundingRateQueryHandler(ChartPairs pairs, IRec
         {
             IReadSteps steps = (reads ?? new PageReads(time)).Of(symbol);
             Task<RecentRead<FundingRatePoint>> rates = history.FundingRates(pair.Id, timeframe, from, to, CancellationToken.None, steps);
-            Task<RecentRead<HistoryPayment>> paid = steps.Run("funding-rate-payments", token => history.Funding(pair.Id, from, to, token), CancellationToken.None);
+            Task<RecentRead<HistoryPayment>> paid = Payments(steps, pair, from, to);
             await Task.WhenAll(rates, paid);
             (read, payments) = (await rates, await paid);
         }
@@ -70,12 +70,25 @@ internal sealed class GetPairChartFundingRateQueryHandler(ChartPairs pairs, IRec
             (read, payments) = (RecentRead<FundingRatePoint>.StillLoading, RecentRead<HistoryPayment>.StillLoading);
         }
 
-        return read.Loading || payments.Loading
+        // The payments are a helper read (review of group 11): failing or loading they leave the line without dots.
+        return read.Loading
             ? new PairChartFundingRateInternal(timeframe, Loading: true, [])
             : new PairChartFundingRateInternal(timeframe, Loading: false, [.. read.Items.OrderBy(point => point.Time)])
             {
                 Payments = [.. payments.Items.Select(payment => Floor(payment.Time, timeframe)).Distinct().Order()]
             };
+    }
+
+    private async Task<RecentRead<HistoryPayment>> Payments(IReadSteps steps, Instrument pair, DateTimeOffset from, DateTimeOffset to)
+    {
+        try
+        {
+            return await steps.Run("funding-rate-payments", token => history.Funding(pair.Id, from, to, token), CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException)
+        {
+            return new RecentRead<HistoryPayment>(Loading: false, []);
+        }
     }
 
     private static DateTimeOffset Floor(DateTimeOffset moment, TimeSpan interval)
