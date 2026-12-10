@@ -24,6 +24,18 @@ public sealed record HistoryCandle(
     /// </summary>
     public DateTimeOffset? CloseTime { get; init; }
 
+    /// <summary>
+    ///     The volume of the minutes of the candle whose buy volume is known, as the REST of the market-data service tells it
+    ///     from v24 (change redesign-pair-page, group 12): <c>0</c> when no minute is known; null when the service did not tell
+    ///     it (an older version, the gRPC, the cache of history).
+    /// </summary>
+    public string? SidedVolume { get; init; }
+
+    /// <summary>
+    ///     The buy volume of the minutes of <see cref="SidedVolume" />; null when the service did not tell it.
+    /// </summary>
+    public string? SidedBuyVolume { get; init; }
+
     public bool HasTrades => Parse(Volume) > 0;
 
     public ClosedCandle ToClosedCandle(TimeSpan interval)
