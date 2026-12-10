@@ -6,16 +6,24 @@ namespace ProfitFox.Domain.ValueObjects.Market;
 /// </summary>
 public enum PairStatus
 {
-    /// <summary>The price rose and the open interest rose: «набор лонгов».</summary>
+    /// <summary>
+    ///     The price rose and the open interest rose: «набор лонгов».
+    /// </summary>
     LongsOpening,
 
-    /// <summary>The price fell and the open interest rose: «набор шортов».</summary>
+    /// <summary>
+    ///     The price fell and the open interest rose: «набор шортов».
+    /// </summary>
     ShortsOpening,
 
-    /// <summary>The price rose and the open interest fell: «закрытие шортов».</summary>
+    /// <summary>
+    ///     The price rose and the open interest fell: «закрытие шортов».
+    /// </summary>
     ShortsClosing,
 
-    /// <summary>The price fell and the open interest fell: «закрытие лонгов».</summary>
+    /// <summary>
+    ///     The price fell and the open interest fell: «закрытие лонгов».
+    /// </summary>
     LongsClosing
 }
 

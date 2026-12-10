@@ -30,13 +30,19 @@ public sealed record KeyLevel(decimal Price, decimal Distance, IReadOnlyList<Lev
 /// </summary>
 public enum SmaOrder
 {
-    /// <summary>The price over SMA 50 over SMA 200: «восходящий».</summary>
+    /// <summary>
+    ///     The price over SMA 50 over SMA 200: «восходящий».
+    /// </summary>
     Rising,
 
-    /// <summary>The price under SMA 50 under SMA 200: «нисходящий».</summary>
+    /// <summary>
+    ///     The price under SMA 50 under SMA 200: «нисходящий».
+    /// </summary>
     Falling,
 
-    /// <summary>Any other: «смешанный».</summary>
+    /// <summary>
+    ///     Any other: «смешанный».
+    /// </summary>
     Mixed
 }
 

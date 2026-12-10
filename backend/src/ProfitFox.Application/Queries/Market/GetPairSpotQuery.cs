@@ -13,16 +13,24 @@ public sealed record GetPairSpotQuery(string Symbol) : IRequest<PairSpotInternal
 /// </summary>
 public enum SpotLeader
 {
-    /// <summary>Both above zero: «покупают оба рынка».</summary>
+    /// <summary>
+    ///     Both above zero: «покупают оба рынка».
+    /// </summary>
     BothBuy,
 
-    /// <summary>Both below zero: «продают оба рынка».</summary>
+    /// <summary>
+    ///     Both below zero: «продают оба рынка».
+    /// </summary>
     BothSell,
 
-    /// <summary>The contract above zero, the spot below: «покупает фьючерс, спот продаёт».</summary>
+    /// <summary>
+    ///     The contract above zero, the spot below: «покупает фьючерс, спот продаёт».
+    /// </summary>
     FuturesBuySpotSells,
 
-    /// <summary>The spot above zero, the contract below: «покупает спот, фьючерс продаёт».</summary>
+    /// <summary>
+    ///     The spot above zero, the contract below: «покупает спот, фьючерс продаёт».
+    /// </summary>
     SpotBuysFuturesSells
 }
 
