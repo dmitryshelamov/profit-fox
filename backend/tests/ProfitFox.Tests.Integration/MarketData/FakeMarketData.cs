@@ -122,6 +122,39 @@ public sealed class FakeMarketData
     public int CatalogReads { get; set; }
 
     /// <summary>
+    ///     How the service fails every request, REST and gRPC alike (review of group 11): it holds the request without an
+    ///     answer, breaks the connection, or answers after <see cref="SlowAnswer" />. None by default.
+    /// </summary>
+    public FakeOutage Outage { get; set; }
+
+    /// <summary>
+    ///     Whether <see cref="Outage" /> starts only once the catalog of Bybit was answered: the service fails while the page
+    ///     is open, not from the start.
+    /// </summary>
+    public bool OutageAfterCatalog { get; set; }
+
+    /// <summary>
+    ///     How long a slow service takes to answer.
+    /// </summary>
+    public TimeSpan SlowAnswer { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    ///     Whether the catalog of Bybit was answered once.
+    /// </summary>
+    public bool CatalogAnswered { get; set; }
+
+    /// <summary>
+    ///     The outage a request meets now: none before the catalog was answered when it starts after it.
+    /// </summary>
+    public FakeOutage OutageNow()
+    {
+        lock (this)
+        {
+            return OutageAfterCatalog && !CatalogAnswered ? FakeOutage.None : Outage;
+        }
+    }
+
+    /// <summary>
     ///     The days of the trading schedule of T-Invest the service knows (change add-moex-shares): a day not here is not in
     ///     the answer. Empty unless a test fills it.
     /// </summary>
@@ -304,4 +337,16 @@ public sealed class FakeMarketData
 
         return coverage;
     }
+}
+
+/// <summary>
+///     How the fake service fails (review of group 11): it accepts a request and never answers, breaks the connection, or
+///     answers late.
+/// </summary>
+public enum FakeOutage
+{
+    None,
+    Hang,
+    Reset,
+    Slow
 }
