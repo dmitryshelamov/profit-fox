@@ -256,6 +256,20 @@ public sealed class IndicatorsNowTests
         Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 31).Select(index => (decimal)index)]), Is.EqualTo(new RsiPlace(1m, 30, 365)));
     }
 
+    // Closing review of group 11: the whole percent is counted on the server by whole numbers — 29 of 100 is 29, which the
+    // double of the browser floored to 28.
+    [Test]
+    public void The_whole_percent_of_the_place_is_counted_by_whole_numbers()
+    {
+        List<decimal> values = [.. Enumerable.Range(0, 101).Select(index => index < 29 ? 10m : 90m)];
+        values[^1] = 50m;
+
+        RsiPlace? place = IndicatorsNow.Place(values);
+
+        Assert.That(place!.Percent, Is.EqualTo(29));
+        Assert.That(IndicatorsNow.Place([.. Enumerable.Range(0, 366).Select(index => (decimal)index)])!.Percent, Is.EqualTo(100));
+    }
+
     // Scenario «Год акции»: a year of a share is 252 trading days.
     [Test]
     public void The_year_of_a_share_is_252_trading_days()

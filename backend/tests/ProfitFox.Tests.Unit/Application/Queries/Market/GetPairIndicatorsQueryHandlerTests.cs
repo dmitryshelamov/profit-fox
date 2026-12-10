@@ -51,6 +51,7 @@ public sealed class GetPairIndicatorsQueryHandlerTests
         List<decimal> days = [.. history.Closed("SOLUSDT-id", Day, 500, Now).Select(candle => decimal.Parse(candle.Close, CultureInfo.InvariantCulture))];
         Assert.That(indicators.RsiPlace, Is.EqualTo(IndicatorsNow.Place(IndicatorsNow.RsiSeries(days))));
         Assert.That(indicators.RsiPlace!.Days, Is.EqualTo(365));
+        Assert.That(indicators.YearDays, Is.EqualTo(365));
         List<ClosedCandle> btcDays = [.. history.Closed("BTCUSDT-id", Day, 500, Now).Select(candle => candle.ToClosedCandle(Day))];
         Assert.That(indicators.BtcVolatility, Is.EqualTo(IndicatorsNow.Volatility(btcDays)));
         Assert.That(history.Asked, Is.EquivalentTo(new[]
@@ -103,6 +104,29 @@ public sealed class GetPairIndicatorsQueryHandlerTests
         Assert.That(indicators.InterestPlace, Is.Not.Null);
     }
 
+    // Closing review of group 11: the calendar of the shares is read under the limit of the page; one that hangs or fails
+    // gives an answer that loads, as the other reads of the indicators.
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task A_calendar_that_hangs_or_fails_gives_an_answer_that_loads(bool hangs)
+    {
+        var clock = new FakeTimeProvider(Now);
+        var catalog = new ChartPairsTests.CountedCatalog("BTCUSDT") { ShareSymbols = ["SBER"] };
+        var calendars = new Calendars { Hang = hangs, Failure = hangs ? null : new HistoryUnavailableException("the schedule did not answer") };
+        var handler = new GetPairIndicatorsQueryHandler(new ChartPairs(catalog, clock), new IndicatorHistory(), clock, new AnswerMemory(clock), calendars: calendars);
+
+        Task<PairIndicatorsInternal?> answer = handler.Handle(new GetPairIndicatorsQuery("SBER"), CancellationToken.None);
+        for (int wait = 0; wait < 500 && calendars.Asked == 0; wait++)
+        {
+            await Task.Delay(10);
+        }
+
+        clock.Advance(PageReads.Limit);
+        PairIndicatorsInternal? indicators = await answer.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(indicators!.Loading, Is.True);
+    }
+
     // Scenario «Ответ акции»: a share has no rows against BTC and no place of its open interest; its candles are those of its
     // calendar.
     [Test]
@@ -119,6 +143,7 @@ public sealed class GetPairIndicatorsQueryHandlerTests
         Assert.That(indicators.InterestPlace, Is.Null);
         Assert.That(indicators.BtcVolatility, Is.Null);
         Assert.That(indicators.RsiPlace!.Year, Is.EqualTo(252), "a year of a share is 252 trading days");
+        Assert.That(indicators.YearDays, Is.EqualTo(252), "closing review of group 11: the caption of the volatility comes from the answer");
         Assert.That(indicators.Volatility, Is.Not.Null);
         Assert.That(indicators.Rsi[0].Value, Is.Not.Null);
         Assert.That(history.Asked, Is.EquivalentTo(new[] { ("SBER-id", "share 1h", 721), ("SBER-id", "share 1d", 500) }));
@@ -313,9 +338,21 @@ public sealed class GetPairIndicatorsQueryHandlerTests
 
     private sealed class Calendars : ITradingCalendarProvider
     {
-        public ValueTask<TradingCalendar> Get(Exchange exchange, CancellationToken cancellation)
+        public bool Hang { get; init; }
+
+        public Exception? Failure { get; init; }
+
+        public int Asked { get; private set; }
+
+        public async ValueTask<TradingCalendar> Get(Exchange exchange, CancellationToken cancellation)
         {
-            return ValueTask.FromResult(new TradingCalendar([]));
+            Asked++;
+            if (Hang)
+            {
+                await Task.Delay(Timeout.Infinite, CancellationToken.None);
+            }
+
+            return Failure is not null ? throw Failure : new TradingCalendar([]);
         }
     }
 

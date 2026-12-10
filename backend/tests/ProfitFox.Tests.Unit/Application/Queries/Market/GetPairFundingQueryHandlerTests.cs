@@ -434,6 +434,28 @@ public sealed class GetPairFundingQueryHandlerTests
         Assert.That(chart!.Loading, Is.False);
         Assert.That(chart.Points, Has.Count.EqualTo(1));
         Assert.That(chart.Payments, Is.Empty);
+        Assert.That(chart.Partial, Is.True, "closing review of group 11: kept as briefly as the table");
+    }
+
+    // Closing review of group 11: the line without dots after a failure of the payments is asked again in 5 seconds.
+    [Test]
+    public async Task The_line_without_dots_after_a_failure_of_the_payments_is_read_again_in_5_seconds()
+    {
+        var history = new FundingHistory(Every(Now.AddDays(-3), 0.0001m))
+        {
+            Failure = new HistoryUnavailableException("the fake service failed"),
+            Rates = [new FundingRatePoint(Now.AddHours(-2), 0.0001m)]
+        };
+        var clock = new FakeTimeProvider(Now);
+        GetPairChartFundingRateQueryHandler handler = ChartHandler(history, clock);
+
+        await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", null), CancellationToken.None);
+        history.Failure = null;
+        clock.Advance(AnswerMemory.BriefKeep);
+        PairChartFundingRateInternal? later = await handler.Handle(new GetPairChartFundingRateQuery("SOLUSDT", "1h", null), CancellationToken.None);
+
+        Assert.That(later!.Payments, Is.Not.Empty);
+        Assert.That(later.Partial, Is.False);
     }
 
     // Scenario «Ставка растёт к выплате»: the last point of every candle, the current one of the first page too.
