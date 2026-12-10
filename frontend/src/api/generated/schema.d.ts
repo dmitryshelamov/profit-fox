@@ -2272,8 +2272,6 @@ export interface components {
             /** Format: double */
             stepHours: null | number | string;
             periods: components["schemas"]["FundingPeriodResponse"][];
-            /** Format: double */
-            annual: null | number | string;
             recent: components["schemas"]["FundingRecentResponse"][];
         };
         PairIndicatorsResponse: {
@@ -2644,6 +2642,8 @@ export interface components {
             share: number | string;
             /** Format: int32 */
             days: number | string;
+            /** Format: int32 */
+            year: number | string;
         };
         SaveFilterRequest: {
             name: null | string;
