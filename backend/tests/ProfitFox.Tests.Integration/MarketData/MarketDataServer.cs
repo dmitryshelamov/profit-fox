@@ -103,6 +103,12 @@ public sealed class MarketDataServer : IAsyncDisposable
                                 break;
                         }
 
+                        if (data.FailWhen?.Invoke(context.Request.Path.Value ?? "") == true)
+                        {
+                            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                            return;
+                        }
+
                         await next();
                     });
                     app.UseRouting();

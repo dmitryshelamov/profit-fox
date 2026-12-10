@@ -139,6 +139,12 @@ public sealed class FakeMarketData
     public TimeSpan SlowAnswer { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    ///     Whether a request of this path fails with 500 once its outage passed: a read that fails late (closing review of group
+    ///     11).
+    /// </summary>
+    public Func<string, bool>? FailWhen { get; set; }
+
+    /// <summary>
     ///     Whether the catalog of Bybit was answered once.
     /// </summary>
     public bool CatalogAnswered { get; set; }
