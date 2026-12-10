@@ -2292,6 +2292,8 @@ export interface components {
             rsiPlace?: null | components["schemas"]["RsiPlaceResponse"];
             /** Format: double */
             btcVolatility?: null | number | string;
+            /** Format: int32 */
+            yearDays?: number | string;
         };
         PairLiquidationsResponse: {
             symbol: string;
@@ -2644,6 +2646,8 @@ export interface components {
             days: number | string;
             /** Format: int32 */
             year: number | string;
+            /** Format: int32 */
+            percent?: number | string;
         };
         SaveFilterRequest: {
             name: null | string;
