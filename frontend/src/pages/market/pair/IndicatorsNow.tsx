@@ -54,7 +54,8 @@ function placeText(place: PairIndicators['rsiPlace']): string | undefined {
     ? `максимум ${term}`
     : share <= 0
       ? `минимум ${term}`
-      : `выше ${Math.floor(share * 100)} % значений ${term}`;
+      : // The whole percent counted on the server by whole numbers (closing review of group 11).
+        `выше ${Number(place.percent ?? Math.floor(share * 100))} % значений ${term}`;
 }
 
 /** A rate of a year in whole percent: `74 %`. */
@@ -99,14 +100,10 @@ function Part({ title, children }: { readonly title: string; readonly children: 
  * BTC under it. The daily RSI has its place in its year under it (change redesign-pair-page, task 11.15). An empty value is
  * a dash.
  */
-export function IndicatorsNow({
-  indicators,
-  share = false,
-}: {
-  readonly indicators: PairIndicators;
-  /** A share of MOEX: its volatility is of 30 trading days (review of group 11). */
-  readonly share?: boolean;
-}) {
+export function IndicatorsNow({ indicators }: { readonly indicators: PairIndicators }) {
+  // A year of 252 trading days is that of a share of MOEX: its volatility is of 30 trading days (closing review of group 11:
+  // from the answer of the indicators, not from that of the pair, which may still load).
+  const share = Number(indicators.yearDays ?? 365) < 365;
   const order = none(indicators.order) ? undefined : orders[indicators.order];
   const btc = indicators.againstBtc ?? null;
   const against = (value: Value) =>
