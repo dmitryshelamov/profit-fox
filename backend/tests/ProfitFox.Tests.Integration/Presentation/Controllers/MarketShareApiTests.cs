@@ -344,7 +344,7 @@ public sealed class MarketShareApiTests
     }
 
     [Test]
-    public async Task The_page_and_the_chart_of_a_share_read_the_catalog_of_Bybit_once_each()
+    public async Task The_page_and_the_chart_of_a_share_read_the_catalog_of_Bybit_once_together()
     {
         await using BenchTestApplication api = Api(Msk(Monday, 20));
 
@@ -353,7 +353,8 @@ public sealed class MarketShareApiTests
         await Chart(api, "SBER", "1h", before: null);
 
         Assert.That(byThePage, Is.EqualTo(1));
-        Assert.That(_market.Data.CatalogReads, Is.EqualTo(2), "the chart reads its pairs once, and the shares without the pairs again");
+        // Change redesign-pair-page, defect 3a of the stand: the page and the chart share the lists of ChartPairs.
+        Assert.That(_market.Data.CatalogReads, Is.EqualTo(1), "the page and the chart read the pairs once together");
     }
 
     private BenchTestApplication Api(DateTimeOffset now)

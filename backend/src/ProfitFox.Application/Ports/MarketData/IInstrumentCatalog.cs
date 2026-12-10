@@ -22,6 +22,16 @@ public interface IInstrumentCatalog
     Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation);
 
     /// <summary>
+    ///     The listed instruments of Bybit by which the coin of a USDT perpetual is found (change redesign-pair-page, design.md,
+    ///     decision 10).
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>
+    Task<CoinIndex> Coins(CancellationToken cancellation)
+    {
+        throw new NotSupportedException("This catalog finds no coin.");
+    }
+
+    /// <summary>
     ///     The set of shares for a caller that holds no set of pairs: the pairs are read first, then the shares.
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The catalog did not answer.</exception>

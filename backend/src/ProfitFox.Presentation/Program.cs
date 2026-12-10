@@ -4,6 +4,7 @@ using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Infrastructure;
 using ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator;
 using ProfitFox.Presentation.HealthChecks;
+using ProfitFox.Presentation.Logging;
 
 namespace ProfitFox.Presentation;
 
@@ -29,6 +30,7 @@ public class Program
 
         // The thresholds of «⚡ всплеск» the list of signals shows (change add-ideas-and-market): those the Worker takes.
         builder.Services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());
+        builder.Services.AddSingleton<MarketDataJournal>();
 
         builder.Services.AddRouting(options => options.LowercaseUrls = true);
         builder.Services

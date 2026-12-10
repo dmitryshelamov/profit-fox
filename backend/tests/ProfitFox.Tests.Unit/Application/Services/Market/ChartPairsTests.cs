@@ -4,6 +4,7 @@ using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Tests.Shared.Logging;
 
 namespace ProfitFox.Tests.Unit.Application.Services.Market;
 
@@ -115,7 +116,41 @@ public sealed class ChartPairsTests
         Assert.That(catalog.Reads, Is.EqualTo(2), "a new read five seconds later");
     }
 
-    // A read that ends before the one who started it has taken its task — the catalog answered at once — is not left as
+    // Change redesign-pair-page, defect 3a of the stand: a catalog that stops answering gives the list read last, however
+    // old, with a warning in the journal — the page of a pair keeps its header from the snapshot of the base.
+    [Test]
+    public async Task A_catalog_that_fails_after_a_read_gives_the_list_read_last_with_a_warning()
+    {
+        var catalog = new CountedCatalog("BTCUSDT");
+        var clock = new FakeTimeProvider(Now);
+        var log = new ListLogger();
+        var pairs = new ChartPairs(catalog, clock, logger: new ListLogger<ChartPairs>(log));
+        Instrument? before = await pairs.Find("BTCUSDT", CancellationToken.None);
+
+        catalog.Failure = new HistoryUnavailableException("The instrument catalog did not answer.");
+        clock.Advance(TimeSpan.FromHours(2));
+        Instrument? after = await pairs.Find("BTCUSDT", CancellationToken.None);
+        Exception? unknown = await Refusal(pairs.Find("NEWUSDT", CancellationToken.None));
+
+        Assert.That(after, Is.EqualTo(before));
+        // Review of the stand: a symbol the list read last does not have may be listed since — the service does not answer,
+        // the pair is not known to be absent.
+        Assert.That(unknown, Is.TypeOf<HistoryUnavailableException>(), "a symbol the list read last does not have is refused");
+        Assert.That(catalog.Reads, Is.GreaterThanOrEqualTo(2), "the catalog is asked again");
+        Assert.That(log.Entries.Where(entry => entry.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Select(entry => entry.Message), Has.Some.Contains("list read"));
+    }
+
+    // A process that has never read the catalog has nothing to give: the page is refused (502).
+    [Test]
+    public void A_catalog_never_read_still_refuses()
+    {
+        var catalog = new CountedCatalog("BTCUSDT") { Failure = new HistoryUnavailableException("The instrument catalog did not answer.") };
+        var pairs = new ChartPairs(catalog, new FakeTimeProvider(Now));
+
+        Assert.That(async () => await pairs.Find("BTCUSDT", CancellationToken.None), Throws.InstanceOf<HistoryUnavailableException>());
+    }
+
+    // A read that ends before the one who started it has taken its task    // A read that ends before the one who started it has taken its task — the catalog answered at once — is not left as
     // the read under way: its failure is forgotten after five seconds as any other. Found by the test above failing once
     // in thousands of runs: the failed task stayed the read under way, and every request after it got the same refusal.
     [Test]
@@ -366,6 +401,38 @@ public sealed class ChartPairsTests
         }
 
         public string[] ShareSymbols { get; set; } = [];
+
+        /// <summary>
+        ///     The listed instruments of Bybit the coin of a pair is found by (change redesign-pair-page, task 9.3).
+        /// </summary>
+        public List<CoinListing> CoinListings { get; set; } = [];
+
+        private int _coinReads;
+
+        public int CoinReads => Volatile.Read(ref _coinReads);
+
+        /// <summary>
+        ///     A read of the coins waits for it, cancelled with the token of the read.
+        /// </summary>
+        public TaskCompletionSource? CoinGate { get; set; }
+
+        public Exception? CoinFailure { get; set; }
+
+        public async Task<CoinIndex> Coins(CancellationToken cancellation)
+        {
+            Interlocked.Increment(ref _coinReads);
+            if (CoinGate is not null)
+            {
+                await CoinGate.Task.WaitAsync(cancellation);
+            }
+
+            if (CoinFailure is not null)
+            {
+                throw CoinFailure;
+            }
+
+            return new CoinIndex([.. CoinListings]);
+        }
 
         public Exception? ShareFailure { get; set; }
 

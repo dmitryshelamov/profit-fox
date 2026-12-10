@@ -2,15 +2,23 @@ import {
   amountIn,
   buyShareText,
   buyShareTone,
+  changeText,
+  changeTone,
   clockText,
   coinOf,
   countText,
   fundingSumText,
+  liquidationText,
   momentText,
+  netBuysText,
+  pointsText,
+  pointsTone,
   priceIn,
   pumpAgeText,
   pumpBadgeText,
   pumpSinceText,
+  signTone,
+  sizeText,
 } from './format';
 
 // Change fix-pair-chart-and-local-time, tasks 3.2 and 3.3: the moments of the market in the zone of the browser
@@ -108,5 +116,83 @@ describe('the words of the windows of a pair', () => {
   it('takes the coin of a pair from its symbol', () => {
     expect(coinOf('SOLUSDT')).toBe('SOL');
     expect(coinOf('1000PEPEUSDT')).toBe('1000PEPE');
+  });
+});
+
+// Change redesign-pair-page, review of group 4: the net buys of a pair with a small turnover are not «0».
+describe('the net buys of a window', () => {
+  it('writes the net buys under a million in thousands, as the amounts', () => {
+    expect(netBuysText(17_000)).toBe('+17 тыс');
+    expect(netBuysText(-17_400)).toBe('-17 тыс');
+  });
+
+  it('writes the net buys from a tenth of a million in millions', () => {
+    expect(netBuysText(-800_000)).toBe('-0.8 млн');
+    expect(netBuysText(28_800_000)).toBe('+28.8 млн');
+    expect(netBuysText(124_000_000)).toBe('+124 млн');
+  });
+
+  it('writes the net buys under a thousand as they are, and an even zero as 0', () => {
+    expect(netBuysText(400)).toBe('+400');
+    expect(netBuysText(0)).toBe('0');
+    expect(netBuysText(null)).toBe('—');
+  });
+
+  it('gives an even zero no colour', () => {
+    expect(signTone(0)).toBe('text-text');
+    expect(signTone(400)).toBe('text-ok');
+  });
+});
+
+// Change redesign-pair-page, review of group 5: the unit of an amount is chosen after it is rounded — an amount that rounds
+// up to a thousand of one unit is written in the next one.
+describe('the units of an amount at their edges', () => {
+  it('writes the liquidations in the unit their rounded amount has', () => {
+    expect(liquidationText(999)).toBe('999');
+    expect(liquidationText(999.6)).toBe('1 тыс');
+    expect(liquidationText(999_499)).toBe('999 тыс');
+    expect(liquidationText(999_999)).toBe('1.0 млн');
+    expect(liquidationText(999_940_000)).toBe('999.9 млн');
+    expect(liquidationText(999_960_000)).toBe('1.00 млрд');
+    expect(liquidationText(10_000_000)).toBe('10.0 млн');
+    expect(liquidationText(0)).toBe('0');
+  });
+
+  it('writes an amount in the unit its rounded value has', () => {
+    expect(sizeText(999.6)).toBe('1 тыс');
+    expect(sizeText(999_999)).toBe('1 млн');
+    expect(sizeText(999_600_000)).toBe('1 млрд');
+    expect(sizeText(999_499)).toBe('999 тыс');
+    expect(sizeText(4_784_000, 2)).toBe('4.78 млн');
+    expect(sizeText(999_996_000, 2)).toBe('1 млрд');
+    expect(sizeText(999_994_000, 2)).toBe('999.99 млн');
+  });
+
+  it('writes the net buys in the unit their rounded value has', () => {
+    expect(netBuysText(99_960)).toBe('+0.1 млн');
+    expect(netBuysText(99_499)).toBe('+99 тыс');
+    expect(netBuysText(-999_960_000)).toBe('-1.00 млрд');
+    expect(netBuysText(999_400_000)).toBe('+999 млн');
+  });
+});
+
+// Review of the stand: a change that rounds to zero is written without a sign and gets no colour.
+describe('a change that rounds to zero', () => {
+  it('has no sign', () => {
+    expect(changeText(0.00001)).toBe('0.00 %');
+    expect(changeText(-0.00001)).toBe('0.00 %');
+    expect(changeText(-0.0004, 1)).toBe('0.0 %');
+    expect(changeText(-0.0006, 1)).toBe('-0.1 %');
+    expect(pointsText(-0.0004)).toBe('0.0 п.п.');
+    expect(pointsText(0.0004)).toBe('0.0 п.п.');
+    expect(pointsText(-0.002)).toBe('-0.2 п.п.');
+  });
+
+  it('has no colour', () => {
+    expect(changeTone(-0.00001)).toBe('text-text');
+    expect(changeTone(-0.0004, 1)).toBe('text-text');
+    expect(changeTone(-0.0006, 1)).toBe('text-err');
+    expect(pointsTone(0.0004)).toBe('text-text');
+    expect(pointsTone(0.002)).toBe('text-ok');
   });
 });

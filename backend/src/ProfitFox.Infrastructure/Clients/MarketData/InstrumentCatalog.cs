@@ -55,6 +55,42 @@ public sealed class InstrumentCatalog(HttpClient http, TInvestSettings? tinvest 
         return shares;
     }
 
+    public async Task<CoinIndex> Coins(CancellationToken cancellation)
+    {
+        return ParseCoins(await Answer("api/instruments/bybit", cancellation));
+    }
+
+    /// <summary>
+    ///     The listed instruments of a catalog answer of Bybit with the fields a coin is matched by (change
+    ///     redesign-pair-page, design.md, decision 10): the base coin <c>listing.baseAsset</c>, the quote, the category and
+    ///     the type of the contract. An item that is delisted, not trading or without one of them is not there.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The answer is not a JSON array.</exception>
+    public static CoinIndex ParseCoins(string json)
+    {
+        using JsonDocument document = Document(json, "pairs");
+        List<CoinListing> listed = [];
+        foreach (JsonElement item in document.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("listing", out JsonElement listing)
+                || Delisted(item)
+                || Text(listing, "status") != "Trading"
+                || Text(item, "id") is not { Length: > 0 } id
+                || Text(listing, "symbol") is not { Length: > 0 } name
+                || Text(listing, "category") is not { } category
+                || Text(listing, "quoteAsset") is not { } quote
+                || Text(listing, "baseAsset") is not { Length: > 0 } coin)
+            {
+                continue;
+            }
+
+            listed.Add(new CoinListing(id, name, category, Text(listing, "contractType"), quote, coin));
+        }
+
+        return new CoinIndex(listed);
+    }
+
     /// <summary>
     ///     The bench pairs of a catalog answer, ordered by symbol, each with the kind of its Bybit type <c>listing.symbolType</c>
     ///     (change add-instrument-kind-filter, design.md, decision 2); without the field a pair is crypto.

@@ -16,8 +16,16 @@ export function changeText(value: Value, digits = 2): string {
     return '—';
   }
 
-  const percent = Number(value) * 100;
-  return `${percent >= 0 ? '+' : ''}${percent.toFixed(digits)} %`;
+  // A change that rounds to zero has no sign (review of the stand): `0.00 %`, not `-0.00 %`.
+  const percent = Number((Number(value) * 100).toFixed(digits));
+  return percent === 0
+    ? `${(0).toFixed(digits)} %`
+    : `${percent > 0 ? '+' : ''}${percent.toFixed(digits)} %`;
+}
+
+/** The tone of a change as {@link changeText} writes it: none for one that rounds to zero. */
+export function changeTone(value: Value, digits = 2): string {
+  return none(value) ? 'text-text' : signTone(Number((Number(value) * 100).toFixed(digits)));
 }
 
 /** A rate of funding as a percent with four digits: `0.0100 %`. */
@@ -41,6 +49,119 @@ export function amountText(value: Value): string {
   return Math.abs(millions) >= 1
     ? `${Math.round(millions)} млн`
     : `${(amount / 1e3).toFixed(0)} тыс`;
+}
+
+/**
+ * An amount without its sign (change redesign-pair-page): past a billion in billions with two decimals, past a million in
+ * millions with `millionDigits` decimals, past a thousand in whole thousands, and under a thousand whole, as it is — trailing
+ * zeros dropped: `3.1 млрд`, `98 млн`, `4.78 млн`, `412 тыс`, `477`.
+ */
+export function sizeText(amount: number, millionDigits = 0): string {
+  const size = Math.abs(amount);
+  const trimmed = (value: number, digits: number) => String(Number(value.toFixed(digits)));
+  // The unit is that of the rounded amount (review of group 5): 999 999 is `1 млн`, not `1000 тыс`.
+  if (Number((size / 1e6).toFixed(millionDigits)) >= 1000) {
+    return `${trimmed(size / 1e9, 2)} млрд`;
+  }
+
+  if (Math.round(size / 1e3) >= 1000) {
+    return `${trimmed(size / 1e6, millionDigits)} млн`;
+  }
+
+  return Math.round(size) >= 1e3 ? `${Math.round(size / 1e3)} тыс` : `${Math.round(size)}`;
+}
+
+/**
+ * The net buys of a window with their sign (change redesign-pair-page, mockup 34): from a tenth of a million in millions
+ * with one decimal, without a trailing `.0` — `-0.8 млн`, `+28.8 млн`, `+62 млн`, `+124 млн` —, in billions past a
+ * billion; under a tenth of a million in thousands, as the amounts — `+17 тыс` —, and under a thousand as they are. An
+ * even zero is `0`.
+ */
+export function netBuysText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  const amount = Number(value);
+  if (amount === 0) {
+    return '0';
+  }
+
+  const sign = amount > 0 ? '+' : '-';
+  const size = Math.abs(amount);
+  // The unit is that of the rounded amount (review of group 5): 999.96 million is `1.00 млрд`, not `1000 млн`.
+  const millions = Math.round(size / 1e5) / 10;
+  const shown = millions >= 100 ? Math.round(millions) : millions;
+  if (shown >= 1000) {
+    return `${sign}${(size / 1e9).toFixed(2)} млрд`;
+  }
+
+  if (Math.round(size / 1e3) >= 100) {
+    return `${sign}${shown} млн`;
+  }
+
+  return `${sign}${sizeText(size)}`;
+}
+
+/**
+ * An amount of liquidations in USDT (change redesign-pair-page, spec pair-liquidations): `10.0 млн` with one decimal from a
+ * million, `550 тыс` from a thousand, the number below it, `0` without any; a dash for none.
+ */
+export function liquidationText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  // The unit is that of the rounded amount (review of group 5): 999 999 is `1.0 млн`, not `1000 тыс`.
+  const amount = Math.abs(Number(value));
+  if (Number((amount / 1e6).toFixed(1)) >= 1000) {
+    return `${(amount / 1e9).toFixed(2)} млрд`;
+  }
+
+  if (Math.round(amount / 1e3) >= 1000) {
+    return `${(amount / 1e6).toFixed(1)} млн`;
+  }
+
+  return Math.round(amount) >= 1e3 ? `${Math.round(amount / 1e3)} тыс` : String(Math.round(amount));
+}
+
+/** The share of longs in the liquidations, `лонги 61 %`; null when nothing was liquidated. */
+export function liquidationLongsText(longs: Value, shorts: Value): string | null {
+  const sum = Number(longs ?? 0) + Number(shorts ?? 0);
+  return sum > 0 ? `лонги ${Math.round((Number(longs) / sum) * 100)} %` : null;
+}
+
+/** A change of a share in percentage points with its sign and one decimal: `+2.1 п.п.`; a dash for none. */
+export function pointsText(value: Value): string {
+  if (none(value)) {
+    return '—';
+  }
+
+  // A change that rounds to zero has no sign (review of the stand): `0.0 п.п.`.
+  const points = Number((Number(value) * 100).toFixed(1));
+  return points === 0 ? '0.0 п.п.' : `${points > 0 ? '+' : '-'}${Math.abs(points).toFixed(1)} п.п.`;
+}
+
+/** The tone of a change in points as {@link pointsText} writes it: none for one that rounds to zero. */
+export function pointsTone(value: Value): string {
+  return changeTone(value, 1);
+}
+
+/** The words of the status of a window or of a day (change redesign-pair-page, spec pair-summary «Статус по цене и OI»). */
+export const statusWords: Readonly<Record<string, string>> = {
+  longsOpening: 'набор лонгов',
+  shortsOpening: 'набор шортов',
+  shortsClosing: 'закрытие шортов',
+  longsClosing: 'закрытие лонгов',
+};
+
+/** The tone of a status: by the side of the price — green as it rose, red as it fell. */
+export function statusTone(status: string | null | undefined): string {
+  return status === 'longsOpening' || status === 'shortsClosing'
+    ? 'text-ok'
+    : status === 'shortsOpening' || status === 'longsClosing'
+      ? 'text-err'
+      : 'text-faint';
 }
 
 /** The sign of the currency of a share (change add-moex-shares): `₽` for roubles; nothing for USDT, as before. */

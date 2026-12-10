@@ -27,9 +27,9 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
     // How late after the moment a window ago the book of a pair may begin to count the window from its first minute.
     private static readonly TimeSpan BookStartGrace = TimeSpan.FromMinutes(5);
 
-    // How late after the start of a window its first point of open interest may be (change add-pair-window-stats, design.md,
-    // decision 3): the points come less often than the minutes.
-    private static readonly TimeSpan InterestStartGrace = TimeSpan.FromMinutes(15);
+    // How old the newest point of open interest may be (change add-pair-window-stats, design.md, decision 3): the points come
+    // less often than the minutes. The point a window starts from takes the rule of WindowCover.StartPoint.
+    private static readonly TimeSpan InterestStartGrace = WindowCover.Grace;
 
     // The least part of the volume of a window whose buy volume must be known for its share of buys (change
     // add-pair-window-stats, design.md, decision 2): the minutes of the catch-up older than 4–8 hours come without it.
@@ -295,8 +295,8 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
 
         bool isShare = _shares.TryGetValue(symbol, out Instrument? share);
         IReadOnlyList<PairWindow> windows = Windows(pair, last, isShare);
-        PairWindow hour = windows[0];
-        PairWindow four = windows[1];
+        PairWindow hour = windows.Single(window => window.Minutes == 60);
+        PairWindow four = windows.Single(window => window.Minutes == 240);
         PairWindow day = windows[^1];
         if (isShare)
         {
@@ -330,7 +330,8 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
         };
     }
 
-    // The windows of 1 to 24 hours of a pair (change add-pair-window-stats, design.md, decisions 1–4). A window ends with the
+    // The windows of 5 minutes to 24 hours of a pair (change add-pair-window-stats, design.md, decisions 1–4; change
+    // redesign-pair-page, decision 5). A window ends with the
     // close of the last minute and holds the minutes opened in (last − window, last]. Its change is from the minute at or
     // before the open of the last minute a window back — or, when the book of the pair begins no later than five minutes
     // after it, as right after the start (task 18.18), its first minute. The turnover, the volume and the buy volume of a pair
@@ -340,14 +341,14 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
         DateTimeOffset end = last.OpenTime + OneMinute;
 
         // The minutes of the longest window, oldest first: each window sums the newest of them.
-        LiveMinute[] minutes = [.. pair.Between(end - TimeSpan.FromHours(PairWindow.Lengths[^1]), end)];
+        LiveMinute[] minutes = [.. pair.Between(end - TimeSpan.FromMinutes(PairWindow.Lengths[^1]), end)];
         // A last point older than the grace before the end is a stale feed, not a still open interest (design.md, decision 3).
         OpenInterestPoint? newest = pair.InterestNewest is { } point && point.Time >= end - InterestStartGrace ? point : null;
         var windows = new PairWindow[PairWindow.Lengths.Count];
         for (int index = 0; index < windows.Length; index++)
         {
-            int hours = PairWindow.Lengths[index];
-            var length = TimeSpan.FromHours(hours);
+            int lengthMinutes = PairWindow.Lengths[index];
+            var length = TimeSpan.FromMinutes(lengthMinutes);
             DateTimeOffset moment = last.OpenTime - length;
             LiveMinute? before = pair.AtOrBefore(moment) ?? (isShare ? pair.CloseAtOrBefore(moment) : null) ?? pair.FirstAfter(moment, BookStartGrace);
             decimal? change = before is { Close: > 0 } ? last.Close / before.Close - 1 : null;
@@ -355,34 +356,44 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             {
                 // Third round of add-moex-shares, finding N5: a share the feed has told no minute of yet has the close read
                 // from history as its price and no turnover to tell.
-                windows[index] = pair.Told ? Sums(minutes, moment, change) with { Hours = hours } : new PairWindow(hours, change, null, null, null, null, null);
+                windows[index] = pair.Told ? Sums(minutes, moment, change) with { Minutes = lengthMinutes } : new PairWindow(lengthMinutes, change, null, null, null, null, null);
                 continue;
             }
 
             if (change is null)
             {
-                windows[index] = new PairWindow(hours, null, null, null, null, null, null);
+                windows[index] = new PairWindow(lengthMinutes, null, null, null, null, null, null);
                 continue;
             }
 
+            // The change of the open interest is over the window (change redesign-pair-page, design.md, decision 5): from the
+            // point at its start, no older than the start by the grace, to the newest point, which lies inside the window and
+            // is no older than the end by the grace, over a span of at least half the window. Otherwise the window has none —
+            // one of 5 minutes after a point 12 minutes old, one of 15 minutes whose points are 4 minutes apart — and so no
+            // status.
             DateTimeOffset start = end - length;
-            OpenInterestPoint? first = pair.InterestAtOrBefore(start) ?? pair.InterestFirstAfter(start, InterestStartGrace);
-            decimal? interest = newest is not null && first is { Value: > 0 } ? newest.Value / first.Value - 1 : null;
+            OpenInterestPoint? first = WindowCover.StartPoint(start, pair.InterestAtOrBefore(start), pair.InterestFirstAfter(start, WindowCover.Grace), point => point.Time);
+            bool covered = newest is not null && first is not null && WindowCover.Covers(start, length, first.Time, newest.Time);
+            decimal? interest = covered && first is { Value: > 0 } ? newest!.Value / first.Value - 1 : null;
             decimal funding = pair.Payments.Where(payment => payment.Time > start && payment.Time <= end).Sum(payment => payment.Rate);
-            windows[index] = Sums(minutes, moment, change) with { Hours = hours, OpenInterestChange = interest, FundingSum = funding };
+            windows[index] = Sums(minutes, moment, change) with { Minutes = lengthMinutes, OpenInterestChange = interest, FundingSum = funding };
         }
 
         return windows;
     }
 
     // The sums of the minutes with trades opened after the moment. The share of buys is over the minutes that told their buy
-    // volume, and only when they hold at least 90 % of the volume of the window (design.md, decision 2).
+    // volume, and only when they hold at least 90 % of the volume of the window (design.md, decision 2). The net buys — the
+    // turnover the buyers started less that the sellers started, the turnover of a minute split by the share of its volume
+    // the buyers started — are over the same minutes and empty with the share (change redesign-pair-page, spec pair-windows
+    // «Чистые покупки в окне»).
     private static PairWindow Sums(LiveMinute[] minutes, DateTimeOffset moment, decimal? change)
     {
         decimal turnover = 0;
         decimal volume = 0;
         decimal known = 0;
         decimal bought = 0;
+        decimal net = 0;
         for (int index = minutes.Length - 1; index >= 0 && minutes[index].OpenTime > moment; index--)
         {
             LiveMinute minute = minutes[index];
@@ -397,11 +408,12 @@ public sealed class MarketBook(TimeProvider time, TimeSpan closeDelay)
             {
                 known += minute.Volume;
                 bought += buy;
+                net += minute.Turnover * (2 * buy / minute.Volume - 1);
             }
         }
 
         decimal? share = volume > 0 && known > 0 && known >= volume * BuyShareCover ? bought / known : null;
-        return new PairWindow(0, change, turnover, volume, share, null, null);
+        return new PairWindow(0, change, turnover, volume, share, null, null) { NetBuys = share is null ? null : net };
     }
 
     private Pair PairOf(string symbol)

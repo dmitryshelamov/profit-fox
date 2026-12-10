@@ -28,8 +28,19 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             <c>GET api/instruments/{id}/funding-payments?from=&amp;to=</c> and <c>GET api/instruments/{id}/open-interest?from=&amp;to=</c>
 ///             — at most 1000 points an answer, read on from <c>continueFrom</c>; the open interest is a point every 5 minutes.
 ///         </item>
+///         <item>
+///             <c>GET api/instruments/{id}/liquidations?from=&amp;to=[&amp;interval=]</c> — the stored minutes, or with
+///             <c>interval</c> (<c>5m</c> to <c>1d</c>) their sums by interval, in <c>minutes</c>, each with
+///             <c>longs</c>, <c>shorts</c> and <c>isValid</c>; at most 1000 rows, read on from <c>continueFrom</c> (change
+///             redesign-pair-page, design.md, decision 3).
+///         </item>
+///         <item>
+///             <c>GET api/instruments/{id}/funding-rate?from=&amp;to=&amp;interval=</c> — the rate of the next payment, the last
+///             point of each interval at its open, in <c>points</c>; at most 1000, read on from <c>continueFrom</c>.
+///         </item>
 ///     </list>
-///     The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
+///     A candle carries <c>sidedVolume</c> and <c>sidedBuyVolume</c> when the service tells them (v24, change
+///     redesign-pair-page, group 12). The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
 ///     strings are read too. An answer <c>202</c> or <c>"loading": true</c> says the service is still loading the history
 ///     of the pair. With a gRPC channel, the open interest of the days before the start of the current UTC day comes from
 ///     one call of <c>OpenInterestFeed.History</c>, which refuses a window that ends after it (task 18.2), and only the
@@ -190,7 +201,13 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             Number(item, "close")!,
             Number(item, "volume")!,
             Number(item, "turnover"),
-            Number(item, "buyVolume"));
+            Number(item, "buyVolume"))
+        {
+            // From v24 the service tells the volume of the minutes of the candle whose buy volume is known and their buy
+            // volume (change redesign-pair-page, group 12); an older one does not.
+            SidedVolume = Number(item, "sidedVolume"),
+            SidedBuyVolume = Number(item, "sidedBuyVolume")
+        };
     }
 
     public async Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
@@ -207,7 +224,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     public async Task<RecentRead<OpenInterestPoint>> OpenInterest(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
     {
         (DateTimeOffset from, DateTimeOffset to) = Window(interval, before, limit);
-        RecentRead<OpenInterestPoint> read = await RawPoints(instrumentId, from, to, steps, cancellation);
+        RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, from, to, steps, cancellation);
         return read.Loading ? read : new RecentRead<OpenInterestPoint>(Loading: false, PerInterval(read.Items, interval));
     }
 
@@ -215,9 +232,11 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     ///     The last point of open interest of each of the <paramref name="count" /> intervals before <paramref name="before" />
     ///     with its own time, oldest first (change add-idea-score, design.md, decision 6): the warm-up of a graph with the node
     ///     «OI» sees the point a backtest sees. An interval without a point has none. Read as the candles are, in windows of at
-    ///     most <see cref="MaxLimit" /> intervals; one that is still loading makes the whole read so.
+    ///     most <see cref="MaxLimit" /> intervals; one that is still loading makes the whole read so. With
+    ///     <paramref name="steps" />, each attempt of each window runs under the limit of the page of a pair (change
+    ///     redesign-pair-page, review of group 8).
     /// </summary>
-    public async Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+    public async Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
         DateTimeOffset to = Floor(before, interval);
         DateTimeOffset from = to - (interval * Math.Max(count, 1));
@@ -225,7 +244,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         for (DateTimeOffset start = from; start < to; start += interval * MaxLimit)
         {
             DateTimeOffset end = start + (interval * MaxLimit) < to ? start + (interval * MaxLimit) : to;
-            RecentRead<OpenInterestPoint> read = await RawPoints(instrumentId, start, end, steps: null, cancellation);
+            RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, start, end, steps, cancellation);
             if (read.Loading)
             {
                 return RecentRead<OpenInterestPoint>.StillLoading;
@@ -237,11 +256,95 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         return new RecentRead<OpenInterestPoint>(Loading: false, points);
     }
 
-    // The points of 5 minutes at times in [from, to): the days before the current UTC day from History when there is a
-    // channel, the rest from the REST.
-    private async Task<RecentRead<OpenInterestPoint>> RawPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    /// <inheritdoc />
+    public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
-        List<OpenInterestPoint> points = [];
+        return RawPoints(LongShortSeries, instrumentId, from, to, steps, cancellation);
+    }
+
+    /// <summary>
+    ///     The points of 5 minutes of the window of <paramref name="limit" /> intervals before <paramref name="before" /> and of
+    ///     the interval before it, as candles (change redesign-pair-page, spec pair-indicators «OI свечами»): the interval
+    ///     before opens the first candle. Read as <see cref="OpenInterest" />: the past days from History, today from the REST.
+    /// </summary>
+    public async Task<RecentRead<OpenInterestCandle>> OpenInterestCandles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        (DateTimeOffset from, DateTimeOffset to) = Window(interval, before, limit);
+        RecentRead<OpenInterestPoint> read = await RawPoints(InterestSeries, instrumentId, from - interval, to, steps, cancellation);
+        return read.Loading
+            ? RecentRead<OpenInterestCandle>.StillLoading
+            : new RecentRead<OpenInterestCandle>(Loading: false, Application.Services.Market.OpenInterestCandles.Of(read.Items, interval, from));
+    }
+
+    /// <inheritdoc />
+    public async Task<RecentRead<FundingRatePoint>> FundingRates(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/funding-rate?interval={Interval(interval)}";
+        Task<RecentRead<FundingRatePoint>> Rates(CancellationToken token)
+        {
+            return Read(path, "points", from, to, item => new FundingRatePoint(Time(item, "time"), Fraction(Number(item, "fundingRate")!)), token);
+        }
+
+        return steps is null ? await Rates(cancellation) : await steps.Run("funding-rate", Rates, cancellation);
+    }
+
+    /// <inheritdoc />
+    public Task<RecentRead<LiquidationSum>> LiquidationMinutes(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        return Liquidations($"api/instruments/{Uri.EscapeDataString(instrumentId)}/liquidations", from, to, steps, cancellation);
+    }
+
+    /// <inheritdoc />
+    public Task<RecentRead<LiquidationSum>> LiquidationSums(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        return Liquidations($"api/instruments/{Uri.EscapeDataString(instrumentId)}/liquidations?interval={Interval(interval)}", from, to, steps, cancellation);
+    }
+
+    // The rows of the liquidations of a window, read on from continueFrom (change redesign-pair-page, task 5.1): a minute or
+    // an interval with the longs and shorts apart and isValid; the whole read is one step of the page.
+    private async Task<RecentRead<LiquidationSum>> Liquidations(string path, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    {
+        return steps is null
+            ? await Read(path, "minutes", from, to, Liquidation, cancellation)
+            : await steps.Run("liquidations", token => Read(path, "minutes", from, to, Liquidation, token), cancellation);
+    }
+
+    private static LiquidationSum Liquidation(JsonElement item)
+    {
+        return new LiquidationSum(Time(item, "time"), Side(item.GetProperty("longs")), Side(item.GetProperty("shorts")), !item.TryGetProperty("isValid", out JsonElement valid) || valid.ValueKind != JsonValueKind.False);
+    }
+
+    private static LiquidationSide Side(JsonElement side)
+    {
+        return new LiquidationSide(
+            Fraction(Number(side, "volume") ?? "0"),
+            Fraction(Number(side, "turnover") ?? "0"),
+            side.TryGetProperty("count", out JsonElement count) && count.ValueKind == JsonValueKind.Number ? count.GetInt32() : 0);
+    }
+
+    // The open interest as a series of points of 5 minutes.
+    private PointSeries<OpenInterestPoint> InterestSeries => new PointSeries<OpenInterestPoint>("oi", "the open interest", StoredPoints, Points);
+
+    // The long/short ratio as a series of points of 5 minutes (change redesign-pair-page, design.md, decision 3).
+    private PointSeries<LongShortPoint> LongShortSeries => new PointSeries<LongShortPoint>("long-short", "the long/short ratio", StoredLongShort, RestLongShort);
+
+    /// <summary>
+    ///     A series of points every five minutes the service keeps (change redesign-pair-page, design.md, decision 3): the open
+    ///     interest and the long/short ratio. <see cref="Name" /> names the attempts of a read under the limit of the page,
+    ///     <see cref="What" /> the series in the journal; the stored points of past days come from <see cref="Stored" />, a
+    ///     <c>History</c> call, those of the current day from <see cref="Rest" />.
+    /// </summary>
+    private sealed record PointSeries<T>(
+        string Name,
+        string What,
+        Func<string, DateTimeOffset, DateTimeOffset, CancellationToken, Task<IReadOnlyList<T>>> Stored,
+        Func<string, DateTimeOffset, DateTimeOffset, CancellationToken, Task<RecentRead<T>>> Rest);
+
+    // The points of 5 minutes of a series at times in [from, to): the days before the current UTC day from History when there
+    // is a channel, the rest from the REST.
+    private async Task<RecentRead<T>> RawPoints<T>(PointSeries<T> series, string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    {
+        List<T> points = [];
         DateTimeOffset rest = from;
         if (channel is not null)
         {
@@ -256,7 +359,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
                 // page asks again by its own timer (task 21.2).
                 DateTimeOffset end = to < today ? to : today;
                 DateTimeOffset earlier = end - TimeSpan.FromDays(1);
-                Stored first = await TryStoredPoints(instrumentId, from, end, steps, cancellation);
+                Stored<T> first = await TryStoredPoints(series, instrumentId, from, end, steps, cancellation);
                 if (first.Points is { } stored)
                 {
                     points.AddRange(stored);
@@ -264,11 +367,11 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
                 }
                 else if (earlier > from)
                 {
-                    Stored second = await TryStoredPoints(instrumentId, from, earlier, steps, cancellation);
+                    Stored<T> second = await TryStoredPoints(series, instrumentId, from, earlier, steps, cancellation);
                     if (second.Points is not { } older)
                     {
-                        WarnRefusedTwice(instrumentId, from, earlier, second.Reason!);
-                        return new RecentRead<OpenInterestPoint>(Loading: true, []);
+                        WarnRefusedTwice(series.What, instrumentId, from, earlier, second.Reason!);
+                        return new RecentRead<T>(Loading: true, []);
                     }
 
                     points.AddRange(older);
@@ -279,9 +382,9 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
 
         if (rest < to)
         {
-            RecentRead<OpenInterestPoint> current = steps is null
-                ? await Points(instrumentId, rest, to, cancellation)
-                : await steps.Run("oi-rest", token => Points(instrumentId, rest, to, token), cancellation);
+            RecentRead<T> current = steps is null
+                ? await series.Rest(instrumentId, rest, to, cancellation)
+                : await steps.Run($"{series.Name}-rest", token => series.Rest(instrumentId, rest, to, token), cancellation);
             if (current.Loading)
             {
                 return current;
@@ -290,29 +393,29 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             points.AddRange(current.Items);
         }
 
-        return new RecentRead<OpenInterestPoint>(Loading: false, points);
+        return new RecentRead<T>(Loading: false, points);
     }
 
     // The stored points of [from, to), or the reason History refused or failed. An attempt out of the time of the page is
     // not a refusal (task 23.2): it goes up, and the page is answered that the open interest loads.
-    private async Task<Stored> TryStoredPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
+    private static async Task<Stored<T>> TryStoredPoints<T>(PointSeries<T> series, string instrumentId, DateTimeOffset from, DateTimeOffset to, IReadSteps? steps, CancellationToken cancellation)
     {
         try
         {
-            IReadOnlyList<OpenInterestPoint> points = steps is null
-                ? await StoredPoints(instrumentId, from, to, cancellation)
-                : await steps.Run("oi-history", token => StoredPoints(instrumentId, from, to, token), cancellation);
-            return new Stored(points, null);
+            IReadOnlyList<T> points = steps is null
+                ? await series.Stored(instrumentId, from, to, cancellation)
+                : await steps.Run($"{series.Name}-history", token => series.Stored(instrumentId, from, to, token), cancellation);
+            return new Stored<T>(points, null);
         }
         catch (HistoryUnavailableException exception)
         {
-            return new Stored(null, exception.Reason);
+            return new Stored<T>(null, exception.Reason);
         }
     }
 
     // Two refusals of History go to the journal no more than once a minute for each reason (task 21.2): every page of every
     // pair asks again in 5 seconds while History refuses.
-    private void WarnRefusedTwice(string instrumentId, DateTimeOffset from, DateTimeOffset to, string reason)
+    private void WarnRefusedTwice(string what, string instrumentId, DateTimeOffset from, DateTimeOffset to, string reason)
     {
         if (logger is null)
         {
@@ -331,7 +434,8 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
 
         logger.LogWarning(
-            "History refused the open interest of {Instrument} twice, the second time for [{From:O}, {To:O}): {Reason}. The page is answered that it loads and asks again; the same reason is not written again for a minute.",
+            "History refused {What} of {Instrument} twice, the second time for [{From:O}, {To:O}): {Reason}. The page is answered that it loads and asks again; the same reason is not written again for a minute.",
+            what,
             instrumentId,
             from,
             to,
@@ -339,7 +443,7 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
     }
 
     // The points History gave, or the reason it refused.
-    private sealed record Stored(IReadOnlyList<OpenInterestPoint>? Points, string? Reason);
+    private sealed record Stored<T>(IReadOnlyList<T>? Points, string? Reason);
 
     /// <summary>
     ///     The stored points of open interest of past days at times in [<paramref name="from" />, <paramref name="to" />)
@@ -370,6 +474,49 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
         }
 
         return points;
+    }
+
+    /// <summary>
+    ///     The stored points of the long/short ratio of past days at times in [<paramref name="from" />, <paramref name="to" />)
+    ///     from one call of <c>LongShortRatioFeed.History</c>, oldest first (change redesign-pair-page).
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The service did not answer or refused the window.</exception>
+    private async Task<IReadOnlyList<LongShortPoint>> StoredLongShort(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        var client = new LongShortRatioFeed.LongShortRatioFeedClient(channel);
+        var request = new LongShortRatioHistoryRequest { From = Timestamp.FromDateTimeOffset(from), To = Timestamp.FromDateTimeOffset(to) };
+        request.InstrumentIds.Add(instrumentId);
+        List<LongShortPoint> points = [];
+        try
+        {
+            using AsyncServerStreamingCall<LongShortRatioHistoryItem> call = client.History(request, cancellationToken: cancellation);
+            await foreach (LongShortRatioHistoryItem item in call.ResponseStream.ReadAllAsync(cancellation))
+            {
+                if (item.ItemCase == LongShortRatioHistoryItem.ItemOneofCase.Point && item.Point.InstrumentId == instrumentId)
+                {
+                    points.Add(new LongShortPoint(item.Point.Time.ToDateTimeOffset(), Fraction(item.Point.Long), Fraction(item.Point.Short)));
+                }
+            }
+        }
+        catch (RpcException exception) when (exception.StatusCode is not StatusCode.Cancelled)
+        {
+            string reason = $"The market-data service answered {exception.StatusCode} to the history of the long/short ratio";
+            throw new HistoryUnavailableException($"{reason}: {exception.Status.Detail}", exception, reason: reason);
+        }
+
+        return points;
+    }
+
+    // The points of the long/short ratio of [from, to) from the REST, a point every 5 minutes (change redesign-pair-page).
+    private async Task<RecentRead<LongShortPoint>> RestLongShort(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/long-short-ratio";
+        return await Read(path, "points", from, to, item => new LongShortPoint(Time(item, "time"), Fraction(Number(item, "long")!), Fraction(Number(item, "short")!)), cancellation);
+    }
+
+    private static decimal Fraction(string text)
+    {
+        return decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
     }
 
     /// <summary>

@@ -24,6 +24,42 @@ public sealed class FakeMarketData
     /// </summary>
     public List<OpenInterestHistoryRequest> InterestRequests { get; } = [];
 
+    /// <summary>
+    ///     The calls of <c>LongShortRatioFeed.History</c> (change redesign-pair-page, task 6.1).
+    /// </summary>
+    public List<LongShortRatioHistoryRequest> LongShortRequests { get; } = [];
+
+    /// <summary>
+    ///     The instruments the service keeps no long/short ratio of (change redesign-pair-page): a contract on a share.
+    /// </summary>
+    public HashSet<string> NoLongShort { get; } = [];
+
+    /// <summary>
+    ///     Whether the REST of the long/short ratio answers 500 (change redesign-pair-page, task 6.4).
+    /// </summary>
+    public bool LongShortRestFailure { get; set; }
+
+    /// <summary>
+    ///     The stored minutes of liquidations of each instrument (change redesign-pair-page, task 5.2): only minutes with a
+    ///     record, as the service keeps them.
+    /// </summary>
+    public Dictionary<string, List<FakeLiquidation>> Liquidations { get; } = [];
+
+    /// <summary>
+    ///     Whether the REST of the liquidations answers 500 (change redesign-pair-page, task 5.2).
+    /// </summary>
+    public bool LiquidationsFailure { get; set; }
+
+    /// <summary>
+    ///     Whether the REST of the funding rate answers 500 (change redesign-pair-page, task 7.2).
+    /// </summary>
+    public bool FundingRateFailure { get; set; }
+
+    /// <summary>
+    ///     Whether the REST of the funding payments answers 500 (change redesign-pair-page, review of group 7).
+    /// </summary>
+    public bool FundingFailure { get; set; }
+
     public StatusCode? Failure { get; set; }
 
     /// <summary>
@@ -86,6 +122,57 @@ public sealed class FakeMarketData
     public int CatalogReads { get; set; }
 
     /// <summary>
+    ///     How the service fails every request, REST and gRPC alike (review of group 11): it holds the request without an
+    ///     answer, breaks the connection, or answers after <see cref="SlowAnswer" />. None by default.
+    /// </summary>
+    public FakeOutage Outage { get; set; }
+
+    /// <summary>
+    ///     Whether <see cref="Outage" /> starts only once the catalog of Bybit was answered: the service fails while the page
+    ///     is open, not from the start.
+    /// </summary>
+    public bool OutageAfterCatalog { get; set; }
+
+    /// <summary>
+    ///     How long a slow service takes to answer.
+    /// </summary>
+    public TimeSpan SlowAnswer { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    ///     Whether a request of this path fails with 500 once its outage passed: a read that fails late (closing review of group
+    ///     11).
+    /// </summary>
+    public Func<string, bool>? FailWhen { get; set; }
+
+    /// <summary>
+    ///     The share of the volume of a candle bigger than a minute whose buys are known (market-data v24, change
+    ///     redesign-pair-page, group 12): under 1 the candle has no <c>buyVolume</c> and tells that share in
+    ///     <c>sidedVolume</c> and its buys in <c>sidedBuyVolume</c>.
+    /// </summary>
+    public decimal SidedShare { get; set; } = 1;
+
+    /// <summary>
+    ///     Whether the candles come without <c>sidedVolume</c> and <c>sidedBuyVolume</c>, as from a service older than v24.
+    /// </summary>
+    public bool WithoutSidedVolumes { get; set; }
+
+    /// <summary>
+    ///     Whether the catalog of Bybit was answered once.
+    /// </summary>
+    public bool CatalogAnswered { get; set; }
+
+    /// <summary>
+    ///     The outage a request meets now: none before the catalog was answered when it starts after it.
+    /// </summary>
+    public FakeOutage OutageNow()
+    {
+        lock (this)
+        {
+            return OutageAfterCatalog && !CatalogAnswered ? FakeOutage.None : Outage;
+        }
+    }
+
+    /// <summary>
     ///     The days of the trading schedule of T-Invest the service knows (change add-moex-shares): a day not here is not in
     ///     the answer. Empty unless a test fills it.
     /// </summary>
@@ -143,6 +230,13 @@ public sealed class FakeMarketData
     ///     add-moex-shares): a test makes the prices of a share move with it.
     /// </summary>
     public Func<string, DateTimeOffset, string?>? CloseAt { get; set; }
+
+    /// <summary>
+    ///     The high, the low and the close of a candle of an instrument by its id, open time and interval, when it gives them
+    ///     (change redesign-pair-page, task 8.3): a test makes the levels and the indicators of a pair with it, in the history
+    ///     and in the REST alike.
+    /// </summary>
+    public Func<string, DateTimeOffset, TimeSpan, (decimal High, decimal Low, decimal Close)?>? PricesAt { get; set; }
 
     /// <summary>
     ///     The candles of the REST of recent history without trades, by instrument and open time (second round, finding 9):
@@ -261,4 +355,16 @@ public sealed class FakeMarketData
 
         return coverage;
     }
+}
+
+/// <summary>
+///     How the fake service fails (review of group 11): it accepts a request and never answers, breaks the connection, or
+///     answers late.
+/// </summary>
+public enum FakeOutage
+{
+    None,
+    Hang,
+    Reset,
+    Slow
 }

@@ -84,19 +84,34 @@ public static class MarketResponses
         };
     }
 
-    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest
-    // and no funding.
+    // A window of the page of one pair (change add-pair-window-stats, design.md, decision 6); a share has no open interest,
+    // no funding and no status (change redesign-pair-page, spec pair-windows «Статус окна»).
     private static PairWindowResponse Of(PairWindow window, Exchange exchange)
     {
         bool share = exchange == Exchange.TInvest;
         return new PairWindowResponse(
-            window.Hours,
+            window.Minutes,
             (double?)window.Change,
             (double?)window.Turnover,
             (double?)window.Volume,
             (double?)window.BuyShare,
+            (double?)window.NetBuys,
             share ? null : (double?)window.OpenInterestChange,
-            share ? null : (double?)window.FundingSum);
+            share ? null : (double?)window.FundingSum,
+            share ? null : StatusOf(window.Status));
+    }
+
+    // The status of a window as the page reads it.
+    private static string? StatusOf(PairStatus? status)
+    {
+        return status switch
+        {
+            PairStatus.LongsOpening => "longsOpening",
+            PairStatus.ShortsOpening => "shortsOpening",
+            PairStatus.ShortsClosing => "shortsClosing",
+            PairStatus.LongsClosing => "longsClosing",
+            _ => null
+        };
     }
 
     public static MarketPageResponse Of(MarketPairsResult result)
@@ -124,13 +139,133 @@ public static class MarketResponses
             chart.HistoryEnd);
     }
 
+    public static PairSpotResponse Of(string symbol, PairSpotInternal spot)
+    {
+        return new PairSpotResponse(
+            symbol,
+            spot.Loading,
+            spot.SpotSymbol,
+            (double?)spot.Basis,
+            spot.BasisMinute?.ToUnixTimeMilliseconds(),
+            (double?)spot.ContractTurnover,
+            (double?)spot.SpotTurnover,
+            [.. spot.Periods.Select(period => new SpotPeriodResponse(period.Minutes, (double?)period.ContractNetBuys, (double?)period.ContractChange, (double?)period.SpotNetBuys, (double?)period.SpotChange, period.Leader switch
+            {
+                SpotLeader.BothBuy => "bothBuy",
+                SpotLeader.BothSell => "bothSell",
+                SpotLeader.FuturesBuySpotSells => "futuresBuySpotSells",
+                SpotLeader.SpotBuysFuturesSells => "spotBuysFuturesSells",
+                _ => null
+            }))],
+            [.. spot.Interest.Select(contract => new CoinInterestResponse(contract.Symbol, contract.Quote, (double?)contract.Coins, (double?)contract.Usd, (double?)contract.Share))],
+            spot.Coin);
+    }
+
+    public static PairIndicatorsResponse Of(string symbol, PairIndicatorsInternal indicators)
+    {
+        return new PairIndicatorsResponse(
+            symbol,
+            indicators.Loading,
+            (double?)indicators.Price,
+            [.. indicators.Levels.Select(level => new KeyLevelResponse((double)level.Price, (double)level.Distance, [.. level.Marks.Select(mark => new LevelMarkResponse(mark.Side == LevelSide.High ? "high" : "low", mark.Days))]))],
+            [.. indicators.Rsi.Select(rsi => new RsiNowResponse(rsi.Timeframe, (double?)rsi.Value))],
+            indicators.Sma50 is { } fifty ? new AverageResponse((double)fifty.Value, (double)fifty.Distance) : null,
+            indicators.Sma200 is { } twoHundred ? new AverageResponse((double)twoHundred.Value, (double)twoHundred.Distance) : null,
+            indicators.Order switch
+            {
+                SmaOrder.Rising => "rising",
+                SmaOrder.Falling => "falling",
+                SmaOrder.Mixed => "mixed",
+                _ => null
+            },
+            indicators.AgainstBtc is { } btc ? new AgainstBtcResponse((double?)btc.Change7d, (double?)btc.Change30d, (double?)btc.Correlation, (double?)btc.Beta) : null,
+            (double?)indicators.Volatility,
+            (double?)indicators.InterestPlace)
+        {
+            RsiPlace = indicators.RsiPlace is { } place ? new RsiPlaceResponse((double)place.Share, place.Days, place.Year) { Percent = place.Percent } : null,
+            BtcVolatility = (double?)indicators.BtcVolatility,
+            YearDays = indicators.YearDays
+        };
+    }
+
+    public static PairLongShortResponse Of(string symbol, PairLongShortInternal ratio)
+    {
+        return new PairLongShortResponse(
+            symbol,
+            ratio.Loading,
+            ratio.Last is { } last ? new LongShortPointResponse(last.Time.ToUnixTimeMilliseconds(), (double)last.Long, (double)last.Short) : null,
+            [.. ratio.Windows.Select(window => new LongShortWindowResponse(window.Minutes, (double?)window.Change))]);
+    }
+
+    public static PairLiquidationsResponse Of(string symbol, PairLiquidationsInternal liquidations)
+    {
+        return new PairLiquidationsResponse(
+            symbol,
+            liquidations.Loading,
+            [.. liquidations.Windows.Select(window => new LiquidationWindowResponse(window.Minutes, (double)window.Longs, (double)window.Shorts, window.Incomplete))],
+            [.. liquidations.Largest.Select(minute => new LiquidationMinuteResponse(minute.Time.ToUnixTimeMilliseconds(), (double)minute.Longs, (double)minute.Shorts, minute.Count, minute.Incomplete))]);
+    }
+
+    public static PairChartLiquidationsResponse Of(string symbol, PairChartLiquidationsInternal liquidations)
+    {
+        return new PairChartLiquidationsResponse(
+            symbol,
+            Timeframes.Name(liquidations.Timeframe),
+            liquidations.Loading,
+            [.. liquidations.Candles.Select(candle => new LiquidationCandleResponse(candle.Time.ToUnixTimeMilliseconds(), (double)candle.Longs, (double)candle.Shorts, candle.Incomplete))]);
+    }
+
+    public static PairChartLongShortResponse Of(string symbol, PairChartLongShortInternal ratio)
+    {
+        return new PairChartLongShortResponse(
+            symbol,
+            Timeframes.Name(ratio.Timeframe),
+            ratio.Loading,
+            [.. ratio.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Long))]);
+    }
+
+    public static PairFundingResponse Of(string symbol, PairFundingInternal funding)
+    {
+        return new PairFundingResponse(
+            symbol,
+            funding.Loading,
+            (double?)funding.Rate,
+            funding.NextPayment?.ToUnixTimeMilliseconds(),
+            funding.Step?.TotalHours,
+            [.. funding.Periods.Select(period => new FundingPeriodResponse(period.Days, (double)period.Sum, period.Count, period.CoveredDays))],
+            [.. funding.Recent.Select(payment => new FundingRecentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate, (double)payment.Accumulated7d))]);
+    }
+
+    public static PairFundingPaymentsResponse Of(string symbol, PairFundingPaymentsInternal payments)
+    {
+        return new PairFundingPaymentsResponse(
+            symbol,
+            payments.Loading,
+            payments.Page,
+            GetPairFundingPaymentsQuery.PageSize,
+            [.. payments.Items.Select(payment => new FundingPaymentResponse(payment.Time.ToUnixTimeMilliseconds(), (double)payment.Rate, (double?)payment.Annual, (double)payment.Accumulated7d, (double?)payment.Price))],
+            payments.HasMore);
+    }
+
+    public static PairChartFundingRateResponse Of(string symbol, PairChartFundingRateInternal rates)
+    {
+        return new PairChartFundingRateResponse(
+            symbol,
+            Timeframes.Name(rates.Timeframe),
+            rates.Loading,
+            [.. rates.Points.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Rate))])
+        {
+            Payments = [.. rates.Payments.Select(payment => payment.ToUnixTimeMilliseconds())]
+        };
+    }
+
     public static PairOpenInterestResponse Of(string symbol, PairOpenInterestInternal interest)
     {
         return new PairOpenInterestResponse(
             symbol,
             Timeframes.Name(interest.Timeframe),
             interest.Loading,
-            [.. interest.OpenInterest.Select(point => new ChartPoint(point.Time.ToUnixTimeMilliseconds(), (double)point.Value))]);
+            [.. interest.OpenInterest.Select(candle => new InterestCandle(candle.Time.ToUnixTimeMilliseconds(), (double)candle.Close, (double)candle.Open, (double)candle.High, (double)candle.Low))]);
     }
 
     public static LiveCandleResponse Of(LiveCandle candle)

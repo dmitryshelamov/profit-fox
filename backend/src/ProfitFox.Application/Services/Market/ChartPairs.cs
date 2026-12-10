@@ -1,5 +1,7 @@
 using System.Runtime.ExceptionServices;
 
+using Microsoft.Extensions.Logging;
+
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData;
@@ -28,9 +30,21 @@ namespace ProfitFox.Application.Services.Market;
 ///     of a pair. A symbol that is not a pair while the set of shares cannot be read is a share of the set read before, or
 ///     unknown.
 ///     </para>
+///     <para>
+///     Change redesign-pair-page, defect 3a of the stand: a catalog that stops answering gives the list read last, however
+///     old, with a warning in the journal; only a process that has never read it refuses with
+///     <see cref="HistoryUnavailableException" />.
+///     </para>
 /// </remarks>
-public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, PageReads? reads = null)
+public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, PageReads? reads = null, ILogger<ChartPairs>? logger = null)
 {
+    // How often the journal tells that the list read last stands in for a catalog that does not answer.
+    private static readonly TimeSpan WarningEvery = TimeSpan.FromMinutes(1);
+
+    private readonly ILogger<ChartPairs>? _logger = logger;
+    private readonly Lock _warnedLock = new();
+    private DateTimeOffset? _warned;
+
     /// <summary>
     ///     How long the list read is kept.
     /// </summary>
@@ -62,13 +76,35 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
             return share;
         }
 
-        Listed listed = await _pairs.After(kept, () => Read("catalog", symbol, async token => await catalog.LinearUsdtPerpetuals(token))).WaitAsync(cancellation);
+        Listed listed;
+        HistoryUnavailableException? standIn = null;
+        try
+        {
+            listed = await _pairs.After(kept, () => Read("catalog", symbol, async token => await catalog.LinearUsdtPerpetuals(token))).WaitAsync(cancellation);
+        }
+        catch (HistoryUnavailableException exception) when (_pairs.Current is { } last)
+        {
+            // Defect 3a of the stand (change redesign-pair-page): a catalog that stops answering does not take the page of a
+            // pair down — the list read last stands in, however old; only a process that never read it refuses.
+            Warn(exception, last.Read);
+            listed = last;
+            standIn = exception;
+        }
+
         if (listed.Instruments.TryGetValue(symbol, out Instrument? found))
         {
             return found;
         }
 
-        return await Share(symbol, listed, cancellation);
+        Instrument? listedShare = await Share(symbol, listed, cancellation);
+        if (listedShare is null && standIn is not null)
+        {
+            // Review of the stand: the list read last stands in, and the symbol is not in it — listed since, perhaps. The pair
+            // is not known to be absent: the service does not answer.
+            throw new HistoryUnavailableException($"The instrument catalog did not answer, and the list read last has no {symbol}.", standIn);
+        }
+
+        return listedShare;
     }
 
     // The share of a symbol that is not a pair of the list read now: the set of shares read again (the share kept a minute
@@ -86,6 +122,23 @@ public sealed class ChartPairs(IInstrumentCatalog catalog, TimeProvider time, Pa
         {
             return _shares.Current?.Instruments.GetValueOrDefault(symbol);
         }
+    }
+
+    // The journal tells once a minute that the list read last stands in for the catalog.
+    private void Warn(HistoryUnavailableException exception, DateTimeOffset read)
+    {
+        DateTimeOffset now = time.GetUtcNow();
+        lock (_warnedLock)
+        {
+            if (_warned is { } last && now - last < WarningEvery)
+            {
+                return;
+            }
+
+            _warned = now;
+        }
+
+        _logger?.LogWarning(exception, "The instrument catalog did not answer; the list read last, at {Read:O}, stands in for it. Not written again for a minute.", read);
     }
 
     // One list under the limit of the page; out of time or cut by the timeout of the client, the catalog did not answer —

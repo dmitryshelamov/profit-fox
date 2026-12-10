@@ -777,8 +777,15 @@ describe('the row of strategies in «Идеи»', () => {
     });
     renderApp('/market/SOLUSDT');
 
-    const strategy = await screen.findByRole('combobox', { name: 'Стратегия' });
-    expect(within(strategy).getByRole('option', { name: 'Стратегия: все' })).toBeInTheDocument();
+    // The list is drawn again once the ideas of the pair came: it is looked up each time (change redesign-pair-page, defect
+    // 11 of the stand — the tabs wait for the pair, so the ideas come after the list is first drawn).
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('combobox', { name: 'Стратегия' })).getByRole('option', {
+          name: 'Стратегия: все',
+        }),
+      ).toBeInTheDocument(),
+    );
     expect(screen.queryByRole('group', { name: 'Стратегии' })).toBeNull();
     expect(queriesOf(requests, '/api/ideas/strategies')).toHaveLength(0);
   });

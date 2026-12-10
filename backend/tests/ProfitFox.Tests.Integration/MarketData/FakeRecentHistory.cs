@@ -100,17 +100,36 @@ internal static class FakeRecentHistory
             }
 
             decimal volume = step == TimeSpan.FromMinutes(1) ? (open.Hour == 8 ? 0 : 12.5m) : 12.5m * (decimal)step.TotalMinutes;
-            candles.Add(new
-            {
-                openTime = Text(open),
-                open = 100.5m,
-                high = 101m,
-                low = 100m,
-                close,
-                volume,
-                turnover = volume * close,
-                buyVolume = volume * 0.48m
-            });
+            (decimal High, decimal Low, decimal Close)? prices = data.PricesAt?.Invoke(id, open, step);
+            // A candle bigger than a minute with some minutes of unknown buys has no buyVolume and tells its known part
+            // (market-data v24); a service older than v24 tells no known part.
+            decimal sided = step == TimeSpan.FromMinutes(1) ? volume : volume * data.SidedShare;
+            decimal? buyVolume = sided == volume ? volume * 0.48m : null;
+            candles.Add(data.WithoutSidedVolumes
+                ? (object)new
+                {
+                    openTime = Text(open),
+                    open = 100.5m,
+                    high = prices?.High ?? 101m,
+                    low = prices?.Low ?? 100m,
+                    close = prices?.Close ?? close,
+                    volume,
+                    turnover = volume * close,
+                    buyVolume
+                }
+                : new
+                {
+                    openTime = Text(open),
+                    open = 100.5m,
+                    high = prices?.High ?? 101m,
+                    low = prices?.Low ?? 100m,
+                    close = prices?.Close ?? close,
+                    volume,
+                    turnover = volume * close,
+                    buyVolume,
+                    sidedVolume = sided,
+                    sidedBuyVolume = sided * 0.48m
+                });
         }
 
         if (run is { } last)
@@ -124,6 +143,11 @@ internal static class FakeRecentHistory
     public static IResult Funding(FakeMarketData data, HttpRequest request, string id)
     {
         Record(data, request, $"funding {id}");
+        if (data.FundingFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
         return Points(
             data,
             request,
@@ -136,6 +160,148 @@ internal static class FakeRecentHistory
     {
         Record(data, request, $"open-interest {id}");
         return Points(data, request, id, InterestStep, time => new { time = Text(time), openInterest = 24_000m });
+    }
+
+    /// <summary>
+    ///     The points of the long/short ratio (change redesign-pair-page, task 6.1): every 5 minutes, 58.12 % longs; an
+    ///     instrument of <see cref="FakeMarketData.NoLongShort" /> has none and no coverage, as one the exchange tells no ratio
+    ///     of.
+    /// </summary>
+    public static IResult LongShortRatio(FakeMarketData data, HttpRequest request, string id)
+    {
+        Record(data, request, $"long-short-ratio {id}");
+        if (data.LongShortRestFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        if (data.NoLongShort.Contains(id))
+        {
+            return Results.Json(new { points = Array.Empty<object>(), coveredFrom = (string?)null, coveredUntil = (string?)null, continueFrom = (string?)null });
+        }
+
+        return Points(data, request, id, InterestStep, time => new { time = Text(time), @long = 0.5812m, @short = 0.4188m });
+    }
+
+    /// <summary>
+    ///     The liquidations of an instrument as the service answers them (change redesign-pair-page, task 5.1): without
+    ///     <c>interval</c> the stored minutes, with <c>interval</c> of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c> or
+    ///     <c>1d</c> a row per interval with a stored minute, the sums of its minutes and <c>isValid</c> false when one of
+    ///     them is; at most 1000 rows, <c>continueFrom</c> the start of the first row left out. Another interval, or a window
+    ///     off the starts of the intervals in UTC: <c>400</c>.
+    /// </summary>
+    public static IResult Liquidations(FakeMarketData data, HttpRequest request, string id)
+    {
+        string? interval = request.Query["interval"];
+        Record(data, request, $"liquidations {id} {interval}");
+        if (data.LiquidationsFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        var step = TimeSpan.FromMinutes(1);
+        if (request.Query.ContainsKey("interval"))
+        {
+            if (interval is "1m" || Step(interval) is not { } given)
+            {
+                return BadRequest("The interval must be one of 5m, 15m, 1h, 4h, 1d.");
+            }
+
+            step = given;
+        }
+
+        if (Window(request) is not ({ } from, { } to) || from >= to)
+        {
+            return BadRequest("from and to are required, from before to");
+        }
+
+        if (Floor(from, step) != from || Floor(to, step) != to)
+        {
+            return BadRequest("The window must start and end where intervals start, in UTC.");
+        }
+
+        if (data.Loading.Contains(id))
+        {
+            return Results.Json(new { loading = true, minutes = Array.Empty<object>() }, statusCode: StatusCodes.Status202Accepted);
+        }
+
+        List<IGrouping<DateTimeOffset, FakeLiquidation>> rows =
+        [
+            .. (data.Liquidations.TryGetValue(id, out List<FakeLiquidation>? minutes) ? minutes : [])
+                .Where(minute => minute.Minute >= from && minute.Minute < to)
+                .GroupBy(minute => Floor(minute.Minute, step))
+                .OrderBy(row => row.Key)
+        ];
+        return Results.Json(new
+        {
+            minutes = rows.Take(MaxItems).Select(row => new
+            {
+                time = Text(row.Key),
+                longs = new { volume = row.Sum(minute => minute.Longs / 100m), turnover = row.Sum(minute => minute.Longs), count = row.Sum(minute => minute.LongCount) },
+                shorts = new { volume = row.Sum(minute => minute.Shorts / 100m), turnover = row.Sum(minute => minute.Shorts), count = row.Sum(minute => minute.ShortCount) },
+                isValid = row.All(minute => minute.Valid)
+            }),
+            continueFrom = rows.Count > MaxItems ? Text(rows[MaxItems].Key) : null
+        });
+    }
+
+    /// <summary>
+    ///     The rate of the next payment as the service answers it (change redesign-pair-page, task 7.1): a point every 5
+    ///     minutes from the coverage to now, the rate growing through the hour from 0.0001 / 12 at :00 to 0.0001 at :55;
+    ///     with <c>interval</c> of <c>5m</c> to <c>1d</c> the last point of each interval at its open, at most 1000 and
+    ///     <c>continueFrom</c>. Another interval, or a window off the starts of the intervals in UTC: <c>400</c>.
+    /// </summary>
+    public static IResult FundingRate(FakeMarketData data, HttpRequest request, string id)
+    {
+        string? interval = request.Query["interval"];
+        Record(data, request, $"funding-rate {id} {interval}");
+        if (data.FundingRateFailure)
+        {
+            return Results.Problem("the fake service failed", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        TimeSpan step = InterestStep;
+        if (request.Query.ContainsKey("interval"))
+        {
+            if (interval is "1m" || Step(interval) is not { } given)
+            {
+                return BadRequest("The interval must be one of 5m, 15m, 1h, 4h, 1d.");
+            }
+
+            step = given;
+        }
+
+        if (Window(request) is not ({ } from, { } to) || from >= to)
+        {
+            return BadRequest("from and to are required, from before to");
+        }
+
+        if (request.Query.ContainsKey("interval") && (Floor(from, step) != from || Floor(to, step) != to))
+        {
+            return BadRequest("The window must start and end where intervals start, in UTC.");
+        }
+
+        DateTimeOffset until = Min(to, data.Time.GetUtcNow());
+        List<(DateTimeOffset Time, decimal Rate)> rows = [];
+        for (DateTimeOffset time = Ceiling(Max(from, FakeMarketData.CoveredFrom), InterestStep); time < until; time += InterestStep)
+        {
+            DateTimeOffset open = Floor(time, step);
+            decimal rate = 0.0001m * (1 + (time.Minute / 5)) / 12;
+            if (rows.Count > 0 && rows[^1].Time == open)
+            {
+                rows[^1] = (open, rate);
+            }
+            else
+            {
+                rows.Add((open, rate));
+            }
+        }
+
+        return Results.Json(new
+        {
+            points = rows.Take(MaxItems).Select(row => new { time = Text(row.Time), fundingRate = row.Rate }),
+            continueFrom = rows.Count > MaxItems ? Text(rows[MaxItems].Time) : null
+        });
     }
 
     // A page of points every step from the coverage, with where to read on when more than a page is in the window.

@@ -7,6 +7,18 @@ export type MarketPage = Schemas['MarketPageResponse'];
 export type IdeaBadge = Schemas['IdeaBadgeResponse'];
 export type PairChart = Schemas['PairChartResponse'];
 export type PairOpenInterest = Schemas['PairOpenInterestResponse'];
+export type PairLongShort = Schemas['PairLongShortResponse'];
+export type PairChartLongShort = Schemas['PairChartLongShortResponse'];
+export type PairLiquidations = Schemas['PairLiquidationsResponse'];
+export type PairChartLiquidations = Schemas['PairChartLiquidationsResponse'];
+export type LiquidationCandle = Schemas['LiquidationCandleResponse'];
+export type PairFunding = Schemas['PairFundingResponse'];
+export type PairFundingPayments = Schemas['PairFundingPaymentsResponse'];
+export type PairChartFundingRate = Schemas['PairChartFundingRateResponse'];
+export type InterestCandle = Schemas['InterestCandle'];
+export type PairIndicators = Schemas['PairIndicatorsResponse'];
+export type PairSpot = Schemas['PairSpotResponse'];
+export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
 export type LiveCandle = Schemas['LiveCandleResponse'];
@@ -97,6 +109,117 @@ export async function getPairOpenInterest(
   const query = before === undefined ? { timeframe } : { timeframe, before };
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/chart/open-interest', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The long/short ratio of a pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its last point
+ * and its change in the ten windows.
+ */
+export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The tab «Спот и монета» of a pair (change redesign-pair-page, spec pair-spot «Спот в ответе API»): the basis, the
+ * turnovers and the net buys of the contract and of its spot pair, the open interest of the coin; an empty value as null.
+ */
+export async function getPairSpot(symbol: string): Promise<PairSpot> {
+  return pageOf(await api.GET('/api/market/pairs/{symbol}/spot', { params: { path: { symbol } } }));
+}
+
+/**
+ * The key levels and «Индикаторы сейчас» of a pair and the place of its open interest in its year (change
+ * redesign-pair-page, spec pair-summary «Обновление и ответ «Индикаторов сейчас»»): one answer, an empty value as null.
+ */
+export async function getPairIndicators(symbol: string): Promise<PairIndicators> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/indicators', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The long/short ratio of the page of the chart with the same `before`, one point a candle (change redesign-pair-page,
+ * spec pair-long-short «Доля лонгов по свечам»).
+ */
+export async function getPairChartLongShort(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartLongShort> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/long-short', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The liquidations of a pair (change redesign-pair-page, spec pair-liquidations «Ликвидации в ответе API»): the ten windows
+ * that end now and the twenty largest minutes of the day.
+ */
+export async function getPairLiquidations(symbol: string): Promise<PairLiquidations> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/liquidations', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The liquidations of the page of the chart with the same `before`, the sums of longs and shorts of each candle; the first
+ * page has the current candle too (change redesign-pair-page, spec pair-liquidations «Ликвидации по свечам»).
+ */
+export async function getPairChartLiquidations(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartLiquidations> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/liquidations', {
+      params: { path: { symbol }, query },
+    }),
+  );
+}
+
+/**
+ * The funding of a pair for its tab (change redesign-pair-page, spec pair-funding-costs «Фандинг в ответе API»): the rate of
+ * the next payment, the next payment and the step, the sums of four periods and the rate of a year.
+ */
+export async function getPairFunding(symbol: string): Promise<PairFunding> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/funding', { params: { path: { symbol } } }),
+  );
+}
+
+/** A page of the funding payments of a pair, the newest first, 50 a page (spec pair-funding-costs «Таблица выплат»). */
+export async function getPairFundingPayments(
+  symbol: string,
+  page: number,
+): Promise<PairFundingPayments> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/funding/payments', {
+      params: { path: { symbol }, query: { page } },
+    }),
+  );
+}
+
+/**
+ * The predicted funding rate of the page of the chart with the same `before`, the last rate of each candle; the first page
+ * has the current candle too (change redesign-pair-page, spec pair-indicators «Прогнозная ставка фандинга»).
+ */
+export async function getPairChartFundingRate(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartFundingRate> {
+  const query = before === undefined ? { timeframe } : { timeframe, before };
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/funding-rate', {
       params: { path: { symbol }, query },
     }),
   );

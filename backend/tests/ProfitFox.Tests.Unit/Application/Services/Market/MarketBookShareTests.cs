@@ -315,14 +315,16 @@ public sealed class MarketBookShareTests
         }
 
         MarketPair snapshot = book.Snapshot("SBER")!;
-        PairWindow window = snapshot.Windows.Single(item => item.Hours == 4);
+        PairWindow window = snapshot.Windows.Single(item => item.Minutes == 240);
 
         Assert.That(window.Change, Is.EqualTo(310m / 300m - 1));
         Assert.That((window.Turnover, window.Volume, window.BuyShare), Is.EqualTo(((decimal?)today.Sum(minute => minute.Turnover), (decimal?)today.Sum(minute => minute.Volume), (decimal?)(4m * 60 / today.Sum(minute => minute.Volume)))));
-        Assert.That(snapshot.Windows.Select(item => (item.OpenInterestChange, item.FundingSum)), Is.All.EqualTo(((decimal?)null, (decimal?)null)));
+        // Change redesign-pair-page, task 4.3: no window of a share has a status.
+        Assert.That(snapshot.Windows.Select(item => (item.OpenInterestChange, item.FundingSum, item.Status)), Is.All.EqualTo(((decimal?)null, (decimal?)null, (PairStatus?)null)));
+        PairWindow Of(int minutes) => snapshot.Windows.Single(item => item.Minutes == minutes);
         Assert.That(
             (snapshot.Change1h, snapshot.Change4h, snapshot.Change24h, snapshot.Turnover24h),
-            Is.EqualTo((snapshot.Windows[0].Change, snapshot.Windows[1].Change, snapshot.Windows[6].Change, snapshot.Windows[6].Turnover)));
+            Is.EqualTo((Of(60).Change, Of(240).Change, Of(1440).Change, Of(1440).Turnover)));
     }
 
     private static MarketBook Book(DateTimeOffset now)

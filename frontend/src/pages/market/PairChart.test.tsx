@@ -1,9 +1,14 @@
-import { act, render } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createChart } from 'lightweight-charts';
+import { type ComponentProps, StrictMode } from 'react';
 
-import { drawn, nextFrame, resetDrawn } from '@/test/chart';
+import { drawn, nextFrame, priceRangeOf, resetDrawn } from '@/test/chart';
 
+import { defaultSet, type SetItem } from './indicators/catalog';
+import { macd, rsi, sma, supertrend } from './indicators/technical';
 import { PairChart } from './PairChart';
+import { transparent } from './technicalDrawings';
 
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);
@@ -253,5 +258,627 @@ describe('the marks of the pump on the chart of a pair', () => {
     act(() => drawn.click?.({ time: Date.UTC(2026, 10, 22, 15) / 1000, hoveredObjectId: id }));
 
     expect(picked).toEqual([]);
+  });
+});
+
+// Change redesign-pair-page, task 2.3: spec pair-indicators «Подпись и снятие панели», «Панели данных пары».
+describe('the panels of the chart of a pair by the set of indicators', () => {
+  const on = (...ids: string[]): SetItem[] => ids.map((id) => ({ key: id, id }));
+  const interest = candles.map((candle) => ({ time: candle.openTime, value: 1_000_000 }));
+  const funding = [
+    { time: candles[90]!.openTime, value: 0.0001 },
+    { time: candles[98]!.openTime, value: -0.00004 },
+  ];
+  const props = (
+    change: Partial<ComponentProps<typeof PairChart>> = {},
+  ): ComponentProps<typeof PairChart> => ({
+    candles,
+    live: null,
+    interest,
+    funding,
+    marks: [],
+    selected: null,
+    lines: [],
+    onEdge: () => undefined,
+    onPick: () => undefined,
+    timeframe: '1h',
+    ...change,
+  });
+  const made = () => vi.mocked(createChart).mock.calls.length;
+
+  // Change redesign-pair-page, tasks 5.7 and 6.6: «Ликвидации» and «Лонги, аккаунты» join the set by default.
+  it('draws «Объём», «Покупки − продажи», «OI», «Ликвидации» and «Лонги, аккаунты» by the set by default', () => {
+    render(<PairChart {...props()} />);
+
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Объём',
+      'Покупки − продажи',
+      'OI',
+      'Ликвидации',
+      'Лонги, аккаунты',
+    ]);
+    expect(drawn.series.funding).toBeUndefined();
+    expect(drawn.series.interest).toHaveLength(100);
+  });
+
+  it('adds a panel and takes it off without making the chart again', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: defaultSet() })} />);
+    const before = made();
+
+    rerender(<PairChart {...props({ indicators: [...defaultSet(), ...on('cvd')] })} />);
+    expect(drawn.series.cvd).toHaveLength(100);
+    expect(drawn.paneLabels).toHaveLength(7);
+
+    rerender(<PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />);
+    expect(drawn.series.delta).toBeUndefined();
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Объём',
+      'OI',
+      'CVD',
+    ]);
+    expect(made()).toBe(before);
+  });
+
+  // In the library `removePane` only cuts the pane out of the list: its series stays on the chart until it is removed.
+  it('removes the series of a panel taken off, so turning a panel on and off leaves no series behind', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume', 'interest') })} />);
+    const series = drawn.liveSeries;
+
+    for (let time = 0; time < 3; time += 1) {
+      rerender(<PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />);
+      expect(drawn.liveSeries).toBe(series + 1);
+      rerender(<PairChart {...props({ indicators: on('volume', 'interest') })} />);
+      expect(drawn.liveSeries).toBe(series);
+    }
+
+    expect(drawn.removedSeries).toEqual(['cvd', 'cvd', 'cvd']);
+    expect(drawn.series.cvd).toBeUndefined();
+  });
+
+  it('removes the series of the panels under a panel taken off from the top, and draws them again', () => {
+    const { rerender } = render(
+      <PairChart {...props({ indicators: on('volume', 'interest', 'cvd') })} />,
+    );
+    const series = drawn.liveSeries;
+
+    rerender(<PairChart {...props({ indicators: on('interest', 'cvd') })} />);
+
+    expect(drawn.removedSeries).toEqual(['cvd', 'interest', 'volume']);
+    expect(drawn.liveSeries).toBe(series - 1);
+    expect(drawn.series.interest).toHaveLength(100);
+    expect(drawn.series.cvd).toHaveLength(100);
+    expect(drawn.series.volume).toBeUndefined();
+  });
+
+  it('lays the panels under the candles in the order they were put on', () => {
+    render(<PairChart {...props({ indicators: on('funding', 'cvd', 'volume') })} />);
+
+    expect(drawn.paneLabels.map((label) => label?.split(' · ')[0])).toEqual([
+      undefined,
+      'Фандинг, выплаты',
+      'CVD',
+      'Объём',
+    ]);
+  });
+
+  it('writes the name of a panel with its last value in its corner', () => {
+    render(<PairChart {...props({ indicators: on('volume', 'interest', 'funding') })} />);
+
+    expect(drawn.paneLabels).toEqual([
+      undefined,
+      'Объём · 10',
+      'OI · 1 млн',
+      'Фандинг, выплаты · -0.0040 %',
+    ]);
+  });
+
+  // Scenario «Убрать с панели», on the chart: the set itself is changed by the page.
+  it('asks to take a panel off by the button in its right corner', async () => {
+    const removed: string[] = [];
+    render(
+      <PairChart
+        {...props({ indicators: on('volume', 'cvd'), onRemove: (key) => removed.push(key) })}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Убрать панель «CVD»' }));
+
+    expect(removed).toEqual(['cvd']);
+    expect(screen.getByRole('button', { name: 'Убрать панель «Объём»' })).toBeInTheDocument();
+  });
+
+  // Scenario «Ранние страницы».
+  it('gives every panel the values of an earlier page of candles', () => {
+    const earlier = Array.from({ length: 50 }, (_, index) => ({
+      ...candles[0]!,
+      openTime: candles[0]!.openTime - (50 - index) * hour,
+    }));
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume', 'cvd') })} />);
+
+    rerender(
+      <PairChart
+        {...props({ indicators: on('volume', 'cvd'), candles: [...earlier, ...candles] })}
+      />,
+    );
+
+    expect(drawn.series.volume).toHaveLength(150);
+    expect(drawn.series.cvd).toHaveLength(150);
+  });
+
+  // Scenario «Высота графика растёт с панелями»: the candles keep their height, the chart grows by a panel.
+  it('grows by a panel when a panel is put on, the candles keeping their height', () => {
+    const { rerender } = render(<PairChart {...props({ indicators: on('volume') })} />);
+    const height = () => parseFloat(screen.getByTestId('chart').style.height);
+    const before = height();
+    const candlesShare = () => drawn.paneFactors[0]! / drawn.paneFactors.reduce((a, b) => a + b);
+    const candlesHeight = (total: number) => (total - 28) * candlesShare();
+    const candlesBefore = candlesHeight(before);
+
+    rerender(<PairChart {...props({ indicators: on('volume', 'cvd') })} />);
+
+    expect(height() - before).toBe(88);
+    expect(candlesHeight(height())).toBeCloseTo(candlesBefore, 6);
+  });
+});
+
+// Change redesign-pair-page, task 3.3: spec pair-indicators «Технические индикаторы поверх свечей», «Технические
+// индикаторы панелями», «Подпись и снятие панели».
+describe('the technical indicators on the chart of a pair', () => {
+  const waves = Array.from({ length: 300 }, (_, index) => {
+    const close = 100 + 10 * Math.sin(index / 7) + index * 0.05;
+    return {
+      openTime: fourteen - (300 - index) * hour,
+      open: close - 0.4,
+      high: close + 1,
+      low: close - 1.2,
+      close,
+      volume: 1_000 + ((index * 37) % 500),
+      buyVolume: 500,
+    };
+  });
+  const bars = waves.map((candle) => ({ ...candle, time: candle.openTime }));
+  const closes = waves.map((candle) => candle.close);
+  const item = (id: string, params?: Record<string, number>, key = id): SetItem => ({
+    key,
+    id,
+    ...(params !== undefined ? { params } : {}),
+  });
+  const props = (
+    indicators: readonly SetItem[],
+    change: Partial<ComponentProps<typeof PairChart>> = {},
+  ): ComponentProps<typeof PairChart> => ({
+    candles: waves,
+    live: null,
+    interest: [],
+    funding: [],
+    marks: [],
+    selected: null,
+    lines: [],
+    onEdge: () => undefined,
+    onPick: () => undefined,
+    timeframe: '1h',
+    indicators,
+    ...change,
+  });
+  const valuesOf = (key: string) =>
+    (drawn.series[key] as { value: number }[]).map((point) => point.value);
+  const last = (values: readonly (number | null)[]) => values.at(-1)!;
+
+  // Scenario «Две средние».
+  it('draws two lines over the candles, «SMA 50» and «SMA 200»', () => {
+    render(
+      <PairChart
+        {...props([item('sma', { period: 50 }), item('sma', { period: 200 }, 'sma#2')])}
+      />,
+    );
+
+    expect(drawn.series['SMA 50']).toHaveLength(251);
+    expect(drawn.series['SMA 200']).toHaveLength(101);
+    expect(last(valuesOf('SMA 50'))).toBeCloseTo(last(sma(closes, 50))!, 9);
+    expect(drawn.seriesOptions['SMA 200']).toMatchObject({ title: 'SMA 200' });
+    expect(drawn.paneLabels).toEqual(['SMA 50\nSMA 200']);
+  });
+
+  it('draws every indicator over the candles with the parameters by default', () => {
+    render(
+      <PairChart
+        {...props(
+          ['sma', 'ema', 'bollinger', 'vwap', 'donchian', 'supertrend', 'sar', 'ichimoku'].map(
+            (id) => item(id),
+          ),
+        )}
+      />,
+    );
+
+    // The fake chart keeps a line without a title by the titled one made before it and its number: the edges of the
+    // bands, the spans and Chikou after Kijun, the points of SAR after SuperTrend.
+    expect(Object.keys(drawn.series).sort()).toEqual(
+      [
+        'Candlestick',
+        'SMA 20',
+        'EMA 20',
+        'Боллинджер 20 2',
+        'Боллинджер 20 2:1',
+        'Боллинджер 20 2:2',
+        'VWAP',
+        'Дончиан 20',
+        'Дончиан 20:1',
+        'Дончиан 20:2',
+        'SuperTrend 10 3',
+        'SuperTrend 10 3:1',
+        'Tenkan 9',
+        'Kijun 26',
+        'Kijun 26:1',
+        'Kijun 26:2',
+        'Kijun 26:3',
+      ].sort(),
+    );
+    expect(drawn.seriesOptions['SuperTrend 10 3:1']).toMatchObject({
+      lineVisible: false,
+      pointMarkersVisible: true,
+    });
+    expect(drawn.paneLabels[0]!.split('\n')).toEqual([
+      'SMA 20',
+      'EMA 20',
+      'Боллинджер 20 2',
+      'VWAP',
+      'Дончиан 20',
+      'SuperTrend 10 3',
+      'Parabolic SAR 0.02 0.2',
+      'Ichimoku 9 26 52',
+    ]);
+    expect(drawn.paneLabels).toHaveLength(1);
+  });
+
+  it('colors SuperTrend green while the trend is up and red while it is down', () => {
+    render(<PairChart {...props([item('supertrend')])} />);
+    const trend = supertrend(bars, 10, 3);
+    const points = drawn.series['SuperTrend 10 3'] as { value: number; color: string }[];
+
+    const shift = trend.value.findIndex((value) => value !== null);
+    expect(points).toHaveLength(trend.value.length - shift);
+    points.forEach((point, index) => {
+      expect(point.value).toBe(trend.value[shift + index]);
+      if (point.color !== transparent) {
+        expect(point.color).toBe(trend.up[shift + index] ? '#3FB37F' : '#E5484D');
+      }
+    });
+  });
+
+  it('draws the spans of Ichimoku 26 candles past the last one, the cloud between them', () => {
+    render(<PairChart {...props([item('ichimoku')])} />);
+    const lastTime = waves.at(-1)!.openTime / 1000;
+
+    expect((drawn.series['Kijun 26:1'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime + 26 * 3600,
+    );
+    expect((drawn.series['Kijun 26:2'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime + 26 * 3600,
+    );
+    expect((drawn.series['Kijun 26:3'] as { time: number }[]).at(-1)!.time).toBe(
+      lastTime - 26 * 3600,
+    );
+    expect(drawn.primitives['Kijun 26:1']).toBeDefined();
+  });
+
+  // Scenario «Живая свеча».
+  it('moves the last point of SMA with the price of the live candle', () => {
+    const { rerender } = render(<PairChart {...props([item('sma')])} />);
+    const lastCandle = waves.at(-1)!;
+    const live = (close: number) => ({
+      ...lastCandle,
+      openTime: lastCandle.openTime + hour,
+      close,
+      closed: false,
+      updatedAt: lastCandle.openTime + hour + 60_000,
+    });
+
+    rerender(<PairChart {...props([item('sma')], { live: live(120) })} />);
+    const first = last(valuesOf('SMA 20'));
+    rerender(<PairChart {...props([item('sma')], { live: live(140) })} />);
+
+    expect(drawn.series['SMA 20']).toHaveLength(282);
+    expect(last(valuesOf('SMA 20')) - first).toBeCloseTo(20 / 20, 9);
+    expect(last(valuesOf('SMA 20'))).toBeCloseTo(last(sma([...closes, 140], 20))!, 9);
+  });
+
+  it('counts the indicators again on an earlier page of candles', () => {
+    const { rerender } = render(
+      <PairChart {...props([item('sma'), item('rsi')], { candles: waves.slice(100) })} />,
+    );
+    expect(drawn.series['SMA 20']).toHaveLength(181);
+
+    rerender(<PairChart {...props([item('sma'), item('rsi')])} />);
+
+    expect(drawn.series['SMA 20']).toHaveLength(281);
+    expect(drawn.series['RSI 14']).toHaveLength(286);
+  });
+
+  // Scenario «Панель MACD».
+  it('draws in the panel of MACD its line, the signal and the bars of their difference, green over zero and red under', () => {
+    render(<PairChart {...props([item('macd')])} />);
+    const lines = macd(closes, 12, 26, 9);
+    const bars = drawn.series['MACD 12 26 9'] as { value: number; color: string }[];
+
+    expect(drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0])).toEqual([
+      'MACD 12 26 9',
+    ]);
+    expect(last(valuesOf('MACD 12 26 9:MACD'))).toBeCloseTo(last(lines.line)!, 9);
+    expect(last(valuesOf('MACD 12 26 9:Сигнал'))).toBeCloseTo(last(lines.signal)!, 9);
+    expect(bars).toHaveLength(lines.histogram.filter((value) => value !== null).length);
+    bars.forEach((bar) =>
+      expect(bar.color).toBe(bar.value >= 0 ? 'rgba(63, 179, 127, 0.5)' : 'rgba(229, 72, 77, 0.5)'),
+    );
+    expect(bars.some((bar) => bar.value < 0) && bars.some((bar) => bar.value > 0)).toBe(true);
+  });
+
+  // Scenario «Уровни RSI» and «Подпись RSI».
+  it('draws RSI with the marks of 30 and 70, its name with the period and its last value in the corner', () => {
+    render(<PairChart {...props([item('rsi')])} />);
+    const values = rsi(closes, 14);
+
+    expect(last(valuesOf('RSI 14'))).toBeCloseTo(last(values)!, 9);
+    expect(drawn.lines.map((line) => line.price).sort()).toEqual([30, 70]);
+    expect(drawn.paneLabels[1]).toBe(`RSI 14 · ${last(values)!.toFixed(1)}`);
+  });
+
+  it('draws Stochastic and Stoch RSI with the marks of 20 and 80, their %K and %D', () => {
+    render(<PairChart {...props([item('stochastic'), item('stoch-rsi')])} />);
+
+    expect(drawn.lines.map((line) => line.price).sort()).toEqual([20, 20, 80, 80]);
+    expect(drawn.series['Stochastic 14 3 3:%D']).toBeDefined();
+    expect(drawn.series['Stochastic 14 3 3']).toBeDefined();
+    expect(drawn.series['Stoch RSI 14 14 3 3:%D']).toBeDefined();
+  });
+
+  it('draws every panel with the parameters by default', () => {
+    render(
+      <PairChart
+        {...props(
+          [
+            'rsi',
+            'macd',
+            'stochastic',
+            'stoch-rsi',
+            'atr',
+            'adx',
+            'cci',
+            'mfi',
+            'obv',
+            'williams',
+            'roc',
+          ].map((id) => item(id)),
+        )}
+      />,
+    );
+
+    expect(drawn.paneLabels.slice(1).map((label) => label?.split(' · ')[0])).toEqual([
+      'RSI 14',
+      'MACD 12 26 9',
+      'Stochastic 14 3 3',
+      'Stoch RSI 14 14 3 3',
+      'ATR 14',
+      'ADX 14',
+      'CCI 20',
+      'MFI 14',
+      'OBV',
+      'Williams %R 14',
+      'ROC 12',
+    ]);
+    expect(drawn.series['ADX 14:+DI']).toBeDefined();
+    expect(drawn.series['ADX 14:−DI']).toBeDefined();
+  });
+
+  // Scenario «Период RSI» on the chart: the catalog changes the parameter (task 3.5).
+  it('counts RSI again with the period changed, its label «RSI 7»', () => {
+    const { rerender } = render(<PairChart {...props([item('rsi')])} />);
+
+    rerender(<PairChart {...props([item('rsi', { period: 7 })])} />);
+
+    expect(drawn.paneLabels[1]).toBe(`RSI 7 · ${last(rsi(closes, 7))!.toFixed(1)}`);
+    expect(drawn.series['RSI 14']).toBeUndefined();
+    expect(drawn.paneLabels).toHaveLength(2);
+  });
+
+  it('keeps the data of one of two SMA 20 when the other is taken off', () => {
+    const { rerender } = render(
+      <PairChart {...props([item('sma'), item('sma', undefined, 'sma#2')])} />,
+    );
+    const second = drawn.series['SMA 20#2'];
+
+    rerender(<PairChart {...props([item('sma', undefined, 'sma#2')])} />);
+
+    expect(drawn.series['SMA 20']).toBeUndefined();
+    expect(drawn.series['SMA 20#2']).toBe(second);
+    expect(drawn.series['SMA 20#2']).toHaveLength(281);
+  });
+
+  it('takes a line over the candles off with its series', () => {
+    const { rerender } = render(<PairChart {...props([item('bollinger'), item('sma')])} />);
+    const series = drawn.liveSeries;
+
+    rerender(<PairChart {...props([item('sma')])} />);
+
+    expect(drawn.series['Боллинджер 20 2']).toBeUndefined();
+    expect(drawn.series['SMA 20']).toHaveLength(281);
+    expect(drawn.liveSeries).toBe(series - 3);
+  });
+});
+
+// Change redesign-pair-page, review of group 3: the drawing of the technical indicators.
+describe('the technical indicators drawn as the library shows them', () => {
+  const candle = (index: number, close: number, step = hour, from = fourteen - 300 * hour) => ({
+    openTime: from + index * step,
+    open: close,
+    high: close + 1,
+    low: close - 1,
+    close,
+    volume: 1_000,
+    buyVolume: 500,
+  });
+  const props = (
+    indicators: readonly SetItem[],
+    change: Partial<ComponentProps<typeof PairChart>> = {},
+  ): ComponentProps<typeof PairChart> => ({
+    candles: Array.from({ length: 300 }, (_, index) =>
+      candle(index, 100 + 10 * Math.sin(index / 7)),
+    ),
+    live: null,
+    interest: [],
+    funding: [],
+    marks: [],
+    selected: null,
+    lines: [],
+    onEdge: () => undefined,
+    onPick: () => undefined,
+    timeframe: '1h',
+    indicators,
+    ...change,
+  });
+  const on = (...ids: string[]): SetItem[] => ids.map((id) => ({ key: id, id }));
+
+  // The library scales a panel by the data of its series only: a level drawn as a price line can fall outside it.
+  it('keeps the levels 30 and 70 in the scale of RSI that stays between them', () => {
+    const zigzag = Array.from({ length: 300 }, (_, index) => candle(index, 100 + (index % 2)));
+    render(<PairChart {...props(on('rsi'), { candles: zigzag })} />);
+    const values = (drawn.series['RSI 14'] as { value: number }[]).map((point) => point.value);
+
+    expect(Math.min(...values)).toBeGreaterThan(30);
+    expect(Math.max(...values)).toBeLessThan(70);
+    expect(priceRangeOf('RSI 14')).toEqual({ minValue: 30, maxValue: 70 });
+  });
+
+  it('keeps the levels 20 and 80 in the scales of Stochastic and Stoch RSI', () => {
+    render(<PairChart {...props(on('stochastic', 'stoch-rsi'))} />);
+
+    for (const key of ['Stochastic 14 3 3', 'Stoch RSI 14 14 3 3']) {
+      const provider = drawn.seriesOptions[key]!.autoscaleInfoProvider as (
+        base: () => { priceRange: { minValue: number; maxValue: number } },
+      ) => { priceRange: { minValue: number; maxValue: number } };
+      expect(provider(() => ({ priceRange: { minValue: 40, maxValue: 60 } })).priceRange).toEqual({
+        minValue: 20,
+        maxValue: 80,
+      });
+    }
+  });
+
+  // The library joins the points around an empty one, and draws the step into a point in the color of the point before.
+  it('breaks SuperTrend where it turns: the point before every turn is transparent', () => {
+    render(<PairChart {...props(on('supertrend'))} />);
+    const points = drawn.series['SuperTrend 10 3'] as { value?: number; color: string }[];
+    const sideOf = (color: string) =>
+      color === '#3FB37F' ? 'up' : color === '#E5484D' ? 'down' : null;
+
+    const turns = points.flatMap((point, index) => (point.color === transparent ? [index] : []));
+    expect(turns.length).toBeGreaterThan(1);
+    expect(points.every((point) => point.value !== undefined)).toBe(true);
+    turns.forEach((index) => {
+      // The sides before and after the transparent point differ: the step from it would cross the candles.
+      const before = sideOf(points[index - 1]!.color);
+      const after = sideOf(points[index + 1]!.color);
+      expect(before).not.toBeNull();
+      expect(after).not.toBe(before);
+    });
+    expect(points.at(-1)!.color).not.toBe(transparent);
+  });
+
+  it('makes the point before the live candle transparent when SuperTrend turns on it', () => {
+    const base = props(on('supertrend'));
+    const lastCandle = base.candles.at(-1)!;
+    const { rerender } = render(<PairChart {...base} />);
+    const before = drawn.series['SuperTrend 10 3'] as { color: string }[];
+    const up = before.at(-1)!.color === '#3FB37F';
+    // A close far through the band in force turns the trend on the live candle.
+    const close = Number(lastCandle.close) + (up ? -200 : 200);
+    rerender(
+      <PairChart
+        {...base}
+        live={{
+          ...lastCandle,
+          openTime: Number(lastCandle.openTime) + hour,
+          close,
+          high: Math.max(close, Number(lastCandle.close)) + 1,
+          low: Math.min(close, Number(lastCandle.close)) - 1,
+          closed: false,
+          updatedAt: Number(lastCandle.openTime) + hour + 60_000,
+        }}
+      />,
+    );
+
+    const after = drawn.series['SuperTrend 10 3'] as { color: string }[];
+    expect(after.at(-2)!.color).toBe(transparent);
+    expect(after.at(-1)!.color).toBe(up ? '#E5484D' : '#3FB37F');
+  });
+
+  // The library writes a title on the scale even with the last value off: the names stand in the corner of the candles.
+  it('writes the names of the lines over the candles in their corner, and no title on the scale without a value', () => {
+    render(<PairChart {...props(on('sma', 'sar', 'ichimoku', 'bollinger'))} />);
+
+    expect(drawn.paneLabels[0]).toBe(
+      ['SMA 20', 'Parabolic SAR 0.02 0.2', 'Ichimoku 9 26 52', 'Боллинджер 20 2'].join('\n'),
+    );
+    Object.values(drawn.seriesOptions)
+      .filter((options) => options?.lastValueVisible === false)
+      .forEach((options) => expect(options?.title).toBeUndefined());
+    expect(drawn.seriesOptions['SMA 20']).toMatchObject({ title: 'SMA 20' });
+    expect(drawn.seriesOptions['Tenkan 9']).toMatchObject({ title: 'Tenkan 9' });
+  });
+
+  it('writes nothing in the corner of the candles without lines over them', () => {
+    const { rerender } = render(<PairChart {...props(on('sma', 'rsi'))} />);
+
+    rerender(<PairChart {...props(on('rsi'))} />);
+
+    expect(drawn.paneLabels[0]).toBeUndefined();
+  });
+
+  // Ichimoku with the live candle: the last points put in place, the series not given again.
+  it('puts the last points of Ichimoku in place on a tick of the live candle without giving its series again', () => {
+    const base = props(on('ichimoku'));
+    const lastCandle = base.candles.at(-1)!;
+    const live = (close: number) => ({
+      ...lastCandle,
+      openTime: Number(lastCandle.openTime) + hour,
+      close,
+      high: close + 1,
+      low: close - 1,
+      closed: false,
+      updatedAt: Number(lastCandle.openTime) + hour + 60_000,
+    });
+    const { rerender } = render(<PairChart {...base} live={live(100)} />);
+    const given = { ...drawn.given };
+
+    rerender(<PairChart {...base} live={live(130)} />);
+
+    expect(drawn.given).toEqual(given);
+    const liveTime = (Number(lastCandle.openTime) + hour) / 1000;
+    const spanA = drawn.series['Kijun 26:1'] as { time: number }[];
+    expect(spanA.at(-1)!.time).toBe(liveTime + 26 * 3600);
+    const chikou = drawn.series['Kijun 26:3'] as { time: number; value: number }[];
+    expect(chikou.at(-1)).toEqual({ time: liveTime - 26 * 3600, value: 130 });
+  });
+
+  // A share: the next candle comes after the night, not an hour after the last one.
+  it('leaves no slot of the spans of Ichimoku between the last candle and a live one that comes after a break', () => {
+    const base = props(on('ichimoku'));
+    const lastCandle = base.candles.at(-1)!;
+    const next = Number(lastCandle.openTime) + 16 * hour;
+    const { rerender } = render(<PairChart {...base} />);
+
+    rerender(
+      <PairChart
+        {...base}
+        live={{ ...lastCandle, openTime: next, closed: false, updatedAt: next + 60_000 }}
+      />,
+    );
+
+    const last = Number(lastCandle.openTime) / 1000;
+    for (const key of ['Kijun 26:1', 'Kijun 26:2']) {
+      const times = (drawn.series[key] as { time: number }[]).map((point) => point.time);
+      expect(times.filter((time) => time > last && time < next / 1000)).toEqual([]);
+      expect(times.at(-1)).toBe(next / 1000 + 26 * 3600);
+    }
   });
 });

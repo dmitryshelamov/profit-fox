@@ -5,6 +5,7 @@ import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/marke
 import { lengthOf } from '@/preview/preview';
 import { localClock } from '@/shared/time';
 
+import type { InterestPoint } from './chartDrawing';
 import { changeText, priceWords, rateText } from './format';
 
 /** The words of the reason an idea closed, as its mark on the chart says it. */
@@ -152,30 +153,34 @@ export function ideaLines(selected: Idea | null, timeframe: string): IdeaLine[] 
   });
 }
 
-/** The height of the chart of a pair in pixels. */
-export const chartHeight = 780;
+/** The height of a panel under the candles in pixels: about 90, as in the mockup (task 19.14). */
+export const panelPixels = 88;
 
-/** The height of the chart of a share of MOEX: the candles and the volume only (change add-moex-shares). */
-export const shareChartHeight = 600;
+/** The height of the time scale under the panes in pixels. */
+export const timeScalePixels = 28;
 
 /**
- * How the height of the chart goes to its panes (task 19.14): the candles, then the volume, the buys less the sells, the
- * open interest and the funding about 90 pixels each, as in the mockup. Stretch factors, not heights: a height set before the chart is laid out is lost.
+ * How the height of the chart goes to its panes (task 19.14): the candles 4.5 panels high, on a share of MOEX (change
+ * add-moex-shares) 5.5, and every panel one. Stretch factors, not heights: a height set before the chart is laid out is
+ * lost.
  */
-export const paneStretch = { candles: 4.5, panel: 1 } as const;
-
-/** The panels under the candles: the volume, the buys less the sells, the open interest and the funding. */
-export const panelCount = 4;
+export const paneStretch = { candles: 4.5, shareCandles: 5.5, panel: 1 } as const;
 
 /** The margins of the scales of the panels: their marks stay inside the panel, off the edges it shares (task 19.14). */
 export const panelMargins = { top: 0.25, bottom: 0.15 } as const;
 
-/** The height in pixels a panel gets of a chart of `height` with a time scale of `timeScale` pixels. */
-export function panelHeight(height = chartHeight, timeScale = 28): number {
-  return (
-    ((height - timeScale) * paneStretch.panel) /
-    (paneStretch.candles + panelCount * paneStretch.panel)
-  );
+/**
+ * The height of the chart with `panels` panels under the candles (spec pair-page-layout «Высота графика растёт с
+ * панелями»): the candles keep their height, and every panel makes the chart a panel higher.
+ */
+export function chartHeightOf(panels: number, share = false): number {
+  const candles = share ? paneStretch.shareCandles : paneStretch.candles;
+  return timeScalePixels + panelPixels * (candles + panels * paneStretch.panel);
+}
+
+/** The height in pixels a panel gets. */
+export function panelHeight(): number {
+  return panelPixels * paneStretch.panel;
 }
 
 /** A price on the scale of the chart, written as the bench writes prices: with a point (task 19.14). */
@@ -316,13 +321,39 @@ function joinByTime<T>(earlier: readonly T[], later: readonly T[], time: (item: 
  * market-overview «OI и фандинг под графиком»).
  */
 export function interestInUsdt(
-  points: readonly ChartPoint[],
+  points: readonly InterestPoint[],
   candles: readonly ChartCandle[],
-): ChartPoint[] {
-  const closes = new Map(candles.map((candle) => [Number(candle.openTime), Number(candle.close)]));
+): InterestPoint[] {
+  const prices = new Map(
+    candles.map((candle) => [
+      Number(candle.openTime),
+      { open: Number(candle.open), close: Number(candle.close) },
+    ]),
+  );
   return points.flatMap((point) => {
-    const close = closes.get(Number(point.time));
-    return close === undefined ? [] : [{ time: point.time, value: Number(point.value) * close }];
+    const price = prices.get(Number(point.time));
+    if (price === undefined) {
+      return [];
+    }
+
+    const close = Number(point.value) * price.close;
+    if (point.open == null || point.high == null || point.low == null) {
+      return [{ time: point.time, value: close }];
+    }
+
+    // The candles of open interest (change redesign-pair-page, review of group 7): the coins of the open on the open of the
+    // candle, those of the close on its close; the high and the low, whose moments are not on the page, on the close and
+    // never inside the open and the close.
+    const open = Number(point.open) * price.open;
+    return [
+      {
+        time: point.time,
+        value: close,
+        open,
+        high: Math.max(open, close, Number(point.high) * price.close),
+        low: Math.min(open, close, Number(point.low) * price.close),
+      },
+    ];
   });
 }
 
@@ -415,5 +446,26 @@ export function deltaBars(
         color: value < 0 ? barColors.down : barColors.up,
       },
     ];
+  });
+}
+
+/**
+ * The CVD of the candles (spec pair-indicators «CVD»): the buys less the sells in coins summed from the earliest candle
+ * loaded, a point on every candle. A candle that does not tell its buy volume leaves the sum as it was.
+ */
+export function cvdLine(
+  candles: readonly {
+    readonly openTime: number | string;
+    readonly volume: number | string;
+    readonly buyVolume?: number | string | null;
+  }[],
+): { time: UTCTimestamp; value: number }[] {
+  let sum = 0;
+  return candles.map((candle) => {
+    if (candle.buyVolume !== null && candle.buyVolume !== undefined) {
+      sum += 2 * Number(candle.buyVolume) - Number(candle.volume);
+    }
+
+    return { time: (Number(candle.openTime) / 1000) as UTCTimestamp, value: sum };
   });
 }

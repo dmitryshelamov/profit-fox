@@ -51,6 +51,7 @@ public static class InfrastructureRegistrar
         // The limit of the reads of the page of a pair, one for the process: the journal tells of each step once a minute.
         services.AddSingleton<PageReads>();
         services.AddSingleton<ChartPairs>();
+        services.AddSingleton<AnswerMemory>();
 
         MarketDataRegistrar.Configure(configuration, services);
 

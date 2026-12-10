@@ -423,7 +423,12 @@ public sealed class FakeRecentHistory : IRecentHistory
     }
 
     // The last point of each interval of the window with its own time, as the service gives them (change add-idea-score).
-    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+    public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        throw new NotSupportedException("The ideas read no long/short ratio.");
+    }
+
+    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
         lock (Asked)
         {

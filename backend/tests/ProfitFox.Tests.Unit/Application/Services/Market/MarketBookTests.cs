@@ -466,13 +466,225 @@ public sealed class MarketBookTests
         Assert.That((before, WindowOf(book.Snapshot("SOLUSDT")!, 4).Volume), Is.EqualTo(((decimal?)339m, (decimal?)240m)));
     }
 
+    /// <summary>
+    ///     Change redesign-pair-page, task 4.3: spec pair-windows «Окна снимка пары» — ten windows from 5 minutes to 24 hours, in
+    ///     their order.
+    /// </summary>
     [Test]
-    public void The_snapshot_has_seven_windows_from_1_to_24_hours()
+    public void The_snapshot_has_ten_windows_from_5_minutes_to_24_hours()
     {
         MarketBook book = Book(Ten.AddMinutes(1));
         book.Apply(Minute("SOLUSDT", Ten, open: 10, close: 10));
 
-        Assert.That(book.Snapshot("SOLUSDT")!.Windows.Select(window => window.Hours), Is.EqualTo(new[] { 1, 4, 8, 12, 16, 20, 24 }));
+        Assert.That(book.Snapshot("SOLUSDT")!.Windows.Select(window => window.Minutes), Is.EqualTo(new[] { 5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440 }));
+    }
+
+    /// <summary>
+    ///     Task 4.3: «Окно 5 минут» — the last minute opened at 14:36, the window of 5 minutes holds the minutes opened from 14:32
+    ///     to 14:36.
+    /// </summary>
+    [Test]
+    public void The_window_of_5_minutes_holds_the_minutes_opened_from_14_32_to_14_36()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        for (DateTimeOffset minute = At(14, 20); minute <= last; minute = minute.AddMinutes(1))
+        {
+            book.Apply(Minute("SOLUSDT", minute, open: 10, close: 10, volume: minute == At(14, 32) ? 100 : 1));
+        }
+
+        PairWindow window = book.Snapshot("SOLUSDT")!.Windows.Single(item => item.Minutes == 5);
+
+        Assert.That(window.Volume, Is.EqualTo(100m + 4), "the minute of 14:32 is the first of the window, that of 14:31 is out");
+    }
+
+    /// <summary>
+    ///     Task 4.3: spec pair-windows «Чистые покупки в окне» — «Покупателей больше»: the window of 4 hours turned over 620 million
+    ///     USDT, the buyers started 55 % of the volume of every minute; its net buys are +62 million.
+    /// </summary>
+    [Test]
+    public void The_net_buys_of_4_hours_are_62_million_when_the_buyers_started_55_percent_of_620_million()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        book.Apply(Minute("SOLUSDT", last.AddHours(-4), open: 238, close: 238, volume: 1) with { BuyVolume = 1 });
+        for (DateTimeOffset minute = last.AddHours(-4).AddMinutes(1); minute <= last; minute = minute.AddMinutes(1))
+        {
+            book.Apply(new LiveMinute("SOLUSDT", minute, 238, 239, 237, 238, 1_000, 620_000_000m / 240) { BuyVolume = 550 });
+        }
+
+        PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 4);
+
+        // 620 million over 240 minutes is no whole number of a minute: the sums are compared to the cent.
+        Assert.That((Math.Round(window.Turnover!.Value, 2), Math.Round(window.NetBuys!.Value, 2)), Is.EqualTo((620_000_000m, 62_000_000m)));
+    }
+
+    /// <summary>
+    ///     Task 4.3: «Покупки неизвестны» — the net buys are empty where the share of buys is: a window whose known buy volume is
+    ///     under 90 % of its volume.
+    /// </summary>
+    [Test]
+    public void The_net_buys_are_empty_with_the_share_of_buys()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        for (DateTimeOffset minute = last.AddHours(-25); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal? bought = minute > last.AddHours(-6) ? 6 : null;
+            book.Apply(Minute("SOLUSDT", minute, open: 100, close: 100, volume: 10) with { BuyVolume = bought });
+        }
+
+        MarketPair pair = book.Snapshot("SOLUSDT")!;
+
+        Assert.Multiple(() =>
+        {
+            // 6 of 10 bought in every minute: the net is a fifth of the turnover.
+            Assert.That(WindowOf(pair, 4).NetBuys, Is.EqualTo((decimal?)(240 * 10 * 100m * 0.2m)));
+            Assert.That(pair.Windows.Select(window => window.BuyShare is null), Is.EqualTo(pair.Windows.Select(window => window.NetBuys is null)));
+            Assert.That(WindowOf(pair, 24).NetBuys, Is.Null);
+        });
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the last minute opened at 14:36, the newest point of open interest is of
+    ///     14:24 — inside the grace of 15 minutes of the pair, but older than the start of the window of 5 minutes, 14:32. The
+    ///     window has its price, its turnover and its net buys, and no change of the open interest — not «+0.0 %» from the
+    ///     same point at both ends — and so no status.
+    /// </summary>
+    [Test]
+    public void A_window_without_a_point_of_open_interest_inside_it_has_no_change_of_it_and_no_status()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        for (DateTimeOffset minute = At(13, 30); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal close = minute < At(14, 32) ? 100 : 102;
+            book.Apply(Minute("SOLUSDT", minute, open: close, close: close, volume: 10) with { BuyVolume = 6 });
+        }
+
+        for (DateTimeOffset point = At(13, 0); point <= At(14, 24); point = point.AddMinutes(4))
+        {
+            book.Apply(Interest(point, 1_000_000 + (point - At(13, 0)).Minutes * 1_000));
+        }
+
+        PairWindow window = book.Snapshot("SOLUSDT")!.Windows.Single(item => item.Minutes == 5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(window.Change, Is.EqualTo(0.02m), "the price of the window is there");
+            Assert.That((window.Turnover, window.NetBuys), Is.EqualTo(((decimal?)5 * 10 * 102, (decimal?)5 * 10 * 102 * 0.2m)));
+            Assert.That(window.OpenInterestChange, Is.Null);
+            Assert.That(window.Status, Is.Null);
+        });
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the change of the open interest of a window is counted only over a
+    ///     span between the point at its start and the newest point no shorter than half the window, the newest point inside
+    ///     the window; otherwise the window has no change of it and no status. The points come every 5 minutes.
+    /// </summary>
+    /// <param name="end">The end of the windows: the close of the last minute, as hh:mm of the day.</param>
+    /// <param name="minutes">The window.</param>
+    /// <param name="points">The times of the points of open interest, as hh:mm of the day.</param>
+    /// <param name="counted">Whether the window has its change of the open interest and its status.</param>
+    [TestCase("14:37", 15, new[] { "14:20", "14:24" }, false, TestName = "15 minutes, 14:20 to 14:24: 4 minutes is under half the window")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:35" }, true, TestName = "15 minutes, 14:20 to 14:35: 15 minutes")]
+    [TestCase("14:37", 15, new[] { "14:20", "14:30" }, true, TestName = "15 minutes, 14:20 to 14:30, a point missed: 10 minutes")]
+    [TestCase("14:38", 5, new[] { "14:30", "14:35" }, true, TestName = "5 minutes from 14:33, 14:30 to 14:35: 5 minutes, the newest inside")]
+    [TestCase("14:40", 5, new[] { "14:30", "14:35" }, false, TestName = "5 minutes from 14:35, newest at 14:35: not after the start")]
+    public void The_change_of_open_interest_of_a_window_needs_half_the_window_covered(string end, int minutes, string[] points, bool counted)
+    {
+        DateTimeOffset close = Time(end);
+        DateTimeOffset last = close.AddMinutes(-1);
+        MarketBook book = Book(close);
+        for (DateTimeOffset minute = At(13, 0); minute <= last; minute = minute.AddMinutes(1))
+        {
+            decimal price = minute <= last.AddMinutes(-minutes) ? 100 : 101;
+            book.Apply(Minute("SOLUSDT", minute, open: price, close: price));
+        }
+
+        decimal coins = 1_000_000;
+        foreach (string point in points)
+        {
+            book.Apply(Interest(Time(point), coins));
+            coins += 10_000;
+        }
+
+        PairWindow window = book.Snapshot("SOLUSDT")!.Windows.Single(item => item.Minutes == minutes);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(window.Change, Is.EqualTo(0.01m), "the price of the window is there");
+            Assert.That(window.OpenInterestChange is not null, Is.EqualTo(counted));
+            Assert.That(window.Status is not null, Is.EqualTo(counted));
+        });
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: with a feed of a point every 5 minutes the window of 24 hours has its
+    ///     change of the open interest as before.
+    /// </summary>
+    [Test]
+    public void The_window_of_24_hours_has_its_change_of_open_interest_with_a_point_every_5_minutes()
+    {
+        DateTimeOffset last = At(14, 36);
+        DateTimeOffset end = last.AddMinutes(1);
+        MarketBook book = Book(end);
+        book.Apply(Minute("SOLUSDT", last.AddHours(-24), open: 100, close: 100));
+        book.Apply(Minute("SOLUSDT", last, open: 103, close: 103));
+        for (DateTimeOffset point = end.AddHours(-25); point <= end; point = point.AddMinutes(5))
+        {
+            book.Apply(Interest(point, point < end.AddMinutes(-2) ? 1_000 : 1_050));
+        }
+
+        PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 24);
+
+        Assert.That((window.OpenInterestChange, window.Status), Is.EqualTo(((decimal?)0.05m, (PairStatus?)PairStatus.LongsOpening)));
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, review of group 4: the point at the start of a window is no older than the start by the
+    ///     grace of 15 minutes — a window of 4 hours from 10:37 whose last point before it is of 09:00 has no change of the
+    ///     open interest.
+    /// </summary>
+    [Test]
+    public void The_point_at_the_start_of_a_window_is_no_older_than_its_start_by_15_minutes()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        book.Apply(Minute("SOLUSDT", At(10, 36), open: 230, close: 230));
+        book.Apply(Minute("SOLUSDT", last, open: 238, close: 238));
+        book.Apply(Interest(At(9, 0), 4_000_000));
+        book.Apply(Interest(At(14, 35), 4_784_000));
+
+        PairWindow window = WindowOf(book.Snapshot("SOLUSDT")!, 4);
+
+        Assert.That((window.Change is not null, window.OpenInterestChange, window.Status), Is.EqualTo((true, (decimal?)null, (PairStatus?)null)));
+    }
+
+    /// <summary>
+    ///     Task 4.3: spec pair-windows «Статус окна» — «Статус за час»: in the window of an hour the price rose by 1.2 % and the
+    ///     open interest by 0.8 %, its status opens longs; «OI окна пуст»: a window without the change of the open interest has
+    ///     no status.
+    /// </summary>
+    [Test]
+    public void The_status_of_a_window_is_by_its_change_of_price_and_of_open_interest()
+    {
+        DateTimeOffset last = At(14, 36);
+        MarketBook book = Book(last.AddMinutes(1));
+        book.Apply(Minute("SOLUSDT", last.AddHours(-1), open: 100, close: 100));
+        book.Apply(Minute("SOLUSDT", last, open: 101.2m, close: 101.2m));
+        book.Apply(Interest(last.AddHours(-1).AddMinutes(-5), 1_000_000));
+        book.Apply(Interest(last, 1_008_000));
+
+        MarketPair pair = book.Snapshot("SOLUSDT")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(WindowOf(pair, 1).Status, Is.EqualTo(PairStatus.LongsOpening));
+            Assert.That(WindowOf(pair, 24).OpenInterestChange, Is.Null);
+            Assert.That(WindowOf(pair, 24).Status, Is.Null);
+        });
     }
 
     /// <summary>
@@ -544,7 +756,7 @@ public sealed class MarketBookTests
             Assert.That(WindowOf(pair, 4).FundingSum, Is.EqualTo(0.0001m), "4 h");
             foreach (int hours in new[] { 8, 12, 16, 20, 24 })
             {
-                Assert.That(WindowOf(pair, hours), Is.EqualTo(new PairWindow(hours, null, null, null, null, null, null)), $"{hours} h");
+                Assert.That(WindowOf(pair, hours), Is.EqualTo(new PairWindow(hours * 60, null, null, null, null, null, null)), $"{hours} h");
             }
         });
     }
@@ -617,7 +829,7 @@ public sealed class MarketBookTests
         Assert.Multiple(() =>
         {
             Assert.That((WindowOf(pair, 1).BuyShare, WindowOf(pair, 4).BuyShare), Is.EqualTo(((decimal?)0.5m, (decimal?)0.5m)));
-            Assert.That(pair.Windows.Where(window => window.Hours >= 8).Select(window => window.BuyShare), Is.All.Null);
+            Assert.That(pair.Windows.Where(window => window.Minutes >= 480).Select(window => window.BuyShare), Is.All.Null);
         });
     }
 
@@ -684,7 +896,7 @@ public sealed class MarketBookTests
         MarketPair pair = book.Snapshot("SOLUSDT")!;
 
         Assert.That(WindowOf(pair, 1).OpenInterestChange, Is.Not.Null);
-        Assert.That(pair.Windows.Where(window => window.Hours >= 4).Select(window => window.OpenInterestChange), Is.All.Null);
+        Assert.That(pair.Windows.Where(window => window.Minutes >= 240).Select(window => window.OpenInterestChange), Is.All.Null);
     }
 
     /// <summary>
@@ -710,7 +922,8 @@ public sealed class MarketBookTests
 
     /// <summary>
     ///     Task 7.1: «Лента OI отстала» — the windows end at 14:37 and the last point came at 12:30: no window has a change of
-    ///     open interest; a point 15 minutes before the end is still fresh.
+    ///     open interest; a point 15 minutes before the end is still fresh. Change redesign-pair-page, review of group 4: the
+    ///     windows of 5 and 15 minutes hold no point of 14:22, so they have no change.
     /// </summary>
     [TestCase(127, false)]
     [TestCase(15, true)]
@@ -730,7 +943,7 @@ public sealed class MarketBookTests
 
         MarketPair pair = book.Snapshot("SOLUSDT")!;
 
-        Assert.That(pair.Windows.Select(window => window.OpenInterestChange is not null), Is.All.EqualTo(counted));
+        Assert.That(pair.Windows.Select(window => window.OpenInterestChange is not null), Is.EqualTo(pair.Windows.Select(window => counted && window.Minutes > minutesOld)));
     }
 
     /// <summary>
@@ -774,6 +987,12 @@ public sealed class MarketBookTests
         return new MarketBook(new FakeTimeProvider(now), TimeSpan.FromSeconds(15));
     }
 
+    private static DateTimeOffset Time(string clock)
+    {
+        string[] parts = clock.Split(':');
+        return At(int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     private static DateTimeOffset At(int hour, int minute)
     {
         return new DateTimeOffset(Ten.Date, TimeSpan.Zero).AddHours(hour).AddMinutes(minute);
@@ -781,7 +1000,7 @@ public sealed class MarketBookTests
 
     private static PairWindow WindowOf(MarketPair pair, int hours)
     {
-        return pair.Windows.Single(window => window.Hours == hours);
+        return pair.Windows.Single(window => window.Minutes == hours * 60);
     }
 
     private static LivePoint Interest(DateTimeOffset time, decimal coins)

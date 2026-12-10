@@ -160,8 +160,9 @@ public sealed class MarketPairRepositoryTests
     }
 
     /// <summary>
-    ///     Change add-pair-window-stats, task 2.2 (design.md, decision 5): the seven windows of a snapshot are written and read
-    ///     back by the pair alone with the same values, the empty ones empty; the list reads no windows.
+    ///     Change add-pair-window-stats, task 2.2 (design.md, decision 5): the windows of a snapshot are written and read back
+    ///     by the pair alone with the same values, the empty ones empty; the list reads no windows. Change redesign-pair-page,
+    ///     task 4.5: the ten windows in minutes with their net buys; the status is counted from them, not written.
     /// </summary>
     [Test]
     public async Task The_windows_of_a_pair_are_written_and_read_by_the_pair_alone()
@@ -174,27 +175,59 @@ public sealed class MarketPairRepositoryTests
         ListPage<MarketPairRow> page = await pairs.ListAsync(new MarketListQuery(new ListOrder("symbol", false, 1, 50)), CancellationToken.None);
 
         Assert.That(read.Windows, Is.EqualTo(sol.Windows));
+        Assert.That(read.Windows.Select(window => window.Minutes), Is.EqualTo(new[] { 5, 15, 30, 60, 240, 480, 720, 960, 1200, 1440 }));
+        Assert.That(read.Windows.Select(window => window.Status), Is.EqualTo(sol.Windows.Select(window => window.Status)));
         Assert.That(read with { Windows = sol.Windows }, Is.EqualTo(sol), "the other fields as before");
         Assert.That(page.Items.Select(row => (row.Pair.Symbol, row.Pair.Windows.Count)), Is.EqualTo(new[] { ("BTCUSDT", 0), ("SOLUSDT", 0) }), "the list as before, without windows");
         Assert.That((await pairs.FindAsync("BTCUSDT", CancellationToken.None))!.Pair.Windows, Is.Empty, "a pair written without windows");
     }
 
     /// <summary>
-    ///     Task 7.3 (design.md, decision 5): the fractions of a window — the change, the share of buys, the change of open
-    ///     interest — are written rounded to 10 places; the sums are written as they are.
+    ///     Task 7.3 (design.md, decision 5), with the net buys of change redesign-pair-page, which divide the turnover of a
+    ///     minute: the fractions of a window — the change, the share of buys, the change of open
+    ///     interest — and the net buys are written rounded to 10 places; the sums are written as they are.
     /// </summary>
     [Test]
     public async Task The_fractions_of_a_window_are_written_to_10_places()
     {
         IMarketPairRepository pairs = BenchServices.Get<IMarketPairRepository>();
-        PairWindow[] windows = [new PairWindow(1, 238.42m / 231.25m - 1, 1_620_000_000.123456789m, 6_900_000.5m, 1_441_000m / 2_620_001m, 4_784_000m / 4_622_000m - 1, 0.000184m)];
+        PairWindow[] windows = [new PairWindow(60, 238.42m / 231.25m - 1, 1_620_000_000.123456789m, 6_900_000.5m, 1_441_000m / 2_620_001m, 4_784_000m / 4_622_000m - 1, 0.000184m) { NetBuys = 162_000_000m / 7 }];
         await pairs.ReplaceAsync([Pair("SOLUSDT", 238.42m, Now) with { Windows = windows }], CancellationToken.None);
 
         PairWindow read = (await pairs.FindAsync("SOLUSDT", CancellationToken.None))!.Pair.Windows.Single();
 
         Assert.That(
             read,
-            Is.EqualTo(new PairWindow(1, 0.0310054054m, 1_620_000_000.123456789m, 6_900_000.5m, 0.5499997901m, 0.0350497620m, 0.000184m)));
+            Is.EqualTo(new PairWindow(60, 0.0310054054m, 1_620_000_000.123456789m, 6_900_000.5m, 0.5499997901m, 0.0350497620m, 0.000184m) { NetBuys = 23_142_857.1428571429m }));
+    }
+
+    /// <summary>
+    ///     Change redesign-pair-page, task 4.5 (design.md, decision 5): a row written in the form of before — the windows by
+    ///     their hours, without net buys — is read with the lengths in minutes and the net buys empty: in the first minute after
+    ///     the deploy the snapshot in the database is of that form.
+    /// </summary>
+    [Test]
+    public async Task A_row_with_the_windows_by_their_hours_is_read_in_minutes()
+    {
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO market_pairs (symbol, price, change_1h, change_4h, change_24h, turnover_24h, open_interest, open_interest_usdt, funding_rate, next_funding, updated_at, kind, windows) VALUES ('ETHUSDT', 3000, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, @Now, 'crypto', CAST(@Windows AS jsonb))",
+            new
+            {
+                Now,
+                Windows = """[{"hours":1,"change":0.0062,"turnover":180000000,"volume":756000,"buyShare":0.58,"openInterestChange":0.004,"fundingSum":0},{"hours":24,"change":null,"turnover":null,"volume":null,"buyShare":null,"openInterestChange":null,"fundingSum":null}]"""
+            });
+
+        MarketPair read = (await BenchServices.Get<IMarketPairRepository>().FindAsync("ETHUSDT", CancellationToken.None))!.Pair;
+
+        Assert.That(
+            read.Windows,
+            Is.EqualTo(new[]
+            {
+                new PairWindow(60, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
+                new PairWindow(1440, null, null, null, null, null, null)
+            }));
+        Assert.That(read.Windows.Select(window => window.NetBuys), Is.All.Null);
     }
 
     /// <summary>
@@ -233,7 +266,7 @@ public sealed class MarketPairRepositoryTests
         await TestContext.Out.WriteLineAsync($"ReplaceAsync of 1000 pairs: {without.TotalMilliseconds:F0} ms without windows, {with.TotalMilliseconds:F0} ms with them");
 
         await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
-        Assert.That(await connection.ExecuteScalarAsync<int>("SELECT count(*) FROM market_pairs WHERE jsonb_array_length(windows) = 7"), Is.EqualTo(1000));
+        Assert.That(await connection.ExecuteScalarAsync<int>("SELECT count(*) FROM market_pairs WHERE jsonb_array_length(windows) = 10"), Is.EqualTo(1000));
         Assert.That(with, Is.LessThan(TimeSpan.FromSeconds(5)), "well inside the minute of the scanner");
     }
 
@@ -250,18 +283,21 @@ public sealed class MarketPairRepositoryTests
         return best;
     }
 
-    // The windows of SOLUSDT of the mockup, the longer ones of a pair too young for them empty.
+    // The ten windows of SOLUSDT of the mockup, the longer ones of a pair too young for them empty.
     private static IReadOnlyList<PairWindow> Windows()
     {
         return
         [
-            new PairWindow(1, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m),
-            new PairWindow(4, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m),
-            new PairWindow(8, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
-            new PairWindow(12, 0.0204m, 1_620_000_000.123456789m, 6_900_000.5m, 0.49m, null, 0.000184m),
-            new PairWindow(16, null, null, null, null, null, null),
-            new PairWindow(20, null, null, null, null, null, null),
-            new PairWindow(24, null, null, null, null, null, null)
+            new PairWindow(5, 0.0004m, 3_100_000m, 13_000m, 0.61m, 0.0002m, 0m) { NetBuys = 682_000m },
+            new PairWindow(15, -0.0021m, 9_400_000m, 39_400m, 0.47m, 0.0011m, 0m) { NetBuys = -564_000m },
+            new PairWindow(30, 0.0033m, 21_000_000m, 88_000m, 0.52m, -0.0012m, 0m) { NetBuys = 840_000m },
+            new PairWindow(60, 0.0062m, 180_000_000m, 756_000m, 0.58m, 0.004m, 0m) { NetBuys = 28_800_000m },
+            new PairWindow(240, 0.0185m, 620_000_000m, 2_620_000m, 0.55m, 0.013m, 0m) { NetBuys = 62_000_000m },
+            new PairWindow(480, 0.031m, 1_150_000_000m, 4_880_000m, null, 0.026m, 0.000184m),
+            new PairWindow(720, 0.0204m, 1_620_000_000.123456789m, 6_900_000.5m, 0.49m, null, 0.000184m) { NetBuys = -32_400_000.0024691358m },
+            new PairWindow(960, null, null, null, null, null, null),
+            new PairWindow(1200, null, null, null, null, null, null),
+            new PairWindow(1440, null, null, null, null, null, null)
         ];
     }
 
