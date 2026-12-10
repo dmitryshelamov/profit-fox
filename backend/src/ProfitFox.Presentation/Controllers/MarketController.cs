@@ -28,7 +28,7 @@ namespace ProfitFox.Presentation.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pairs, ILogger<MarketController> logger, MarketDataJournal journal) : ControllerBase
+public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pairs, ILogger<MarketController> logger, MarketDataJournal journal, AnswerMemory memory) : ControllerBase
 {
     /// <summary>
     ///     What the page reads when the market-data service does not answer (change redesign-pair-page, defect 3b of the
@@ -77,9 +77,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<MarketPairResponse>> Get(string symbol, CancellationToken cancellation)
     {
-        return await Answer<MarketPairResponse>(async () => await sender.Send(new GetMarketPairQuery(symbol), cancellation) is { } pair
-            ? MarketResponses.Of(pair)
-            : NotFound(symbol));
+        return await Read<MarketPairResponse>(async () => await sender.Send(new GetMarketPairQuery(symbol), cancellation) is { } pair ? MarketResponses.Of(pair) : null, symbol);
     }
 
     /// <summary>
@@ -132,9 +130,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<IReadOnlyList<PumpEventResponse>>> Pumps(string symbol, CancellationToken cancellation)
     {
-        return await Answer<IReadOnlyList<PumpEventResponse>>(async () => await sender.Send(new GetPairPumpsQuery(symbol), cancellation) is { } events
-            ? events.Select(MarketResponses.Of).ToList()
-            : NotFound(symbol));
+        return await Read<IReadOnlyList<PumpEventResponse>>(async () => await sender.Send(new GetPairPumpsQuery(symbol), cancellation) is { } events ? (IReadOnlyList<PumpEventResponse>)events.Select(MarketResponses.Of).ToList() : null, symbol);
     }
 
     /// <summary>
@@ -184,9 +180,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     public async Task<ActionResult<PairChartResponse>> Chart(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
     {
         DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
-        return await Answer<PairChartResponse>(async () => await sender.Send(new GetPairChartQuery(symbol, timeframe, end), cancellation) is { } chart
-            ? MarketResponses.Of(symbol, chart)
-            : NotFound(symbol));
+        return await Read<PairChartResponse>(async () => await sender.Send(new GetPairChartQuery(symbol, timeframe, end), cancellation) is { } chart ? MarketResponses.Of(symbol, chart) : null, symbol);
     }
 
     /// <summary>
@@ -206,9 +200,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     public async Task<ActionResult<PairOpenInterestResponse>> ChartOpenInterest(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
     {
         DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
-        return await Answer<PairOpenInterestResponse>(async () => await sender.Send(new GetPairOpenInterestQuery(symbol, timeframe, end), cancellation) is { } interest
-            ? MarketResponses.Of(symbol, interest)
-            : NotFound(symbol));
+        return await Read<PairOpenInterestResponse>(async () => await sender.Send(new GetPairOpenInterestQuery(symbol, timeframe, end), cancellation) is { } interest ? MarketResponses.Of(symbol, interest) : null, symbol);
     }
 
     /// <summary>
@@ -224,9 +216,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairSpotResponse>> Spot(string symbol, CancellationToken cancellation)
     {
-        return await Answer<PairSpotResponse>(async () => await sender.Send(new GetPairSpotQuery(symbol), cancellation) is { } spot
-            ? MarketResponses.Of(symbol, spot)
-            : NotFound(symbol));
+        return await Read<PairSpotResponse>(async () => await sender.Send(new GetPairSpotQuery(symbol), cancellation) is { } spot ? MarketResponses.Of(symbol, spot) : null, symbol);
     }
 
     /// <summary>
@@ -242,9 +232,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairIndicatorsResponse>> Indicators(string symbol, CancellationToken cancellation)
     {
-        return await Answer<PairIndicatorsResponse>(async () => await sender.Send(new GetPairIndicatorsQuery(symbol), cancellation) is { } indicators
-            ? MarketResponses.Of(symbol, indicators)
-            : NotFound(symbol));
+        return await Read<PairIndicatorsResponse>(async () => await sender.Send(new GetPairIndicatorsQuery(symbol), cancellation) is { } indicators ? MarketResponses.Of(symbol, indicators) : null, symbol);
     }
 
     /// <summary>
@@ -259,9 +247,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairFundingResponse>> Funding(string symbol, CancellationToken cancellation)
     {
-        return await Answer<PairFundingResponse>(async () => await sender.Send(new GetPairFundingQuery(symbol), cancellation) is { } funding
-            ? MarketResponses.Of(symbol, funding)
-            : NotFound(symbol));
+        return await Read<PairFundingResponse>(async () => await sender.Send(new GetPairFundingQuery(symbol), cancellation) is { } funding ? MarketResponses.Of(symbol, funding) : null, symbol);
     }
 
     /// <summary>
@@ -276,9 +262,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairFundingPaymentsResponse>> FundingPayments(string symbol, [FromQuery] int? page, CancellationToken cancellation)
     {
-        return await Answer<PairFundingPaymentsResponse>(async () => await sender.Send(new GetPairFundingPaymentsQuery(symbol, page ?? 1), cancellation) is { } payments
-            ? MarketResponses.Of(symbol, payments)
-            : NotFound(symbol));
+        return await Read<PairFundingPaymentsResponse>(async () => await sender.Send(new GetPairFundingPaymentsQuery(symbol, page ?? 1), cancellation) is { } payments ? MarketResponses.Of(symbol, payments) : null, symbol);
     }
 
     /// <summary>
@@ -298,9 +282,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     public async Task<ActionResult<PairChartFundingRateResponse>> ChartFundingRate(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
     {
         DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
-        return await Answer<PairChartFundingRateResponse>(async () => await sender.Send(new GetPairChartFundingRateQuery(symbol, timeframe, end), cancellation) is { } rates
-            ? MarketResponses.Of(symbol, rates)
-            : NotFound(symbol));
+        return await Read<PairChartFundingRateResponse>(async () => await sender.Send(new GetPairChartFundingRateQuery(symbol, timeframe, end), cancellation) is { } rates ? MarketResponses.Of(symbol, rates) : null, symbol);
     }
 
     /// <summary>
@@ -316,9 +298,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairLiquidationsResponse>> Liquidations(string symbol, CancellationToken cancellation)
     {
-        return await Answer<PairLiquidationsResponse>(async () => await sender.Send(new GetPairLiquidationsQuery(symbol), cancellation) is { } liquidations
-            ? MarketResponses.Of(symbol, liquidations)
-            : NotFound(symbol));
+        return await Read<PairLiquidationsResponse>(async () => await sender.Send(new GetPairLiquidationsQuery(symbol), cancellation) is { } liquidations ? MarketResponses.Of(symbol, liquidations) : null, symbol);
     }
 
     /// <summary>
@@ -338,9 +318,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     public async Task<ActionResult<PairChartLiquidationsResponse>> ChartLiquidations(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
     {
         DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
-        return await Answer<PairChartLiquidationsResponse>(async () => await sender.Send(new GetPairChartLiquidationsQuery(symbol, timeframe, end), cancellation) is { } liquidations
-            ? MarketResponses.Of(symbol, liquidations)
-            : NotFound(symbol));
+        return await Read<PairChartLiquidationsResponse>(async () => await sender.Send(new GetPairChartLiquidationsQuery(symbol, timeframe, end), cancellation) is { } liquidations ? MarketResponses.Of(symbol, liquidations) : null, symbol);
     }
 
     /// <summary>
@@ -356,9 +334,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
     public async Task<ActionResult<PairLongShortResponse>> LongShort(string symbol, CancellationToken cancellation)
     {
-        return await Answer<PairLongShortResponse>(async () => await sender.Send(new GetPairLongShortQuery(symbol), cancellation) is { } ratio
-            ? MarketResponses.Of(symbol, ratio)
-            : NotFound(symbol));
+        return await Read<PairLongShortResponse>(async () => await sender.Send(new GetPairLongShortQuery(symbol), cancellation) is { } ratio ? MarketResponses.Of(symbol, ratio) : null, symbol);
     }
 
     /// <summary>
@@ -377,9 +353,7 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     public async Task<ActionResult<PairChartLongShortResponse>> ChartLongShort(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
     {
         DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
-        return await Answer<PairChartLongShortResponse>(async () => await sender.Send(new GetPairChartLongShortQuery(symbol, timeframe, end), cancellation) is { } ratio
-            ? MarketResponses.Of(symbol, ratio)
-            : NotFound(symbol));
+        return await Read<PairChartLongShortResponse>(async () => await sender.Send(new GetPairChartLongShortQuery(symbol, timeframe, end), cancellation) is { } ratio ? MarketResponses.Of(symbol, ratio) : null, symbol);
     }
 
     /// <summary>
@@ -458,16 +432,76 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     /// </summary>
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(14);
 
+    /// <summary>
+    ///     The answer of a request that reads the market-data service, within <see cref="Deadline" /> of real time: null is a
+    ///     pair outside the set (404). Past the deadline the request answers 502 «Сервис данных не отвечает», and the read goes
+    ///     on without the request — it builds its answer without the controller, and its failure is written to the journal by
+    ///     the rule of a failed read (closing review of group 11).
+    /// </summary>
+    private async Task<ActionResult<T>> Read<T>(Func<Task<T?>> read, string symbol)
+        where T : class
+    {
+        string route = Route();
+        long started = TimeProvider.System.GetTimestamp();
+        Task<T?> reading = read();
+        try
+        {
+            return await reading.WaitAsync(Deadline, TimeProvider.System) is { } found ? found : NotFound(symbol);
+        }
+        catch (TimeoutException)
+        {
+            _ = reading.ContinueWith(
+                task => Write(task.Exception!.GetBaseException(), route),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            Late(route, TimeProvider.System.GetElapsedTime(started));
+            return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
+        }
+        catch (IdeasRequestException exception)
+        {
+            return UnprocessableEntity(new ErrorResponse([.. exception.Errors.Select(RequestErrors.Of)]));
+        }
+        catch (HistoryUnavailableException exception)
+        {
+            Write(exception, route);
+            return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    // A request past its deadline goes to the journal once a minute for each route (closing review of group 11): how long it
+    // waited, the state of the thread pool and the oldest read under way — what tells a request that waits for something
+    // outside the limits of its reads.
+    private void Late(string route, TimeSpan took)
+    {
+        if (!journal.Due($"deadline:{route}"))
+        {
+            return;
+        }
+
+        (string Key, TimeSpan Age)? oldest = memory.Oldest();
+        logger.LogWarning(
+            "A request of {Route} did not end in {Deadline} s ({Took} ms) and was answered 502; the thread pool has {Pending} items waiting and {Threads} threads; the oldest read under way is {Read} for {Age} ms. Not written again for this route for a minute.",
+            route,
+            (long)Deadline.TotalSeconds,
+            (long)took.TotalMilliseconds,
+            ThreadPool.PendingWorkItemCount,
+            ThreadPool.ThreadCount,
+            oldest?.Key ?? "none",
+            (long)(oldest?.Age.TotalMilliseconds ?? 0));
+    }
+
+    private string Route()
+    {
+        return (HttpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? Request.Path.Value ?? "";
+    }
+
+    // The answer of a request that reads only the base: no deadline, no word of the market-data service.
     private async Task<ActionResult<T>> Answer<T>(Func<Task<ActionResult<T>>> act)
     {
         try
         {
-            return await act().WaitAsync(Deadline, TimeProvider.System);
-        }
-        catch (TimeoutException exception)
-        {
-            Write(exception, (HttpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? Request.Path.Value ?? "");
-            return Problem(ServiceDown, statusCode: StatusCodes.Status502BadGateway);
+            return await act();
         }
         catch (IdeasRequestException exception)
         {
