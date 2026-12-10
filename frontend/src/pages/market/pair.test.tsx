@@ -3274,7 +3274,8 @@ describe('the summary of 24 hours of a pair', () => {
     expect(notes()['Чистые покупки']).toBeNull();
   });
 
-  it('writes «неполные» after the shares of the liquidations of a day heard not wholly, and nothing under zero', async () => {
+  // Review of group 11, scenario «Ноль неполных ликвидаций»: a zero heard not wholly keeps «неполные».
+  it('writes «неполные» after the shares of the liquidations of a day heard not wholly, and under a zero heard so', async () => {
     let windows: Record<number, LiquidationWindow> = { 1440: [6_100_000, 3_900_000, true] };
     windowRoutes(windowsOfSol(), {
       'GET /api/market/pairs/SOLUSDT/liquidations': () => json(liquidationsOf({ windows })),
@@ -3283,6 +3284,12 @@ describe('the summary of 24 hours of a pair', () => {
 
     await waitFor(() => expect(notes()['Ликвидации']).toBe('лонги 61 %, шорты 39 % · неполные'));
     unmount();
+
+    windows = { 1440: [0, 0, true] };
+    const second = renderApp('/market/SOLUSDT');
+    await waitFor(() => expect(rows()).toContainEqual(['Ликвидации', '0']));
+    expect(notes()['Ликвидации']).toBe('неполные');
+    second.unmount();
 
     windows = { 1440: [0, 0] };
     renderApp('/market/SOLUSDT');
