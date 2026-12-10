@@ -28,6 +28,26 @@ public sealed class AnswerMemory(TimeProvider time, int most = AnswerMemory.Defa
     /// </summary>
     public static readonly TimeSpan BriefKeep = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    ///     How long a read may be under way before it is left (closing review of group 11): the next request starts a new read
+    ///     and does not wait for one that hangs past the limits of its steps.
+    /// </summary>
+    public static readonly TimeSpan Stale = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    ///     The key of the oldest read under way and how long it has been, or null with none: what the journal tells when a
+    ///     request of the page of a pair runs out of its time.
+    /// </summary>
+    public (string Key, TimeSpan Age)? Oldest()
+    {
+        lock (_lock)
+        {
+            DateTimeOffset now = time.GetUtcNow();
+            KeyValuePair<string, Entry>? oldest = _entries.Where(pair => pair.Value.Until is null).OrderBy(pair => pair.Value.Made).Cast<KeyValuePair<string, Entry>?>().FirstOrDefault();
+            return oldest is { } found ? (found.Key, now - found.Value.Made) : null;
+        }
+    }
+
     private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
     private readonly Lock _lock = new Lock();
 
@@ -120,7 +140,7 @@ public sealed class AnswerMemory(TimeProvider time, int most = AnswerMemory.Defa
 
         public bool Expired(DateTimeOffset now)
         {
-            return Until is { } until && now >= until;
+            return Until is { } until ? now >= until : now - Made > Stale;
         }
     }
 }
