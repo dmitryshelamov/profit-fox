@@ -58,4 +58,28 @@ public sealed class AnswerMemoryTests
 
         Assert.That(memory.Keys, Is.EquivalentTo(new[] { "b", "c", "d" }));
     }
+
+    // Review of group 11: a read is started outside the lock of the memory — the part of a read before its first wait does
+    // not hold the answers of other keys, on another thread, for its time.
+    [Test]
+    public async Task A_read_that_blocks_before_its_first_wait_does_not_hold_another_key()
+    {
+        var memory = new AnswerMemory(TimeProvider.System);
+        using var started = new ManualResetEventSlim();
+        Task<int> slow = Task.Run(() => memory.Get("slow", TimeSpan.FromMinutes(1), () =>
+        {
+            started.Set();
+            Thread.Sleep(TimeSpan.FromSeconds(2));
+            return Task.FromResult(1);
+        }, null, CancellationToken.None));
+        started.Wait(TimeSpan.FromSeconds(5));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        int other = await Task.Run(() => memory.Get("other", TimeSpan.FromMinutes(1), () => Task.FromResult(2), null, CancellationToken.None));
+        TimeSpan took = watch.Elapsed;
+
+        Assert.That(other, Is.EqualTo(2));
+        Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(1)), "the other key waited for the lock");
+        Assert.That(await slow, Is.EqualTo(1));
+    }
 }
