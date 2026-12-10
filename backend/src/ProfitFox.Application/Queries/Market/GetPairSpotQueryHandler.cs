@@ -270,7 +270,8 @@ internal sealed class GetPairSpotQueryHandler(
         }
     }
 
-    // The totals of the candles of a read opened in [start, end): the turnover, the volume, the volume whose buys are known,
+    // The totals of the candles of a read opened in [start, end): the turnover, the volume, the volume whose buys are known
+    // (the sided volume of the service),
     // the net buys and the time the candles cover — what the service says it covers from the first candle of the read on, or
     // the candles there are without it.
     private readonly record struct Totals(decimal Turnover, decimal Volume, decimal Known, decimal Net, TimeSpan Covered)
@@ -293,10 +294,16 @@ internal sealed class GetPairSpotQueryHandler(
                 decimal candleTurnover = told.Turnover is { } text ? decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture) : candle.Volume * candle.Close;
                 turnover += candleTurnover;
                 volume += candle.Volume;
-                if (candle.BuyVolume is { } buy)
+
+                // The part of the candle whose buys are known — the minutes the service knows them for (market-data v24) —
+                // at the average price of the candle, not scaled up to the whole candle; a service older than v24 tells
+                // no part, and the net buys stay empty rather than zero (change redesign-pair-page, group 12).
+                if (Number(told.SidedVolume) is { } sided && Number(told.SidedBuyVolume) is { } bought && sided > 0)
                 {
-                    known += candle.Volume;
-                    net += candleTurnover * ((2 * buy / candle.Volume) - 1);
+                    known += sided;
+                    // The average price times twice the known buys less the known volume, written by shares so a
+                    // candle known whole counts exactly as before.
+                    net += candleTurnover * (sided / candle.Volume) * ((2 * bought / sided) - 1);
                 }
             }
 
@@ -308,6 +315,11 @@ internal sealed class GetPairSpotQueryHandler(
                 ? ranges.Aggregate(TimeSpan.Zero, (sum, range) => sum + Max(TimeSpan.Zero, Min(range.Until, end) - Max(range.From, from)))
                 : interval * inside.Count;
             return new Totals(turnover, volume, known, net, covered);
+        }
+
+        private static decimal? Number(string? text)
+        {
+            return text is null ? null : decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
         // The net buys when the candles cover 90 % of the length and the buys are known for 90 % of the volume (spec

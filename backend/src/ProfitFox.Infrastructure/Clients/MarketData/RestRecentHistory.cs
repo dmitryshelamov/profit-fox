@@ -39,7 +39,8 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             point of each interval at its open, in <c>points</c>; at most 1000, read on from <c>continueFrom</c>.
 ///         </item>
 ///     </list>
-///     The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
+///     A candle carries <c>sidedVolume</c> and <c>sidedBuyVolume</c> when the service tells them (v24, change
+///     redesign-pair-page, group 12). The client turns «the newest N candles before a moment» into the aligned window itself. Numbers come as JSON numbers;
 ///     strings are read too. An answer <c>202</c> or <c>"loading": true</c> says the service is still loading the history
 ///     of the pair. With a gRPC channel, the open interest of the days before the start of the current UTC day comes from
 ///     one call of <c>OpenInterestFeed.History</c>, which refuses a window that ends after it (task 18.2), and only the
@@ -200,7 +201,13 @@ public sealed class RestRecentHistory(HttpClient http, GrpcChannel? channel = nu
             Number(item, "close")!,
             Number(item, "volume")!,
             Number(item, "turnover"),
-            Number(item, "buyVolume"));
+            Number(item, "buyVolume"))
+        {
+            // From v24 the service tells the volume of the minutes of the candle whose buy volume is known and their buy
+            // volume (change redesign-pair-page, group 12); an older one does not.
+            SidedVolume = Number(item, "sidedVolume"),
+            SidedBuyVolume = Number(item, "sidedBuyVolume")
+        };
     }
 
     public async Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
