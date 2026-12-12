@@ -317,6 +317,16 @@ function PairBody({
     placeholderData: keepPreviousData,
   });
   const book = bookRead.isError ? undefined : bookRead.data;
+  // The walls of «Ключевые уровни» are those of the threshold (spec pair-summary «Стены в ключевых уровнях»): the read of
+  // the tab serves them at the first step; while the tab shows a larger one, the first step is read on its own with the
+  // header.
+  const levelsRead = useQuery({
+    queryKey: ['pair-order-book', symbol, 1],
+    queryFn: () => getPairOrderBook(symbol, 1),
+    enabled: known && !share && bookStep !== 1,
+    refetchInterval: marketRefreshMs,
+  });
+  const levelsBook = bookStep === 1 ? book : levelsRead.isError ? undefined : levelsRead.data;
 
   return (
     <>
@@ -371,6 +381,7 @@ function PairBody({
           longShort={longShort}
           liquidations={liquidations}
           indicators={indicatorsNow}
+          book={share ? undefined : levelsBook}
           className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
         />
       </div>

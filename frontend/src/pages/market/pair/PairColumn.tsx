@@ -1,10 +1,16 @@
 import type { ReactNode } from 'react';
 
-import type { MarketPair, PairIndicators, PairLiquidations, PairLongShort } from '@/api/market';
+import type {
+  MarketPair,
+  PairIndicators,
+  PairLiquidations,
+  PairLongShort,
+  PairOrderBook,
+} from '@/api/market';
 
 import { IndicatorsNow } from './IndicatorsNow';
 import { NoData } from './NoData';
-import { PairLevels } from './PairLevels';
+import { levelWalls, PairLevels } from './PairLevels';
 import { dayWindowOf, PairSummary } from './PairSummary';
 
 /** A block of the column: its title, what stands on its right, and its rows — or that it has no data. */
@@ -39,6 +45,7 @@ export function PairColumn({
   longShort,
   liquidations,
   indicators,
+  book,
   className = '',
 }: {
   /** The answer of the pair: the summary reads its window of 24 hours. */
@@ -49,6 +56,11 @@ export function PairColumn({
   readonly liquidations?: PairLiquidations;
   /** The key levels and the indicators now of the pair; undefined until they answer and after a failure. */
   readonly indicators?: PairIndicators;
+  /**
+   * The book of the pair at the step of its threshold (change add-pair-order-book): the walls of the key levels; undefined
+   * until it answers, after a failure and on a share.
+   */
+  readonly book?: PairOrderBook;
   readonly className?: string;
 }) {
   const ready = indicators !== undefined && !indicators.loading ? indicators : undefined;
@@ -65,7 +77,19 @@ export function PairColumn({
       </ColumnBlock>
       <ColumnBlock title="Ключевые уровни">
         {ready && ready.levels.length > 0 && price !== null && price > 0 ? (
-          <PairLevels levels={ready.levels} price={price} />
+          <PairLevels
+            levels={ready.levels}
+            walls={
+              book && book.time !== null
+                ? levelWalls(
+                    book.walls,
+                    book.wallThreshold === null ? null : Number(book.wallThreshold),
+                    price,
+                  )
+                : []
+            }
+            price={price}
+          />
         ) : undefined}
       </ColumnBlock>
       <ColumnBlock title="Индикаторы сейчас">

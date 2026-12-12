@@ -241,7 +241,7 @@ describe('the smallest size of a wall', () => {
 
     await waitFor(async () => expect((await tile('Открытых стен')).value).toBe('2'));
     expect(wallRows().filter((row) => !row[0]?.startsWith('цена'))).toHaveLength(2);
-    expect(bookReads(requests).at(-1)?.searchParams.get('step')).toBe('2');
+    expect(bookReads(requests).some((url) => url.searchParams.get('step') === '2')).toBe(true);
   });
 });
 
