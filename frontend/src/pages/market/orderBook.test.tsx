@@ -503,16 +503,14 @@ describe('the tab without a book', () => {
   });
 
   // Scenario «Первый час сбора».
-  it('shows the depth and says that the walls come an hour after the start of the collection', async () => {
+  it('shows the depth and says that the walls come within a minute', async () => {
     routes(() =>
       json(orderBookOf({ wallThreshold: null, steps: [], tiles: null, gap: null, walls: [] })),
     );
     renderApp('/market/SOLUSDT?tab=book');
 
     expect(await screen.findByRole('region', { name: 'Глубина стакана' })).toBeInTheDocument();
-    expect(
-      screen.getByText('Стены появятся через час после начала сбора книги'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Стены появятся в течение минуты')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Открытых стен' })).toBeNull();
     expect(screen.queryByRole('table', { name: 'Стены стакана' })).toBeNull();
   });
@@ -628,7 +626,7 @@ describe('the table «Открытые / История»', () => {
   });
 
   // Scenario «Потерянная стена».
-  it('writes «потеряна» with a hint that the connection broke and the end was not seen', async () => {
+  it('writes «потеряна» with a hint that the collection of the book broke off and the end is not seen', async () => {
     routes(undefined, {
       'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
         json(wallsPageOf([endedWall('bid', 230, 900_000, 90, 20, 'lost')])),
@@ -638,8 +636,8 @@ describe('the table «Открытые / История»', () => {
     await openView(/^История/);
     const table = await screen.findByRole('table', { name: 'Открытые / История' });
     const status = await within(table).findByText('потеряна');
-    expect(status.getAttribute('title')).toMatch(/связь с биржей рвалась/);
-    expect(status.getAttribute('title')).toMatch(/конец стены не видели/);
+    // The owner's word of 2026-12-12: the collection of the book broke off — a break, a new snapshot, a restart.
+    expect(status.getAttribute('title')).toBe('сбор книги прерывался, конец стены не виден');
   });
 
   it('writes the words of the other ends', async () => {
@@ -801,5 +799,24 @@ describe('the review of the tab «Стакан»', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect((choice as HTMLSelectElement).value).toBe('2');
+  });
+});
+
+// The owner's word of 2026-12-12 (spec «Таблица «Открытые / История»», scenario «Свежая стена не в истории»): the history
+// holds the walls of 5 minutes and longer; a younger open wall is in «Открытые» only. The floor is the service's: the
+// page shows the book and the history as they come.
+describe('a fresh wall', () => {
+  it('is in «Открытые» and not in «История»', async () => {
+    const fresh = wall('bid', 236, 1_600_000, 3);
+    routes(() => json(orderBookOf({ walls: [fresh] })), {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(wallsPageOf([endedWall('ask', 239, 1_200_000, 60, 48, 'filled')])),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Открытые / История' });
+    expect(historyRows().map((row) => row[1])).toEqual(['236.00']);
+    await openView(/^История/);
+    await waitFor(() => expect(historyRows().map((row) => row[1])).toEqual(['239.00']));
   });
 });
