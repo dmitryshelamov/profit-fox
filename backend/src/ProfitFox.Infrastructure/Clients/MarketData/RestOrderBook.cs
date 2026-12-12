@@ -124,6 +124,12 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
         return steps is null ? await Read(cancellation) : await steps.Run("order-book map", Read, cancellation);
     }
 
+    /// <inheritdoc />
+    public string CursorAfter(BookWall wall)
+    {
+        throw new NotImplementedException();
+    }
+
     private async Task<T> Get<T>(string path, Func<JsonElement, T> read, CancellationToken cancellation)
     {
         HttpResponseMessage response;

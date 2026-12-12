@@ -151,13 +151,24 @@ public sealed class RestOrderBookTests
         Assert.That(first.Walls.Select(wall => (wall.Price, wall.End)), Is.EqualTo(new[] { (250m, (WallEnd?)WallEnd.OutOfView), (251m, WallEnd.Filled) }));
         Assert.That(second.Walls.Select(wall => (wall.Price, wall.End)), Is.EqualTo(new[] { (241.5m, (WallEnd?)WallEnd.Cancelled), (230m, WallEnd.Lost) }));
         Assert.That(third.Walls.Single(), Is.EqualTo(new BookWall(BookSide.Bid, 233m, Now.AddHours(-26), null, null, 14592.3m, 13304.7m, 1287.6m, 0m, 12)));
-        Assert.That((first.Next, third.Next), Is.EqualTo(("c:2", (string?)null)));
+        Assert.That((first.Next, third.Next), Is.EqualTo((FakeOrderBook.Cursor(Now.AddMinutes(-50), "ask", 251m), (string?)null)));
         Assert.That(second.Walls[0], Is.EqualTo(new BookWall(BookSide.Ask, 241.5m, Now.AddHours(-3), Now.AddHours(-2), WallEnd.Cancelled, 8281.5m, 0m, 414.1m, 7867.4m, 3)));
         string query = server.Data.RestQueries[1];
         Dictionary<string, Microsoft.Extensions.Primitives.StringValues> asked = QueryHelpers.ParseQuery(query[query.IndexOf('?')..]);
         Assert.That(query, Does.StartWith("/api/instruments/sol/order-book/walls?"));
-        Assert.That((asked["minTurnover"].ToString(), asked["minSeconds"].ToString(), asked["cursor"].ToString()), Is.EqualTo(("1000000", "300", "c:2")));
+        Assert.That((asked["minTurnover"].ToString(), asked["minSeconds"].ToString(), asked["cursor"].ToString()), Is.EqualTo(("1000000", "300", first.Next)));
         Assert.That(DateTimeOffset.Parse(asked["from"]!, System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(Now.AddDays(-2)));
+    }
+
+    // Third review, finding L: the cursor after a wall is that of the service — the ticks of its start, its side and price.
+    [Test]
+    public void The_cursor_after_a_wall_is_that_of_the_service()
+    {
+        IPairOrderBook book = new RestOrderBook(new HttpClient());
+
+        string cursor = book.CursorAfter(new BookWall(BookSide.Bid, 233.5m, Now, null, null, 1m, 1m, 0m, 0m, 0));
+
+        Assert.That(cursor, Is.EqualTo(FakeOrderBook.Cursor(Now, "bid", 233.5m)));
     }
 
     [Test]

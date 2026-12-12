@@ -90,7 +90,8 @@ public static class FakeOrderBook
 
         decimal minTurnover = decimal.TryParse(request.Query["minTurnover"], NumberStyles.Float, CultureInfo.InvariantCulture, out decimal turnover) ? turnover : 0m;
         int minSeconds = int.TryParse(request.Query["minSeconds"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int seconds) ? seconds : 0;
-        int skip = request.Query["cursor"].ToString() is { Length: > 0 } cursor ? int.Parse(cursor[2..], CultureInfo.InvariantCulture) : 0;
+        // The keyset of the service (its GetOrderBookWallsQueries): after the wall of the cursor in the order of the answers.
+        (DateTimeOffset Start, string Side, decimal Price)? after = request.Query["cursor"].ToString() is { Length: > 0 } cursor ? CursorWall(cursor) : null;
         DateTimeOffset now = data.Time.GetUtcNow();
         List<FakeWall> walls =
         [
@@ -99,8 +100,11 @@ public static class FakeOrderBook
                 .Where(wall => wall.Placed * wall.Price >= minTurnover)
                 .Where(wall => ((wall.EndedAt ?? now) - wall.StartedAt).TotalSeconds >= minSeconds)
                 .OrderByDescending(wall => wall.StartedAt)
+                .ThenByDescending(wall => ServiceSide(wall.Side), StringComparer.Ordinal)
+                .ThenByDescending(wall => wall.Price)
+                .Where(wall => after is not { } key || Before(wall, key))
         ];
-        List<FakeWall> page = [.. walls.Skip(skip).Take(data.WallsPerPage)];
+        List<FakeWall> page = [.. walls.Take(data.WallsPerPage)];
         return Results.Json(new
         {
             walls = page.Select(wall => new
@@ -116,8 +120,37 @@ public static class FakeOrderBook
                 cancelled = wall.Cancelled,
                 fills = wall.Fills
             }),
-            next = skip + page.Count < walls.Count ? $"c:{skip + page.Count}" : null
+            next = page.Count < walls.Count ? Cursor(page[^1].StartedAt, page[^1].Side, page[^1].Price) : null
         });
+    }
+
+    /// <summary>
+    ///     The cursor of the service after a wall: base64url of the ticks of its start, its side as the service writes it
+    ///     (<c>Bid</c>, <c>Ask</c>) and its price, joined by <c>|</c>.
+    /// </summary>
+    public static string Cursor(DateTimeOffset startedAt, string side, decimal price)
+    {
+        string text = string.Join('|', startedAt.UtcTicks.ToString(CultureInfo.InvariantCulture), ServiceSide(side), price.ToString(CultureInfo.InvariantCulture));
+        return System.Buffers.Text.Base64Url.EncodeToString(System.Text.Encoding.UTF8.GetBytes(text));
+    }
+
+    private static (DateTimeOffset, string, decimal) CursorWall(string cursor)
+    {
+        string[] parts = System.Text.Encoding.UTF8.GetString(System.Buffers.Text.Base64Url.DecodeFromChars(cursor)).Split('|');
+        return (new DateTimeOffset(long.Parse(parts[0], CultureInfo.InvariantCulture), TimeSpan.Zero), parts[1], decimal.Parse(parts[2], CultureInfo.InvariantCulture));
+    }
+
+    // (started_at, side, price) < the key, the side compared as the text the service keeps.
+    private static bool Before(FakeWall wall, (DateTimeOffset Start, string Side, decimal Price) key)
+    {
+        int start = wall.StartedAt.CompareTo(key.Start);
+        int side = string.CompareOrdinal(ServiceSide(wall.Side), key.Side);
+        return start < 0 || (start == 0 && (side < 0 || (side == 0 && wall.Price < key.Price)));
+    }
+
+    private static string ServiceSide(string side)
+    {
+        return side is "bid" or "Bid" ? "Bid" : "Ask";
     }
 
     /// <summary>

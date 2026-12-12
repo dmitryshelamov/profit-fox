@@ -115,6 +115,51 @@ public sealed class MarketBookWallsApiTests
         Assert.That(next[0], Is.EqualTo(Now.AddMinutes(-60).ToUnixTimeMilliseconds()));
     }
 
+    // Third review, finding L: 50 bids and 50 asks start in one second, one wall before them — three pages, every wall once,
+    // the history ends only after the last.
+    [Test]
+    public async Task Walls_of_one_second_across_pages_are_each_shown_once_and_the_history_does_not_end_early()
+    {
+        DateTimeOffset start = Now.AddMinutes(-30);
+        _market.Data.Walls["sol"] =
+        [
+            .. Enumerable.Range(0, 50).Select(index => Ended(30) with { Side = "bid", Price = 230m + (index / 100m), StartedAt = start }),
+            .. Enumerable.Range(0, 50).Select(index => Ended(30) with { Side = "ask", Price = 240m + (index / 100m), StartedAt = start }),
+            Ended(60)
+        ];
+        await using BenchTestApplication api = Api();
+
+        List<JsonElement[]> pages = await AllPages(api);
+
+        Assert.That(pages.Select(page => page.Length), Is.EqualTo(new[] { 50, 50, 1 }));
+        string[] keys = [.. pages.SelectMany(page => page).Select(Key)];
+        Assert.That(keys.Distinct().Count(), Is.EqualTo(101));
+        // The order of the service: the latest start first, the bids before the asks, each from the highest price.
+        Assert.That(pages[0].Select(row => row.GetProperty("price").GetDouble()), Is.EqualTo(Enumerable.Range(0, 50).Select(index => 230 + ((49 - index) / 100d))).Within(1e-9));
+        Assert.That(pages[0].Select(row => row.GetProperty("side").GetString()), Is.All.EqualTo("bid"));
+    }
+
+    // Third review, finding L: the cursor is the last of 50 walls of one second; the second before has 10 bids and 50 asks —
+    // none of them is skipped.
+    [Test]
+    public async Task No_wall_of_the_second_after_the_cursor_is_skipped()
+    {
+        DateTimeOffset first = Now.AddMinutes(-30);
+        DateTimeOffset second = first.AddSeconds(-1);
+        _market.Data.Walls["sol"] =
+        [
+            .. Enumerable.Range(0, 50).Select(index => Ended(30) with { Side = "ask", Price = 250m + (index / 100m), StartedAt = first }),
+            .. Enumerable.Range(0, 10).Select(index => Ended(30) with { Side = "bid", Price = 230m + (index / 100m), StartedAt = second }),
+            .. Enumerable.Range(0, 50).Select(index => Ended(30) with { Side = "ask", Price = 240m + (index / 100m), StartedAt = second })
+        ];
+        await using BenchTestApplication api = Api();
+
+        List<JsonElement[]> pages = await AllPages(api);
+
+        Assert.That(pages.Select(page => page.Length), Is.EqualTo(new[] { 50, 50, 10 }));
+        Assert.That(pages.SelectMany(page => page).Select(Key).Distinct().Count(), Is.EqualTo(110));
+    }
+
     // Second review, finding J: a cursor that is not one is refused, and no page number reads the history in a loop.
     [Test]
     public async Task A_cursor_that_is_not_one_is_422_and_a_page_number_is_not_read()
@@ -254,6 +299,27 @@ public sealed class MarketBookWallsApiTests
         await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
 
         Assert.That(Queries(), Has.Count.EqualTo(first));
+    }
+
+    // Every page of the history, each from the cursor of the one before.
+    private static async Task<List<JsonElement[]>> AllPages(BenchTestApplication api)
+    {
+        List<JsonElement[]> pages = [];
+        string? after = null;
+        do
+        {
+            JsonElement answer = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls" + (after is null ? "" : $"?after={Uri.EscapeDataString(after)}"));
+            pages.Add([.. answer.GetProperty("items").EnumerateArray()]);
+            after = answer.GetProperty("next").ValueKind == JsonValueKind.String ? answer.GetProperty("next").GetString() : null;
+        }
+        while (after is not null && pages.Count < 10);
+
+        return pages;
+    }
+
+    private static string Key(JsonElement row)
+    {
+        return $"{row.GetProperty("startedAt").GetInt64()}|{row.GetProperty("side").GetString()}|{row.GetProperty("price").GetDouble()}";
     }
 
     // A wall ended `minutes` minutes ago after 30 seconds, at 240.00, placed 4000 SOL (0.96 million), cancelled.

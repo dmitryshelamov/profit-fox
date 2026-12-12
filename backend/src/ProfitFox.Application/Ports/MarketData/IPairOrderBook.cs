@@ -46,4 +46,10 @@ public interface IPairOrderBook
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer or refused.</exception>
     /// <exception cref="Exceptions.ReadTimedOutException">The read did not end within the limit of <paramref name="steps" />.</exception>
     Task<BookMap> Map(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null);
+
+    /// <summary>
+    ///     The cursor of the history of walls after <paramref name="wall" />, in the order of the answers of the service — the
+    ///     latest start first, then the side and the price from the highest (third review, finding L).
+    /// </summary>
+    string CursorAfter(BookWall wall);
 }
