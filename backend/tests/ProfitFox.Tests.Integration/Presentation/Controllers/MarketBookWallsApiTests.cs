@@ -27,15 +27,19 @@ public sealed class MarketBookWallsApiTests
     private static DateTimeOffset Now => Msk(Monday, 12, 2);
 
     // The book of SOL: mid 238.42, threshold 812 400 — steps from 0.81 million —, no open walls.
-    private static string Book =>
-        $$"""
-        {
-          "time": "{{Text(Now.AddSeconds(-1))}}", "bid": 238.41, "ask": 238.43, "spread": 0.000084, "buySlippage": 0.00009, "sellSlippage": 0.00011,
-          "bidReach": null, "askReach": null,
-          "bands": [ { "percent": 0.5, "bid": 1, "ask": 2 }, { "percent": 1, "bid": 1, "ask": 2 }, { "percent": 2, "bid": 1, "ask": 2 }, { "percent": 5, "bid": 1, "ask": 2 } ],
-          "wallThreshold": 812400, "walls": []
-        }
-        """;
+    private static string Book => BookAt(Now.AddSeconds(-1));
+
+    private static string BookAt(DateTimeOffset time)
+    {
+        return $$"""
+            {
+              "time": "{{Text(time)}}", "bid": 238.41, "ask": 238.43, "spread": 0.000084, "buySlippage": 0.00009, "sellSlippage": 0.00011,
+              "bidReach": null, "askReach": null,
+              "bands": [ { "percent": 0.5, "bid": 1, "ask": 2 }, { "percent": 1, "bid": 1, "ask": 2 }, { "percent": 2, "bid": 1, "ask": 2 }, { "percent": 5, "bid": 1, "ask": 2 } ],
+              "wallThreshold": 812400, "walls": []
+            }
+            """;
+    }
 
     [SetUp]
     public async Task Start()
@@ -181,6 +185,39 @@ public sealed class MarketBookWallsApiTests
         JsonElement tiles = (await Answer(api, "/api/market/pairs/SOLUSDT/order-book")).GetProperty("tiles");
 
         Assert.That((tiles.GetProperty("placedLastHour").ValueKind, tiles.GetProperty("cancelledLastHour").ValueKind), Is.EqualTo((JsonValueKind.Null, JsonValueKind.Null)));
+    }
+
+    // Second review, finding D (design.md, decision 4): the walls of the last hour are read once in 15 seconds, while the book
+    // moves on second by second.
+    [Test]
+    public async Task The_walls_of_the_hour_are_read_once_in_15_seconds_while_the_book_moves()
+    {
+        var time = new FakeTimeProvider(Now);
+        _market.Data.OrderBooks["sol"] = BookAt(Now.AddSeconds(1));
+        await using var api = new BenchTestApplication(_market, time: time, shares: Shares);
+        await Answer(api, "/api/market/pairs/SOLUSDT/order-book");
+        time.Advance(TimeSpan.FromSeconds(10));
+        _market.Data.OrderBooks["sol"] = BookAt(Now.AddSeconds(11));
+
+        await Answer(api, "/api/market/pairs/SOLUSDT/order-book");
+
+        Assert.That(Queries(), Has.Count.EqualTo(1));
+    }
+
+    // Second review, finding D: a page of the history asked again within 15 seconds reads nothing of the service.
+    [Test]
+    public async Task A_page_of_the_history_asked_again_within_15_seconds_reads_nothing()
+    {
+        var time = new FakeTimeProvider(Now);
+        _market.Data.Walls["sol"] = [.. Enumerable.Range(1, 10).Select(Ended)];
+        await using var api = new BenchTestApplication(_market, time: time, shares: Shares);
+        await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
+        int first = Queries().Count;
+        time.Advance(TimeSpan.FromSeconds(10));
+
+        await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
+
+        Assert.That(Queries(), Has.Count.EqualTo(first));
     }
 
     // A wall ended `minutes` minutes ago after 30 seconds, at 240.00, placed 4000 SOL (0.96 million), cancelled.
