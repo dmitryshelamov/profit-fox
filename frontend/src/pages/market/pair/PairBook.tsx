@@ -282,7 +282,7 @@ export function PairBook({
       {book.tiles !== null && <BookTiles tiles={book.tiles} digits={digits} />}
       <DepthBand bands={book.bands} />
       {book.tiles === null ? (
-        <p className="text-[12px] text-muted">Стены появятся через час после начала сбора книги</p>
+        <p className="text-[12px] text-muted">Стены появятся в течение минуты</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-[400px_minmax(0,1fr)]">
           <WallTable book={book} step={step} digits={digits} onStep={onStep} />

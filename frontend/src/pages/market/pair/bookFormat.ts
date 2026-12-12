@@ -73,7 +73,7 @@ export const wallStatusWords: Readonly<Record<string, readonly [string, string]>
 };
 
 /** The hint of a lost wall (scenario «Потерянная стена»). */
-export const lostHint = 'Потеряна: связь с биржей рвалась, конец стены не видели';
+export const lostHint = 'сбор книги прерывался, конец стены не виден';
 
 /** The reach of the book, a fraction of the mid, as a percent with up to two decimals: `±0.21 %`, `±1.4 %`. */
 export function reachText(value: number | string): string {
