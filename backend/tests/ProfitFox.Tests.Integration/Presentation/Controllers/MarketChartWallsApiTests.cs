@@ -138,6 +138,24 @@ public sealed class MarketChartWallsApiTests
         Assert.That(walls.Select(wall => wall.GetProperty("wall").GetProperty("price").GetDouble()).Min(), Is.EqualTo(240d + 21));
     }
 
+    // Second review, finding C: the 300 largest of the whole window, past the walls one read of the service holds.
+    [Test]
+    public async Task A_page_has_the_300_largest_walls_of_its_whole_window_past_5000()
+    {
+        _market.Data.Walls["sol"] =
+        [
+            .. Enumerable.Range(1, 5000).Select(index => new FakeWall("ask", 240m + (index / 100m), Hour.AddMinutes(-5 * index), Hour.AddMinutes((-5 * index) + 60), "cancelled", Placed: 4000m)),
+            .. Enumerable.Range(1, 300).Select(index => new FakeWall("bid", 200m + (index / 100m), Hour.AddMinutes((-5 * 5000) - (5 * index)), Hour.AddMinutes((-5 * 5000) - (5 * index) + 60), "cancelled", Placed: 20_000m))
+        ];
+        await using BenchTestApplication api = Api();
+
+        JsonElement[] walls = await Walls(api, "timeframe=1h");
+
+        Assert.That(walls, Has.Length.EqualTo(300));
+        Assert.That(walls.Select(wall => wall.GetProperty("wall").GetProperty("side").GetString()), Is.All.EqualTo("bid"), "the 300 walls of 4 million are the oldest of the window");
+        Assert.That(Queries(), Has.Count.LessThanOrEqualTo(8), "the reads stay few");
+    }
+
     // Scenario «Прокрутка назад»: an earlier page is the window of 500 candles before its end, without the book now.
     [Test]
     public async Task An_earlier_page_has_the_walls_of_its_window_and_asks_the_service_for_it()
