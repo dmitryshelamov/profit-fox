@@ -825,3 +825,43 @@ describe('a fresh wall', () => {
     await waitFor(() => expect(historyRows().map((row) => row[1])).toEqual(['239.00']));
   });
 });
+
+// Second review, finding H (design.md: the choice holds while the tab is open).
+describe('the step chosen after leaving the tab', () => {
+  const choice = () =>
+    screen.getByRole('combobox', { name: 'Наименьший размер стены' }) as HTMLSelectElement;
+
+  it('goes back to the first step when another tab was opened, by a click or by the address', async () => {
+    routes();
+    const { history } = renderApp('/market/SOLUSDT?tab=book');
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Наименьший размер стены' }),
+      '≥ 4.1 млн $',
+    );
+
+    await userEvent.click(screen.getByRole('tab', { name: /^Идеи/ }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Стакан' }));
+    await waitFor(() => expect(choice().value).toBe('1'));
+
+    await userEvent.selectOptions(choice(), '≥ 4.1 млн $');
+    act(() => history.push('/market/SOLUSDT?tab=funding'));
+    await screen.findByRole('tabpanel', { name: 'Фандинг' });
+    act(() => history.push('/market/SOLUSDT?tab=book'));
+    await waitFor(() => expect(choice().value).toBe('1'));
+  });
+
+  it('goes back to the first step after another pair', async () => {
+    routes();
+    const { history } = renderApp('/market/SOLUSDT?tab=book');
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Наименьший размер стены' }),
+      '≥ 4.1 млн $',
+    );
+
+    act(() => history.push('/market/BTCUSDT?tab=book'));
+    await screen.findByText('Пары BTCUSDT нет');
+    act(() => history.push('/market/SOLUSDT?tab=book'));
+
+    await waitFor(() => expect(choice().value).toBe('1'));
+  });
+});

@@ -44,7 +44,7 @@ const scenarioWalls: BookWall[] = [
   wall('bid', 236, 1_600_000, 120),
 ];
 
-function routes(book: FakeRoute, symbol = 'SOLUSDT') {
+function routes(book: FakeRoute, extra: Record<string, FakeRoute> = {}, symbol = 'SOLUSDT') {
   return fakeApi({
     ...baseRoutes(),
     'GET /api/strategies': () => json([]),
@@ -70,6 +70,7 @@ function routes(book: FakeRoute, symbol = 'SOLUSDT') {
       json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
     'GET /api/market/pairs/SOLUSDT/indicators': () => json(indicatorsOf()),
     'GET /api/market/pairs/SOLUSDT/order-book': book,
+    ...extra,
   });
 }
 
@@ -204,6 +205,34 @@ describe('the walls in the key levels', () => {
       '/api/market/pairs/SBER/order-book',
     );
     expect(screen.queryByText(/^Стена /)).toBeNull();
+  });
+});
+
+// Second review, finding I: the walls do not wait for the levels of the candles.
+describe('the walls in the key levels without the levels of the candles', () => {
+  it('shows the walls while the levels of the candles still load', async () => {
+    routes(() => json(bookWith(scenarioWalls)), {
+      'GET /api/market/pairs/SOLUSDT/indicators': () =>
+        json({ ...indicatorsOf(), loading: true, levels: [] }),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(() =>
+      expect(levelRows().map((row) => row[2])).toEqual(['246.50', '240.00', '238.42', '236.00']),
+    );
+  });
+
+  it('shows the walls when the levels of the candles failed', async () => {
+    routes(() => json(bookWith(scenarioWalls)), {
+      'GET /api/market/pairs/SOLUSDT/indicators': () => json({ status: 502, detail: 'нет' }, 502),
+    });
+    renderApp('/market/SOLUSDT');
+
+    await waitFor(
+      () =>
+        expect(levelRows().map((row) => row[2])).toEqual(['246.50', '240.00', '238.42', '236.00']),
+      { timeout: 3_000 },
+    );
   });
 });
 
