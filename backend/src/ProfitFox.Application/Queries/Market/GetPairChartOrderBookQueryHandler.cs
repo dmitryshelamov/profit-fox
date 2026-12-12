@@ -16,12 +16,18 @@ namespace ProfitFox.Application.Queries.Market;
 ///     глубины и перевеса стакана», «Панели спреда и проскальзывания»): the minutes of the book of the service by the
 ///     timeframe over the window of the page of candles — the <see cref="GetPairChartQueryHandler.Page" /> closed candles
 ///     before its end —, and on the first page the current candle too, from the minutes stored of it. A candle without
-///     minutes has no row. The answer is kept 10 seconds, as those of the other panels; a failure, and a read out of the time
-///     of the page, is a failure of the service, which the panel tells with «Повторить».
+///     minutes has no row. The answer is kept 10 seconds, as those of the other panels, and the first page of <c>1d</c> a
+///     minute (owner's decision 2026-12-12): it sums the minutes since the start of the collection of the book; a failure,
+///     and a read out of the time of the page, is a failure of the service, which the panel tells with «Повторить».
 /// </summary>
 internal sealed class GetPairChartOrderBookQueryHandler(ChartPairs pairs, IPairOrderBook book, TimeProvider time, AnswerMemory memory, PageReads? reads = null)
     : IRequestHandler<GetPairChartOrderBookQuery, PairChartOrderBookInternal?>
 {
+    /// <summary>
+    ///     How long the first page of <c>1d</c> is kept (design.md, decision 4).
+    /// </summary>
+    public static readonly TimeSpan DayFirstPageKeep = TimeSpan.FromMinutes(1);
+
     /// <exception cref="IdeasRequestException">The timeframe is not one of the five.</exception>
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
     public async Task<PairChartOrderBookInternal?> Handle(GetPairChartOrderBookQuery request, CancellationToken cancellationToken)
@@ -44,7 +50,7 @@ internal sealed class GetPairChartOrderBookQueryHandler(ChartPairs pairs, IPairO
         string end = request.Before is { } before ? before.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) : "now";
         return await memory.Get(
             $"order-book-chart:{pair.Id}:{timeframe.Ticks}:{end}",
-            GetPairLiquidationsQueryHandler.Keep,
+            request.Before is null && timeframe == TimeSpan.FromDays(1) ? DayFirstPageKeep : GetPairLiquidationsQueryHandler.Keep,
             () => Read(pair, request.Symbol, timeframe, request.Before),
             brief: null,
             cancellationToken);
