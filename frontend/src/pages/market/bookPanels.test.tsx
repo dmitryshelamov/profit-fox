@@ -300,3 +300,67 @@ describe('the note of the reach of the book', () => {
     expect(bookDrawings['book-depth']!.caption!(data, { band: 1 })).toBe('книга видна до ±0.21 %');
   });
 });
+
+// Third review, finding M: the live candle on the screen is among the candles the words of the panels count.
+describe('the words of the panels of the book with the live candle', () => {
+  it('write the book of the live candle after a scroll that keeps it on the screen', async () => {
+    putIndicators('book-depth');
+    const good = bookRoute();
+    routes((request) => {
+      if (new URL(request.url).searchParams.has('before')) {
+        return good(request);
+      }
+
+      const times = candlesBefore(fourteen, 72).map((item) => Number(item.openTime));
+      return json({
+        symbol: 'SOLUSDT',
+        timeframe: '1h',
+        candles: [
+          ...times.map((time) => bookCandle(time)),
+          bookCandle(fourteen, {}, 9_900_000, 8_800_000),
+        ],
+      });
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    act(() =>
+      FakeEventSource.last().send('candle', {
+        openTime: fourteen,
+        open: 236,
+        high: 237,
+        low: 235,
+        close: 236,
+        volume: 12,
+        closed: false,
+        updatedAt: fourteen + 60_000,
+      }),
+    );
+    await waitFor(() =>
+      expect(drawn.paneLabels).toContain('Глубина стакана ±1 % · 9.9 / 8.8 млн $'),
+    );
+
+    act(() => {
+      drawn.logicalRange = { from: 450, to: 500 };
+      drawn.rangeChange?.({ from: 450, to: 500 });
+    });
+
+    await waitFor(() =>
+      expect(drawn.paneLabels).toContain('Глубина стакана ±1 % · 9.9 / 8.8 млн $'),
+    );
+    expect(drawn.paneLabels).not.toContain('Глубина стакана ±1 % · 11.5 / 21.4 млн $');
+  });
+
+  // The reviewer's question: a row of the book at a time without a candle adds no point to the time scale.
+  it('puts no point of the book where the chart has no candle', () => {
+    const times = candlesBefore(fourteen, 3).map((candle) => Number(candle.openTime));
+    const data = {
+      candles: candlesBefore(fourteen, 3).filter((_, index) => index !== 1),
+      live: null,
+      orderBook: times.map((time) => bookCandle(time)),
+    } as unknown as ChartData;
+
+    const [bids] = bookDrawings['book-spread']!.points(data, {});
+
+    expect(bids?.map((point) => Number(point.time) * 1000)).toEqual([times[0], times[2]]);
+  });
+});

@@ -544,6 +544,19 @@ vi.mock('lightweight-charts', async () => {
             drawn.view = 'range';
           }),
           getVisibleLogicalRange: vi.fn(() => drawn.logicalRange),
+          // The times of the first and the last point in the logical range, as the chart gives them (change
+          // add-pair-order-book, third review M): the points of every series, the live candle among them.
+          getVisibleRange: vi.fn(() => {
+            const at = points();
+            const range = drawn.logicalRange;
+            if (range === null || at.length === 0) {
+              return null;
+            }
+
+            const from = at[Math.min(at.length - 1, Math.max(0, Math.ceil(range.from)))]!;
+            const to = at[Math.min(at.length - 1, Math.max(0, Math.floor(range.to)))]!;
+            return { from, to };
+          }),
           setVisibleLogicalRange: vi.fn((range: { from: number; to: number }) => {
             wait({ range });
           }),
