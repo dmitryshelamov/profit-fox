@@ -491,7 +491,7 @@ describe('the card of a wall', () => {
     expect(widths).toEqual([75, 0, 25]);
   });
 
-  // Owner's report from the production (FIGHTUSDT at 0.031783): the card cut the price of a wall to 0.03.
+  // Scenario «Стена дешёвой монеты»: the owner's picture from the production (FIGHTUSDT at 0.031783) had «0.03».
   it('writes the price of a wall of a cheap coin to its last digit', async () => {
     const cheap = chartWall(wall('ask', 0.032712, 12_000, 34, { distance: 0.029 }), bookNow - hour);
     putIndicators('walls');
