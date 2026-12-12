@@ -20,6 +20,7 @@ import {
   placeTime,
   wallColor,
   wallSegments,
+  WallSegmentsPrimitive,
   wallWidth,
 } from './pair/wallSegments';
 
@@ -480,5 +481,92 @@ describe('the review of the walls on the chart', () => {
     expect(Math.min(...segments.map((segment) => Number(segment.wall.wall.size)))).toBe(
       900_000 + 50 * 1000,
     );
+  });
+});
+
+// Stand of group 8, owner's word «да» 2026-12-13: the labels of neighbouring open walls fell on each other and on the
+// lines (a market maker's ladder 1–3 px apart on 1h); of labels that would overlap, that of the larger wall stays, on equal
+// sizes that of the wall nearer the price; each is written on a backing of the colour of the chart.
+describe('the labels of neighbouring walls', () => {
+  // 1 pixel a cent from 240.
+  const y = (price: number) => Math.round((250 - price) * 100);
+  const x = () => 0;
+  const labelled = (items: readonly ChartWall[]) =>
+    wallSegments(items, 812_400, { x, y, right: 900, hideCancelled: false })
+      .filter((segment) => segment.label !== undefined)
+      .map((segment) => Number(segment.wall.wall.price));
+
+  it('keeps one label of four walls 2 pixels apart, that of the largest', () => {
+    const ladder = [
+      wall('ask', 240.0, 2_000_000, 10),
+      wall('ask', 240.02, 3_000_000, 10),
+      wall('ask', 240.04, 2_500_000, 10),
+      wall('ask', 240.06, 2_200_000, 10),
+    ].map((item) => chartWall(item, bookNow - hour));
+
+    expect(labelled(ladder)).toEqual([240.02]);
+  });
+
+  it('keeps both labels of two walls 40 pixels apart', () => {
+    const apart = [wall('ask', 240.0, 2_000_000, 10), wall('ask', 240.4, 3_000_000, 10)].map(
+      (item) => chartWall(item, bookNow - hour),
+    );
+
+    expect(labelled(apart).sort()).toEqual([240.0, 240.4]);
+  });
+
+  it('keeps the label of the larger of a bid and an ask side by side, of the nearer to the price on equal sizes', () => {
+    const sides = [wall('bid', 238.0, 2_000_000, 10), wall('ask', 238.03, 2_600_000, 10)].map(
+      (item) => chartWall(item, bookNow - hour),
+    );
+    const equal = [wall('bid', 238.0, 2_000_000, 10), wall('ask', 238.03, 2_000_000, 10)].map(
+      (item) => chartWall(item, bookNow - hour),
+    );
+
+    expect(labelled(sides)).toEqual([238.03]);
+    // The mid is 238.42: the ask at 238.03 is nearer than the bid at 238.00.
+    expect(labelled(equal)).toEqual([238.03]);
+  });
+
+  it('writes a label on a backing of the colour of the chart', () => {
+    const painted: { op: string; style: string }[] = [];
+    let style = '';
+    const context = {
+      set fillStyle(value: string) {
+        style = value;
+      },
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      measureText: () => ({ width: 30 }),
+      fillRect: () => painted.push({ op: 'rect', style }),
+      fillText: () => painted.push({ op: 'text', style }),
+    };
+    const primitive = new WallSegmentsPrimitive();
+    primitive.attached({
+      chart: { timeScale: () => ({ logicalToCoordinate: (index: number) => index * 10 }) },
+      series: {
+        data: () => [{ time: (bookNow - hour) / 1000 }],
+        priceToCoordinate: (price: number) => y(price),
+      },
+      requestUpdate: () => undefined,
+    } as never);
+    primitive.setWalls({
+      threshold: 812_400,
+      hideCancelled: false,
+      items: [chartWall(wall('ask', 240, 2_000_000, 10), bookNow - hour)],
+    });
+
+    primitive
+      .paneViews()[0]!
+      .renderer()!
+      .draw({
+        useMediaCoordinateSpace: (paint: (scope: unknown) => void) =>
+          paint({ context, mediaSize: { width: 900, height: 400 } }),
+      } as never);
+
+    const text = painted.findIndex((item) => item.op === 'text');
+    expect(text).toBeGreaterThan(0);
+    expect(painted[text - 1]).toEqual({ op: 'rect', style: `${chartColors.background}CC` });
   });
 });
