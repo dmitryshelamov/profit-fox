@@ -593,15 +593,19 @@ describe('the table «Открытые / История»', () => {
     expect(await screen.findByRole('button', { name: 'История 1000+' })).toBeInTheDocument();
   });
 
-  // Scenario «Снятая стена».
-  it('writes «снята» and 0 remaining for a cancelled wall, with the note on false orders under the history', async () => {
+  // Scenario «Снятая стена» (owner's word 2026-12-12 «Да, показывать»): what remained below the size of a wall is shown.
+  it('writes «снята» and what remained of a cancelled wall, with the note on false orders under the history', async () => {
     routes(undefined, {
       'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
         json(
           wallsPageOf([
             endedWall('ask', 241.5, 2_000_000, 30, 7, 'cancelled', {
+              remaining: 100_000 / 241.5,
+              remainingUsd: 100_000,
+              filled: 100_000 / 241.5,
               filledUsd: 100_000,
-              cancelledUsd: 1_900_000,
+              cancelled: 1_800_000 / 241.5,
+              cancelledUsd: 1_800_000,
             }),
           ]),
         ),
@@ -615,7 +619,7 @@ describe('the table «Открытые / История»', () => {
       '241.50',
       '+1.3 %',
       '2.0 млн',
-      '0',
+      '0.1 млн',
       '0.1 млн',
       '7 мин',
       'снята',

@@ -379,6 +379,24 @@ describe('the card of a wall', () => {
     ].forEach((text) => expect(card).toHaveTextContent(text));
     expect(within(card).getByLabelText('Статус')).toHaveTextContent('стоит');
   });
+
+  // Owner's word 2026-12-12 «Да, показывать»: an ended wall tells what remained of it, so was = remained + filled +
+  // cancelled.
+  it('tells what remained of a cancelled wall', () => {
+    const item = endedWall('ask', 240, 1_000_000, 60, 30, 'cancelled', {
+      remaining: 500,
+      remainingUsd: 120_000,
+      cancelled: 1_000_000 / 240 - 500,
+      cancelledUsd: 880_000,
+    });
+
+    render(<WallCard symbol="SOLUSDT" wall={item} />);
+
+    const card = screen.getByRole('dialog', { name: 'Стена' });
+    ['Было 1.00 млн $', 'Осталось 0.12 млн $', 'Исполнено 0 $', 'Снято 0.88 млн $ · 88 %'].forEach(
+      (text) => expect(card).toHaveTextContent(text),
+    );
+  });
 });
 
 // Second review of the main session.
