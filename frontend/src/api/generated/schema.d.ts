@@ -596,6 +596,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/order-book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairOrderBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1408,6 +1424,75 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             kind: string;
+        };
+        BookBandResponse: {
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            bid: null | number | string;
+            /** Format: double */
+            ask: null | number | string;
+            /** Format: double */
+            reach: null | number | string;
+        };
+        BookStepResponse: {
+            /** Format: int32 */
+            multiplier: number | string;
+            /** Format: double */
+            size: number | string;
+        };
+        BookTilesResponse: {
+            /** Format: int32 */
+            bidShare: null | number | string;
+            /** Format: int32 */
+            askShare: null | number | string;
+            /** Format: double */
+            bidSum: number | string;
+            /** Format: double */
+            askSum: number | string;
+            nearestAsk: null | components["schemas"]["BookWallResponse"];
+            nearestBid: null | components["schemas"]["BookWallResponse"];
+            largest: null | components["schemas"]["BookWallResponse"];
+            /** Format: int32 */
+            open: number | string;
+            /** Format: int32 */
+            placedLastHour: null | number | string;
+            /** Format: int32 */
+            cancelledLastHour: null | number | string;
+        };
+        BookWallResponse: {
+            side: string;
+            /** Format: double */
+            price: number | string;
+            /** Format: int64 */
+            startedAt: number | string;
+            /** Format: int64 */
+            endedAt: null | number | string;
+            status: string;
+            /** Format: double */
+            placed: number | string;
+            /** Format: double */
+            remaining: number | string;
+            /** Format: double */
+            filled: number | string;
+            /** Format: double */
+            cancelled: number | string;
+            /** Format: int32 */
+            fills: number | string;
+            /** Format: double */
+            size: number | string;
+            /** Format: double */
+            placedUsd: number | string;
+            /** Format: double */
+            remainingUsd: number | string;
+            /** Format: double */
+            filledUsd: number | string;
+            /** Format: double */
+            cancelledUsd: number | string;
+            /** Format: double */
+            distance: null | number | string;
+            /** Format: int64 */
+            seconds: number | string;
         };
         CandidateAttemptResponse: {
             /** Format: uuid */
@@ -2312,6 +2397,29 @@ export interface components {
             timeframe: string;
             loading: boolean;
             openInterest: components["schemas"]["InterestCandle"][];
+        };
+        PairOrderBookResponse: {
+            symbol: string;
+            /** Format: int64 */
+            time: null | number | string;
+            /** Format: double */
+            mid: null | number | string;
+            /** Format: double */
+            spread: null | number | string;
+            /** Format: double */
+            bidReach: null | number | string;
+            /** Format: double */
+            askReach: null | number | string;
+            bands: components["schemas"]["BookBandResponse"][];
+            /** Format: double */
+            wallThreshold: null | number | string;
+            steps: components["schemas"]["BookStepResponse"][];
+            /** Format: int32 */
+            step: number | string;
+            tiles: null | components["schemas"]["BookTilesResponse"];
+            /** Format: double */
+            gap: null | number | string;
+            walls: components["schemas"]["BookWallResponse"][];
         };
         PairSpotResponse: {
             symbol: string;
@@ -5172,6 +5280,54 @@ export interface operations {
                     "text/plain": components["schemas"]["ErrorResponse"];
                     "application/json": components["schemas"]["ErrorResponse"];
                     "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairOrderBook: {
+        parameters: {
+            query?: {
+                step?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairOrderBookResponse"];
+                    "application/json": components["schemas"]["PairOrderBookResponse"];
+                    "text/json": components["schemas"]["PairOrderBookResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Bad Gateway */

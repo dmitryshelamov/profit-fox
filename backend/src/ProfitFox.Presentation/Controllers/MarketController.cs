@@ -322,6 +322,24 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     }
 
     /// <summary>
+    ///     The order book of the pair for the tab «Стакан» (change add-pair-order-book, spec pair-order-book «Стакан в ответе
+    ///     API»): the book now with four bands and the reach of the book, the threshold of a wall and its four steps, the tiles
+    ///     and the open walls not smaller than <paramref name="step" />. The book is kept 3 seconds; a share of MOEX and a pair
+    ///     outside the set are 404.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="step">The multiplier of the threshold of the smallest wall: 1, 2, 5 or 10; 1 otherwise.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/order-book", Name = "GetPairOrderBook")]
+    [ProducesResponseType<PairOrderBookResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairOrderBookResponse>> OrderBook(string symbol, [FromQuery] int? step, CancellationToken cancellation)
+    {
+        return await Read<PairOrderBookResponse>(async () => await sender.Send(new GetPairOrderBookQuery(symbol, step), cancellation) is { } book ? MarketResponses.Of(symbol, book) : null, symbol);
+    }
+
+    /// <summary>
     ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
     ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
     ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.

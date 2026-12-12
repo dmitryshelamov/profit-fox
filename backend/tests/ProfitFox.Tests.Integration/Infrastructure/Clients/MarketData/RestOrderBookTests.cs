@@ -148,7 +148,7 @@ public sealed class RestOrderBookTests
         BookWallPage second = await book.Walls("sol", Now.AddDays(-2), Now, 1_000_000m, 300, first.Next, CancellationToken.None);
         BookWallPage third = await book.Walls("sol", Now.AddDays(-2), Now, 1_000_000m, 300, second.Next, CancellationToken.None);
 
-        Assert.That(first.Walls.Select(wall => (wall.Price, wall.End)), Is.EqualTo(new[] { (251m, (WallEnd?)WallEnd.Filled), (250m, WallEnd.OutOfView) }));
+        Assert.That(first.Walls.Select(wall => (wall.Price, wall.End)), Is.EqualTo(new[] { (250m, (WallEnd?)WallEnd.OutOfView), (251m, WallEnd.Filled) }));
         Assert.That(second.Walls.Select(wall => (wall.Price, wall.End)), Is.EqualTo(new[] { (241.5m, (WallEnd?)WallEnd.Cancelled), (230m, WallEnd.Lost) }));
         Assert.That(third.Walls.Single(), Is.EqualTo(new BookWall(BookSide.Bid, 233m, Now.AddHours(-26), null, null, 14592.3m, 13304.7m, 1287.6m, 0m, 12)));
         Assert.That((first.Next, third.Next), Is.EqualTo(("c:2", (string?)null)));

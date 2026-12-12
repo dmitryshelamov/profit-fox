@@ -26,7 +26,8 @@ public sealed class MarketOrderBookApiTests
     // 12:02 in Moscow, 09:02 UTC.
     private static DateTimeOffset Now => Msk(Monday, 12, 2);
 
-    // The book of SOL: mid 238.42, threshold 812 400, asks of 0.8 and 2.4 million and a bid of 1.6 million.
+    // The book of SOL: mid 238.42, threshold 812 400 (steps from 0.81 million), asks of 0.84 and 2.4 million and a bid of 1.58
+    // million.
     private static string Book =>
         $$"""
         {
@@ -42,8 +43,8 @@ public sealed class MarketOrderBookApiTests
           "wallThreshold": 812400,
           "walls": [
             { "side": "ask", "price": 246.5, "startedAt": "{{Text(Now.AddHours(-3))}}", "endedAt": null, "end": null, "placed": 10000, "remaining": 9736.3, "filled": 263.7, "cancelled": 0, "fills": 4 },
-            { "side": "ask", "price": 240, "startedAt": "{{Text(Now.AddMinutes(-6))}}", "endedAt": null, "end": null, "placed": 3333, "remaining": 3333, "filled": 0, "cancelled": 0, "fills": 0 },
-            { "side": "bid", "price": 236, "startedAt": "{{Text(Now.AddHours(-2))}}", "endedAt": null, "end": null, "placed": 7000, "remaining": 6779.7, "filled": 200, "cancelled": 20.3, "fills": 9 }
+            { "side": "ask", "price": 240, "startedAt": "{{Text(Now.AddMinutes(-6))}}", "endedAt": null, "end": null, "placed": 3500, "remaining": 3500, "filled": 0, "cancelled": 0, "fills": 0 },
+            { "side": "bid", "price": 236, "startedAt": "{{Text(Now.AddHours(-2))}}", "endedAt": null, "end": null, "placed": 7000, "remaining": 6700, "filled": 200, "cancelled": 100, "fills": 9 }
           ]
         }
         """;
@@ -90,8 +91,8 @@ public sealed class MarketOrderBookApiTests
         Assert.That(bid.GetProperty("startedAt").GetInt64(), Is.EqualTo(Now.AddHours(-2).ToUnixTimeMilliseconds()));
         Assert.That(bid.GetProperty("endedAt").ValueKind, Is.EqualTo(JsonValueKind.Null));
         Assert.That(bid.GetProperty("status").GetString(), Is.EqualTo("standing"));
-        Assert.That((bid.GetProperty("placed").GetDouble(), bid.GetProperty("remaining").GetDouble(), bid.GetProperty("filled").GetDouble(), bid.GetProperty("cancelled").GetDouble(), bid.GetProperty("fills").GetInt32()), Is.EqualTo((7000d, 6779.7d, 200d, 20.3d, 9)));
-        Assert.That(bid.GetProperty("size").GetDouble(), Is.EqualTo(6779.7 * 236).Within(0.01));
+        Assert.That((bid.GetProperty("placed").GetDouble(), bid.GetProperty("remaining").GetDouble(), bid.GetProperty("filled").GetDouble(), bid.GetProperty("cancelled").GetDouble(), bid.GetProperty("fills").GetInt32()), Is.EqualTo((7000d, 6700d, 200d, 100d, 9)));
+        Assert.That(bid.GetProperty("size").GetDouble(), Is.EqualTo(6700d * 236).Within(0.01));
         Assert.That(bid.GetProperty("placedUsd").GetDouble(), Is.EqualTo(7000d * 236).Within(0.01));
         Assert.That(bid.GetProperty("seconds").GetInt64(), Is.EqualTo(2 * 3600 - 1));
         Assert.That(bid.GetProperty("distance").GetDouble(), Is.EqualTo((236 - 238.42) / 238.42).Within(1e-9));

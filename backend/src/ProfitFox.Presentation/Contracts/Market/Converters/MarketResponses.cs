@@ -280,4 +280,72 @@ public static class MarketResponses
             candle.Closed,
             candle.UpdatedAt.ToUnixTimeMilliseconds());
     }
+
+    public static PairOrderBookResponse Of(string symbol, PairOrderBookInternal book)
+    {
+        OrderBookNow now = book.Book;
+        OrderBookTab tab = book.Tab;
+        return new PairOrderBookResponse(
+            symbol,
+            now.Time?.ToUnixTimeMilliseconds(),
+            (double?)now.Mid,
+            (double?)now.Spread,
+            (double?)now.BidReach,
+            (double?)now.AskReach,
+            [.. tab.Bands.Select(band => new BookBandResponse((double)band.Percent, (double?)band.Bid, (double?)band.Ask, (double?)band.Reach))],
+            (double?)now.WallThreshold,
+            [.. tab.Steps.Select(step => new BookStepResponse(step.Multiplier, (double)step.Size))],
+            tab.Step,
+            tab.Tiles is { } tiles
+                ? new BookTilesResponse(
+                    tiles.BidShare,
+                    tiles.AskShare,
+                    (double)tiles.BidSum,
+                    (double)tiles.AskSum,
+                    Of(tiles.NearestAsk),
+                    Of(tiles.NearestBid),
+                    Of(tiles.Largest),
+                    tiles.Open,
+                    tiles.PlacedLastHour,
+                    tiles.CancelledLastHour)
+                : null,
+            (double?)tab.Gap,
+            [.. tab.Walls.Select(row => Of(row)!)]);
+    }
+
+    public static BookWallResponse? Of(BookWallRow? row)
+    {
+        if (row is null)
+        {
+            return null;
+        }
+
+        BookWall wall = row.Wall;
+        return new BookWallResponse(
+            wall.Side == BookSide.Bid ? "bid" : "ask",
+            (double)wall.Price,
+            wall.StartedAt.ToUnixTimeMilliseconds(),
+            wall.EndedAt?.ToUnixTimeMilliseconds(),
+            row.Status switch
+            {
+                WallStatus.Standing => "standing",
+                WallStatus.Filled => "filled",
+                WallStatus.Cancelled => "cancelled",
+                WallStatus.OutOfView => "outOfView",
+                WallStatus.Lost => "lost",
+                _ => throw new ArgumentOutOfRangeException(nameof(row), row.Status, "A wall has one of five statuses.")
+            },
+            (double)wall.Placed,
+            (double)wall.Remaining,
+            (double)wall.Filled,
+            (double)wall.Cancelled,
+            wall.Fills,
+            (double)row.Size,
+            (double)row.PlacedUsd,
+            (double)row.RemainingUsd,
+            (double)row.FilledUsd,
+            (double)row.CancelledUsd,
+            (double?)row.Distance,
+            row.Seconds);
+    }
 }
