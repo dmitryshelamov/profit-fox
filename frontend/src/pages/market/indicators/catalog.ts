@@ -217,7 +217,12 @@ const plain = (...ids: string[]) => ids.map((id) => ({ id }));
 
 /** The templates (spec pair-indicators «Шаблоны»). */
 export const templates: readonly Template[] = [
-  { id: 'flow', name: 'Поток заявок', items: plain('volume', 'delta', 'cvd', 'interest') },
+  // Change add-pair-order-book (mockup 40): the map of the book first.
+  {
+    id: 'flow',
+    name: 'Поток заявок',
+    items: plain('book-map', 'volume', 'delta', 'cvd', 'interest'),
+  },
   {
     id: 'hunt',
     name: 'Охота за ликвидациями',

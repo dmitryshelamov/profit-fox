@@ -9,7 +9,7 @@ import type {
 } from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
-import type { ChartWalls } from '../chartDrawing';
+import type { ChartBookMap, ChartWalls } from '../chartDrawing';
 import type { SetItem } from '../indicators/catalog';
 import { PairChart } from '../PairChart';
 import type { IdeaLine, IdeaMark } from '../pairSeries';
@@ -35,6 +35,7 @@ export function ChartBlock({
   fundingRate,
   orderBook,
   walls,
+  bookMap,
   above,
   symbol,
   marks,
@@ -89,6 +90,8 @@ export function ChartBlock({
   };
   /** The walls over the candles, with the threshold and the choice of the cancelled ones (change add-pair-order-book). */
   readonly walls: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap: ChartBookMap;
   /** What stands over the chart: the row «На графике» (change add-pair-order-book). */
   readonly above?: ReactNode;
   readonly symbol: string;
@@ -204,6 +207,7 @@ export function ChartBlock({
             liquidations={liquidations.candles}
             orderBook={orderBook.candles}
             walls={walls}
+            bookMap={bookMap}
             symbol={symbol}
             fundingRate={fundingRate.points}
             candles={candles}

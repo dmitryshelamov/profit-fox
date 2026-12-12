@@ -5,6 +5,7 @@ import { chartColors } from '@/preview/CandleChart';
 
 import { type ChartData, type Drawing, line, seconds, type SeriesPoint } from '../chartDrawing';
 import { reachText } from './bookFormat';
+import { BookMapPrimitive } from './bookMapCells';
 import { WallSegmentsPrimitive } from './wallSegments';
 
 /**
@@ -111,25 +112,54 @@ const scaleMoney = (value: number) =>
 /** A percent on two significant digits: `0.017 %`, `35 %`. */
 const percentText = (value: number) => `${Number(value.toPrecision(2))} %`;
 
+/** A hidden series on the scale of the candles, by their closes: a primitive places its prices only by a series with points. */
+function hiddenHolder(chart: Parameters<Drawing['make']>[0], pane: number) {
+  return chart.addSeries(
+    LineSeries,
+    {
+      lineVisible: false,
+      pointMarkersVisible: false,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerRadius: 0,
+      priceScaleId: 'right',
+    },
+    pane,
+  );
+}
+
+/** The closes of the candles for a hidden holder. */
+const closesOf = (data: ChartData): SeriesPoint[][] => [
+  data.candles.map((candle) => ({ time: seconds(candle.openTime), value: Number(candle.close) })),
+];
+
 export const bookDrawings: Readonly<Record<string, Drawing>> = {
+  // The map of the book behind the candles (spec «Карта стакана на графике», design.md, decision 8).
+  'book-map': {
+    source: 'bookMap',
+    make: (chart, pane) => {
+      const holder = hiddenHolder(chart, pane);
+      const map = new BookMapPrimitive();
+      holder.attachPrimitive(map);
+      return {
+        series: [holder],
+        give: (_points, data) =>
+          map.setMap(
+            data.bookMap,
+            data.candles[0] === undefined ? undefined : Number(data.candles[0].openTime),
+            data.candles.at(-1) === undefined ? undefined : Number(data.candles.at(-1)!.openTime),
+          ),
+      };
+    },
+    points: closesOf,
+    format: String,
+  },
   // The walls over the candles (spec «Стены стакана на графике», design.md, decision 7): one primitive on a hidden series
   // on the scale of the candles.
   walls: {
     source: 'walls',
     make: (chart, pane) => {
-      const holder = chart.addSeries(
-        LineSeries,
-        {
-          lineVisible: false,
-          pointMarkersVisible: false,
-          lastValueVisible: false,
-          priceLineVisible: false,
-          crosshairMarkerRadius: 0,
-          // On the scale of the candles: the primitive places the prices of the walls by it.
-          priceScaleId: 'right',
-        },
-        pane,
-      );
+      const holder = hiddenHolder(chart, pane);
       const walls = new WallSegmentsPrimitive();
       holder.attachPrimitive(walls);
       return {
@@ -138,13 +168,7 @@ export const bookDrawings: Readonly<Record<string, Drawing>> = {
         hit: (x, y) => walls.at(x, y),
       };
     },
-    // The closes of the candles, not drawn: a series places prices only with points.
-    points: (data) => [
-      data.candles.map((candle) => ({
-        time: seconds(candle.openTime),
-        value: Number(candle.close),
-      })),
-    ],
+    points: closesOf,
     format: String,
   },
   // The bids green and the asks red of the band, in dollars (scenario «Подпись глубины»).

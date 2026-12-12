@@ -26,7 +26,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { Button } from '@/shared/ui/Button';
 
-import type { ChartWalls, InterestPoint, RatePoint } from './chartDrawing';
+import type { ChartBookMap, ChartWalls, InterestPoint, RatePoint } from './chartDrawing';
 import { chartMarkers, drawLines, type MadeLine, redrawLines } from './chartIdeas';
 import {
   givePanels,
@@ -72,6 +72,7 @@ const noPoints: readonly ChartPoint[] = [];
 const noLiquidations: readonly LiquidationCandle[] = [];
 const noBook: readonly BookCandle[] = [];
 const noWalls: ChartWalls = { threshold: null, items: [], hideCancelled: false };
+const noMap: ChartBookMap = { step: 0.001, keptDays: 0, timeframe: '', columns: [] };
 /** The width of the card of a wall in pixels: `w-64`. */
 const cardWidth = 256;
 
@@ -144,6 +145,7 @@ export function PairChart({
   fundingRate = noPoints,
   orderBook = noBook,
   walls = noWalls,
+  bookMap = noMap,
   symbol = '',
   candles,
   live,
@@ -178,6 +180,8 @@ export function PairChart({
   readonly orderBook?: readonly BookCandle[];
   /** The walls over the candles and their choices (change add-pair-order-book). */
   readonly walls?: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap?: ChartBookMap;
   /** The pair, written on the card of a wall. */
   readonly symbol?: string;
   readonly candles: readonly ChartCandle[];
@@ -207,6 +211,7 @@ export function PairChart({
     fundingRate,
     orderBook,
     walls,
+    bookMap,
     timeframe,
   };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
@@ -400,7 +405,7 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding, longShort, liquidations, fundingRate, orderBook, walls]);
+  }, [interest, funding, longShort, liquidations, fundingRate, orderBook, walls, bookMap]);
   // The card of the wall under the cursor (spec pair-indicators «Карточка стены»).
   const [hovered, setHovered] = useState<{
     readonly wall: BookWall;

@@ -20,10 +20,9 @@ export const groups: readonly { readonly id: IndicatorGroup; readonly name: stri
 ];
 
 /** The piece of the release an indicator waits for: the order book, the trades by price, the model of liquidations. */
-export type Later = 'book' | 'trades' | 'model';
+export type Later = 'trades' | 'model';
 
 export const laterWords: Readonly<Record<Later, string>> = {
-  book: 'после стакана',
   trades: 'после сделок',
   model: 'после модели',
 };
@@ -235,13 +234,14 @@ export const registry: readonly IndicatorEntry[] = [
     share: true,
   })),
   // The indicators of the next pieces (spec pair-indicators «Пункты следующих кусков»).
+  // The map of the book behind the candles (change add-pair-order-book, spec pair-indicators «Карта стакана на графике»).
   {
     id: 'book-map',
     name: 'Карта стакана',
     group: 'heatmaps',
     place: 'chart',
     share: false,
-    later: 'book',
+    picture: true,
   },
   {
     id: 'big-trades',

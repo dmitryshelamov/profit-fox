@@ -39,6 +39,7 @@ import { PairLiquidations } from './pair/PairLiquidations';
 import { PairSpot } from './pair/PairSpot';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
+import { keptDaysOf, useChartBookMap } from './pair/useChartBookMap';
 import { useChartFundingRate } from './pair/useChartFundingRate';
 import { useChartHistory } from './pair/useChartHistory';
 import { useChartLiquidations } from './pair/useChartLiquidations';
@@ -376,6 +377,22 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && wallsOn,
   });
+  const chartBookMap = useChartBookMap({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && mapOn,
+  });
+  const bookMap = useMemo(
+    () => ({
+      step: 0.001,
+      keptDays: keptDaysOf(timeframe),
+      timeframe,
+      columns: chartBookMap.columns,
+    }),
+    // Made again with the candles too: the map says how long it is kept by the candles it is given.
+    [timeframe, chartBookMap.columns, candles],
+  );
   const threshold = levelsBook?.wallThreshold ?? null;
   const walls = useMemo(
     () => ({
@@ -400,7 +417,8 @@ function PairBody({
           share={share}
           closed={closed}
           live={live}
-          count={indicators.length}
+          // The pictures of the book are toggled in the row «На графике», not counted (change add-pair-order-book).
+          count={indicators.filter((item) => entryOf(item.id)?.picture !== true).length}
           onIndicators={() => setCatalog(true)}
           onTemplate={(id) => setSet(applyTemplate(id))}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
@@ -429,6 +447,7 @@ function PairBody({
           fundingRate={chartFundingRate}
           orderBook={chartOrderBook}
           walls={walls}
+          bookMap={bookMap}
           symbol={symbol}
           above={
             !share && (wallsOn || mapOn) ? (

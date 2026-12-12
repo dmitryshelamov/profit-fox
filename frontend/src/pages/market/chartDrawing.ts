@@ -16,6 +16,7 @@ import type {
   ChartWall,
   LiquidationCandle,
   LiveCandle,
+  MapColumn,
 } from '@/api/market';
 
 /**
@@ -56,6 +57,8 @@ export interface ChartData {
   readonly orderBook: readonly BookCandle[];
   /** The walls of the chart, the threshold of the pair and whether the cancelled ones are hidden (change add-pair-order-book). */
   readonly walls: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap: ChartBookMap;
   readonly timeframe: string;
 }
 
@@ -82,6 +85,14 @@ export interface Made {
   readonly hit?: (x: number, y: number) => ChartWall | null;
 }
 
+/** The map of the book behind the candles (change add-pair-order-book, spec pair-indicators «Карта стакана на графике»). */
+export interface ChartBookMap {
+  readonly step: number;
+  readonly keptDays: number;
+  readonly timeframe: string;
+  readonly columns: readonly MapColumn[];
+}
+
 /** The walls drawn over the candles (change add-pair-order-book, spec pair-indicators «Стены стакана на графике»). */
 export interface ChartWalls {
   readonly threshold: number | null;
@@ -99,7 +110,8 @@ export interface Drawing {
     | 'liquidations'
     | 'fundingRate'
     | 'orderBook'
-    | 'walls';
+    | 'walls'
+    | 'bookMap';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.
