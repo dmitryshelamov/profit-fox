@@ -29,6 +29,7 @@ export function useChartPages<T extends { readonly time: number | string }>({
   enabled,
   firstRefreshMs,
   keyOf,
+  carry,
   read,
 }: {
   /** The name of the panel in the keys of its queries. */
@@ -43,6 +44,11 @@ export function useChartPages<T extends { readonly time: number | string }>({
    * add-pair-order-book), as several start in one candle.
    */
   readonly keyOf?: (item: T) => string | number;
+  /**
+   * Which items a first page read again no longer has are kept, all when not given (second review, finding A): an open
+   * wall gone from the first page is gone, an ended one stays.
+   */
+  readonly carry?: (item: T) => boolean;
   readonly read: (before: number | undefined) => Promise<ChartPanelPage<T>>;
 }) {
   const pages = useQueries({
@@ -71,7 +77,9 @@ export function useChartPages<T extends { readonly time: number | string }>({
       return;
     }
 
-    setFormer((old) => joinByTime([old, before.items], keyOf));
+    setFormer((old) =>
+      joinByTime([old, carry === undefined ? before.items : before.items.filter(carry)], keyOf),
+    );
   }, [first]);
   // The pages change together with the times their answers came: the items are joined again only then.
   const stamp = pages.map((page) => page.dataUpdatedAt).join('|');

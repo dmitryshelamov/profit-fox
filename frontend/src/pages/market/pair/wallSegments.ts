@@ -2,6 +2,7 @@ import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesPrimitive,
+  Logical,
   SeriesAttachedParameter,
   Time,
   UTCTimestamp,
@@ -75,8 +76,9 @@ export function wallSegments(
     readonly right: number;
     readonly hideCancelled: boolean;
   },
+  most = 300,
 ): WallSegment[] {
-  return walls.flatMap((item): WallSegment[] => {
+  const segments = walls.flatMap((item): WallSegment[] => {
     const wall = item.wall;
     if (place.hideCancelled && wall.status === 'cancelled') {
       return [];
@@ -102,6 +104,14 @@ export function wallSegments(
       },
     ];
   });
+  // Second review, finding E: no more than `most` segments on the screen, the largest staying.
+  return segments
+    .filter(
+      (segment) =>
+        Math.max(segment.x1, segment.x2) >= 0 && Math.min(segment.x1, segment.x2) <= place.right,
+    )
+    .sort((left, right) => Number(right.wall.wall.size) - Number(left.wall.wall.size))
+    .slice(0, most);
 }
 
 /** The x of a time on the candles `times` (seconds). */
@@ -110,7 +120,29 @@ export function placeTime(
   time: number,
   at: (index: number) => number | null,
 ): number | null {
-  throw new Error(`not yet: ${times.length} ${time} ${String(at)}`);
+  // Second review, finding B: the scale places only the times of its candles. A time before the first candle stands at
+  // the first — a wall placed before the loaded history —, a time between candles at the next one, past the last at the
+  // last.
+  if (times.length === 0) {
+    return null;
+  }
+
+  let low = 0;
+  let high = times.length - 1;
+  if (time >= times[high]!) {
+    return at(high);
+  }
+
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (times[middle]! < time) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+
+  return at(low);
 }
 
 /** The wall of the segment under a point, the nearest of those within a few pixels; none away from them. */
@@ -173,8 +205,12 @@ export class WallSegmentsPrimitive implements ISeriesPrimitive<Time> {
       draw: (target) => {
         target.useMediaCoordinateSpace(({ context, mediaSize }) => {
           const scale = attached.chart.timeScale();
+          const times = attached.series.data().map((point) => Number(point.time));
           this.drawn = wallSegments(this.walls, this.threshold, {
-            x: (time) => scale.timeToCoordinate(time),
+            x: (time) =>
+              placeTime(times, Number(time), (index) =>
+                scale.logicalToCoordinate(index as Logical),
+              ),
             y: (price) => attached.series.priceToCoordinate(price),
             right: mediaSize.width,
             hideCancelled: false,

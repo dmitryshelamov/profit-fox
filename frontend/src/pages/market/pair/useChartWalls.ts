@@ -29,6 +29,8 @@ export function useChartWalls({
     enabled,
     firstRefreshMs: wallsRefreshMs,
     keyOf: (item) => `${item.wall.side}:${item.wall.price}:${item.wall.startedAt}`,
+    // An open wall the first page no longer has ended too briefly to be drawn, or shrank: it is gone (second review, A).
+    carry: (item) => item.until !== null,
     read: async (before) => {
       const page = await getPairChartWalls(symbol, timeframe, before);
       return { loading: false, items: page.walls };
