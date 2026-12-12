@@ -3,16 +3,18 @@ import userEvent from '@testing-library/user-event';
 import type { UTCTimestamp } from 'lightweight-charts';
 
 import type { ChartCandle, MapColumn } from '@/api/market';
+import { chartColors } from '@/preview/CandleChart';
 import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { putIndicators } from '@/test/indicators';
 import { pair } from '@/test/market';
-import { bookNow, orderBookOf, wallsPageOf } from '@/test/orderBook';
+import { bookNow, endedWall, orderBookOf, wallsPageOf } from '@/test/orderBook';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
-import { mapCells, mapNote, rowPrice } from './pair/bookMapCells';
+import { type MapCell, mapCells, mapNote, paintCells, rowPrice } from './pair/bookMapCells';
+import { wallColor } from './pair/wallSegments';
 
 const hour = 3_600_000;
 
@@ -342,5 +344,55 @@ describe('the review of the map of the book', () => {
     const brightest = Math.max(...cells.map((cell) => cell.value));
     expect(cells.find((cell) => cell.value === brightest)?.alpha).toBe(1);
     expect(brightest).toBeGreaterThanOrEqual(2_400_000);
+  });
+});
+
+// Stand of group 8, owner's word «да» 2026-12-13: the cancelled walls are yellow (requirement «Вид отрезка стены»), so
+// the map is not — a yellow wall over yellow cells was lost.
+describe('the colour of the map', () => {
+  /** The styles the map paints with, from the dimmest step to the brightest. */
+  const stylesOf = (cells: readonly MapCell[]) => {
+    const styles: string[] = [];
+    const context = {
+      set fillStyle(style: string) {
+        styles.push(style);
+      },
+      fillRect: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    paintCells(context, cells);
+    return styles.map((style) => style.match(/[\d.]+/g)!.map(Number));
+  };
+  const rgbOf = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const cell = (alpha: number): MapCell => ({ x: 0, width: 4, y1: 0, y2: 4, value: alpha, alpha });
+  /** The contrast of a colour laid with `alpha` over the background of the chart, as WCAG counts it. */
+  const contrast = ([red, green, blue, alpha]: number[]) => {
+    const light = (channel: number) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb: number[]) =>
+      0.2126 * light(rgb[0]!) + 0.7152 * light(rgb[1]!) + 0.0722 * light(rgb[2]!);
+    const background = rgbOf(chartColors.background);
+    const laid = [red!, green!, blue!].map(
+      (channel, index) => alpha! * channel + (1 - alpha!) * background[index]!,
+    );
+    return (luminance(laid) + 0.05) / (luminance(background) + 0.05);
+  };
+
+  it('is not the colour of a cancelled wall, nor of the sides', () => {
+    const [style] = stylesOf([cell(1)]);
+    const cancelled = wallColor(endedWall('ask', 240, 900_000, 60, 30, 'cancelled'));
+
+    expect(style!.slice(0, 3)).not.toEqual(rgbOf(cancelled));
+    expect(style!.slice(0, 3)).not.toEqual(rgbOf(chartColors.up));
+    expect(style!.slice(0, 3)).not.toEqual(rgbOf(chartColors.down));
+  });
+
+  it('keeps its 16 steps, the brightest standing out of the background no less than the yellow did', () => {
+    const styles = stylesOf(Array.from({ length: 16 }, (_, index) => cell((index + 1) / 16)));
+
+    expect(styles).toHaveLength(16);
+    // The yellow map at its brightest: rgb(245, 184, 74) at 0.55 over the background, 3.9 to 1.
+    expect(contrast(styles.at(-1)!)).toBeGreaterThanOrEqual(3.9);
   });
 });
