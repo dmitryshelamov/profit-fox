@@ -159,10 +159,12 @@ function DepthBand({ bands }: { readonly bands: PairOrderBook['bands'] }) {
  */
 function WallTable({
   book,
+  step,
   digits,
   onStep,
 }: {
   readonly book: PairOrderBook;
+  readonly step: number;
   readonly digits: number;
   readonly onStep: (step: number) => void;
 }) {
@@ -194,7 +196,9 @@ function WallTable({
         <select
           aria-label="Наименьший размер стены"
           className="rounded-md border border-line bg-panel-2 px-2 py-1 text-[12px]"
-          value={Number(book.step)}
+          // The step chosen, not that of the answer: the choice shows while the book of the step is read (review of
+          // groups 1–2).
+          value={step}
           onChange={(event) => onStep(Number(event.target.value))}
         >
           {book.steps.map((step) => (
@@ -217,7 +221,8 @@ function WallTable({
           {asks.map(row)}
           <tr className="bg-panel-2 text-[12px]">
             <td className="rounded-l-md py-1.5 pl-1.5 font-mono font-semibold">
-              {`цена ${Number(book.mid).toFixed(digits)}`}
+              {/* The mid with its own digits, at least those of the walls (review of groups 1–2). */}
+              {`цена ${Number(book.mid).toFixed(Math.max(digits, bookDigits([book.mid ?? 0])))}`}
             </td>
             <td
               colSpan={3}
@@ -280,7 +285,7 @@ export function PairBook({
         <p className="text-[12px] text-muted">Стены появятся через час после начала сбора книги</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-[400px_minmax(0,1fr)]">
-          <WallTable book={book} digits={digits} onStep={onStep} />
+          <WallTable book={book} step={step} digits={digits} onStep={onStep} />
           <BookWallViews symbol={symbol} step={step} book={book} />
         </div>
       )}

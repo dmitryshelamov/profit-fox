@@ -765,6 +765,7 @@ describe('the review of the tab «Стакан»', () => {
       '≥ 4.1 млн $',
     );
 
+    const before = bookReads(requests).length;
     await userEvent.click(
       within(screen.getByRole('radiogroup', { name: 'Таймфрейм' })).getByRole('radio', {
         name: '4h',
@@ -777,7 +778,13 @@ describe('the review of the tab «Стакан»', () => {
           .value,
       ).toBe('5'),
     );
-    expect(bookReads(requests).at(-1)?.searchParams.get('step')).not.toBe('1');
+    await waitFor(() =>
+      expect(
+        bookReads(requests)
+          .slice(before)
+          .some((url) => url.searchParams.get('step') === '5'),
+      ).toBe(true),
+    );
   });
 
   // Finding 3: the choice shows at once, while the book of the new step is read.

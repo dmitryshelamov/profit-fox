@@ -115,6 +115,11 @@ export function PairPage({
     refetchInterval: marketRefreshMs,
   });
   const indicators = indicatorsRead.isError ? undefined : indicatorsRead.data;
+  // The smallest wall chosen on «Стакан» (change add-pair-order-book, review of groups 1–2): kept here, above the key of
+  // the body, so that it holds while the tab is open and the timeframe of the chart changes; another pair starts again.
+  const [stepOf, setStepOf] = useState({ symbol, step: 1 });
+  const chosenStep = stepOf.symbol === symbol ? stepOf.step : 1;
+  const setChosenStep = (step: number) => setStepOf({ symbol, step });
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
@@ -178,6 +183,8 @@ export function PairPage({
         tabs={tabs}
         tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
+        chosenStep={chosenStep}
+        onChosenStep={setChosenStep}
         symbol={symbol}
         timeframe={timeframe}
         idea={idea ?? null}
@@ -205,6 +212,8 @@ function PairBody({
   tabs,
   tab,
   tradingOpen,
+  chosenStep,
+  onChosenStep: setChosenStep,
   symbol,
   timeframe,
   idea,
@@ -228,6 +237,9 @@ function PairBody({
   readonly tabs: readonly { value: PairTab; label: string }[];
   readonly tab: PairTab;
   readonly tradingOpen: boolean;
+  /** The multiplier of the smallest wall chosen on «Стакан», and how it changes (change add-pair-order-book). */
+  readonly chosenStep: number;
+  readonly onChosenStep: (step: number) => void;
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea: string | null;
@@ -315,7 +327,6 @@ function PairBody({
   // The book of the pair now (change add-pair-order-book, design.md, decision 5): one read for the tab and the column,
   // every 5 seconds while «Стакан» is open and every 15 seconds while it is not; the smallest wall chosen holds while the
   // tab is open. A failure shows nothing of before (spec pair-page-layout «Сбой одного источника»). A share has no book.
-  const [chosenStep, setChosenStep] = useState(1);
   const bookStep = tab === 'book' ? chosenStep : 1;
   const bookRead = useQuery({
     queryKey: ['pair-order-book', symbol, bookStep],
