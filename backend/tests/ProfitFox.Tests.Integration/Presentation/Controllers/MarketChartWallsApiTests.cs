@@ -62,6 +62,19 @@ public sealed class MarketChartWallsApiTests
         Assert.That(detail.GetProperty("startedAt").GetInt64(), Is.EqualTo(Hour.AddHours(-4).AddMinutes(20).ToUnixTimeMilliseconds()));
     }
 
+    // The card of an ended wall (owner's word 2026-12-12 «Да, показывать»): what remained is that of the service.
+    [Test]
+    public async Task The_card_of_an_ended_wall_has_the_remaining_of_the_service()
+    {
+        _market.Data.Walls["sol"] = [new FakeWall("ask", 246.5m, Hour.AddHours(-4).AddMinutes(20), Hour.AddMinutes(-20), "cancelled", Placed: 10_000m, Remaining: 600m, Cancelled: 9_400m)];
+        await using BenchTestApplication api = Api();
+
+        JsonElement detail = (await Walls(api, "timeframe=1h")).Single().GetProperty("wall");
+
+        Assert.That((detail.GetProperty("remaining").GetDouble(), detail.GetProperty("remainingUsd").GetDouble()), Is.EqualTo((600d, 600d * 246.5)));
+        Assert.That(detail.GetProperty("size").GetDouble(), Is.EqualTo(10_000d * 246.5).Within(0.01));
+    }
+
     // Scenario «Короткая кончившаяся стена» and the floor of half a candle on 1h.
     [Test]
     public async Task An_ended_wall_shorter_than_half_a_candle_is_not_drawn()

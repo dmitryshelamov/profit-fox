@@ -205,18 +205,20 @@ public sealed class OrderBookTabsTests
         Assert.That(OrderBookTabs.Status(wall), Is.EqualTo(status));
     }
 
-    // Scenario «Снятая стена».
+    // Scenario «Снятая стена» (owner's word 2026-12-12 «Да, показывать»): an ended wall shows what remained of its order
+    // below the size of a wall when it ended, as the service tells it; placed = remaining + filled + cancelled.
     [Test]
-    public void A_cancelled_wall_is_cancelled_and_nothing_remains_of_it()
+    public void A_cancelled_wall_is_cancelled_and_shows_what_remained_of_it()
     {
-        var wall = new BookWall(BookSide.Ask, 241.5m, Now.AddHours(-2), Now.AddHours(-1), WallEnd.Cancelled, 2_000_000m / 241.5m, 1_900_000m / 241.5m, 100_000m / 241.5m, 1_900_000m / 241.5m, 3);
+        var wall = new BookWall(BookSide.Ask, 241.5m, Now.AddHours(-2), Now.AddHours(-1), WallEnd.Cancelled, 2_000_000m / 241.5m, 100_000m / 241.5m, 100_000m / 241.5m, 1_800_000m / 241.5m, 3);
 
         BookWallRow row = OrderBookTabs.Row(wall, 238.42m, Now);
 
         Assert.That(row.Status, Is.EqualTo(WallStatus.Cancelled));
-        Assert.That(row.RemainingUsd, Is.Zero);
-        Assert.That(row.PlacedUsd, Is.EqualTo(2_000_000m).Within(0.01m));
-        Assert.That(row.FilledUsd, Is.EqualTo(100_000m).Within(0.01m));
+        Assert.That(row.Wall.Remaining, Is.EqualTo(100_000m / 241.5m));
+        Assert.That(row.RemainingUsd, Is.EqualTo(100_000m).Within(0.01m));
+        Assert.That(row.PlacedUsd, Is.EqualTo(row.RemainingUsd + row.FilledUsd + row.CancelledUsd).Within(0.01m));
+        Assert.That(row.Size, Is.EqualTo(2_000_000m).Within(0.01m), "the size of an ended wall is what was placed");
         Assert.That(row.Seconds, Is.EqualTo(3600));
     }
 

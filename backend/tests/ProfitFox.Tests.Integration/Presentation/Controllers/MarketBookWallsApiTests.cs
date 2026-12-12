@@ -78,6 +78,22 @@ public sealed class MarketBookWallsApiTests
         Assert.That(Queries().Select(query => Moment(query, "from")), Has.Member(Now.AddSeconds(15).AddDays(-90)), "the history is that of 90 days");
     }
 
+    // Scenario «Снятая стена» (owner's word 2026-12-12 «Да, показывать»): what remained of an ended wall is that of the
+    // service, in coins and dollars, and the row balances: placed = remaining + filled + cancelled.
+    [Test]
+    public async Task An_ended_wall_shows_the_remaining_of_the_service_and_its_row_balances()
+    {
+        _market.Data.Walls["sol"] = [new FakeWall("ask", 240m, Now.AddMinutes(-10), Now.AddMinutes(-3), "cancelled", Placed: 4000m, Remaining: 250m, Filled: 100m, Cancelled: 3650m, Fills: 2)];
+        await using BenchTestApplication api = Api();
+
+        JsonElement wall = (await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls")).GetProperty("items").EnumerateArray().Single();
+
+        Assert.That((wall.GetProperty("remaining").GetDouble(), wall.GetProperty("remainingUsd").GetDouble()), Is.EqualTo((250d, 250d * 240)));
+        double balance = wall.GetProperty("remainingUsd").GetDouble() + wall.GetProperty("filledUsd").GetDouble() + wall.GetProperty("cancelledUsd").GetDouble();
+        Assert.That(wall.GetProperty("placedUsd").GetDouble(), Is.EqualTo(balance).Within(0.01));
+        Assert.That(wall.GetProperty("size").GetDouble(), Is.EqualTo(4000d * 240).Within(0.01), "the size of an ended wall is what was placed");
+    }
+
     // Scenario «Вторая страница истории».
     [Test]
     public async Task The_second_page_has_the_walls_51_to_100()
