@@ -252,7 +252,8 @@ describe('the templates of the catalog', () => {
 
     await template('Поток заявок');
 
-    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+    // Change add-pair-order-book (MODIFIED «Шаблоны»): the map of the book with the panels.
+    expect(sets.at(-1)).toEqual(on('book-map', 'volume', 'delta', 'cvd', 'interest'));
   });
 
   // Scenario «Применить шаблон».
@@ -261,7 +262,8 @@ describe('the templates of the catalog', () => {
 
     await template('Поток заявок');
 
-    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+    // Change add-pair-order-book (MODIFIED «Шаблоны»): the map of the book with the panels.
+    expect(sets.at(-1)).toEqual(on('book-map', 'volume', 'delta', 'cvd', 'interest'));
   });
 
   // Scenario «Шаблон на акции».
@@ -285,6 +287,20 @@ describe('the items of the next pieces in the catalog', () => {
     const name = within(item('Прогнозная ставка фандинга')).getByText('Прогнозная ставка фандинга');
     expect(name).not.toHaveClass('truncate');
     expect(name).toHaveClass('break-words');
+  });
+
+  // Change add-pair-order-book, scenario «Карта стакана» (MODIFIED «Пункты следующих кусков»).
+  it('offers «Карта стакана» with «Добавить», and nothing in the catalog waits for the book', async () => {
+    open();
+
+    await group(/^Тепловые карты/);
+
+    expect(
+      within(item('Карта стакана')).getByRole('button', { name: 'Добавить' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Индикаторы' })).not.toHaveTextContent(
+      'после стакана',
+    );
   });
 
   // Scenario «Карта ликвидаций».

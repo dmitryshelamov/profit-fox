@@ -215,10 +215,11 @@ describe('the set of indicators kept in the browser', () => {
 // Change redesign-pair-page, task 2.1: spec pair-indicators «Шаблоны».
 describe('the templates of the catalog', () => {
   // Scenario «Применить шаблон», with the panels of this group: a template takes the place of the whole set.
-  it('puts «Объём», «Покупки − продажи», «CVD» and «OI» in place of the set by «Поток заявок»', () => {
+  // Change add-pair-order-book (MODIFIED «Шаблоны»): the map of the book first, as on mockup 40.
+  it('puts «Карта стакана», «Объём», «Покупки − продажи», «CVD» and «OI» in place of the set by «Поток заявок»', () => {
     const set = addAll(defaultSet(), ['funding'], registry);
 
-    expect(ids(applyTemplate('flow'))).toEqual(['volume', 'delta', 'cvd', 'interest']);
+    expect(ids(applyTemplate('flow'))).toEqual(['book-map', 'volume', 'delta', 'cvd', 'interest']);
     expect(ids(set)).toContain('funding');
     expect(templates.map((template) => template.name)).toContain('Поток заявок');
   });
@@ -273,12 +274,11 @@ describe('the set of a pair on a share', () => {
 
 // Change redesign-pair-page, task 2.1: spec pair-indicators «Пункты следующих кусков».
 describe('the indicators of the next pieces', () => {
-  it('lists the indicators of the book, the trades and the model, each with the words of when it comes', () => {
+  it('lists the indicators of the trades and the model, each with the words of when it comes', () => {
     const later = registry.filter((entry) => entry.later !== undefined);
 
     expect(later.map((entry) => [entry.name, laterWords[entry.later!]])).toEqual([
-      // Change add-pair-order-book, group 6: «Стены стакана» is on the chart, no more an item of a next piece.
-      ['Карта стакана', 'после стакана'],
+      // Change add-pair-order-book: «Стены стакана» and «Карта стакана» are on the chart, no more items of a next piece.
       ['Крупные сделки', 'после сделок'],
       ['Footprint', 'после сделок'],
       ['VPVR', 'после сделок'],

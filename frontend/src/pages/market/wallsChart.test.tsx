@@ -340,7 +340,8 @@ describe('the buttons «На графике» of the tab «Стакан»', () =
     expect(within(dialog).getByRole('listitem', { name: 'Стены стакана' })).toHaveTextContent(
       'включён',
     );
-    expect(within(buttons).getByRole('button', { name: 'Карта стакана' })).toBeDisabled();
+    // Group 7: the map is on the chart, its button no more off.
+    expect(within(buttons).getByRole('button', { name: 'Карта стакана' })).toBeEnabled();
   });
 });
 
