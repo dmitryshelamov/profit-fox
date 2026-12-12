@@ -24,7 +24,7 @@ const known = (value: Value): value is number | string =>
 const lastCandleOf = (data: ChartData) => data.live?.openTime ?? data.candles.at(-1)?.openTime;
 
 /**
- * The rows of the book of the chart, with an empty row for every candle without one between them: none past the last
+ * The rows of the book of the chart on the times of the candles, with an empty row for every candle without one: none past the last
  * candle, the current one coming with the live candle.
  */
 function rowsOf(data: ChartData): { readonly time: number; readonly row?: BookCandle }[] {
@@ -38,9 +38,11 @@ function rowsOf(data: ChartData): { readonly time: number; readonly row?: BookCa
 
   const byTime = new Map(rows.map((row) => [Number(row.time), row]));
   const first = Number(rows[0]!.time);
+  // The times of the candles only, the live one with them (third review, finding M): a row of the book at a time without a
+  // candle would put a point of its own on the time scale and move the candles there.
   const times = new Set([
     ...data.candles.map((candle) => Number(candle.openTime)).filter((time) => time >= first),
-    ...byTime.keys(),
+    ...(data.live === null ? [] : [Number(data.live.openTime)]),
   ]);
   return [...times]
     .filter((time) => last === undefined || time <= Number(last))

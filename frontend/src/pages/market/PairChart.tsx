@@ -279,17 +279,11 @@ export function PairChart({
       }
     };
     const scroll = (range: LogicalRange | null) => {
-      // The candles on the screen (second review, finding K): the words of the panels of the book count them.
-      const candlesNow = latest.current.data.candles;
-      const first = range === null ? undefined : candlesNow[Math.max(0, Math.ceil(range.from))];
-      const last =
-        range === null
-          ? undefined
-          : candlesNow[Math.min(candlesNow.length - 1, Math.floor(range.to))];
+      // The candles on the screen (reviews 2 and 3, findings K and M): the words of the panels of the book count them. The
+      // times come from the time scale, the live candle among them, not from the indices of the closed candles.
+      const times = range === null ? null : chart.timeScale().getVisibleRange();
       visible.current =
-        first === undefined || last === undefined
-          ? null
-          : { from: Number(first.openTime), to: Number(last.openTime) };
+        times === null ? null : { from: Number(times.from) * 1000, to: Number(times.to) * 1000 };
       if (drawn.current !== null) {
         latest.current.data = { ...latest.current.data, visible: visible.current };
         relabelPanels(drawn.current.panels, latest.current.data);
