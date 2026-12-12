@@ -38,7 +38,8 @@ import {
   syncPanels,
 } from './chartPanels';
 import { defaultSet, type SetItem } from './indicators/catalog';
-import { WallCard } from './pair/WallCard';
+import { bookDigits } from './pair/bookFormat';
+import { WallCard, wallCardHeight, wallCardWidth } from './pair/WallCard';
 import {
   chartHeightOf,
   type IdeaLine,
@@ -74,8 +75,6 @@ const noLiquidations: readonly LiquidationCandle[] = [];
 const noBook: readonly BookCandle[] = [];
 const noWalls: ChartWalls = { threshold: null, items: [], hideCancelled: false };
 const noMap: ChartBookMap = { step: 0.001, keptDays: 0, timeframe: '', columns: [] };
-/** The width of the card of a wall in pixels: `w-64`. */
-const cardWidth = 256;
 
 /** The set by default: one array, so the panels are not laid out again on every render. */
 const defaultIndicators: readonly SetItem[] = defaultSet();
@@ -590,16 +589,21 @@ export function PairChart({
       {hovered !== null && (
         <div
           className="absolute z-20"
-          // Left of the cursor near the right edge: the chart cuts what stands past it.
+          // Left of the cursor near the right edge and above the bottom edge: the chart cuts what stands past it.
           style={{
             left:
-              hovered.x + 12 + cardWidth > (container.current?.clientWidth ?? Infinity)
-                ? Math.max(0, hovered.x - 12 - cardWidth)
+              hovered.x + 12 + wallCardWidth > (container.current?.clientWidth ?? Infinity)
+                ? Math.max(0, hovered.x - 12 - wallCardWidth)
                 : hovered.x + 12,
-            top: Math.max(0, hovered.y - 40),
+            top: Math.max(0, Math.min(hovered.y - 40, height - wallCardHeight)),
           }}
         >
-          <WallCard symbol={symbol} wall={hovered.wall} />
+          {/* The price to the digits of the prices of the walls, as the table of the tab «Стакан» writes them. */}
+          <WallCard
+            symbol={symbol}
+            wall={hovered.wall}
+            digits={bookDigits(walls.items.map((item) => item.wall.price))}
+          />
         </div>
       )}
       {onChart.map((item, index) => (

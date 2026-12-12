@@ -15,7 +15,7 @@ import { baseRoutes } from '@/test/routes';
 
 import { momentText } from './format';
 import { addIndicator, type SetItem } from './indicators/catalog';
-import { WallCard } from './pair/WallCard';
+import { WallCard, wallCardHeight } from './pair/WallCard';
 import {
   hiddenCancelledKey,
   placeTime,
@@ -510,6 +510,28 @@ describe('the card of a wall', () => {
 
     await waitFor(() => expect(card()).toHaveTextContent('0.032712'));
     expect(within(card()).getByLabelText('Цена стены')).toHaveTextContent(/^0\.032712$/);
+  });
+
+  // The card is taller now: at the bottom of the chart it stands above the edge, not past it.
+  it('keeps the card above the bottom edge of the chart', async () => {
+    const low = chartWall(wall('bid', 231, 1_000_000, 34), bookNow - hour);
+    putIndicators('walls');
+    routes({
+      'GET /api/market/pairs/SOLUSDT/chart/walls': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', wallThreshold: 812_400, walls: [low] }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(shownWalls()).toHaveLength(1));
+    const primitive = Object.values(drawn.primitives).find(
+      (item) => (item as { walls?: unknown }).walls !== undefined,
+    ) as WallSegmentsPrimitive;
+    vi.spyOn(primitive, 'at').mockReturnValue(low);
+    const height = parseFloat(screen.getByTestId('chart').style.height);
+
+    act(() => drawn.move?.({ point: { x: 100, y: height - 5 } }));
+
+    const placed = (await screen.findByRole('dialog', { name: 'Стена' })).parentElement!;
+    expect(parseFloat(placed.style.top)).toBe(height - wallCardHeight);
   });
 });
 
