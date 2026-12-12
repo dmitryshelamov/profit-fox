@@ -87,10 +87,16 @@ public sealed record BookWallResponse(
 /// <summary>
 ///     A page of the history of walls of a pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
 ///     История»»): the walls of 90 days not smaller than the step, from the latest start back, <see cref="PageSize" /> a page,
-///     whether a page after it has walls, and how many walls stood in the last 24 hours — at most 1000, with
-///     <see cref="LastDayMore" /> when more did.
+///     the cursor of the page after it — given back in <c>after</c>, null after the last page —, and how many walls stood in
+///     the last 24 hours — at most 1000, with <see cref="LastDayMore" /> when more did.
 /// </summary>
-public sealed record PairBookWallsResponse(string Symbol, int Page, int PageSize, bool HasMore, IReadOnlyList<BookWallResponse> Items, int LastDay, bool LastDayMore);
+public sealed record PairBookWallsResponse(
+    string Symbol,
+    int PageSize,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Next,
+    IReadOnlyList<BookWallResponse> Items,
+    int LastDay,
+    bool LastDayMore);
 
 /// <summary>
 ///     The book of a page of the chart of a pair (change add-pair-order-book, spec pair-indicators «Панели глубины и перевеса

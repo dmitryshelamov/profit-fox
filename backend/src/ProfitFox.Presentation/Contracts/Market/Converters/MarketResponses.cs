@@ -321,7 +321,7 @@ public static class MarketResponses
 
     public static PairBookWallsResponse Of(string symbol, PairBookWallsInternal walls)
     {
-        return new PairBookWallsResponse(symbol, walls.Page, GetPairBookWallsQuery.PageSize, walls.HasMore, [.. walls.Items.Select(row => Of(row)!)], walls.LastDay, walls.LastDayMore);
+        return new PairBookWallsResponse(symbol, GetPairBookWallsQuery.PageSize, walls.Next, [.. walls.Items.Select(row => Of(row)!)], walls.LastDay, walls.LastDayMore);
     }
 
     public static PairChartOrderBookResponse Of(string symbol, PairChartOrderBookInternal book)

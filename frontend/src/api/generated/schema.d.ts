@@ -2419,10 +2419,8 @@ export interface components {
         PairBookWallsResponse: {
             symbol: string;
             /** Format: int32 */
-            page: number | string;
-            /** Format: int32 */
             pageSize: number | string;
-            hasMore: boolean;
+            next: null | string;
             items: components["schemas"]["BookWallResponse"][];
             /** Format: int32 */
             lastDay: number | string;
@@ -5498,7 +5496,7 @@ export interface operations {
         parameters: {
             query?: {
                 step?: number | string;
-                page?: number | string;
+                after?: string;
             };
             header?: never;
             path: {
@@ -5528,6 +5526,17 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Bad Gateway */

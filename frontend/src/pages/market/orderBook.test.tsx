@@ -674,11 +674,11 @@ describe('the table «Открытые / История»', () => {
             'cancelled',
           ),
         ),
-        { page: number, hasMore: number < 3, lastDay: 120 },
+        { next: number < 3 ? `cursor-${number}` : null, lastDay: 120 },
       );
     const requests = routes(undefined, {
       'GET /api/market/pairs/SOLUSDT/order-book/walls': (request) =>
-        json(page(Number(new URL(request.url).searchParams.get('page') ?? 1))),
+        json(page(Number(new URL(request.url).searchParams.get('after')?.split('-')[1] ?? 0) + 1)),
     });
     renderApp('/market/SOLUSDT?tab=book');
     await openView(/^История/);
@@ -691,7 +691,12 @@ describe('the table «Открытые / История»', () => {
     const asked = requests
       .map((request) => new URL(request.url))
       .filter((url) => url.pathname.endsWith('/order-book/walls'));
-    expect(asked.at(-1)?.searchParams.get('page')).toBe('2');
+    // Second review, finding J: the second page is asked after the cursor of the first.
+    expect(asked.at(-1)?.searchParams.get('after')).toBe('cursor-1');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Назад' }));
+
+    await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.00'));
   });
 
   // Scenario «История ещё не накопилась».

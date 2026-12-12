@@ -88,13 +88,18 @@ export function BookWallViews({
   readonly pictures: BookPictures;
 }) {
   const [view, setView] = useState<View>('open');
-  // The page goes back to the first when the step changes.
-  const [paging, setPaging] = useState({ step, page: 1 });
-  const page = paging.step === step ? paging.page : 1;
-  const setPage = (next: number) => setPaging({ step, page: next });
+  // The cursors of the pages opened, the first page none (second review, finding J): «Назад» goes back one; the pages go
+  // back to the first when the step changes.
+  const [paging, setPaging] = useState<{ step: number; cursors: readonly (string | null)[] }>({
+    step,
+    cursors: [null],
+  });
+  const cursors = paging.step === step ? paging.cursors : [null];
+  const page = cursors.length;
+  const after = cursors.at(-1) ?? null;
   const history = useQuery({
-    queryKey: ['pair-book-walls', symbol, step, page],
-    queryFn: () => getPairBookWalls(symbol, step, page),
+    queryKey: ['pair-book-walls', symbol, step, after],
+    queryFn: () => getPairBookWalls(symbol, step, after),
     refetchInterval: marketRefreshMs,
     placeholderData: keepPreviousData,
   });
@@ -151,7 +156,7 @@ export function BookWallViews({
         <p className="text-[12px] text-muted">
           {history.isError ? 'История стен сейчас не читается' : 'История загружается…'}
         </p>
-      ) : page === 1 && !ended && !answer.hasMore ? (
+      ) : page === 1 && !ended && answer.next === null ? (
         <p className="text-[12px] text-muted">История копится с начала сбора книги</p>
       ) : (
         <>
@@ -161,7 +166,7 @@ export function BookWallViews({
               type="button"
               className="hover:text-text disabled:opacity-40"
               disabled={page === 1}
-              onClick={() => setPage(page - 1)}
+              onClick={() => setPaging({ step, cursors: cursors.slice(0, -1) })}
             >
               Назад
             </button>
@@ -169,8 +174,10 @@ export function BookWallViews({
             <button
               type="button"
               className="hover:text-text disabled:opacity-40"
-              disabled={!answer.hasMore}
-              onClick={() => setPage(page + 1)}
+              disabled={answer.next === null}
+              onClick={() =>
+                answer.next !== null && setPaging({ step, cursors: [...cursors, answer.next] })
+              }
             >
               Дальше
             </button>

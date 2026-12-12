@@ -342,19 +342,21 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     /// <summary>
     ///     A page of the history of walls of the pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
     ///     История»»): the walls of 90 days not smaller than <paramref name="step" />, from the latest start back, 50 a page,
-    ///     and how many stood in the last 24 hours. A share of MOEX and a pair outside the set are 404.
+    ///     and how many stood in the last 24 hours. A page goes on from the cursor of the page before (second review,
+    ///     finding J). A share of MOEX and a pair outside the set are 404; a cursor that is not one is 422.
     /// </summary>
     /// <param name="symbol">The pair.</param>
     /// <param name="step">The multiplier of the threshold of the smallest wall: 1, 2, 5 or 10; 1 otherwise.</param>
-    /// <param name="page">The page, from 1.</param>
+    /// <param name="after">The cursor of the page before, <c>next</c> of its answer; the first page without it.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("pairs/{symbol}/order-book/walls", Name = "GetPairBookWalls")]
     [ProducesResponseType<PairBookWallsResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
-    public async Task<ActionResult<PairBookWallsResponse>> BookWalls(string symbol, [FromQuery] int? step, [FromQuery] int? page, CancellationToken cancellation)
+    public async Task<ActionResult<PairBookWallsResponse>> BookWalls(string symbol, [FromQuery] int? step, [FromQuery] string? after, CancellationToken cancellation)
     {
-        return await Read<PairBookWallsResponse>(async () => await sender.Send(new GetPairBookWallsQuery(symbol, step, page ?? 1), cancellation) is { } walls ? MarketResponses.Of(symbol, walls) : null, symbol);
+        return await Read<PairBookWallsResponse>(async () => await sender.Send(new GetPairBookWallsQuery(symbol, step, after), cancellation) is { } walls ? MarketResponses.Of(symbol, walls) : null, symbol);
     }
 
     /// <summary>

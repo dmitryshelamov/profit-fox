@@ -128,9 +128,8 @@ export function wallsPageOf(
 ): PairBookWalls {
   return {
     symbol: 'SOLUSDT',
-    page: 1,
     pageSize: 50,
-    hasMore: false,
+    next: null,
     items: [...items],
     lastDay: items.length,
     lastDayMore: false,

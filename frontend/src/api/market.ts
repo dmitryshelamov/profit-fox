@@ -148,17 +148,17 @@ export async function getPairOrderBook(symbol: string, step: number): Promise<Pa
 
 /**
  * A page of the history of walls of a pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
- * История»»): the walls of 90 days not smaller than the step of `step`, from the latest start back, 50 a page, and how many
- * stood in the last 24 hours.
+ * История»»): the walls of 90 days not smaller than the step of `step`, from the latest start back, 50 a page — the one
+ * after the cursor `after`, the first without it —, the cursor of the next page and how many stood in the last 24 hours.
  */
 export async function getPairBookWalls(
   symbol: string,
   step: number,
-  page: number,
+  after: string | null,
 ): Promise<PairBookWalls> {
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/order-book/walls', {
-      params: { path: { symbol }, query: { step, page } },
+      params: { path: { symbol }, query: { step, ...(after === null ? {} : { after }) } },
     }),
   );
 }
