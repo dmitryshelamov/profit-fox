@@ -1,5 +1,6 @@
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Domain.Services.MarketData;
 using ProfitFox.Domain.ValueObjects.MarketData;
 
 namespace ProfitFox.Application.Services.Market;
@@ -76,6 +77,60 @@ public sealed class PairBookReads(IPairOrderBook book, TimeProvider time, Answer
             brief: null,
             cancellation);
     }
+
+    /// <summary>
+    ///     The <paramref name="count" /> largest of the walls of the instrument that stood in [<paramref name="from" />,
+    ///     <paramref name="to" />) at least <paramref name="minSeconds" />, of those <paramref name="eligible" /> takes, by
+    ///     <see cref="OrderBookTabs.Size" /> (second review, finding C). The service answers the latest start first, 1000 at a
+    ///     time; once <paramref name="count" /> walls are held, the older part is asked again with the least turnover of the
+    ///     smallest of the largest held: a wall placed for less is smaller and cannot be one of them, and an open one is never
+    ///     larger than what was placed. So the answer is exact and the reads are few; past <see cref="MostReads" /> reads the
+    ///     largest of what was read are given.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
+    public Task<IReadOnlyList<BookWall>> LargestWalls(string instrumentId, string symbol, DateTimeOffset from, DateTimeOffset to, int minSeconds, int count, Func<BookWall, bool> eligible)
+    {
+        return Run(symbol, async steps =>
+        {
+            Dictionary<(Domain.ValueObjects.MarketData.Enums.BookSide, decimal, DateTimeOffset), BookWall> held = [];
+            decimal? least = null;
+            DateTimeOffset end = to;
+            string? cursor = null;
+            for (int read = 0; read < MostReads; read++)
+            {
+                BookWallPage page = await book.Walls(instrumentId, from, end, least, minSeconds, cursor, CancellationToken.None, steps);
+                foreach (BookWall wall in page.Walls)
+                {
+                    held[(wall.Side, wall.Price, wall.StartedAt)] = wall;
+                }
+
+                if (page.Next is null || page.Walls.Count == 0)
+                {
+                    break;
+                }
+
+                decimal[] sizes = [.. held.Values.Where(eligible).Select(OrderBookTabs.Size).OrderByDescending(size => size).Take(count)];
+                if (sizes.Length == count && (least is null || sizes[^1] > least))
+                {
+                    // The floor rose: the older part from the oldest start read, asked anew with it.
+                    least = sizes[^1];
+                    end = page.Walls.Min(wall => wall.StartedAt) + TimeSpan.FromSeconds(1);
+                    cursor = null;
+                }
+                else
+                {
+                    cursor = page.Next;
+                }
+            }
+
+            return (IReadOnlyList<BookWall>)[.. held.Values.Where(eligible).OrderByDescending(OrderBookTabs.Size).Take(count)];
+        });
+    }
+
+    /// <summary>
+    ///     The most reads of the service one count of the largest walls makes: 20 000 walls at most.
+    /// </summary>
+    public const int MostReads = 20;
 
     private async Task<T> Run<T>(string symbol, Func<IReadSteps, Task<T>> read)
     {
