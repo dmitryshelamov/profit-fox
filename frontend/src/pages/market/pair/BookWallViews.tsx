@@ -115,6 +115,9 @@ export function BookWallViews({
     ],
   ];
   const ended = answer?.items.some((wall) => wall.endedAt !== null) ?? false;
+  // While the page asked is read the table keeps the page before (third review, finding N): its cursor is not that of the
+  // page shown, so «Дальше» and «Назад» wait for the answer.
+  const reading = history.isPlaceholderData;
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -165,7 +168,7 @@ export function BookWallViews({
             <button
               type="button"
               className="hover:text-text disabled:opacity-40"
-              disabled={page === 1}
+              disabled={reading || page === 1}
               onClick={() => setPaging({ step, cursors: cursors.slice(0, -1) })}
             >
               Назад
@@ -174,9 +177,11 @@ export function BookWallViews({
             <button
               type="button"
               className="hover:text-text disabled:opacity-40"
-              disabled={answer.next === null}
+              disabled={reading || answer.next === null}
               onClick={() =>
-                answer.next !== null && setPaging({ step, cursors: [...cursors, answer.next] })
+                !reading &&
+                answer.next !== null &&
+                setPaging({ step, cursors: [...cursors, answer.next] })
               }
             >
               Дальше
