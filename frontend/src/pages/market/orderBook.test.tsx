@@ -477,7 +477,9 @@ describe('the tab without a book', () => {
     expect(bookReads(requests).length).toBeGreaterThan(asked);
 
     await userEvent.click(screen.getByRole('tab', { name: /^Идеи/ }));
-    expect(await screen.findByRole('tabpanel', { name: 'Идеи' })).toBeInTheDocument();
+    const ideas = await screen.findByRole('tabpanel', { name: 'Идеи' });
+    // Review of groups 1–2: the panel of the ideas works, not only stands.
+    expect(await within(ideas).findByText('Идей по этой паре ещё не было.')).toBeInTheDocument();
   });
 
   it('says the same of a book that is not collected', async () => {
@@ -725,5 +727,72 @@ describe('the table «Открытые / История»', () => {
         .filter((url) => url.pathname.endsWith('/order-book/walls'));
       expect(asked.at(-1)?.searchParams.get('step')).toBe('5');
     });
+  });
+});
+
+// Review of groups 1–2 of the main session.
+describe('the review of the tab «Стакан»', () => {
+  // Finding 1: the row of the price writes the mid with its own digits, not those of the walls.
+  it('writes the mid of a cheap coin in the row of the price with all its digits', async () => {
+    routes(() => json(orderBookOf({ mid: 0.010345, walls: [], gap: null })));
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Стены стакана' });
+    expect(wallRows()[0]?.[0]).toBe('цена 0.010345');
+  });
+
+  it('writes the mid with more digits than the walls have', async () => {
+    routes(() =>
+      json(
+        orderBookOf({
+          mid: 0.12345,
+          walls: [wall('ask', 0.13, 900_000), wall('bid', 0.12, 900_000)],
+        }),
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Стены стакана' });
+    expect(wallRows().map((row) => row[0])).toEqual(['0.13', 'цена 0.12345', '0.12']);
+  });
+
+  // Finding 2: the step chosen holds while the tab is open, the timeframe of the chart changed.
+  it('keeps the step chosen when the timeframe of the chart changes', async () => {
+    const requests = routes();
+    renderApp('/market/SOLUSDT?timeframe=1h&tab=book');
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Наименьший размер стены' }),
+      '≥ 4.1 млн $',
+    );
+
+    await userEvent.click(
+      within(screen.getByRole('radiogroup', { name: 'Таймфрейм' })).getByRole('radio', {
+        name: '4h',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('combobox', { name: 'Наименьший размер стены' }) as HTMLSelectElement)
+          .value,
+      ).toBe('5'),
+    );
+    expect(bookReads(requests).at(-1)?.searchParams.get('step')).not.toBe('1');
+  });
+
+  // Finding 3: the choice shows at once, while the book of the new step is read.
+  it('shows the step chosen while its book is read', async () => {
+    routes((request) =>
+      new URL(request.url).searchParams.get('step') === '2'
+        ? new Promise<Response>(() => undefined)
+        : json(orderBookOf()),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+    const choice = await screen.findByRole('combobox', { name: 'Наименьший размер стены' });
+
+    await userEvent.selectOptions(choice, '≥ 1.6 млн $');
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((choice as HTMLSelectElement).value).toBe('2');
   });
 });
