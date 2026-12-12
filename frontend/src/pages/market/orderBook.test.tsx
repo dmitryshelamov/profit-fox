@@ -1,0 +1,517 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createChart } from 'lightweight-charts';
+
+import type { ChartCandle, MarketPair, PairOrderBook } from '@/api/market';
+import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
+import { FakeEventSource } from '@/test/eventSource';
+import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
+import { pair, share } from '@/test/market';
+import { bookNow, orderBookOf, wall } from '@/test/orderBook';
+import { renderApp } from '@/test/renderApp';
+import { baseRoutes } from '@/test/routes';
+
+const hour = 3_600_000;
+
+function candlesBefore(before: number, count: number): ChartCandle[] {
+  return Array.from({ length: count }, (_, index) => ({
+    openTime: before - (count - index) * hour,
+    open: 237,
+    high: 239,
+    low: 236,
+    close: 238,
+    volume: 10,
+    buyVolume: 6,
+  }));
+}
+
+const chartRoute: FakeRoute = (request) => {
+  const query = new URL(request.url).searchParams;
+  const before = Number(query.get('before') ?? bookNow);
+  return json({
+    symbol: 'SOLUSDT',
+    timeframe: query.get('timeframe'),
+    loading: false,
+    candles: candlesBefore(before, 500),
+    funding: [],
+    historyEnd: false,
+  });
+};
+
+/** The page of SOLUSDT with its book from `book`, or from {@link orderBookOf} for every step. */
+function routes(
+  book: FakeRoute = () => json(orderBookOf()),
+  extra: Record<string, FakeRoute> = {},
+) {
+  return fakeApi({
+    ...baseRoutes(),
+    'GET /api/strategies': () => json([]),
+    'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT', { price: 238.42 })),
+    'GET /api/market/pairs/SOLUSDT/chart': chartRoute,
+    'GET /api/market/pairs/SOLUSDT/ideas': () =>
+      json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    'GET /api/market/pairs/SOLUSDT/order-book': book,
+    ...extra,
+  });
+}
+
+const bookReads = (requests: readonly Request[]) =>
+  requests
+    .map((request) => new URL(request.url))
+    .filter((url) => url.pathname === '/api/market/pairs/SOLUSDT/order-book');
+
+function tabNames(): string[] {
+  return within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+    .getAllByRole('tab')
+    .map((tab) => (tab.textContent ?? '').replace(/\s*\d+$/, '').trim());
+}
+
+function openTab(): string {
+  return (
+    within(screen.getByRole('tablist', { name: 'Вкладки пары' }))
+      .getAllByRole('tab')
+      .find((item) => item.getAttribute('aria-selected') === 'true')?.textContent ?? ''
+  );
+}
+
+/** The tile of the tab named `name`: its value and the line under it. */
+async function tile(name: string): Promise<{ value: string; note: string }> {
+  const group = await screen.findByRole('group', { name });
+  return {
+    value: within(group).getByLabelText('Значение').textContent ?? '',
+    note: within(group).queryByLabelText('Подробно')?.textContent ?? '',
+  };
+}
+
+/** The rows of the table «Стены стакана», each its cells. */
+function wallRows(): string[][] {
+  const table = screen.getByRole('table', { name: 'Стены стакана' });
+  return within(table)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent ?? ''),
+    );
+}
+
+beforeEach(() => {
+  resetDrawn();
+  FakeEventSource.reset();
+  vi.stubGlobal('EventSource', FakeEventSource);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+// Change add-pair-order-book, task 2.1: spec pair-page-layout «Вкладки страницы пары» (MODIFIED).
+describe('the tab «Стакан» in the row of the tabs', () => {
+  it('stands between «Ликвидации» and «Фандинг»', async () => {
+    routes();
+    renderApp('/market/SOLUSDT');
+
+    await screen.findByRole('tablist', { name: 'Вкладки пары' });
+    expect(tabNames()).toEqual([
+      'Идеи',
+      'Окна',
+      'Ликвидации',
+      'Стакан',
+      'Фандинг',
+      'Спот и монета',
+    ]);
+  });
+
+  // Scenario «Вкладка «Стакан»».
+  it('opens «Стакан» under the chart, puts it in the address and leaves the chart where it stands', async () => {
+    routes();
+    const { history } = renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    await scrollChart({ from: 300, to: 340 });
+    const charts = vi.mocked(createChart).mock.calls.length;
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Стакан' }));
+
+    expect(openTab()).toContain('Стакан');
+    expect(screen.getByRole('tabpanel', { name: 'Стакан' })).toBeInTheDocument();
+    expect(history.location.search).toContain('tab=book');
+    await nextFrame();
+    expect(vi.mocked(createChart).mock.calls.length).toBe(charts);
+    expect(drawn.logicalRange).toEqual({ from: 300, to: 340 });
+  });
+
+  // Scenario «Стакан у акции».
+  it('is not in the row of a share, and its address opens «Идеи»', async () => {
+    const requests = fakeApi({
+      ...baseRoutes(),
+      'GET /api/strategies': () => json([]),
+      'GET /api/market/pairs/SBER': () =>
+        json(share('SBER', 'Сбер Банк', { price: 301.5 }) satisfies MarketPair),
+      'GET /api/market/pairs/SBER/chart': () =>
+        json({
+          symbol: 'SBER',
+          timeframe: '4h',
+          loading: false,
+          candles: [],
+          funding: [],
+          historyEnd: true,
+        }),
+      'GET /api/market/pairs/SBER/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    });
+    const { history } = renderApp('/market/SBER?timeframe=4h&tab=book');
+
+    await screen.findByLabelText('Название');
+    await waitFor(() => expect(openTab()).toContain('Идеи'));
+    expect(tabNames()).not.toContain('Стакан');
+    await waitFor(() => expect(history.location.search).not.toContain('tab='));
+    expect(requests.map((request) => new URL(request.url).pathname)).not.toContain(
+      '/api/market/pairs/SBER/order-book',
+    );
+  });
+});
+
+// Spec pair-order-book «Источник книги».
+describe('the reads of the book of a pair', () => {
+  // Scenario «Вкладка открыта».
+  it('asks the book every 5 seconds while «Стакан» is open and every 15 seconds while it is not', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const requests = routes();
+    renderApp('/market/SOLUSDT?tab=book');
+    await screen.findByRole('group', { name: 'Открытых стен' });
+    const opened = bookReads(requests).length;
+
+    await act(() => vi.advanceTimersByTimeAsync(10_100));
+    expect(bookReads(requests).length - opened).toBe(2);
+
+    await userEvent.click(screen.getByRole('tab', { name: /^Идеи/ }));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    const closed = bookReads(requests).length;
+    await act(() => vi.advanceTimersByTimeAsync(14_000));
+    expect(bookReads(requests).length - closed).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(bookReads(requests).length - closed).toBe(1);
+  });
+});
+
+// Spec pair-order-book «Наименьший размер стены».
+describe('the smallest size of a wall', () => {
+  // Scenario «Ступени SOLUSDT».
+  it('offers the four steps of the threshold, the first chosen', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    const choice = await screen.findByRole('combobox', { name: 'Наименьший размер стены' });
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['≥ 0.81 млн $', '≥ 1.6 млн $', '≥ 4.1 млн $', '≥ 8.1 млн $']);
+    expect((choice as HTMLSelectElement).selectedIndex).toBe(0);
+  });
+
+  // Scenario «Подняли ступень».
+  it('asks the book of the step chosen and shows its tiles and walls', async () => {
+    const larger = [wall('ask', 243, 1_700_000), wall('bid', 233, 3_100_000)];
+    const requests = routes((request) =>
+      new URL(request.url).searchParams.get('step') === '2'
+        ? json(
+            orderBookOf({
+              step: 2,
+              walls: larger,
+              tiles: { ...orderBookOf().tiles!, open: 2, nearestAsk: larger[0] ?? null },
+            }),
+          )
+        : json(
+            orderBookOf({
+              walls: [wall('ask', 240, 900_000), ...larger],
+              tiles: { ...orderBookOf().tiles!, open: 3 },
+            }),
+          ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+    await waitFor(async () => expect((await tile('Открытых стен')).value).toBe('3'));
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Наименьший размер стены' }),
+      '≥ 1.6 млн $',
+    );
+
+    await waitFor(async () => expect((await tile('Открытых стен')).value).toBe('2'));
+    expect(wallRows().filter((row) => !row[0]?.startsWith('цена'))).toHaveLength(2);
+    expect(bookReads(requests).at(-1)?.searchParams.get('step')).toBe('2');
+  });
+});
+
+// Spec pair-order-book «Полоса «Глубина стакана»».
+describe('the band «Глубина стакана»', () => {
+  // Scenario «Все полосы видны».
+  it('writes the bids green and the asks red in each of the four bands', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    const band = await screen.findByRole('group', { name: '±1 %' });
+    expect(within(band).getByLabelText('Покупки')).toHaveTextContent('11.5 млн $');
+    expect(within(band).getByLabelText('Покупки')).toHaveClass('text-ok');
+    expect(within(band).getByLabelText('Продажи')).toHaveTextContent('21.4 млн $');
+    expect(within(band).getByLabelText('Продажи')).toHaveClass('text-err');
+    const depth = screen.getByRole('region', { name: 'Глубина стакана' });
+    expect(
+      within(depth)
+        .getAllByRole('group')
+        .map((group) => group.getAttribute('aria-label')),
+    ).toEqual(['±0.5 %', '±1 %', '±2 %', '±5 %']);
+  });
+
+  // Scenario «Книга BTCUSDT короче полосы».
+  it('writes the reach of the book in place of the numbers of a band it does not reach', async () => {
+    routes(() =>
+      json(
+        orderBookOf({
+          bidReach: 0.0021,
+          askReach: 0.0023,
+          bands: [0.5, 1, 2, 5].map((percent) => ({
+            percent,
+            bid: null,
+            ask: null,
+            reach: 0.0021,
+          })),
+        }),
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    const depth = await screen.findByRole('region', { name: 'Глубина стакана' });
+    const bands = within(depth).getAllByRole('group');
+    expect(bands).toHaveLength(4);
+    bands.forEach((band) => {
+      expect(band).toHaveTextContent('книга видна до ±0.21 %');
+      expect(within(band).queryByLabelText('Покупки')).toBeNull();
+    });
+  });
+});
+
+// Spec pair-order-book «Плитки перевеса и ближайших стен».
+describe('the tiles of the shares and of the nearest walls', () => {
+  // Scenario «Перевес покупок».
+  it('writes the shares of the bids and the asks and their sums', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await tile('Перевес стен, покупка : продажа')).toEqual({
+      value: '62 : 38',
+      note: '5.6 млн $ · 3.4 млн $',
+    });
+  });
+
+  // Scenario «Ближайшая стена продаж».
+  it('writes the price of the nearest ask, its distance and its size', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await tile('Ближайшая стена продаж')).toEqual({
+      value: '240.00',
+      note: '+0.7 % · 0.8 млн $',
+    });
+    expect(await tile('Ближайшая стена покупок')).toEqual({
+      value: '236.00',
+      note: '-1.0 % · 1.6 млн $',
+    });
+  });
+
+  // Scenario «Стен покупок нет».
+  it('writes a dash for the nearest bid without bids, and 0 : 100', async () => {
+    const asks = [wall('ask', 240, 800_000)];
+    routes(() =>
+      json(
+        orderBookOf({
+          walls: asks,
+          tiles: {
+            ...orderBookOf().tiles!,
+            bidShare: 0,
+            askShare: 100,
+            bidSum: 0,
+            askSum: 800_000,
+            nearestBid: null,
+            nearestAsk: asks[0] ?? null,
+            largest: asks[0] ?? null,
+            open: 1,
+          },
+        }),
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect((await tile('Ближайшая стена покупок')).value).toBe('—');
+    expect((await tile('Перевес стен, покупка : продажа')).value).toBe('0 : 100');
+  });
+});
+
+// Spec pair-order-book «Плитки крупнейшей стены и числа стен».
+describe('the tiles of the largest wall and of the number of walls', () => {
+  // Scenario «Крупнейшая стена».
+  it('writes the size of the largest wall and its side, price and age', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await tile('Крупнейшая стена')).toEqual({
+      value: '3.1 млн $',
+      note: 'покупка 233.00 · стоит 1 д',
+    });
+  });
+
+  // Scenario «Движение за час».
+  it('writes the open walls and how many were placed and cancelled in the hour', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await tile('Открытых стен')).toEqual({
+      value: '14',
+      note: 'за час поставлено 5 · снято 2',
+    });
+  });
+});
+
+// Spec pair-order-book «Таблица «Стены стакана»».
+describe('the table «Стены стакана»', () => {
+  // Scenario «Пять и пять».
+  it('puts the row of the price between the asks and the bids with the gap between the nearest walls', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Стены стакана' });
+    const rows = wallRows();
+    expect(rows.map((row) => row[0])).toEqual([
+      '253.00',
+      '250.00',
+      '246.50',
+      '243.00',
+      '240.00',
+      'цена 238.42',
+      '236.00',
+      '233.00',
+      '230.00',
+      '228.00',
+      '225.00',
+    ]);
+    expect(rows[5]).toContain('между стенами 1.7 %');
+    expect(rows[4]?.slice(1)).toEqual(['0.8 млн', '+0.7 %', '6 мин']);
+  });
+
+  // Scenario «Срок стены».
+  it('writes how long a wall stands in minutes, hours or days', async () => {
+    routes(() =>
+      json(
+        orderBookOf({
+          walls: [
+            wall('ask', 250, 900_000, 40),
+            wall('ask', 245, 900_000, 130),
+            wall('ask', 241, 900_000, 50 * 60),
+          ],
+        }),
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Стены стакана' });
+    expect(
+      wallRows()
+        .slice(0, 3)
+        .map((row) => row[3]),
+    ).toEqual(['40 мин', '2 ч', '2 д']);
+  });
+
+  // Scenario «Стен нет».
+  it('has the row of the price only and says that no wall is that large', async () => {
+    routes(() =>
+      json(
+        orderBookOf({
+          walls: [],
+          gap: null,
+          tiles: {
+            ...orderBookOf().tiles!,
+            open: 0,
+            nearestAsk: null,
+            nearestBid: null,
+            largest: null,
+          },
+        }),
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Стены стакана' });
+    expect(wallRows().map((row) => row[0])).toEqual(['цена 238.42']);
+    expect(screen.getByText('Стен такого размера нет')).toBeInTheDocument();
+  });
+
+  it('draws the bar of a wall as its share of the largest wall', async () => {
+    routes();
+    renderApp('/market/SOLUSDT?tab=book');
+
+    const table = await screen.findByRole('table', { name: 'Стены стакана' });
+    const bars = within(table).getAllByTestId('wall-bar');
+    // 2.4 million of 3.1 is 77 %.
+    expect(bars[2]?.style.width).toBe(`${(2_400_000 / 3_100_000) * 100}%`);
+    expect(bars[6]?.style.width).toBe('100%');
+  });
+});
+
+// Spec pair-order-book «Вкладка без книги».
+describe('the tab without a book', () => {
+  // Scenario «Сервис данных не ответил».
+  it('says that the book is not read, keeps the chart and «Идеи», and asks again in 5 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const requests = routes(() => json({ status: 502, detail: 'Сервис данных не отвечает' }, 502));
+    renderApp('/market/SOLUSDT?tab=book');
+
+    // The read is tried twice, a second apart, before it fails.
+    expect(
+      await screen.findByText('Стакан сейчас не читается', {}, { timeout: 3_000 }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(drawn.candles).toHaveLength(500));
+    const asked = bookReads(requests).length;
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    expect(bookReads(requests).length).toBeGreaterThan(asked);
+
+    await userEvent.click(screen.getByRole('tab', { name: /^Идеи/ }));
+    expect(await screen.findByRole('tabpanel', { name: 'Идеи' })).toBeInTheDocument();
+  });
+
+  it('says the same of a book that is not collected', async () => {
+    routes(() =>
+      json(
+        orderBookOf({
+          time: null,
+          mid: null,
+          bands: [],
+          wallThreshold: null,
+          steps: [],
+          tiles: null,
+          gap: null,
+          walls: [],
+        }) satisfies PairOrderBook,
+      ),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await screen.findByText('Стакан сейчас не читается')).toBeInTheDocument();
+  });
+
+  // Scenario «Первый час сбора».
+  it('shows the depth and says that the walls come an hour after the start of the collection', async () => {
+    routes(() =>
+      json(orderBookOf({ wallThreshold: null, steps: [], tiles: null, gap: null, walls: [] })),
+    );
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await screen.findByRole('region', { name: 'Глубина стакана' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Стены появятся через час после начала сбора книги'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Открытых стен' })).toBeNull();
+    expect(screen.queryByRole('table', { name: 'Стены стакана' })).toBeNull();
+  });
+});
