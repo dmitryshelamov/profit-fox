@@ -73,6 +73,11 @@ public sealed class FakeMarketData
     public int? OrderBookFailure { get; set; }
 
     /// <summary>
+    ///     Whether the reads of the book now hang until the request is given up (change add-pair-order-book, task 4.3).
+    /// </summary>
+    public bool OrderBookHang { get; set; }
+
+    /// <summary>
     ///     Whether the REST of the funding rate answers 500 (change redesign-pair-page, task 7.2).
     /// </summary>
     public bool FundingRateFailure { get; set; }

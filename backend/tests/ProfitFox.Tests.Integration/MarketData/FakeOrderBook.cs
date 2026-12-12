@@ -40,9 +40,14 @@ public static class FakeOrderBook
         { "time": null, "bid": null, "ask": null, "spread": null, "buySlippage": null, "sellSlippage": null, "bidReach": null, "askReach": null, "bands": [], "wallThreshold": null, "walls": [] }
         """;
 
-    public static IResult Now(FakeMarketData data, HttpRequest request, string id)
+    public static async Task<IResult> Now(FakeMarketData data, HttpRequest request, string id)
     {
         Record(data, request, $"order-book {id}");
+        if (data.OrderBookHang)
+        {
+            await Task.Delay(Timeout.Infinite, request.HttpContext.RequestAborted);
+        }
+
         if (data.OrderBookFailure is { } failure)
         {
             return Results.Problem("the fake service failed", statusCode: failure);
