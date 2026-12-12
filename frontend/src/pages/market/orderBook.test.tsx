@@ -699,6 +699,52 @@ describe('the table «Открытые / История»', () => {
     await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.00'));
   });
 
+  // Third review, finding N: while the next page is read the table shows the old one; «Дальше» and «Назад» wait.
+  it('does not page on the walls of the page before while the next one is read', async () => {
+    const page = (number: number) =>
+      wallsPageOf(
+        Array.from({ length: 50 }, (_, index) =>
+          endedWall(
+            'ask',
+            240 + ((number - 1) * 50 + index) / 100,
+            900_000,
+            index + 10,
+            5,
+            'cancelled',
+          ),
+        ),
+        { next: `cursor-${number}`, lastDay: 120 },
+      );
+    let release: (() => void) | undefined;
+    const requests = routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': (request) => {
+        const number =
+          Number(new URL(request.url).searchParams.get('after')?.split('-')[1] ?? 0) + 1;
+        return number === 1
+          ? json(page(1))
+          : new Promise<Response>((resolve) => {
+              release = () => resolve(json(page(number)));
+            });
+      },
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+    await openView(/^История/);
+    await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.00'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Дальше' }));
+    await waitFor(() => expect(release).toBeDefined());
+    await userEvent.click(screen.getByRole('button', { name: 'Дальше' }));
+    release?.();
+
+    await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.50'));
+    expect(screen.getByText('Страница 2')).toBeInTheDocument();
+    const asked = requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname.endsWith('/order-book/walls'))
+      .map((url) => url.searchParams.get('after'));
+    expect(asked.filter((after) => after === 'cursor-1')).toHaveLength(1);
+  });
+
   // Scenario «История ещё не накопилась».
   it('says that the history gathers from the start of the collection while no wall has ended', async () => {
     routes(undefined, {
