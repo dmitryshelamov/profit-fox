@@ -496,15 +496,16 @@ describe('the labels of neighbouring walls', () => {
       .filter((segment) => segment.label !== undefined)
       .map((segment) => Number(segment.wall.wall.price));
 
+  // Scenario «Соседние стены».
   it('keeps one label of four walls 2 pixels apart, that of the largest', () => {
     const ladder = [
-      wall('ask', 240.0, 2_000_000, 10),
-      wall('ask', 240.02, 3_000_000, 10),
-      wall('ask', 240.04, 2_500_000, 10),
-      wall('ask', 240.06, 2_200_000, 10),
+      wall('ask', 58.55, 2_100_000, 10),
+      wall('ask', 58.57, 2_800_000, 10),
+      wall('ask', 58.59, 2_400_000, 10),
+      wall('ask', 58.62, 2_200_000, 10),
     ].map((item) => chartWall(item, bookNow - hour));
 
-    expect(labelled(ladder)).toEqual([240.02]);
+    expect(labelled(ladder)).toEqual([58.57]);
   });
 
   it('keeps both labels of two walls 40 pixels apart', () => {
