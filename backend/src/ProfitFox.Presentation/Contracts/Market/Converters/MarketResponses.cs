@@ -313,6 +313,11 @@ public static class MarketResponses
             [.. tab.Walls.Select(row => Of(row)!)]);
     }
 
+    public static PairBookWallsResponse Of(string symbol, PairBookWallsInternal walls)
+    {
+        return new PairBookWallsResponse(symbol, walls.Page, GetPairBookWallsQuery.PageSize, walls.HasMore, [.. walls.Items.Select(row => Of(row)!)], walls.LastDay, walls.LastDayMore);
+    }
+
     public static BookWallResponse? Of(BookWallRow? row)
     {
         if (row is null)

@@ -33,6 +33,25 @@ public static class OrderBookTabs
     }
 
     /// <summary>
+    ///     The multiplier of the step asked: <paramref name="multiplier" /> when it is one of <see cref="Multipliers" />, the
+    ///     first one otherwise.
+    /// </summary>
+    public static int Step(int? multiplier)
+    {
+        return multiplier is { } chosen && Multipliers.Contains(chosen) ? chosen : Multipliers[0];
+    }
+
+    /// <summary>
+    ///     The smallest size of a wall of the step of <paramref name="multiplier" /> for the threshold
+    ///     <paramref name="threshold" />, in USDT; null without a threshold.
+    /// </summary>
+    public static decimal? MinSize(decimal? threshold, int? multiplier)
+    {
+        int step = Step(multiplier);
+        return threshold is { } value ? Steps(value).Single(item => item.Multiplier == step).Size : null;
+    }
+
+    /// <summary>
     ///     The status of a wall (spec «Статус стены»): it stands while it has no end, otherwise its end.
     /// </summary>
     public static WallStatus Status(BookWall wall)
@@ -86,7 +105,7 @@ public static class OrderBookTabs
     /// </summary>
     public static OrderBookTab Of(OrderBookNow book, int? multiplier, IReadOnlyList<BookWall>? lastHour)
     {
-        int step = multiplier is { } chosen && Multipliers.Contains(chosen) ? chosen : Multipliers[0];
+        int step = Step(multiplier);
         IReadOnlyList<BookBandView> bands = book.Time is null ? [] : [.. Bands.Select(percent => Band(book, percent))];
         if (book.Time is not { } time || book.WallThreshold is not { } threshold)
         {
