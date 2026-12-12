@@ -158,7 +158,13 @@ public static class MarketResponses
                 _ => null
             }))],
             [.. spot.Interest.Select(contract => new CoinInterestResponse(contract.Symbol, contract.Quote, (double?)contract.Coins, (double?)contract.Usd, (double?)contract.Share))],
-            spot.Coin);
+            spot.Coin,
+            (double?)spot.Books.SpotSpread,
+            (double?)spot.Books.SpotDepth,
+            (double?)spot.Books.SpotReach,
+            (double?)spot.Books.ContractSpread,
+            (double?)spot.Books.ContractDepth,
+            (double?)spot.Books.ContractReach);
     }
 
     public static PairIndicatorsResponse Of(string symbol, PairIndicatorsInternal indicators)
@@ -279,5 +285,115 @@ public static class MarketResponses
             (double)candle.Volume,
             candle.Closed,
             candle.UpdatedAt.ToUnixTimeMilliseconds());
+    }
+
+    public static PairOrderBookResponse Of(string symbol, PairOrderBookInternal book)
+    {
+        OrderBookNow now = book.Book;
+        OrderBookTab tab = book.Tab;
+        return new PairOrderBookResponse(
+            symbol,
+            now.Time?.ToUnixTimeMilliseconds(),
+            (double?)now.Mid,
+            (double?)now.Spread,
+            (double?)now.BidReach,
+            (double?)now.AskReach,
+            [.. tab.Bands.Select(band => new BookBandResponse((double)band.Percent, (double?)band.Bid, (double?)band.Ask, (double?)band.Reach))],
+            (double?)now.WallThreshold,
+            [.. tab.Steps.Select(step => new BookStepResponse(step.Multiplier, (double)step.Size))],
+            tab.Step,
+            tab.Tiles is { } tiles
+                ? new BookTilesResponse(
+                    tiles.BidShare,
+                    tiles.AskShare,
+                    (double)tiles.BidSum,
+                    (double)tiles.AskSum,
+                    Of(tiles.NearestAsk),
+                    Of(tiles.NearestBid),
+                    Of(tiles.Largest),
+                    tiles.Open,
+                    tiles.PlacedLastHour,
+                    tiles.CancelledLastHour)
+                : null,
+            (double?)tab.Gap,
+            [.. tab.Walls.Select(row => Of(row)!)]);
+    }
+
+    public static PairBookWallsResponse Of(string symbol, PairBookWallsInternal walls)
+    {
+        return new PairBookWallsResponse(symbol, GetPairBookWallsQuery.PageSize, walls.Next, [.. walls.Items.Select(row => Of(row)!)], walls.LastDay, walls.LastDayMore);
+    }
+
+    public static PairChartOrderBookResponse Of(string symbol, PairChartOrderBookInternal book)
+    {
+        return new PairChartOrderBookResponse(
+            symbol,
+            Timeframes.Name(book.Timeframe),
+            [
+                .. book.Candles.Select(candle => new BookCandleResponse(
+                    candle.Time.ToUnixTimeMilliseconds(),
+                    candle.Samples,
+                    (double?)candle.Spread,
+                    (double?)candle.BuySlippage,
+                    (double?)candle.SellSlippage,
+                    (double?)candle.BidReach,
+                    (double?)candle.AskReach,
+                    [.. candle.Bands.Select(band => new BookDepthResponse((double)band.Percent, (double?)band.Bid, (double?)band.Ask))]))
+            ]);
+    }
+
+    public static PairChartWallsResponse Of(string symbol, PairChartWallsInternal walls)
+    {
+        return new PairChartWallsResponse(
+            symbol,
+            Timeframes.Name(walls.Timeframe),
+            (double?)walls.WallThreshold,
+            [.. walls.Walls.Select(wall => new ChartWallResponse(wall.From.ToUnixTimeMilliseconds(), wall.Until?.ToUnixTimeMilliseconds(), Of(wall.Row)!))]);
+    }
+
+    public static PairChartBookMapResponse Of(string symbol, PairChartBookMapInternal map)
+    {
+        return new PairChartBookMapResponse(
+            symbol,
+            Timeframes.Name(map.Timeframe),
+            (double)map.Map.Step,
+            (int)map.Kept.TotalDays,
+            [.. map.Map.Columns.Select(column => new MapColumnResponse(column.Time.ToUnixTimeMilliseconds(), column.BidFrom, column.Bids, column.AskFrom, column.Asks))]);
+    }
+
+    public static BookWallResponse? Of(BookWallRow? row)
+    {
+        if (row is null)
+        {
+            return null;
+        }
+
+        BookWall wall = row.Wall;
+        return new BookWallResponse(
+            wall.Side == BookSide.Bid ? "bid" : "ask",
+            (double)wall.Price,
+            wall.StartedAt.ToUnixTimeMilliseconds(),
+            wall.EndedAt?.ToUnixTimeMilliseconds(),
+            row.Status switch
+            {
+                WallStatus.Standing => "standing",
+                WallStatus.Filled => "filled",
+                WallStatus.Cancelled => "cancelled",
+                WallStatus.OutOfView => "outOfView",
+                WallStatus.Lost => "lost",
+                _ => throw new ArgumentOutOfRangeException(nameof(row), row.Status, "A wall has one of five statuses.")
+            },
+            (double)wall.Placed,
+            (double)wall.Remaining,
+            (double)wall.Filled,
+            (double)wall.Cancelled,
+            wall.Fills,
+            (double)row.Size,
+            (double)row.PlacedUsd,
+            (double)row.RemainingUsd,
+            (double)row.FilledUsd,
+            (double)row.CancelledUsd,
+            (double?)row.Distance,
+            row.Seconds);
     }
 }

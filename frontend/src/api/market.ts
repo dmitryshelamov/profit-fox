@@ -18,6 +18,15 @@ export type PairChartFundingRate = Schemas['PairChartFundingRateResponse'];
 export type InterestCandle = Schemas['InterestCandle'];
 export type PairIndicators = Schemas['PairIndicatorsResponse'];
 export type PairSpot = Schemas['PairSpotResponse'];
+export type PairOrderBook = Schemas['PairOrderBookResponse'];
+export type BookWall = Schemas['BookWallResponse'];
+export type PairBookWalls = Schemas['PairBookWallsResponse'];
+export type PairChartOrderBook = Schemas['PairChartOrderBookResponse'];
+export type BookCandle = Schemas['BookCandleResponse'];
+export type PairChartWalls = Schemas['PairChartWallsResponse'];
+export type ChartWall = Schemas['ChartWallResponse'];
+export type PairChartBookMap = Schemas['PairChartBookMapResponse'];
+export type MapColumn = Schemas['MapColumnResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
@@ -121,6 +130,94 @@ export async function getPairOpenInterest(
 export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The order book of a pair for the tab «Стакан» (change add-pair-order-book, spec pair-order-book «Стакан в ответе API»):
+ * the book now with its four bands, the steps of the smallest wall, the tiles and the open walls not smaller than the step
+ * of `step` — the multiplier of the threshold, 1, 2, 5 or 10. An empty value as null.
+ */
+export async function getPairOrderBook(symbol: string, step: number): Promise<PairOrderBook> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/order-book', {
+      params: { path: { symbol }, query: { step } },
+    }),
+  );
+}
+
+/**
+ * A page of the history of walls of a pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
+ * История»»): the walls of 90 days not smaller than the step of `step`, from the latest start back, 50 a page — the one
+ * after the cursor `after`, the first without it —, the cursor of the next page and how many stood in the last 24 hours.
+ */
+export async function getPairBookWalls(
+  symbol: string,
+  step: number,
+  after: string | null,
+): Promise<PairBookWalls> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/order-book/walls', {
+      params: { path: { symbol }, query: { step, ...(after === null ? {} : { after }) } },
+    }),
+  );
+}
+
+/**
+ * The book of the page of the chart with the same `before`, a row a candle with minutes of the book; the first page has the
+ * current candle too (change add-pair-order-book, spec pair-indicators «Панели глубины и перевеса стакана»).
+ */
+export async function getPairChartOrderBook(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartOrderBook> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/order-book', {
+      params: {
+        path: { symbol },
+        query: { timeframe, ...(before === undefined ? {} : { before }) },
+      },
+    }),
+  );
+}
+
+/**
+ * The walls of the page of the chart with the same `before` (change add-pair-order-book, spec pair-indicators «Стены
+ * стакана на графике»): the threshold of the pair and the walls to draw from the candle of their start to that of their
+ * end; the first page has the open walls of the book now.
+ */
+export async function getPairChartWalls(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartWalls> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/walls', {
+      params: {
+        path: { symbol },
+        query: { timeframe, ...(before === undefined ? {} : { before }) },
+      },
+    }),
+  );
+}
+
+/**
+ * The map of the book of the page of the chart with the same `before` (change add-pair-order-book, spec pair-indicators
+ * «Карта стакана на графике»): a column a closed candle, the step of the rows and how many days the service keeps them.
+ */
+export async function getPairChartBookMap(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartBookMap> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/book-map', {
+      params: {
+        path: { symbol },
+        query: { timeframe, ...(before === undefined ? {} : { before }) },
+      },
+    }),
   );
 }
 

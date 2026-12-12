@@ -11,9 +11,11 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type {
+  BookCandle,
+  BookWall,
   ChartCandle,
   ChartPoint,
   LiquidationCandle,
@@ -24,7 +26,7 @@ import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
 import { Button } from '@/shared/ui/Button';
 
-import type { InterestPoint, RatePoint } from './chartDrawing';
+import type { ChartBookMap, ChartWalls, InterestPoint, RatePoint } from './chartDrawing';
 import { chartMarkers, drawLines, type MadeLine, redrawLines } from './chartIdeas';
 import {
   givePanels,
@@ -32,9 +34,11 @@ import {
   type MadePanel,
   panelName,
   panelsOf,
+  relabelPanels,
   syncPanels,
 } from './chartPanels';
 import { defaultSet, type SetItem } from './indicators/catalog';
+import { WallCard } from './pair/WallCard';
 import {
   chartHeightOf,
   type IdeaLine,
@@ -67,6 +71,11 @@ export interface PanelNote {
 const noNotes: Readonly<Record<string, PanelNote>> = {};
 const noPoints: readonly ChartPoint[] = [];
 const noLiquidations: readonly LiquidationCandle[] = [];
+const noBook: readonly BookCandle[] = [];
+const noWalls: ChartWalls = { threshold: null, items: [], hideCancelled: false };
+const noMap: ChartBookMap = { step: 0.001, keptDays: 0, timeframe: '', columns: [] };
+/** The width of the card of a wall in pixels: `w-64`. */
+const cardWidth = 256;
 
 /** The set by default: one array, so the panels are not laid out again on every render. */
 const defaultIndicators: readonly SetItem[] = defaultSet();
@@ -135,6 +144,10 @@ export function PairChart({
   longShort = noPoints,
   liquidations = noLiquidations,
   fundingRate = noPoints,
+  orderBook = noBook,
+  walls = noWalls,
+  bookMap = noMap,
+  symbol = '',
   candles,
   live,
   interest,
@@ -164,6 +177,14 @@ export function PairChart({
   readonly liquidations?: readonly LiquidationCandle[];
   /** The predicted funding rate of the candles, fractions (change redesign-pair-page). */
   readonly fundingRate?: readonly RatePoint[];
+  /** The book of the candles, a row a candle with minutes (change add-pair-order-book). */
+  readonly orderBook?: readonly BookCandle[];
+  /** The walls over the candles and their choices (change add-pair-order-book). */
+  readonly walls?: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap?: ChartBookMap;
+  /** The pair, written on the card of a wall. */
+  readonly symbol?: string;
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly InterestPoint[];
@@ -181,6 +202,8 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
+  // The candles on the screen, by the open times of the first and the last (second review, finding K).
+  const visible = useRef<{ from: number; to: number } | null>(null);
   const data = {
     candles,
     live,
@@ -189,7 +212,11 @@ export function PairChart({
     longShort,
     liquidations,
     fundingRate,
+    orderBook,
+    walls,
+    bookMap,
     timeframe,
+    visible: visible.current,
   };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
   latest.current = { marks, onEdge, onPick, indicators, data };
@@ -252,11 +279,32 @@ export function PairChart({
       }
     };
     const scroll = (range: LogicalRange | null) => {
+      // The candles on the screen (reviews 2 and 3, findings K and M): the words of the panels of the book count them. The
+      // times come from the time scale, the live candle among them, not from the indices of the closed candles.
+      const times = range === null ? null : chart.timeScale().getVisibleRange();
+      visible.current =
+        times === null ? null : { from: Number(times.from) * 1000, to: Number(times.to) * 1000 };
+      if (drawn.current !== null) {
+        latest.current.data = { ...latest.current.data, visible: visible.current };
+        relabelPanels(drawn.current.panels, latest.current.data);
+      }
+
       if (range !== null && range.from < edgeBars) {
         latest.current.onEdge();
       }
     };
+    const move = (param: { point?: { x: number; y: number } }) => {
+      const point = param.point;
+      const found =
+        point === undefined
+          ? null
+          : (drawn.current?.panels
+              .map((panel) => panel.made.hit?.(point.x, point.y) ?? null)
+              .find((wall) => wall !== null) ?? null);
+      setHovered(found === null || point === undefined ? null : { wall: found.wall, ...point });
+    };
     chart.subscribeClick(click);
+    chart.subscribeCrosshairMove(move);
     chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
     drawn.current = {
       chart,
@@ -269,6 +317,7 @@ export function PairChart({
     return () => {
       drawn.current = null;
       chart.unsubscribeClick(click);
+      chart.unsubscribeCrosshairMove(move);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(scroll);
       chart.remove();
     };
@@ -370,7 +419,13 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding, longShort, liquidations, fundingRate]);
+  }, [interest, funding, longShort, liquidations, fundingRate, orderBook, walls, bookMap]);
+  // The card of the wall under the cursor (spec pair-indicators «Карточка стены»).
+  const [hovered, setHovered] = useState<{
+    readonly wall: BookWall;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
 
   // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
   // every tick of its price.
@@ -532,6 +587,21 @@ export function PairChart({
   return (
     <div className="relative w-full" style={{ height }}>
       <div ref={container} className="w-full" style={{ height }} data-testid="chart" />
+      {hovered !== null && (
+        <div
+          className="absolute z-20"
+          // Left of the cursor near the right edge: the chart cuts what stands past it.
+          style={{
+            left:
+              hovered.x + 12 + cardWidth > (container.current?.clientWidth ?? Infinity)
+                ? Math.max(0, hovered.x - 12 - cardWidth)
+                : hovered.x + 12,
+            top: Math.max(0, hovered.y - 40),
+          }}
+        >
+          <WallCard symbol={symbol} wall={hovered.wall} />
+        </div>
+      )}
       {onChart.map((item, index) => (
         <div
           key={item.key}

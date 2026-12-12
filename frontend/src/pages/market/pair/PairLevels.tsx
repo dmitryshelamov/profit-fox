@@ -1,6 +1,7 @@
-import type { KeyLevel } from '@/api/market';
+import type { BookWall, KeyLevel } from '@/api/market';
 
 import { changeText, priceWords, signTone } from '../format';
+import { ageText, bookMoney } from './bookFormat';
 
 /** The names of the terms of a level (spec pair-summary «Ключевые уровни по свечам»). */
 const termNames: Readonly<Record<number, string>> = { 1: '24 ч', 7: '7 д', 30: '30 д' };
@@ -10,6 +11,30 @@ export function levelName(level: KeyLevel): string {
   const side = level.marks[0]?.side === 'low' ? 'мин' : 'макс';
   const terms = level.marks.map((mark) => termNames[Number(mark.days)] ?? `${mark.days} д`);
   return `${side} ${terms.join(' · ')}`;
+}
+
+/** How many walls of each side the block shows (spec pair-summary «Стены в ключевых уровнях»). */
+const wallsPerSide = 3;
+
+/**
+ * The walls the block shows (change add-pair-order-book, spec pair-summary «Стены в ключевых уровнях»): of the open walls
+ * of the book not smaller than the threshold of the pair, the three asks and the three bids nearest to `price`.
+ */
+export function levelWalls(
+  walls: readonly BookWall[],
+  threshold: number | null,
+  price: number,
+): BookWall[] {
+  const large = walls.filter((wall) => threshold !== null && Number(wall.size) >= threshold);
+  const nearest = (side: string) =>
+    large
+      .filter((wall) => wall.side === side)
+      .sort(
+        (left, right) =>
+          Math.abs(Number(left.price) - price) - Math.abs(Number(right.price) - price),
+      )
+      .slice(0, wallsPerSide);
+  return [...nearest('ask'), ...nearest('bid')];
 }
 
 /** How many digits past the point the prices of the block take: as many as the longest of them has. */
@@ -25,16 +50,55 @@ function digitsOf(prices: readonly number[]): number {
  */
 export function PairLevels({
   levels,
+  walls = [],
   price,
 }: {
   readonly levels: readonly KeyLevel[];
+  /**
+   * The walls of the book among the levels (change add-pair-order-book, design.md, decision 5): from the read of the book
+   * of the page, renewed with it, without waiting for the levels of the candles.
+   */
+  readonly walls?: readonly BookWall[];
   /** The price now, as the header shows it. */
   readonly price: number;
 }) {
-  const digits = digitsOf([price, ...levels.map((level) => Number(level.price))]);
-  const above = levels.filter((level) => Number(level.price) >= price);
-  const below = levels.filter((level) => Number(level.price) < price);
-  const row = (level: KeyLevel) => {
+  const digits = digitsOf([
+    price,
+    ...levels.map((level) => Number(level.price)),
+    ...walls.map((wall) => Number(wall.price)),
+  ]);
+  type Row = { readonly level: KeyLevel } | { readonly wall: BookWall };
+  const priceOf = (item: Row) => Number('level' in item ? item.level.price : item.wall.price);
+  const rows: Row[] = [
+    ...levels.map((level) => ({ level })),
+    ...walls.map((wall) => ({ wall })),
+  ].sort((left, right) => priceOf(right) - priceOf(left));
+  const above = rows.filter((item) => priceOf(item) >= price);
+  const below = rows.filter((item) => priceOf(item) < price);
+  const row = (item: Row) => {
+    if ('wall' in item) {
+      const wall = item.wall;
+      const distance = Number(wall.price) / price - 1;
+      return (
+        <li
+          key={`wall:${wall.side}:${wall.price}`}
+          className="grid grid-cols-[4.5rem_1fr_auto] items-baseline gap-2 py-1.5 text-[12px]"
+        >
+          <span className={`font-mono ${signTone(distance)}`}>{changeText(distance, 1)}</span>
+          <span className="flex flex-col">
+            <span className={wall.side === 'bid' ? 'text-ok' : 'text-err'}>
+              {wall.side === 'bid' ? 'Стена покупок' : 'Стена продаж'}
+            </span>
+            <span className="text-[11px] text-faint">
+              {`стакан · ${bookMoney(wall.size)} $ · стоит ${ageText(wall.seconds)}`}
+            </span>
+          </span>
+          <span className="font-mono text-text">{Number(wall.price).toFixed(digits)}</span>
+        </li>
+      );
+    }
+
+    const level = item.level;
     const distance = Number(level.price) / price - 1;
     return (
       <li

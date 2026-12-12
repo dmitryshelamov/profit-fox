@@ -56,6 +56,30 @@ public sealed record PairSpotInternal(
     ///     group 9); the base coin of the contract without a spot pair.
     /// </summary>
     public string? Coin { get; init; }
+
+    /// <summary>
+    ///     The spread and the depth of 1 % of the books of the spot and of the contract (change add-pair-order-book, spec
+    ///     pair-spot «Спред и глубина в ответе спота»), read apart and not older than 15 seconds.
+    /// </summary>
+    public SpotBooks Books { get; init; } = SpotBooks.None;
+}
+
+/// <summary>
+///     The spreads of the books of the spot and of the contract as fractions of the mid, the sums of their bids and asks no
+///     farther than 1 % from the mid in USDT, and the reach of a book — a fraction of the mid — that does not reach 1 % on a
+///     side, its depth null then. A book that did not come has all three null.
+/// </summary>
+public sealed record SpotBooks(decimal? SpotSpread, decimal? SpotDepth, decimal? SpotReach, decimal? ContractSpread, decimal? ContractDepth, decimal? ContractReach)
+{
+    /// <summary>
+    ///     No book.
+    /// </summary>
+    public static readonly SpotBooks None = new SpotBooks(null, null, null, null, null, null);
+
+    /// <summary>
+    ///     Whether a book was not read for a failure or for the time of its step: such an answer is kept briefly.
+    /// </summary>
+    public bool Failed { get; init; }
 }
 
 /// <summary>

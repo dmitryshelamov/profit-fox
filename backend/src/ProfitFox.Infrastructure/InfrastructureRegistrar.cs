@@ -52,6 +52,7 @@ public static class InfrastructureRegistrar
         services.AddSingleton<PageReads>();
         services.AddSingleton<ChartPairs>();
         services.AddSingleton<AnswerMemory>();
+        services.AddSingleton<PairBookReads>();
 
         MarketDataRegistrar.Configure(configuration, services);
 

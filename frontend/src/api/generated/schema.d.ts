@@ -596,6 +596,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/order-book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairOrderBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/order-book/walls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairBookWalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/order-book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartOrderBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/walls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartWalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/pairs/{symbol}/chart/book-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartBookMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1409,6 +1489,100 @@ export interface components {
             version: number | string;
             kind: string;
         };
+        BookBandResponse: {
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            bid: null | number | string;
+            /** Format: double */
+            ask: null | number | string;
+            /** Format: double */
+            reach: null | number | string;
+        };
+        BookCandleResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: double */
+            spread: null | number | string;
+            /** Format: double */
+            buySlippage: null | number | string;
+            /** Format: double */
+            sellSlippage: null | number | string;
+            /** Format: double */
+            bidReach: null | number | string;
+            /** Format: double */
+            askReach: null | number | string;
+            bands: components["schemas"]["BookDepthResponse"][];
+        };
+        BookDepthResponse: {
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            bid: null | number | string;
+            /** Format: double */
+            ask: null | number | string;
+        };
+        BookStepResponse: {
+            /** Format: int32 */
+            multiplier: number | string;
+            /** Format: double */
+            size: number | string;
+        };
+        BookTilesResponse: {
+            /** Format: int32 */
+            bidShare: null | number | string;
+            /** Format: int32 */
+            askShare: null | number | string;
+            /** Format: double */
+            bidSum: number | string;
+            /** Format: double */
+            askSum: number | string;
+            nearestAsk: null | components["schemas"]["BookWallResponse"];
+            nearestBid: null | components["schemas"]["BookWallResponse"];
+            largest: null | components["schemas"]["BookWallResponse"];
+            /** Format: int32 */
+            open: number | string;
+            /** Format: int32 */
+            placedLastHour: null | number | string;
+            /** Format: int32 */
+            cancelledLastHour: null | number | string;
+        };
+        BookWallResponse: {
+            side: string;
+            /** Format: double */
+            price: number | string;
+            /** Format: int64 */
+            startedAt: number | string;
+            /** Format: int64 */
+            endedAt: null | number | string;
+            status: string;
+            /** Format: double */
+            placed: number | string;
+            /** Format: double */
+            remaining: number | string;
+            /** Format: double */
+            filled: number | string;
+            /** Format: double */
+            cancelled: number | string;
+            /** Format: int32 */
+            fills: number | string;
+            /** Format: double */
+            size: number | string;
+            /** Format: double */
+            placedUsd: number | string;
+            /** Format: double */
+            remainingUsd: number | string;
+            /** Format: double */
+            filledUsd: number | string;
+            /** Format: double */
+            cancelledUsd: number | string;
+            /** Format: double */
+            distance: null | number | string;
+            /** Format: int64 */
+            seconds: number | string;
+        };
         CandidateAttemptResponse: {
             /** Format: uuid */
             id: string;
@@ -1650,6 +1824,13 @@ export interface components {
             time: number | string;
             /** Format: double */
             value: number | string;
+        };
+        ChartWallResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int64 */
+            until: null | number | string;
+            wall: components["schemas"]["BookWallResponse"];
         };
         CoinInterestResponse: {
             symbol: string;
@@ -2160,6 +2341,16 @@ export interface components {
             /** Format: int64 */
             until: null | number | string;
         };
+        MapColumnResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int32 */
+            bidFrom: number | string;
+            bids: (number | string)[];
+            /** Format: int32 */
+            askFrom: number | string;
+            asks: (number | string)[];
+        };
         MarketPageResponse: {
             items: components["schemas"]["MarketPairResponse"][];
             /** Format: int32 */
@@ -2225,6 +2416,25 @@ export interface components {
             /** Format: double */
             y: number | string;
         };
+        PairBookWallsResponse: {
+            symbol: string;
+            /** Format: int32 */
+            pageSize: number | string;
+            next: null | string;
+            items: components["schemas"]["BookWallResponse"][];
+            /** Format: int32 */
+            lastDay: number | string;
+            lastDayMore: boolean;
+        };
+        PairChartBookMapResponse: {
+            symbol: string;
+            timeframe: string;
+            /** Format: double */
+            step: number | string;
+            /** Format: int32 */
+            keptDays: number | string;
+            columns: components["schemas"]["MapColumnResponse"][];
+        };
         PairChartFundingRateResponse: {
             symbol: string;
             timeframe: string;
@@ -2244,6 +2454,11 @@ export interface components {
             loading: boolean;
             points: components["schemas"]["ChartPoint"][];
         };
+        PairChartOrderBookResponse: {
+            symbol: string;
+            timeframe: string;
+            candles: components["schemas"]["BookCandleResponse"][];
+        };
         PairChartResponse: {
             symbol: string;
             timeframe: string;
@@ -2251,6 +2466,13 @@ export interface components {
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
             historyEnd: boolean;
+        };
+        PairChartWallsResponse: {
+            symbol: string;
+            timeframe: string;
+            /** Format: double */
+            wallThreshold: null | number | string;
+            walls: components["schemas"]["ChartWallResponse"][];
         };
         PairFundingPaymentsResponse: {
             symbol: string;
@@ -2313,6 +2535,29 @@ export interface components {
             loading: boolean;
             openInterest: components["schemas"]["InterestCandle"][];
         };
+        PairOrderBookResponse: {
+            symbol: string;
+            /** Format: int64 */
+            time: null | number | string;
+            /** Format: double */
+            mid: null | number | string;
+            /** Format: double */
+            spread: null | number | string;
+            /** Format: double */
+            bidReach: null | number | string;
+            /** Format: double */
+            askReach: null | number | string;
+            bands: components["schemas"]["BookBandResponse"][];
+            /** Format: double */
+            wallThreshold: null | number | string;
+            steps: components["schemas"]["BookStepResponse"][];
+            /** Format: int32 */
+            step: number | string;
+            tiles: null | components["schemas"]["BookTilesResponse"];
+            /** Format: double */
+            gap: null | number | string;
+            walls: components["schemas"]["BookWallResponse"][];
+        };
         PairSpotResponse: {
             symbol: string;
             loading: boolean;
@@ -2328,6 +2573,18 @@ export interface components {
             periods: components["schemas"]["SpotPeriodResponse"][];
             interest: components["schemas"]["CoinInterestResponse"][];
             coin: null | string;
+            /** Format: double */
+            spotSpread: null | number | string;
+            /** Format: double */
+            spotDepth: null | number | string;
+            /** Format: double */
+            spotReach: null | number | string;
+            /** Format: double */
+            contractSpread: null | number | string;
+            /** Format: double */
+            contractDepth: null | number | string;
+            /** Format: double */
+            contractReach: null | number | string;
         };
         PairWindowResponse: {
             /** Format: int32 */
@@ -5150,6 +5407,294 @@ export interface operations {
                     "text/plain": components["schemas"]["PairChartLiquidationsResponse"];
                     "application/json": components["schemas"]["PairChartLiquidationsResponse"];
                     "text/json": components["schemas"]["PairChartLiquidationsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairOrderBook: {
+        parameters: {
+            query?: {
+                step?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairOrderBookResponse"];
+                    "application/json": components["schemas"]["PairOrderBookResponse"];
+                    "text/json": components["schemas"]["PairOrderBookResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairBookWalls: {
+        parameters: {
+            query?: {
+                step?: number | string;
+                after?: string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairBookWallsResponse"];
+                    "application/json": components["schemas"]["PairBookWallsResponse"];
+                    "text/json": components["schemas"]["PairBookWallsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartOrderBook: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartOrderBookResponse"];
+                    "application/json": components["schemas"]["PairChartOrderBookResponse"];
+                    "text/json": components["schemas"]["PairChartOrderBookResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartWalls: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartWallsResponse"];
+                    "application/json": components["schemas"]["PairChartWallsResponse"];
+                    "text/json": components["schemas"]["PairChartWallsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartBookMap: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartBookMapResponse"];
+                    "application/json": components["schemas"]["PairChartBookMapResponse"];
+                    "text/json": components["schemas"]["PairChartBookMapResponse"];
                 };
             };
             /** @description Not Found */

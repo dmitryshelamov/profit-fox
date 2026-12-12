@@ -25,6 +25,27 @@ export function ParamField({
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
 
+  // A choice, as the band of a panel of the book (change add-pair-order-book): a list of its values.
+  if (param.choices !== undefined) {
+    return (
+      <span className="flex items-center gap-1.5 text-[11px] text-muted">
+        {param.label}
+        <select
+          aria-label={param.label}
+          value={String(value)}
+          onChange={(event) => onSave(Number(event.target.value))}
+          className="h-6 rounded border border-line bg-panel-2 px-1.5 font-mono text-[12px] text-text outline-none focus:border-accent"
+        >
+          {param.choices.map((choice) => (
+            <option key={choice} value={String(choice)}>
+              {param.format?.(choice) ?? String(choice)}
+            </option>
+          ))}
+        </select>
+      </span>
+    );
+  }
+
   const commit = () => {
     const next = Number(draft.trim().replace(',', '.'));
     if (draft.trim() === '' || !fits(param, next)) {

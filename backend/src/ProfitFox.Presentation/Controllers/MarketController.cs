@@ -322,6 +322,105 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     }
 
     /// <summary>
+    ///     The order book of the pair for the tab «Стакан» (change add-pair-order-book, spec pair-order-book «Стакан в ответе
+    ///     API»): the book now with four bands and the reach of the book, the threshold of a wall and its four steps, the tiles
+    ///     and the open walls not smaller than <paramref name="step" />. The book is kept 3 seconds; a share of MOEX and a pair
+    ///     outside the set are 404.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="step">The multiplier of the threshold of the smallest wall: 1, 2, 5 or 10; 1 otherwise.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/order-book", Name = "GetPairOrderBook")]
+    [ProducesResponseType<PairOrderBookResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairOrderBookResponse>> OrderBook(string symbol, [FromQuery] int? step, CancellationToken cancellation)
+    {
+        return await Read<PairOrderBookResponse>(async () => await sender.Send(new GetPairOrderBookQuery(symbol, step), cancellation) is { } book ? MarketResponses.Of(symbol, book) : null, symbol);
+    }
+
+    /// <summary>
+    ///     A page of the history of walls of the pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
+    ///     История»»): the walls of 90 days not smaller than <paramref name="step" />, from the latest start back, 50 a page,
+    ///     and how many stood in the last 24 hours. A page goes on from the cursor of the page before (second review,
+    ///     finding J). A share of MOEX and a pair outside the set are 404; a cursor that is not one is 422.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="step">The multiplier of the threshold of the smallest wall: 1, 2, 5 or 10; 1 otherwise.</param>
+    /// <param name="after">The cursor of the page before, <c>next</c> of its answer; the first page without it.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/order-book/walls", Name = "GetPairBookWalls")]
+    [ProducesResponseType<PairBookWallsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairBookWallsResponse>> BookWalls(string symbol, [FromQuery] int? step, [FromQuery] string? after, CancellationToken cancellation)
+    {
+        return await Read<PairBookWallsResponse>(async () => await sender.Send(new GetPairBookWallsQuery(symbol, step, after), cancellation) is { } walls ? MarketResponses.Of(symbol, walls) : null, symbol);
+    }
+
+    /// <summary>
+    ///     The book of the page of the chart with the same <paramref name="before" /> (change add-pair-order-book, spec
+    ///     pair-indicators «Панели глубины и перевеса стакана», «Панели спреда и проскальзывания»): the minutes of the book of
+    ///     every candle of the page with minutes; the first page has the current candle too. A share has none.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/order-book", Name = "GetPairChartOrderBook")]
+    [ProducesResponseType<PairChartOrderBookResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartOrderBookResponse>> ChartOrderBook(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Read<PairChartOrderBookResponse>(async () => await sender.Send(new GetPairChartOrderBookQuery(symbol, timeframe, end), cancellation) is { } book ? MarketResponses.Of(symbol, book) : null, symbol);
+    }
+
+    /// <summary>
+    ///     The walls of the page of the chart with the same <paramref name="before" /> (change add-pair-order-book, spec
+    ///     pair-indicators «Стены стакана на графике»): the open walls not smaller than the threshold of the pair and the
+    ///     ended ones that stood half a candle and 5 minutes at least, from the candle of their start to that of their end,
+    ///     the 300 largest; the first page has the open walls of the book now too. A share has none.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/walls", Name = "GetPairChartWalls")]
+    [ProducesResponseType<PairChartWallsResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartWallsResponse>> ChartWalls(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Read<PairChartWallsResponse>(async () => await sender.Send(new GetPairChartWallsQuery(symbol, timeframe, end), cancellation) is { } walls ? MarketResponses.Of(symbol, walls) : null, symbol);
+    }
+
+    /// <summary>
+    ///     The map of the book of the page of the chart with the same <paramref name="before" /> (change add-pair-order-book,
+    ///     spec pair-indicators «Карта стакана на графике»): a column a closed candle, as far back as the service keeps them;
+    ///     the answer is compressed. A share has none.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/book-map", Name = "GetPairChartBookMap")]
+    [ProducesResponseType<PairChartBookMapResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartBookMapResponse>> ChartBookMap(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Read<PairChartBookMapResponse>(async () => await sender.Send(new GetPairChartBookMapQuery(symbol, timeframe, end), cancellation) is { } map ? MarketResponses.Of(symbol, map) : null, symbol);
+    }
+
+    /// <summary>
     ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
     ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
     ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.

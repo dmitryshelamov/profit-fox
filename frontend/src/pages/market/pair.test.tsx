@@ -724,12 +724,20 @@ describe('the row of the controls of the chart', () => {
 
 // Change redesign-pair-page, task 1.1: spec pair-page-layout «Вкладки страницы пары», «Вкладка в адресе».
 describe('the tabs of the page of a pair', () => {
-  it('has «Идеи», «Окна», «Ликвидации», «Фандинг» and «Спот и монета», in this order', async () => {
+  // Change add-pair-order-book: «Стакан» stands between «Ликвидации» and «Фандинг» (spec «Вкладки страницы пары», MODIFIED).
+  it('has «Идеи», «Окна», «Ликвидации», «Стакан», «Фандинг» and «Спот и монета», in this order', async () => {
     routes();
     renderApp('/market/SOLUSDT');
 
     await screen.findByRole('tablist', { name: 'Вкладки пары' });
-    expect(tabNames()).toEqual(['Идеи', 'Окна', 'Ликвидации', 'Фандинг', 'Спот и монета']);
+    expect(tabNames()).toEqual([
+      'Идеи',
+      'Окна',
+      'Ликвидации',
+      'Стакан',
+      'Фандинг',
+      'Спот и монета',
+    ]);
   });
 
   // Scenario «Вкладка по умолчанию».

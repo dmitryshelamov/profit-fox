@@ -41,6 +41,10 @@ public class Program
                 options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             });
 
+        // The map of the book of a page of the chart is compressed (change add-pair-order-book, design.md, decision 8): up to
+        // 500 columns of a few hundred rows.
+        builder.Services.AddResponseCompression(options => options.EnableForHttps = true);
+
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         builder.Services.AddOpenApi();
 
@@ -67,6 +71,9 @@ public class Program
             app.UseRouting();
         }
 
+        app.UseWhen(
+            context => context.Request.Path.Value?.EndsWith("/chart/book-map", StringComparison.Ordinal) == true,
+            branch => branch.UseResponseCompression());
         app.MapControllers();
         app.MapHealthChecks("/health");
         if (hasFrontend)

@@ -134,7 +134,11 @@ function countOf(
   place: 'chart' | 'panel',
   from: readonly IndicatorEntry[],
 ) {
-  return set.filter((item) => entryOf(item.id, from)?.place === place).length;
+  // The pictures of the book are not lines (spec pair-indicators «Пункты стакана в каталоге»).
+  return set.filter((item) => {
+    const entry = entryOf(item.id, from);
+    return entry?.place === place && entry.picture !== true;
+  }).length;
 }
 
 /**
@@ -165,7 +169,11 @@ export function addIndicator(
     return { refused: 'panels' };
   }
 
-  if (entry.place === 'chart' && countOf(set, 'chart', from) >= lineLimit) {
+  if (
+    entry.place === 'chart' &&
+    entry.picture !== true &&
+    countOf(set, 'chart', from) >= lineLimit
+  ) {
     return { refused: 'lines' };
   }
 
@@ -209,7 +217,12 @@ const plain = (...ids: string[]) => ids.map((id) => ({ id }));
 
 /** The templates (spec pair-indicators «Шаблоны»). */
 export const templates: readonly Template[] = [
-  { id: 'flow', name: 'Поток заявок', items: plain('volume', 'delta', 'cvd', 'interest') },
+  // Change add-pair-order-book (mockup 40): the map of the book first.
+  {
+    id: 'flow',
+    name: 'Поток заявок',
+    items: plain('book-map', 'volume', 'delta', 'cvd', 'interest'),
+  },
   {
     id: 'hunt',
     name: 'Охота за ликвидациями',

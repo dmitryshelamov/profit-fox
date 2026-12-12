@@ -8,6 +8,7 @@ import {
   getPairIndicators,
   getPairLiquidations,
   getPairLongShort,
+  getPairOrderBook,
   type MarketPair,
   type PairIndicators,
   type PairLiquidations as PairLiquidationsAnswer,
@@ -15,17 +16,21 @@ import {
   pairPumps,
   pairPumpsKey,
 } from '@/api/market';
+import { readStored, writeStored } from '@/preview/stored';
 import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
-import { removeIndicator, shownOn } from './indicators/catalog';
+import { addIndicator, removeIndicator, shownOn } from './indicators/catalog';
 import { applyTemplate } from './indicators/catalog';
 import { Catalog } from './indicators/IndicatorCatalog';
+import { entryOf } from './indicators/registry';
 import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
 import { NoData } from './pair/NoData';
+import { OnChartRow } from './pair/OnChartRow';
+import { bookRefreshMs, PairBook } from './pair/PairBook';
 import { PairColumn } from './pair/PairColumn';
 import { PairFunding } from './pair/PairFunding';
 import { PairHeader } from './pair/PairHeader';
@@ -34,10 +39,14 @@ import { PairLiquidations } from './pair/PairLiquidations';
 import { PairSpot } from './pair/PairSpot';
 import { PairWindows } from './pair/PairWindows';
 import { type PairSearch, type PairTab, pairTabs } from './pair/search';
+import { keptDaysOf, useChartBookMap } from './pair/useChartBookMap';
 import { useChartFundingRate } from './pair/useChartFundingRate';
 import { useChartHistory } from './pair/useChartHistory';
 import { useChartLiquidations } from './pair/useChartLiquidations';
 import { useChartLongShort } from './pair/useChartLongShort';
+import { bookPanelIds, useChartOrderBook } from './pair/useChartOrderBook';
+import { useChartWalls } from './pair/useChartWalls';
+import { hiddenCancelledKey } from './pair/wallSegments';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
 
@@ -112,6 +121,17 @@ export function PairPage({
     refetchInterval: marketRefreshMs,
   });
   const indicators = indicatorsRead.isError ? undefined : indicatorsRead.data;
+  // The smallest wall chosen on «Стакан» (change add-pair-order-book, reviews of groups 1–2 and 3–7): kept here, above
+  // the key of the body, so that it holds while the tab is open and the timeframe of the chart changes; it goes back to
+  // the first step when another tab is open — by a click or by the address — and on another pair (design.md).
+  const [stepOf, setStepOf] = useState({ symbol, step: 1 });
+  const chosenStep = stepOf.symbol === symbol && shown === 'book' ? stepOf.step : 1;
+  const setChosenStep = (step: number) => setStepOf({ symbol, step });
+  useEffect(() => {
+    if (shown !== 'book' || stepOf.symbol !== symbol) {
+      setStepOf((old) => (old.step === 1 && old.symbol === symbol ? old : { symbol, step: 1 }));
+    }
+  }, [shown, symbol, stepOf.symbol]);
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {
@@ -175,6 +195,8 @@ export function PairPage({
         tabs={tabs}
         tab={shown}
         tradingOpen={pair.data?.trading?.open !== false}
+        chosenStep={chosenStep}
+        onChosenStep={setChosenStep}
         symbol={symbol}
         timeframe={timeframe}
         idea={idea ?? null}
@@ -202,6 +224,8 @@ function PairBody({
   tabs,
   tab,
   tradingOpen,
+  chosenStep,
+  onChosenStep: setChosenStep,
   symbol,
   timeframe,
   idea,
@@ -225,6 +249,9 @@ function PairBody({
   readonly tabs: readonly { value: PairTab; label: string }[];
   readonly tab: PairTab;
   readonly tradingOpen: boolean;
+  /** The multiplier of the smallest wall chosen on «Стакан», and how it changes (change add-pair-order-book). */
+  readonly chosenStep: number;
+  readonly onChosenStep: (step: number) => void;
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea: string | null;
@@ -302,6 +329,86 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && indicators.some((item) => item.id === 'funding-rate'),
   });
+  // The book of the candles of the chart, read only while one of its four panels is on (change add-pair-order-book).
+  const chartOrderBook = useChartOrderBook({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => bookPanelIds.includes(item.id)),
+  });
+  // The book of the pair now (change add-pair-order-book, design.md, decision 5): one read for the tab and the column,
+  // every 5 seconds while «Стакан» is open and every 15 seconds while it is not; the smallest wall chosen holds while the
+  // tab is open. A failure shows nothing of before (spec pair-page-layout «Сбой одного источника»). A share has no book.
+  const bookStep = tab === 'book' ? chosenStep : 1;
+  const bookRead = useQuery({
+    queryKey: ['pair-order-book', symbol, bookStep],
+    queryFn: () => getPairOrderBook(symbol, bookStep),
+    enabled: known && !share,
+    refetchInterval: tab === 'book' ? bookRefreshMs : marketRefreshMs,
+    placeholderData: keepPreviousData,
+  });
+  const book = bookRead.isError ? undefined : bookRead.data;
+  // The walls of «Ключевые уровни» are those of the threshold (spec pair-summary «Стены в ключевых уровнях»): the read of
+  // the tab serves them at the first step; while the tab shows a larger one, the first step is read on its own with the
+  // header.
+  const levelsRead = useQuery({
+    queryKey: ['pair-order-book', symbol, 1],
+    queryFn: () => getPairOrderBook(symbol, 1),
+    enabled: known && !share && bookStep !== 1,
+    refetchInterval: marketRefreshMs,
+  });
+  const levelsBook = bookStep === 1 ? book : levelsRead.isError ? undefined : levelsRead.data;
+  // The walls and the map of the book on the chart (change add-pair-order-book, spec pair-indicators «Ряд «На
+  // графике»»): an item of the set each, put on and off by the row over the chart and by the buttons of the tab; the
+  // cancelled walls hidden or shown by a choice kept in the browser.
+  const wallsOn = indicators.some((item) => item.id === 'walls');
+  const mapOn = indicators.some((item) => item.id === 'book-map');
+  const mapReady = entryOf('book-map')?.later === undefined;
+  const togglePicture = (id: string) => {
+    const on = set.find((item) => item.id === id);
+    if (on !== undefined) {
+      setSet(removeIndicator(set, on.key));
+      return;
+    }
+
+    const added = addIndicator(set, id);
+    if ('set' in added) {
+      setSet(added.set);
+    }
+  };
+  const [hideCancelled, setHideCancelled] = useState(() => readStored(hiddenCancelledKey, false));
+  const chartWalls = useChartWalls({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && wallsOn,
+  });
+  const chartBookMap = useChartBookMap({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && mapOn,
+  });
+  const bookMap = useMemo(
+    () => ({
+      step: 0.001,
+      keptDays: keptDaysOf(timeframe),
+      timeframe,
+      columns: chartBookMap.columns,
+    }),
+    // Made again with the candles too: the map says how long it is kept by the candles it is given.
+    [timeframe, chartBookMap.columns, candles],
+  );
+  const threshold = levelsBook?.wallThreshold ?? null;
+  const walls = useMemo(
+    () => ({
+      threshold: threshold === null ? null : Number(threshold),
+      items: chartWalls.walls,
+      hideCancelled,
+    }),
+    // Made again with the candles too: the drawing of the walls places their prices by the candles it is given.
+    [threshold, chartWalls.walls, hideCancelled, candles],
+  );
 
   return (
     <>
@@ -316,7 +423,8 @@ function PairBody({
           share={share}
           closed={closed}
           live={live}
-          count={indicators.length}
+          // The pictures of the book are toggled in the row «На графике», not counted (change add-pair-order-book).
+          count={indicators.filter((item) => entryOf(item.id)?.picture !== true).length}
           onIndicators={() => setCatalog(true)}
           onTemplate={(id) => setSet(applyTemplate(id))}
           onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
@@ -343,6 +451,26 @@ function PairBody({
           }}
           liquidations={chartLiquidations}
           fundingRate={chartFundingRate}
+          orderBook={chartOrderBook}
+          walls={walls}
+          bookMap={bookMap}
+          symbol={symbol}
+          above={
+            !share && (wallsOn || mapOn) ? (
+              <OnChartRow
+                walls={wallsOn}
+                hideCancelled={hideCancelled}
+                map={mapOn}
+                mapReady={mapReady}
+                onWalls={() => togglePicture('walls')}
+                onHideCancelled={() => {
+                  writeStored(hiddenCancelledKey, !hideCancelled);
+                  setHideCancelled(!hideCancelled);
+                }}
+                onMap={() => togglePicture('book-map')}
+              />
+            ) : undefined
+          }
           marks={marks}
           lines={lines}
           idea={idea}
@@ -356,6 +484,7 @@ function PairBody({
           longShort={longShort}
           liquidations={liquidations}
           indicators={indicatorsNow}
+          book={share ? undefined : levelsBook}
           className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
         />
       </div>
@@ -376,7 +505,13 @@ function PairBody({
               ? { count: Number(ideasState.ideas.data.total) }
               : {}),
           }))}
-          onChange={(next) => onSearch({ tab: next === 'ideas' ? undefined : next })}
+          onChange={(next) => {
+            if (next !== 'book') {
+              setChosenStep(1);
+            }
+
+            onSearch({ tab: next === 'ideas' ? undefined : next });
+          }}
         />
         <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
           {tab === 'ideas' ? (
@@ -395,6 +530,21 @@ function PairBody({
             )
           ) : tab === 'liquidations' && !share ? (
             <PairLiquidations liquidations={liquidations} />
+          ) : tab === 'book' && !share ? (
+            <PairBook
+              pictures={{
+                walls: wallsOn,
+                map: mapOn,
+                mapReady,
+                onWalls: () => togglePicture('walls'),
+                onMap: () => togglePicture('book-map'),
+              }}
+              symbol={symbol}
+              step={bookStep}
+              book={book}
+              failed={bookRead.isError}
+              onStep={setChosenStep}
+            />
           ) : tab === 'funding' && !share ? (
             // Its requests go only while it is open (design.md, decision 11).
             <PairFunding symbol={symbol} />
