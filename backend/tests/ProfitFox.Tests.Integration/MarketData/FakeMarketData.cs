@@ -62,6 +62,11 @@ public sealed class FakeMarketData
     public Dictionary<string, List<FakeWall>> Walls { get; } = [];
 
     /// <summary>
+    ///     The stored minutes of the book of each instrument (change add-pair-order-book, task 5.1).
+    /// </summary>
+    public Dictionary<string, List<FakeBookMinute>> BookMinutes { get; } = [];
+
+    /// <summary>
     ///     The most walls an answer of the history gives; 1000 as the service.
     /// </summary>
     public int WallsPerPage { get; set; } = 1000;

@@ -22,6 +22,20 @@ public sealed record FakeWall(
     int Fills = 0);
 
 /// <summary>
+///     A minute of the book the fake market-data service keeps (change add-pair-order-book, task 5.1): its samples, spread,
+///     slippages and reaches, and the depth of its bands by percent, the bids and the asks.
+/// </summary>
+public sealed record FakeBookMinute(
+    DateTimeOffset Time,
+    int Samples = 60,
+    decimal? Spread = 0.0001m,
+    decimal? BuySlippage = null,
+    decimal? SellSlippage = null,
+    decimal? BidReach = null,
+    decimal? AskReach = null,
+    IReadOnlyDictionary<decimal, (decimal? Bid, decimal? Ask)>? Bands = null);
+
+/// <summary>
 ///     The reads of the order book of the fake market-data service, as the real one answers them since its change
 ///     add-order-book (live contract checked on 2026-12-12, change add-pair-order-book, task 1.3): the book now from
 ///     <see cref="FakeMarketData.OrderBooks" /> as it is written there, the history of walls from
@@ -98,6 +112,72 @@ public static class FakeOrderBook
                 fills = wall.Fills
             }),
             next = skip + page.Count < walls.Count ? $"c:{skip + page.Count}" : null
+        });
+    }
+
+    /// <summary>
+    ///     The minutes of the book of <c>[from, to)</c>, or with <c>interval</c> one row an interval with a minute, its values
+    ///     the means of its minutes weighted by their samples; at most 1000 rows and <c>continueFrom</c> the start of the
+    ///     first left out, as the service answers.
+    /// </summary>
+    public static IResult Minutes(FakeMarketData data, HttpRequest request, string id)
+    {
+        string? interval = request.Query["interval"];
+        Record(data, request, $"order-book/minutes {id} {interval}");
+        if (data.OrderBookFailure is { } failure)
+        {
+            return Results.Problem("the fake service failed", statusCode: failure);
+        }
+
+        TimeSpan step = interval switch
+        {
+            null or "" => TimeSpan.FromMinutes(1),
+            "5m" => TimeSpan.FromMinutes(5),
+            "15m" => TimeSpan.FromMinutes(15),
+            "1h" => TimeSpan.FromHours(1),
+            "4h" => TimeSpan.FromHours(4),
+            "1d" => TimeSpan.FromDays(1),
+            _ => TimeSpan.Zero
+        };
+        if (step == TimeSpan.Zero || Moment(request.Query["from"]) is not { } from || Moment(request.Query["to"]) is not { } to || from >= to)
+        {
+            return Results.Json(new { error = "a known interval, from and to are required" }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        List<IGrouping<DateTimeOffset, FakeBookMinute>> rows =
+        [
+            .. (data.BookMinutes.TryGetValue(id, out List<FakeBookMinute>? minutes) ? minutes : [])
+                .Where(minute => minute.Time >= from && minute.Time < to)
+                .GroupBy(minute => new DateTimeOffset(minute.Time.UtcTicks - (minute.Time.UtcTicks % step.Ticks), TimeSpan.Zero))
+                .OrderBy(row => row.Key)
+        ];
+        decimal? Mean(IGrouping<DateTimeOffset, FakeBookMinute> row, Func<FakeBookMinute, decimal?> value)
+        {
+            List<FakeBookMinute> told = [.. row.Where(minute => value(minute) is not null)];
+            int samples = told.Sum(minute => minute.Samples);
+            return samples == 0 ? null : told.Sum(minute => value(minute)!.Value * minute.Samples) / samples;
+        }
+
+        decimal[] percents = [0.25m, 0.5m, 1m, 2m, 5m];
+        return Results.Json(new
+        {
+            minutes = rows.Take(1000).Select(row => new
+            {
+                time = Text(row.Key),
+                samples = row.Sum(minute => minute.Samples),
+                spread = Mean(row, minute => minute.Spread),
+                buySlippage = Mean(row, minute => minute.BuySlippage),
+                sellSlippage = Mean(row, minute => minute.SellSlippage),
+                bidReach = Mean(row, minute => minute.BidReach),
+                askReach = Mean(row, minute => minute.AskReach),
+                bands = percents.Select(percent => new
+                {
+                    percent,
+                    bid = Mean(row, minute => minute.Bands?.GetValueOrDefault(percent).Bid),
+                    ask = Mean(row, minute => minute.Bands?.GetValueOrDefault(percent).Ask)
+                })
+            }),
+            continueFrom = rows.Count > 1000 ? Text(rows[1000].Key) : null
         });
     }
 
