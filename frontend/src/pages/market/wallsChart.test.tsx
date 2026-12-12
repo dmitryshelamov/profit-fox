@@ -13,6 +13,7 @@ import { bookNow, endedWall, orderBookOf, wall, wallsPageOf } from '@/test/order
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
+import { momentText } from './format';
 import { addIndicator, type SetItem } from './indicators/catalog';
 import { WallCard } from './pair/WallCard';
 import {
@@ -352,8 +353,26 @@ describe('the buttons «На графике» of the tab «Стакан»', () =
   });
 });
 
-// Spec pair-indicators «Карточка стены».
+// Spec pair-indicators «Карточка стены»; its layout after the owner's word «Да, делать» 2026-12-13.
 describe('the card of a wall', () => {
+  const card = () => screen.getByRole('dialog', { name: 'Стена' });
+  /** The rows of the shares: the name, the dollars and the share of what was placed. */
+  const shareRows = () =>
+    within(card())
+      .getAllByRole('row')
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+  /** The widths of the three parts of the bar, in percents of it. */
+  const barWidths = () => {
+    const bar = within(card()).getByRole('img', { name: 'Полоса стены' });
+    return ['remaining', 'filled', 'cancelled'].map((part) =>
+      parseFloat((bar.querySelector(`[data-part="${part}"]`) as HTMLElement).style.width),
+    );
+  };
+
   // Scenario «Открытая стена без сделок».
   it('tells an open ask without trades', () => {
     const item = wall('ask', 240, 800_000, 6, {
@@ -363,27 +382,34 @@ describe('the card of a wall', () => {
       remainingUsd: 3333 * 240,
     });
 
-    render(<WallCard symbol="SOLUSDT" wall={item} />);
+    render(<WallCard symbol="SOLUSDT" wall={item} digits={2} />);
 
-    const card = screen.getByRole('dialog', { name: 'Стена' });
-    [
-      'Bybit · бессрочный',
-      'SOLUSDT',
-      'стена продаж',
-      '240.00',
-      '+0.7 % от цены',
-      'Было 0.80 млн $ · 3 333 SOL',
-      'Осталось 0.80 млн $',
-      'Исполнено 0 $ · 0 сделок · 0 %',
-      'Снято 0 $ · 0 %',
-      'стоит 6 мин',
-    ].forEach((text) => expect(card).toHaveTextContent(text));
-    expect(within(card).getByLabelText('Статус')).toHaveTextContent('стоит');
+    expect(within(card()).getByText('Стена продаж')).toHaveClass('text-err');
+    expect(within(card()).getByLabelText('Цена стены')).toHaveTextContent(/^240\.00$/);
+    expect(card()).toHaveTextContent('+0.7 % от цены');
+    expect(within(card()).getByLabelText('Статус')).toHaveTextContent(/^стоит 6 мин$/);
+    expect(shareRows()).toEqual([
+      ['Осталось', '0.80 млн $', '100 %'],
+      ['Исполнено · 0 сделок', '0 $', '0 %'],
+      ['Снято', '0 $', '0 %'],
+    ]);
+    expect(barWidths()).toEqual([100, 0, 0]);
+    expect(card()).toHaveTextContent('Поставлено0.80 млн $ · 3 333 SOL');
+    expect(card()).toHaveTextContent(`Bybit · бессрочныйс ${momentText(item.startedAt)}`);
+    // The page is of one pair: the card does not repeat it; «Было» is «Поставлено» now.
+    expect(card()).not.toHaveTextContent('SOLUSDT');
+    expect(card()).not.toHaveTextContent('Было');
+  });
+
+  it('writes the side of a bid green', () => {
+    render(<WallCard symbol="SOLUSDT" wall={wall('bid', 231, 1_000_000)} digits={2} />);
+
+    expect(within(card()).getByText('Стена покупок')).toHaveClass('text-ok');
   });
 
   // Owner's word 2026-12-12 «Да, показывать»: an ended wall tells what remained of it, so was = remained + filled +
   // cancelled.
-  it('tells what remained of a cancelled wall', () => {
+  it('tells what remained of a cancelled wall, its share and its part of the bar', () => {
     const item = endedWall('ask', 240, 1_000_000, 60, 30, 'cancelled', {
       remaining: 500,
       remainingUsd: 120_000,
@@ -391,12 +417,99 @@ describe('the card of a wall', () => {
       cancelledUsd: 880_000,
     });
 
-    render(<WallCard symbol="SOLUSDT" wall={item} />);
+    render(<WallCard symbol="SOLUSDT" wall={item} digits={2} />);
 
-    const card = screen.getByRole('dialog', { name: 'Стена' });
-    ['Было 1.00 млн $', 'Осталось 0.12 млн $', 'Исполнено 0 $', 'Снято 0.88 млн $ · 88 %'].forEach(
-      (text) => expect(card).toHaveTextContent(text),
+    const status = within(card()).getByLabelText('Статус');
+    expect(status).toHaveTextContent(/^снята · простояла 30 мин$/);
+    expect(status).toHaveClass('text-warn');
+    expect(shareRows()).toEqual([
+      ['Осталось', '0.12 млн $', '12 %'],
+      ['Исполнено · 0 сделок', '0 $', '0 %'],
+      ['Снято', '0.88 млн $', '88 %'],
+    ]);
+    expect(barWidths()).toEqual([12, 0, 88]);
+    expect(card()).toHaveTextContent('Поставлено1.00 млн $');
+  });
+
+  it('splits the bar of a wall filled in part by its trades', () => {
+    const coins = 1_000_000 / 240;
+    const item = endedWall('bid', 240, 1_000_000, 60, 12, 'filled', {
+      filled: coins * 0.6,
+      filledUsd: 600_000,
+      cancelled: coins * 0.4,
+      cancelledUsd: 400_000,
+      fills: 123,
+    });
+
+    render(<WallCard symbol="SOLUSDT" wall={item} digits={2} />);
+
+    expect(within(card()).getByLabelText('Статус')).toHaveTextContent(
+      /^исполнена · простояла 12 мин$/,
     );
+    expect(shareRows()[1]).toEqual(['Исполнено · 123 сделки', '0.60 млн $', '60 %']);
+    expect(barWidths()).toEqual([0, 60, 40]);
+  });
+
+  // Scenario «Потерянная стена» in the card: the word, its tone and its hint stay.
+  it('keeps the hint of a lost wall on its status', () => {
+    render(
+      <WallCard
+        symbol="SOLUSDT"
+        wall={endedWall('ask', 240, 1_000_000, 60, 30, 'lost')}
+        digits={2}
+      />,
+    );
+
+    const status = within(card()).getByLabelText('Статус');
+    expect(status).toHaveTextContent(/^потеряна · простояла 30 мин$/);
+    expect(status).toHaveClass('text-faint');
+    expect(status).toHaveAttribute('title', 'сбор книги прерывался, конец стены не виден');
+  });
+
+  it('draws no bar for a wall placed at nothing', () => {
+    const item = wall('ask', 240, 0, 6, { placed: 0, remaining: 0 });
+
+    render(<WallCard symbol="SOLUSDT" wall={item} digits={2} />);
+
+    expect(within(card()).queryByRole('img', { name: 'Полоса стены' })).toBeNull();
+    expect(shareRows().map((row) => row[2])).toEqual(['0 %', '0 %', '0 %']);
+  });
+
+  // The service keeps remaining + filled + cancelled = placed; the bar holds should it not.
+  it('keeps the bar within its width when the parts are more than was placed', () => {
+    const item = wall('ask', 240, 1_000_000, 6, {
+      remaining: (1_000_000 / 240) * 1.5,
+      remainingUsd: 1_500_000,
+      cancelled: (1_000_000 / 240) * 0.5,
+      cancelledUsd: 500_000,
+    });
+
+    render(<WallCard symbol="SOLUSDT" wall={item} digits={2} />);
+
+    const widths = barWidths();
+    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 6);
+    expect(widths).toEqual([75, 0, 25]);
+  });
+
+  // Owner's report from the production (FIGHTUSDT at 0.031783): the card cut the price of a wall to 0.03.
+  it('writes the price of a wall of a cheap coin to its last digit', async () => {
+    const cheap = chartWall(wall('ask', 0.032712, 12_000, 34, { distance: 0.029 }), bookNow - hour);
+    putIndicators('walls');
+    routes({
+      'GET /api/market/pairs/SOLUSDT/chart/walls': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', wallThreshold: 10_000, walls: [cheap] }),
+    });
+    renderApp('/market/SOLUSDT?timeframe=1h');
+    await waitFor(() => expect(shownWalls()).toHaveLength(1));
+    const primitive = Object.values(drawn.primitives).find(
+      (item) => (item as { walls?: unknown }).walls !== undefined,
+    ) as WallSegmentsPrimitive;
+    vi.spyOn(primitive, 'at').mockReturnValue(cheap);
+
+    act(() => drawn.move?.({ point: { x: 100, y: 100 } }));
+
+    await waitFor(() => expect(card()).toHaveTextContent('0.032712'));
+    expect(within(card()).getByLabelText('Цена стены')).toHaveTextContent(/^0\.032712$/);
   });
 });
 

@@ -12,6 +12,8 @@ export const drawn = {
   setData: 0,
   /** The listener of the clicks; `hoveredObjectId` is the id of the marker under the pointer, as the library tells it. */
   click: null as ((param: { time?: number; hoveredObjectId?: unknown }) => void) | null,
+  /** The listener of the moves of the cursor: the card of a wall (change add-pair-order-book). */
+  move: null as ((param: { point?: { x: number; y: number } }) => void) | null,
   /** The data of every series by its type, the last given (change add-ideas-and-market). */
   series: {} as Record<string, unknown[]>,
   /** The bars given one at a time to a series of candles: the live candle. */
@@ -99,6 +101,7 @@ export function resetDrawn(): void {
     view: null,
     setData: 0,
     click: null,
+    move: null,
     series: {},
     updates: [],
     lines: [],
