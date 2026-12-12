@@ -364,3 +364,47 @@ describe('the words of the panels of the book with the live candle', () => {
     expect(bids?.map((point) => Number(point.time) * 1000)).toEqual([times[0], times[2]]);
   });
 });
+
+// Owner's decision 2026-12-12 («Да, держать минуту»): the first page of the book on 1d is kept a minute by the server, so
+// the page asks it again every minute, not every 5 seconds; the other timeframes as before.
+describe('the renewal of the first page of the book of the panels', () => {
+  const firstPages = (requests: readonly Request[]) =>
+    requests
+      .map((request) => new URL(request.url))
+      .filter(
+        (url) => url.pathname.endsWith('/chart/order-book') && !url.searchParams.has('before'),
+      ).length;
+
+  it('asks the first page of 1d again after a minute, not before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      putIndicators('book-depth');
+      const requests = routes();
+      renderApp('/market/SOLUSDT?timeframe=1d');
+      await waitFor(() => expect(firstPages(requests)).toBe(1));
+
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(firstPages(requests)).toBe(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await waitFor(() => expect(firstPages(requests)).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks the first page of 1h again after 5 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      putIndicators('book-depth');
+      const requests = routes();
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(firstPages(requests)).toBe(1));
+
+      await act(() => vi.advanceTimersByTimeAsync(5_100));
+      await waitFor(() => expect(firstPages(requests)).toBe(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
