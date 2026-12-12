@@ -342,6 +342,15 @@ public static class MarketResponses
             ]);
     }
 
+    public static PairChartWallsResponse Of(string symbol, PairChartWallsInternal walls)
+    {
+        return new PairChartWallsResponse(
+            symbol,
+            Timeframes.Name(walls.Timeframe),
+            (double?)walls.WallThreshold,
+            [.. walls.Walls.Select(wall => new ChartWallResponse(wall.From.ToUnixTimeMilliseconds(), wall.Until?.ToUnixTimeMilliseconds(), Of(wall.Row)!))]);
+    }
+
     public static BookWallResponse? Of(BookWallRow? row)
     {
         if (row is null)

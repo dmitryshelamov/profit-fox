@@ -122,3 +122,19 @@ public sealed record BookDepthResponse(
     double Percent,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Bid,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Ask);
+
+/// <summary>
+///     The walls of a page of the chart of a pair (change add-pair-order-book, spec pair-indicators «Стены стакана на
+///     графике»): the threshold of a wall of the pair in USDT, null without one, and the walls to draw, the 300 largest.
+/// </summary>
+public sealed record PairChartWallsResponse(
+    string Symbol,
+    string Timeframe,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? WallThreshold,
+    IReadOnlyList<ChartWallResponse> Walls);
+
+/// <summary>
+///     A wall on the chart: the open of the candle it started in and of the candle it ended in, in milliseconds, null while it
+///     stands, and the wall itself.
+/// </summary>
+public sealed record ChartWallResponse(long Time, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] long? Until, BookWallResponse Wall);

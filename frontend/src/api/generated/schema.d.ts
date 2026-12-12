@@ -644,6 +644,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/chart/walls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartWalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1793,6 +1809,13 @@ export interface components {
             /** Format: double */
             value: number | string;
         };
+        ChartWallResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int64 */
+            until: null | number | string;
+            wall: components["schemas"]["BookWallResponse"];
+        };
         CoinInterestResponse: {
             symbol: string;
             quote: string;
@@ -2410,6 +2433,13 @@ export interface components {
             candles: components["schemas"]["ChartCandle"][];
             funding: components["schemas"]["ChartPoint"][];
             historyEnd: boolean;
+        };
+        PairChartWallsResponse: {
+            symbol: string;
+            timeframe: string;
+            /** Format: double */
+            wallThreshold: null | number | string;
+            walls: components["schemas"]["ChartWallResponse"][];
         };
         PairFundingPaymentsResponse: {
             symbol: string;
@@ -5501,6 +5531,66 @@ export interface operations {
                     "text/plain": components["schemas"]["PairChartOrderBookResponse"];
                     "application/json": components["schemas"]["PairChartOrderBookResponse"];
                     "text/json": components["schemas"]["PairChartOrderBookResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartWalls: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartWallsResponse"];
+                    "application/json": components["schemas"]["PairChartWallsResponse"];
+                    "text/json": components["schemas"]["PairChartWallsResponse"];
                 };
             };
             /** @description Not Found */

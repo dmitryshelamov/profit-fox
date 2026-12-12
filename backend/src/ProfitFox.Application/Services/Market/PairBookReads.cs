@@ -38,8 +38,17 @@ public sealed class PairBookReads(IPairOrderBook book, TimeProvider time, Answer
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
     public Task<(IReadOnlyList<BookWall> Walls, bool More)> Walls(string instrumentId, string symbol, DateTimeOffset from, DateTimeOffset to, decimal? minTurnover, int most, CancellationToken cancellation)
     {
+        return Walls(instrumentId, symbol, from, to, minTurnover, null, most, cancellation);
+    }
+
+    /// <summary>
+    ///     As the other, the walls standing shorter than <paramref name="minSeconds" /> left out by the service.
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
+    public Task<(IReadOnlyList<BookWall> Walls, bool More)> Walls(string instrumentId, string symbol, DateTimeOffset from, DateTimeOffset to, decimal? minTurnover, int? minSeconds, int most, CancellationToken cancellation)
+    {
         return memory.Get(
-            $"order-book-walls:{instrumentId}:{from.ToUnixTimeSeconds()}:{to.ToUnixTimeSeconds()}:{minTurnover}:{most}",
+            $"order-book-walls:{instrumentId}:{from.ToUnixTimeSeconds()}:{to.ToUnixTimeSeconds()}:{minTurnover}:{minSeconds}:{most}",
             WallsKeep,
             () => Run(symbol, async steps =>
             {
@@ -47,7 +56,7 @@ public sealed class PairBookReads(IPairOrderBook book, TimeProvider time, Answer
                 string? cursor = null;
                 do
                 {
-                    BookWallPage page = await book.Walls(instrumentId, from, to, minTurnover, null, cursor, CancellationToken.None, steps);
+                    BookWallPage page = await book.Walls(instrumentId, from, to, minTurnover, minSeconds, cursor, CancellationToken.None, steps);
                     walls.AddRange(page.Walls);
                     cursor = page.Next;
                 }

@@ -110,7 +110,7 @@ public sealed class MarketChartWallsApiTests
 
         Assert.That(walls.Select(wall => wall.GetProperty("wall").GetProperty("price").GetDouble()), Is.EquivalentTo(new[] { 236d, 235d }), "0.72 million is under the threshold of 0.8124");
         Assert.That(walls.Select(wall => wall.GetProperty("until").ValueKind), Is.All.EqualTo(JsonValueKind.Null));
-        Assert.That(walls.Single(wall => wall.GetProperty("wall").GetProperty("price").GetDouble() == 236).GetProperty("time").GetInt64(), Is.EqualTo(Hour.ToUnixTimeMilliseconds()));
+        Assert.That(walls.Single(wall => wall.GetProperty("wall").GetProperty("price").GetDouble() == 236).GetProperty("time").GetInt64(), Is.EqualTo(Hour.AddHours(-1).ToUnixTimeMilliseconds()), "12:02 less 6 minutes is in the candle of 11:00");
     }
 
     // An open wall the history tells and the book now too is drawn once.
