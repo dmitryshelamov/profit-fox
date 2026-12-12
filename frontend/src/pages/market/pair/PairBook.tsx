@@ -11,6 +11,7 @@ import {
   sideWord,
   stepText,
 } from './bookFormat';
+import { BookWallViews } from './BookWallViews';
 
 /**
  * How often the page asks the book while «Стакан» is open (spec pair-order-book «Источник книги»); otherwise with the
@@ -240,10 +241,15 @@ function WallTable({
  * threshold of the pair is known only the depth is shown.
  */
 export function PairBook({
+  symbol,
+  step,
   book,
   failed,
   onStep,
 }: {
+  readonly symbol: string;
+  /** The multiplier of the step chosen. */
+  readonly step: number;
   /** The answer of the book of the step chosen, until it answers undefined. */
   readonly book: PairOrderBook | undefined;
   /** Whether the last read failed: nothing of before is shown. */
@@ -275,6 +281,7 @@ export function PairBook({
       ) : (
         <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-[400px_minmax(0,1fr)]">
           <WallTable book={book} digits={digits} onStep={onStep} />
+          <BookWallViews symbol={symbol} step={step} book={book} />
         </div>
       )}
     </div>

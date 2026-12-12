@@ -417,7 +417,13 @@ function PairBody({
           ) : tab === 'liquidations' && !share ? (
             <PairLiquidations liquidations={liquidations} />
           ) : tab === 'book' && !share ? (
-            <PairBook book={book} failed={bookRead.isError} onStep={setChosenStep} />
+            <PairBook
+              symbol={symbol}
+              step={bookStep}
+              book={book}
+              failed={bookRead.isError}
+              onStep={setChosenStep}
+            />
           ) : tab === 'funding' && !share ? (
             // Its requests go only while it is open (design.md, decision 11).
             <PairFunding symbol={symbol} />

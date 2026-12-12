@@ -48,6 +48,33 @@ export function ageText(seconds: number | string): string {
   return value < 86_400 ? `${Math.floor(value / 3600)} ч` : `${Math.floor(value / 86_400)} д`;
 }
 
+/**
+ * How long a wall stood (mockup 37, column «Простояла»): `48 мин`, `3 ч`, `2 ч 05 мин`, `1 д` — minutes under an hour,
+ * hours and minutes under a day, whole days past it.
+ */
+export function stoodText(seconds: number | string): string {
+  const value = Math.max(0, Number(seconds));
+  if (value < 3600 || value >= 86_400) {
+    return ageText(value);
+  }
+
+  const minutes = Math.floor((value % 3600) / 60);
+  const hours = `${Math.floor(value / 3600)} ч`;
+  return minutes === 0 ? hours : `${hours} ${String(minutes).padStart(2, '0')} мин`;
+}
+
+/** The words of the status of a wall (spec pair-order-book «Статус стены») and their tones. */
+export const wallStatusWords: Readonly<Record<string, readonly [string, string]>> = {
+  standing: ['стоит', 'text-muted'],
+  filled: ['исполнена', 'text-ok'],
+  cancelled: ['снята', 'text-warn'],
+  outOfView: ['ушла из стакана', 'text-faint'],
+  lost: ['потеряна', 'text-faint'],
+};
+
+/** The hint of a lost wall (scenario «Потерянная стена»). */
+export const lostHint = 'Потеряна: связь с биржей рвалась, конец стены не видели';
+
 /** The reach of the book, a fraction of the mid, as a percent with up to two decimals: `±0.21 %`, `±1.4 %`. */
 export function reachText(value: number | string): string {
   return `±${Number((Number(value) * 100).toFixed(2))} %`;

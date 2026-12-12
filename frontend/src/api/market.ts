@@ -20,6 +20,7 @@ export type PairIndicators = Schemas['PairIndicatorsResponse'];
 export type PairSpot = Schemas['PairSpotResponse'];
 export type PairOrderBook = Schemas['PairOrderBookResponse'];
 export type BookWall = Schemas['BookWallResponse'];
+export type PairBookWalls = Schemas['PairBookWallsResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
@@ -135,6 +136,23 @@ export async function getPairOrderBook(symbol: string, step: number): Promise<Pa
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/order-book', {
       params: { path: { symbol }, query: { step } },
+    }),
+  );
+}
+
+/**
+ * A page of the history of walls of a pair (change add-pair-order-book, spec pair-order-book «Таблица «Открытые /
+ * История»»): the walls of 90 days not smaller than the step of `step`, from the latest start back, 50 a page, and how many
+ * stood in the last 24 hours.
+ */
+export async function getPairBookWalls(
+  symbol: string,
+  step: number,
+  page: number,
+): Promise<PairBookWalls> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/order-book/walls', {
+      params: { path: { symbol }, query: { step, page } },
     }),
   );
 }
