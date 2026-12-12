@@ -7,7 +7,7 @@ import { drawn, nextFrame, resetDrawn, scrollChart } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { pair, share } from '@/test/market';
-import { bookNow, orderBookOf, wall } from '@/test/orderBook';
+import { bookNow, endedWall, orderBookOf, wall, wallsPageOf } from '@/test/orderBook';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -513,5 +513,217 @@ describe('the tab without a book', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Открытых стен' })).toBeNull();
     expect(screen.queryByRole('table', { name: 'Стены стакана' })).toBeNull();
+  });
+});
+
+/** The rows of the table «Открытые / История», each its cells. */
+function historyRows(): string[][] {
+  const table = screen.getByRole('table', { name: 'Открытые / История' });
+  return within(table)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent ?? ''),
+    );
+}
+
+/** Opens the view of the table named `name` («Открытые …» or «История …»). */
+async function openView(name: RegExp): Promise<void> {
+  const views = await screen.findByRole('group', { name: 'Вид стен' });
+  await userEvent.click(within(views).getByRole('button', { name }));
+}
+
+// Spec pair-order-book «Таблица «Открытые / История»», «Статус стены», «Вкладка без книги».
+describe('the table «Открытые / История»', () => {
+  // Scenario «Частично исполненная стена».
+  it('shows the open walls from the largest with what was placed, remains and was filled', async () => {
+    const partial = wall('bid', 233, 3_100_000, 26 * 60, {
+      placedUsd: 3_400_000,
+      remainingUsd: 3_100_000,
+      filledUsd: 300_000,
+      fills: 12,
+    });
+    routes(() => json(orderBookOf({ walls: [wall('ask', 240, 800_000), partial] })), {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () => json(wallsPageOf([])),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await screen.findByRole('table', { name: 'Открытые / История' });
+    const rows = historyRows();
+    expect(rows[0]).toEqual([
+      'покупка',
+      '233.00',
+      '-2.3 %',
+      '3.4 млн',
+      '3.1 млн',
+      '0.3 млн',
+      '1 д',
+      'стоит',
+    ]);
+    expect(rows[1]?.[0]).toBe('продажа');
+  });
+
+  it('writes the number of the open walls and of the walls of 24 hours on the switch', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(wallsPageOf([endedWall('ask', 239, 1_200_000, 60, 48, 'filled')], { lastDay: 402 })),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    const views = await screen.findByRole('group', { name: 'Вид стен' });
+    await waitFor(() =>
+      expect(
+        within(views)
+          .getAllByRole('button')
+          .map((button) => button.textContent),
+      ).toEqual(['Открытые 14', 'История 402']),
+    );
+  });
+
+  // Scenario «Больше тысячи за сутки».
+  it('writes 1000+ for more than a thousand walls in 24 hours', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(wallsPageOf([], { lastDay: 1000, lastDayMore: true })),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    expect(await screen.findByRole('button', { name: 'История 1000+' })).toBeInTheDocument();
+  });
+
+  // Scenario «Снятая стена».
+  it('writes «снята» and 0 remaining for a cancelled wall, with the note on false orders under the history', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(
+          wallsPageOf([
+            endedWall('ask', 241.5, 2_000_000, 30, 7, 'cancelled', {
+              filledUsd: 100_000,
+              cancelledUsd: 1_900_000,
+            }),
+          ]),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await openView(/^История/);
+    await waitFor(() => expect(historyRows()[0]?.[7]).toBe('снята'));
+    expect(historyRows()[0]).toEqual([
+      'продажа',
+      '241.50',
+      '+1.3 %',
+      '2.0 млн',
+      '0',
+      '0.1 млн',
+      '7 мин',
+      'снята',
+    ]);
+    expect(
+      screen.getByText('Снятая стена, которую почти не исполнили, — признак ложной заявки'),
+    ).toBeInTheDocument();
+  });
+
+  // Scenario «Потерянная стена».
+  it('writes «потеряна» with a hint that the connection broke and the end was not seen', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(wallsPageOf([endedWall('bid', 230, 900_000, 90, 20, 'lost')])),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await openView(/^История/);
+    const table = await screen.findByRole('table', { name: 'Открытые / История' });
+    const status = await within(table).findByText('потеряна');
+    expect(status.getAttribute('title')).toMatch(/связь с биржей рвалась/);
+    expect(status.getAttribute('title')).toMatch(/конец стены не видели/);
+  });
+
+  it('writes the words of the other ends', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(
+          wallsPageOf([
+            endedWall('ask', 239, 1_200_000, 60, 48, 'filled'),
+            endedWall('ask', 245, 1_200_000, 80, 30, 'outOfView'),
+            wall('bid', 233, 3_100_000, 26 * 60),
+          ]),
+        ),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await openView(/^История/);
+    await waitFor(() =>
+      expect(historyRows().map((row) => row[7])).toEqual(['исполнена', 'ушла из стакана', 'стоит']),
+    );
+    expect(historyRows()[0]?.[6]).toBe('48 мин');
+  });
+
+  // Scenario «Вторая страница истории».
+  it('opens the second page of the history, the walls 51 to 100', async () => {
+    const page = (number: number) =>
+      wallsPageOf(
+        Array.from({ length: 50 }, (_, index) =>
+          endedWall(
+            'ask',
+            240 + ((number - 1) * 50 + index) / 100,
+            900_000,
+            (number - 1) * 50 + index + 10,
+            5,
+            'cancelled',
+          ),
+        ),
+        { page: number, hasMore: number < 3, lastDay: 120 },
+      );
+    const requests = routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': (request) =>
+        json(page(Number(new URL(request.url).searchParams.get('page') ?? 1))),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+    await openView(/^История/);
+    await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.00'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Дальше' }));
+
+    await waitFor(() => expect(historyRows()[0]?.[1]).toBe('240.50'));
+    expect(historyRows().at(-1)?.[1]).toBe('240.99');
+    const asked = requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname.endsWith('/order-book/walls'));
+    expect(asked.at(-1)?.searchParams.get('page')).toBe('2');
+  });
+
+  // Scenario «История ещё не накопилась».
+  it('says that the history gathers from the start of the collection while no wall has ended', async () => {
+    routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () =>
+        json(wallsPageOf([wall('bid', 233, 3_100_000, 26 * 60)])),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+
+    await openView(/^История/);
+    expect(await screen.findByText('История копится с начала сбора книги')).toBeInTheDocument();
+  });
+
+  // Requirement «Наименьший размер стены»: the history is that of the step chosen.
+  it('asks the history of the step chosen', async () => {
+    const requests = routes(undefined, {
+      'GET /api/market/pairs/SOLUSDT/order-book/walls': () => json(wallsPageOf([])),
+    });
+    renderApp('/market/SOLUSDT?tab=book');
+    await openView(/^История/);
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Наименьший размер стены' }),
+      '≥ 4.1 млн $',
+    );
+
+    await waitFor(() => {
+      const asked = requests
+        .map((request) => new URL(request.url))
+        .filter((url) => url.pathname.endsWith('/order-book/walls'));
+      expect(asked.at(-1)?.searchParams.get('step')).toBe('5');
+    });
   });
 });

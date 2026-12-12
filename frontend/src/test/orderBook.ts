@@ -1,4 +1,4 @@
-import type { BookWall, PairOrderBook } from '@/api/market';
+import type { BookWall, PairBookWalls, PairOrderBook } from '@/api/market';
 
 const minute = 60_000;
 
@@ -92,6 +92,48 @@ export function orderBookOf(overrides: Partial<PairOrderBook> = {}): PairOrderBo
     },
     gap: (240 - 236) / 238.42,
     walls,
+    ...overrides,
+  };
+}
+
+/** An ended wall of SOLUSDT as the history gives it: of `usd` dollars placed, its end `minutes` minutes after its start. */
+export function endedWall(
+  side: 'bid' | 'ask',
+  price: number,
+  usd: number,
+  startedMinutesAgo: number,
+  minutes: number,
+  status: 'filled' | 'cancelled' | 'outOfView' | 'lost',
+  overrides: Partial<BookWall> = {},
+): BookWall {
+  const coins = usd / price;
+  return wall(side, price, usd, startedMinutesAgo, {
+    endedAt: bookNow - (startedMinutesAgo - minutes) * minute,
+    status,
+    remaining: 0,
+    remainingUsd: 0,
+    filled: status === 'filled' ? coins : 0,
+    filledUsd: status === 'filled' ? usd : 0,
+    cancelled: status === 'filled' ? 0 : coins,
+    cancelledUsd: status === 'filled' ? 0 : usd,
+    seconds: minutes * 60,
+    ...overrides,
+  });
+}
+
+/** A page of the history of walls of SOLUSDT as the API gives it. */
+export function wallsPageOf(
+  items: readonly BookWall[],
+  overrides: Partial<PairBookWalls> = {},
+): PairBookWalls {
+  return {
+    symbol: 'SOLUSDT',
+    page: 1,
+    pageSize: 50,
+    hasMore: false,
+    items: [...items],
+    lastDay: items.length,
+    lastDayMore: false,
     ...overrides,
   };
 }
