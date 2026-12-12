@@ -33,16 +33,40 @@ function candlesBefore(before: number, count: number, step = hour): ChartCandle[
 /** The row of a price: the floor of its logarithm on the base 1.001. */
 const rowOf = (price: number) => Math.floor(Math.log(price) / Math.log(1.001));
 
-/** A column of the map at `time`: 0.6 million in each of five rows of bids under 238 and asks over it. */
+/** A column of the map at `time`: 0.1 to 0.5 million in five rows of bids under 238, 0.6 to 1 million in five over it. */
 function column(time: number, overrides: Partial<MapColumn> = {}): MapColumn {
   return {
     time,
     bidFrom: rowOf(238) - 5,
-    bids: [600_000, 600_000, 600_000, 600_000, 600_000],
+    bids: [100_000, 200_000, 300_000, 400_000, 500_000],
     askFrom: rowOf(238) + 1,
-    asks: [600_000, 600_000, 600_000, 600_000, 600_000],
+    asks: [600_000, 700_000, 800_000, 900_000, 1_000_000],
     ...overrides,
   };
+}
+
+/**
+ * Four columns of 25 bids each, 100 cells: 70 of 0.3 million, 5 of 0.6 million, 21 of 1 million, one of 1.3 million,
+ * two of 2 million and one of 2.4 million at 240.00 in the column of 10:00, the last — the 75th percentile is 0.6
+ * million, the 98th 2 million.
+ */
+function screenOfWall(ten: number): MapColumn[] {
+  const values = [
+    ...Array.from({ length: 70 }, () => 300_000),
+    ...Array.from({ length: 5 }, () => 600_000),
+    ...Array.from({ length: 21 }, () => 1_000_000),
+    1_300_000,
+    2_000_000,
+    2_000_000,
+    2_400_000,
+  ];
+  return [0, 1, 2, 3].map((index) => ({
+    time: ten + (index - 3) * hour,
+    bidFrom: rowOf(240) - 24,
+    bids: values.slice(index * 25, index * 25 + 25),
+    askFrom: rowOf(240) + 1,
+    asks: [],
+  }));
 }
 
 function routes(map: FakeRoute) {
@@ -91,35 +115,79 @@ afterEach(() => vi.unstubAllGlobals());
 // Change add-pair-order-book, task 7.3: spec pair-indicators «Карта стакана на графике».
 describe('the cells of the map of the book', () => {
   // Scenario «Стена на карте».
-  it('draws a cell of 2.4 million brightest when the 95th percentile of the screen is 0.6 million', () => {
+  it('draws a cell of 2.4 million brightest when the 98th percentile of the screen is 2 million', () => {
     const ten = bookNow - 4 * hour;
-    const columns = [
-      column(ten - hour),
-      column(ten, { asks: [600_000, 2_400_000, 600_000, 600_000, 600_000] }),
-      column(ten + hour),
-    ];
 
-    const cells = mapCells(columns, 0.001, { x, y, width: 900 }, 1);
+    const cells = mapCells(screenOfWall(ten), 0.001, { x, y, width: 900 });
 
     const wall = cells.find((cell) => cell.value === 2_400_000)!;
     expect(wall.alpha).toBe(1);
-    expect(Math.max(...cells.map((cell) => cell.alpha))).toBe(1);
-    expect(cells.filter((cell) => cell.value === 600_000).every((cell) => cell.alpha === 1)).toBe(
-      true,
-    );
-    expect(wall.y1).toBeCloseTo(y(rowPrice(rowOf(238) + 2, 0.001)), 6);
-    expect(wall.y2).toBeCloseTo(y(rowPrice(rowOf(238) + 3, 0.001)), 6);
+    expect(wall.x).toBe(x((ten / 1000) as UTCTimestamp) - 1);
+    expect(cells.filter((cell) => cell.value === 2_000_000).map((cell) => cell.alpha)).toEqual([
+      1, 1,
+    ]);
+    // One row of the service a cell: the rows are not joined.
+    expect(wall.y1).toBeCloseTo(y(rowPrice(rowOf(240), 0.001)), 6);
+    expect(wall.y2).toBeCloseTo(y(rowPrice(rowOf(240) + 1, 0.001)), 6);
   });
 
-  it('draws a cell by its share of the 95th percentile, no brighter than the brightest', () => {
-    const cells = mapCells(
-      [column(bookNow - hour, { bids: [100_000, 600_000, 600_000, 600_000, 600_000] })],
-      0.001,
-      { x, y, width: 900 },
-      1,
-    );
+  // Scenario «Обычная ликвидность».
+  it('draws no cell at or under the 75th percentile of the screen', () => {
+    const cells = mapCells(screenOfWall(bookNow - 4 * hour), 0.001, { x, y, width: 900 });
 
-    expect(cells.find((cell) => cell.value === 100_000)?.alpha).toBeCloseTo(1 / 6, 6);
+    expect(cells.some((cell) => cell.value <= 600_000)).toBe(false);
+    expect(cells).toHaveLength(25);
+  });
+
+  it('draws a cell between the floor and the top by the power 1.5 of its share of the way', () => {
+    const cells = mapCells(screenOfWall(bookNow - 4 * hour), 0.001, { x, y, width: 900 });
+
+    // 1.3 million: half the way from 0.6 to 2 million, 0.5 to the power 1.5.
+    expect(cells.find((cell) => cell.value === 1_300_000)?.alpha).toBeCloseTo(0.5 ** 1.5, 6);
+    expect(cells.find((cell) => cell.value === 1_000_000)?.alpha).toBeCloseTo(
+      (0.4 / 1.4) ** 1.5,
+      6,
+    );
+  });
+
+  it('draws a cell a row of the service, each row its own value', () => {
+    const cells = mapCells(screenOfWall(bookNow - 4 * hour), 0.001, { x, y, width: 900 });
+
+    cells.forEach((cell) => {
+      const row = Math.round(Math.log(300 - cell.y1 / 10) / Math.log(1.001));
+      expect(cell.y2).toBeCloseTo(y(rowPrice(row + 1, 0.001)), 6);
+    });
+    expect(cells.map((cell) => cell.value).sort((left, right) => left - right)).toEqual(
+      [
+        ...Array.from({ length: 20 }, () => 1_000_000),
+        1_300_000,
+        2_000_000,
+        2_000_000,
+        2_400_000,
+        1_000_000,
+      ].sort((left, right) => left - right),
+    );
+  });
+
+  // Nothing stands out: the 98th percentile is no higher than the 75th.
+  it('draws no map when the top is no higher than the floor', () => {
+    const level = (time: number) =>
+      column(time, {
+        bids: [600_000, 600_000, 600_000, 600_000, 600_000],
+        asks: [600_000, 600_000, 600_000, 600_000, 600_000],
+      });
+
+    expect(
+      mapCells([level(bookNow - 2 * hour), level(bookNow - hour)], 0.001, { x, y, width: 900 }),
+    ).toEqual([]);
+    // Fewer than four cells on the screen: the 75th and the 98th percentile are the same cell.
+    expect(
+      mapCells([column(bookNow - hour, { bids: [100_000], asks: [200_000, 2_400_000] })], 0.001, {
+        x,
+        y,
+        width: 900,
+      }),
+    ).toEqual([]);
   });
 
   // Scenario «Сбор начался недавно».
@@ -137,37 +205,22 @@ describe('the cells of the map of the book', () => {
   it('draws the map of a book seen to 0.21 % as a narrow band at the price', () => {
     const bid = rowOf(100_000);
     const cells = mapCells(
-      [column(bookNow - hour, { bidFrom: bid - 1, bids: [5], askFrom: bid + 1, asks: [5, 5] })],
+      [1, 2, 3, 4].map((index) =>
+        column(bookNow - index * hour, {
+          bidFrom: bid - 1,
+          bids: [index],
+          askFrom: bid + 1,
+          asks: [index + 4, index + 8],
+        }),
+      ),
       0.001,
       { x, y: (price) => 100_000 - price, width: 900 },
-      1,
     );
 
+    expect(cells.length).toBeGreaterThan(0);
     const prices = cells.flatMap((cell) => [100_000 - cell.y1, 100_000 - cell.y2]);
     expect(Math.min(...prices) / 100_000).toBeGreaterThan(1 - 0.0021);
     expect(Math.max(...prices) / 100_000).toBeLessThan(1 + 0.0041);
-  });
-
-  // Task 7.5: a frame of 300 candles of 200 rows was longer than 16 ms, so a cell holds two rows, their values summed.
-  it('joins the rows by two from an even row, their values summed', () => {
-    const from = rowOf(238) - 5;
-    const even = from % 2 === 0 ? from : from - 1;
-    const cells = mapCells(
-      [
-        column(bookNow - hour, {
-          bidFrom: even,
-          bids: [100, 200, 300],
-          askFrom: even + 10,
-          asks: [],
-        }),
-      ],
-      0.001,
-      { x, y, width: 900 },
-    );
-
-    expect(cells.map((cell) => cell.value)).toEqual([300, 300]);
-    expect(cells[0]?.y1).toBeCloseTo(y(rowPrice(even, 0.001)), 6);
-    expect(cells[0]?.y2).toBeCloseTo(y(rowPrice(even + 2, 0.001)), 6);
   });
 
   it('leaves out the columns past the screen', () => {
@@ -308,42 +361,23 @@ describe('the review of the map of the book', () => {
     );
   });
 
-  // Finding G: the 95th percentile of the cells on the screen, not of those over or under it.
-  it('counts the 95th percentile of the cells in the prices on the screen only', () => {
+  // Finding G: the percentiles of the cells on the screen, not of those over or under it.
+  it('counts the percentiles of the cells in the prices on the screen only', () => {
     const near = column(bookNow - hour);
-    const far = column(bookNow - hour, {
+    const far = column(bookNow - 2 * hour, {
       bidFrom: rowOf(200),
       bids: Array.from({ length: 50 }, () => 10_000_000),
       askFrom: rowOf(280),
       asks: [],
     });
-    const columns = [
-      { ...near, bids: [...near.bids], bidFrom: near.bidFrom },
-      { ...far, time: bookNow - 2 * hour },
-    ];
 
-    const cells = mapCells(columns, 0.001, { x, y, width: 900, height: y(225) }, 1);
+    const cells = mapCells([near, far], 0.001, { x, y, width: 900, height: y(225) });
 
-    expect(cells.every((cell) => cell.value === 600_000)).toBe(true);
-    expect(cells.every((cell) => cell.alpha === 1)).toBe(true);
-  });
-
-  // Tightening: «Стена на карте» on the rows joined by two, as the chart draws them.
-  it('draws the wall brightest with the rows joined by two', () => {
-    const ten = bookNow - 4 * hour;
-    const cells = mapCells(
-      [
-        column(ten - hour),
-        column(ten, { asks: [600_000, 2_400_000, 600_000, 600_000, 600_000] }),
-        column(ten + hour),
-      ],
-      0.001,
-      { x, y, width: 900 },
-    );
-
-    const brightest = Math.max(...cells.map((cell) => cell.value));
-    expect(cells.find((cell) => cell.value === brightest)?.alpha).toBe(1);
-    expect(brightest).toBeGreaterThanOrEqual(2_400_000);
+    // Of the ten cells on the screen the 75th percentile is 0.8 million, the 98th 1 million.
+    expect(cells.map((cell) => [cell.value, cell.alpha])).toEqual([
+      [900_000, 0.5 ** 1.5],
+      [1_000_000, 1],
+    ]);
   });
 });
 
