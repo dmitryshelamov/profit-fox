@@ -20,6 +20,12 @@ export const hiddenCancelledKey = 'pair-walls-hidden-cancelled';
 /** How far from a segment, in pixels, the cursor still finds its wall. */
 const hitRoom = 4;
 
+/** The height of the label of a wall with room around it: labels nearer than this on the screen would overlap. */
+export const labelRoom = 14;
+
+/** The backing of a label: the colour of the chart, a little see-through, so the label reads over the lines and the map. */
+export const labelBacking = `${chartColors.background}CC`;
+
 /** A segment of a wall on the chart, in the pixels of the chart. */
 export interface WallSegment {
   readonly wall: ChartWall;
@@ -105,13 +111,61 @@ export function wallSegments(
     ];
   });
   // Second review, finding E: no more than `most` segments on the screen, the largest staying.
-  return segments
-    .filter(
-      (segment) =>
-        Math.max(segment.x1, segment.x2) >= 0 && Math.min(segment.x1, segment.x2) <= place.right,
-    )
-    .sort((left, right) => Number(right.wall.wall.size) - Number(left.wall.wall.size))
-    .slice(0, most);
+  return keptLabels(
+    segments
+      .filter(
+        (segment) =>
+          Math.max(segment.x1, segment.x2) >= 0 && Math.min(segment.x1, segment.x2) <= place.right,
+      )
+      .sort((left, right) => Number(right.wall.wall.size) - Number(left.wall.wall.size))
+      .slice(0, most),
+  );
+}
+
+/** The baseline of the label of a segment: just over its line. */
+function labelY(segment: WallSegment): number {
+  return segment.y - segment.width / 2 - 1;
+}
+
+/**
+ * The labels kept (stand of group 8, owner's word 2026-12-13; spec «Вид отрезка стены»): the labels of the open walls
+ * stand at the right edge, so two of them nearer than `labelRoom` would overlap; of those the label of the larger wall
+ * stays, on equal sizes that of the wall nearer the price, the others go — their size is in the card. The segments keep
+ * their order.
+ */
+export function keptLabels(segments: readonly WallSegment[]): WallSegment[] {
+  const nearness = (segment: WallSegment) =>
+    Math.abs(Number(segment.wall.wall.distance ?? Number.POSITIVE_INFINITY));
+  const ranked = segments
+    .filter((segment) => segment.label !== undefined)
+    .sort(
+      (left, right) =>
+        Number(right.wall.wall.size) - Number(left.wall.wall.size) ||
+        nearness(left) - nearness(right),
+    );
+  const taken: number[] = [];
+  const kept = new Set<WallSegment>();
+  ranked.forEach((segment) => {
+    const y = labelY(segment);
+    if (taken.every((other) => Math.abs(other - y) >= labelRoom)) {
+      taken.push(y);
+      kept.add(segment);
+    }
+  });
+  return segments.map((segment) => {
+    if (segment.label === undefined || kept.has(segment)) {
+      return segment;
+    }
+
+    return {
+      wall: segment.wall,
+      x1: segment.x1,
+      x2: segment.x2,
+      y: segment.y,
+      width: segment.width,
+      color: segment.color,
+    };
+  });
 }
 
 /** The x of a time on the candles `times` (seconds). */
@@ -226,9 +280,19 @@ export class WallSegmentsPrimitive implements ISeriesPrimitive<Time> {
               Math.max(1, segment.x2 - segment.x1),
               segment.width,
             );
-            if (segment.label !== undefined) {
-              context.fillText(segment.label, segment.x2 - 4, segment.y - segment.width / 2 - 1);
+          });
+          // The labels over every line, each on its backing (stand of group 8).
+          this.drawn.forEach((segment) => {
+            if (segment.label === undefined) {
+              return;
             }
+
+            const width = context.measureText(segment.label).width;
+            const bottom = labelY(segment);
+            context.fillStyle = labelBacking;
+            context.fillRect(segment.x2 - 6 - width, bottom - 12, width + 4, 12);
+            context.fillStyle = segment.color;
+            context.fillText(segment.label, segment.x2 - 4, bottom);
           });
         });
       },
