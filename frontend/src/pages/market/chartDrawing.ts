@@ -9,7 +9,13 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 
-import type { ChartCandle, ChartPoint, LiquidationCandle, LiveCandle } from '@/api/market';
+import type {
+  BookCandle,
+  ChartCandle,
+  ChartPoint,
+  LiquidationCandle,
+  LiveCandle,
+} from '@/api/market';
 
 /**
  * A point of the open interest in USDT on a candle: its close as `value`, and with the candles of open interest its open,
@@ -45,6 +51,8 @@ export interface ChartData {
    * redesign-pair-page).
    */
   readonly fundingRate: readonly RatePoint[];
+  /** The book of the candles: a row a candle with minutes of the book (change add-pair-order-book). */
+  readonly orderBook: readonly BookCandle[];
   readonly timeframe: string;
 }
 
@@ -72,7 +80,7 @@ export interface Made {
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
   readonly source:
-    'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations' | 'fundingRate';
+    'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations' | 'fundingRate' | 'orderBook';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.
@@ -105,7 +113,10 @@ export interface Drawing {
    * series: the liquidations write the longs and the shorts of the last candle of the chart. Undefined writes the name
    * alone.
    */
-  readonly caption?: (data: ChartData) => string | undefined;
+  readonly caption?: (
+    data: ChartData,
+    params: Readonly<Record<string, number>>,
+  ) => string | undefined;
   readonly format: (value: number) => string;
 }
 

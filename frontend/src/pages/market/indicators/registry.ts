@@ -42,6 +42,13 @@ export interface IndicatorParam {
   readonly min: number;
   readonly max: number;
   readonly whole: boolean;
+  /**
+   * The values it may take, when it is a choice and not a number (change add-pair-order-book, design.md, decision 10): the
+   * band of a panel of the book. The catalog shows a list.
+   */
+  readonly choices?: readonly number[];
+  /** How the name of the indicator writes it: `±1 %` for a band; the number as it is when not given. */
+  readonly format?: (value: number) => string;
 }
 
 const period = (start: number, name = 'period', label = 'Период'): IndicatorParam => ({
@@ -68,6 +75,18 @@ const share = (
   whole: false,
 });
 
+/** The band of a panel of the book (spec pair-indicators «Панели глубины и перевеса стакана»): ±1 % by default. */
+const band: IndicatorParam = {
+  name: 'band',
+  label: 'Полоса',
+  start: 1,
+  min: 0.25,
+  max: 5,
+  whole: false,
+  choices: [0.25, 0.5, 1, 2, 5],
+  format: (value) => `±${value} %`,
+};
+
 export interface IndicatorEntry {
   readonly id: string;
   readonly name: string;
@@ -87,6 +106,40 @@ export const registry: readonly IndicatorEntry[] = [
   { id: 'volume', name: 'Объём', group: 'flow', place: 'panel', share: true },
   { id: 'delta', name: 'Покупки − продажи', group: 'flow', place: 'panel', share: false },
   { id: 'cvd', name: 'CVD', group: 'flow', place: 'panel', share: false },
+  // The order book (change add-pair-order-book, spec pair-indicators «Пункты стакана в каталоге»): the walls over the
+  // candles and four panels.
+  {
+    id: 'walls',
+    name: 'Стены стакана',
+    group: 'flow',
+    place: 'chart',
+    share: false,
+    later: 'book',
+  },
+  {
+    id: 'book-depth',
+    name: 'Глубина стакана',
+    group: 'flow',
+    place: 'panel',
+    share: false,
+    params: [band],
+  },
+  {
+    id: 'book-imbalance',
+    name: 'Перевес стакана',
+    group: 'flow',
+    place: 'panel',
+    share: false,
+    params: [band],
+  },
+  { id: 'book-spread', name: 'Спред', group: 'flow', place: 'panel', share: false },
+  {
+    id: 'book-slippage',
+    name: 'Проскальзывание 1000 $',
+    group: 'flow',
+    place: 'panel',
+    share: false,
+  },
   { id: 'interest', name: 'OI', group: 'interest', place: 'panel', share: false },
   // The change of the open interest in USDT over a candle (change redesign-pair-page, spec «Изменение OI», mockup 40).
   { id: 'interest-change', name: 'Изменение OI', group: 'interest', place: 'panel', share: false },
@@ -186,14 +239,6 @@ export const registry: readonly IndicatorEntry[] = [
     later: 'book',
   },
   {
-    id: 'walls',
-    name: 'Стены стакана',
-    group: 'flow',
-    place: 'chart',
-    share: false,
-    later: 'book',
-  },
-  {
     id: 'big-trades',
     name: 'Крупные сделки',
     group: 'flow',
@@ -263,8 +308,13 @@ export function titleOf(
   from: readonly IndicatorEntry[] = registry,
 ): string {
   const entry = entryOf(item.id, from);
-  const values = Object.values(paramsOf(item, from));
-  return [entry?.name ?? item.id, ...values.map(String)].join(' ');
+  const values = paramsOf(item, from);
+  return [
+    entry?.name ?? item.id,
+    ...(entry?.params ?? []).map((param) =>
+      param.format === undefined ? String(values[param.name]) : param.format(values[param.name]!),
+    ),
+  ].join(' ');
 }
 
 /**
@@ -272,6 +322,10 @@ export function titleOf(
  * индикатора»).
  */
 export function fits(param: IndicatorParam, value: number): boolean {
+  if (param.choices !== undefined) {
+    return param.choices.includes(value);
+  }
+
   return (
     Number.isFinite(value) &&
     value >= param.min &&

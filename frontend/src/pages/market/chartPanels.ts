@@ -18,6 +18,7 @@ import { type ChartData, type Drawing, histogram, line, type Made, seconds } fro
 import { changeText, fundingSumText, liquidationText } from './format';
 import type { SetItem } from './indicators/catalog';
 import { entryOf, paramsOf, titleOf } from './indicators/registry';
+import { bookDrawings } from './pair/bookDrawings';
 import {
   cvdLine,
   deltaBars,
@@ -320,7 +321,7 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
 };
 
 const drawingOf = (item: SetItem): Drawing | undefined =>
-  dataDrawings[item.id] ?? technicalDrawings[item.id];
+  dataDrawings[item.id] ?? bookDrawings[item.id] ?? technicalDrawings[item.id];
 
 /** The indicators of the set drawn as panels under the candles, in its order. */
 export function panelsOf(set: readonly SetItem[]): SetItem[] {
@@ -372,7 +373,7 @@ function writeLabel(
   const name = panelName(panel.item);
   const value =
     panel.drawing.caption !== undefined
-      ? panel.drawing.caption(data)
+      ? panel.drawing.caption(data, paramsOf(panel.item))
       : last?.value === undefined
         ? undefined
         : panel.drawing.format(last.value);

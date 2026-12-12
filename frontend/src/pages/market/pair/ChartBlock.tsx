@@ -1,10 +1,17 @@
-import type { ChartPoint, LiquidationCandle, LiveCandle, PumpEvent } from '@/api/market';
+import type {
+  BookCandle,
+  ChartPoint,
+  LiquidationCandle,
+  LiveCandle,
+  PumpEvent,
+} from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
 import type { SetItem } from '../indicators/catalog';
 import { PairChart } from '../PairChart';
 import type { IdeaLine, IdeaMark } from '../pairSeries';
 import type { ChartHistory } from './useChartHistory';
+import { bookPanelIds } from './useChartOrderBook';
 
 /**
  * The chart of a pair with what it tells about its history (spec market-overview «График пары», «OI и фандинг под
@@ -23,6 +30,7 @@ export function ChartBlock({
   longShort,
   liquidations,
   fundingRate,
+  orderBook,
   marks,
   lines,
   idea,
@@ -61,6 +69,15 @@ export function ChartBlock({
   /** The predicted funding rate of the candles and that its read failed with its «Повторить» (change redesign-pair-page). */
   readonly fundingRate: {
     readonly points: readonly ChartPoint[];
+    readonly error: string | null;
+    readonly retry: () => void;
+  };
+  /**
+   * The book of the candles and that its read failed with its «Повторить» (change add-pair-order-book, spec
+   * pair-indicators «Панель стакана без данных»): one read for the four panels of the book.
+   */
+  readonly orderBook: {
+    readonly candles: readonly BookCandle[];
     readonly error: string | null;
     readonly retry: () => void;
   };
@@ -149,6 +166,18 @@ export function ChartBlock({
                 : longShort.none
                   ? { longs: { text: 'Биржа не сообщает долю лонгов по этой паре' } }
                   : {}),
+              ...(orderBook.error !== null
+                ? Object.fromEntries(
+                    bookPanelIds.map((id) => [
+                      id,
+                      {
+                        text: `Стенд не отдал стакан: ${orderBook.error}`,
+                        label: 'Стакан графика',
+                        retry: orderBook.retry,
+                      },
+                    ]),
+                  )
+                : {}),
               ...(liquidations.error !== null
                 ? {
                     liquidations: {
@@ -161,6 +190,7 @@ export function ChartBlock({
             }}
             longShort={longShort.points}
             liquidations={liquidations.candles}
+            orderBook={orderBook.candles}
             fundingRate={fundingRate.points}
             candles={candles}
             live={live}

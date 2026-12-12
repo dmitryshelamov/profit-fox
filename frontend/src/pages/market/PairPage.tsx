@@ -40,6 +40,7 @@ import { useChartFundingRate } from './pair/useChartFundingRate';
 import { useChartHistory } from './pair/useChartHistory';
 import { useChartLiquidations } from './pair/useChartLiquidations';
 import { useChartLongShort } from './pair/useChartLongShort';
+import { bookPanelIds, useChartOrderBook } from './pair/useChartOrderBook';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
 
@@ -304,6 +305,13 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && indicators.some((item) => item.id === 'funding-rate'),
   });
+  // The book of the candles of the chart, read only while one of its four panels is on (change add-pair-order-book).
+  const chartOrderBook = useChartOrderBook({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => bookPanelIds.includes(item.id)),
+  });
   // The book of the pair now (change add-pair-order-book, design.md, decision 5): one read for the tab and the column,
   // every 5 seconds while «Стакан» is open and every 15 seconds while it is not; the smallest wall chosen holds while the
   // tab is open. A failure shows nothing of before (spec pair-page-layout «Сбой одного источника»). A share has no book.
@@ -368,6 +376,7 @@ function PairBody({
           }}
           liquidations={chartLiquidations}
           fundingRate={chartFundingRate}
+          orderBook={chartOrderBook}
           marks={marks}
           lines={lines}
           idea={idea}

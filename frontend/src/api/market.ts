@@ -21,6 +21,8 @@ export type PairSpot = Schemas['PairSpotResponse'];
 export type PairOrderBook = Schemas['PairOrderBookResponse'];
 export type BookWall = Schemas['BookWallResponse'];
 export type PairBookWalls = Schemas['PairBookWallsResponse'];
+export type PairChartOrderBook = Schemas['PairChartOrderBookResponse'];
+export type BookCandle = Schemas['BookCandleResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
@@ -153,6 +155,25 @@ export async function getPairBookWalls(
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/order-book/walls', {
       params: { path: { symbol }, query: { step, page } },
+    }),
+  );
+}
+
+/**
+ * The book of the page of the chart with the same `before`, a row a candle with minutes of the book; the first page has the
+ * current candle too (change add-pair-order-book, spec pair-indicators «Панели глубины и перевеса стакана»).
+ */
+export async function getPairChartOrderBook(
+  symbol: string,
+  timeframe: string,
+  before?: number,
+): Promise<PairChartOrderBook> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/chart/order-book', {
+      params: {
+        path: { symbol },
+        query: { timeframe, ...(before === undefined ? {} : { before }) },
+      },
     }),
   );
 }

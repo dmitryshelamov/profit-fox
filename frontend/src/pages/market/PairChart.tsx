@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef } from 'react';
 
 import type {
+  BookCandle,
   ChartCandle,
   ChartPoint,
   LiquidationCandle,
@@ -67,6 +68,7 @@ export interface PanelNote {
 const noNotes: Readonly<Record<string, PanelNote>> = {};
 const noPoints: readonly ChartPoint[] = [];
 const noLiquidations: readonly LiquidationCandle[] = [];
+const noBook: readonly BookCandle[] = [];
 
 /** The set by default: one array, so the panels are not laid out again on every render. */
 const defaultIndicators: readonly SetItem[] = defaultSet();
@@ -135,6 +137,7 @@ export function PairChart({
   longShort = noPoints,
   liquidations = noLiquidations,
   fundingRate = noPoints,
+  orderBook = noBook,
   candles,
   live,
   interest,
@@ -164,6 +167,8 @@ export function PairChart({
   readonly liquidations?: readonly LiquidationCandle[];
   /** The predicted funding rate of the candles, fractions (change redesign-pair-page). */
   readonly fundingRate?: readonly RatePoint[];
+  /** The book of the candles, a row a candle with minutes (change add-pair-order-book). */
+  readonly orderBook?: readonly BookCandle[];
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
   readonly interest: readonly InterestPoint[];
@@ -189,6 +194,7 @@ export function PairChart({
     longShort,
     liquidations,
     fundingRate,
+    orderBook,
     timeframe,
   };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
@@ -370,7 +376,7 @@ export function PairChart({
     if (drawn.current !== null) {
       givePanels(drawn.current.panels, latest.current.data);
     }
-  }, [interest, funding, longShort, liquidations, fundingRate]);
+  }, [interest, funding, longShort, liquidations, fundingRate, orderBook]);
 
   // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
   // every tick of its price.
