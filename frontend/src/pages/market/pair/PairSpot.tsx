@@ -4,6 +4,7 @@ import { getPairSpot, type PairSpot as PairSpotAnswer } from '@/api/market';
 
 import { changeText, coinOf, netBuysText, signTone, sizeText } from '../format';
 import { marketRefreshMs } from '../MarketPage';
+import { bookMoney, reachText } from './bookFormat';
 import { NoData } from './NoData';
 
 type Value = number | string | null | undefined;
@@ -49,6 +50,26 @@ function dollarsText(value: Value): string {
 /** An amount of coins, millions with two decimals: `4.78 млн`, `412 тыс`, `2`. */
 function coinsText(value: Value): string {
   return none(value) ? '—' : sizeText(Number(value), 2);
+}
+
+/**
+ * A spread of a book as a percent on one significant digit (spec pair-spot «Спред спота», mockup 42): `0.02 %`,
+ * `0.004 %`; a dash for none.
+ */
+function spreadText(value: Value): string {
+  return none(value) ? '—' : `${Number((Number(value) * 100).toPrecision(1))} %`;
+}
+
+/**
+ * The depth of 1 % of a book in dollars, or its reach where it does not reach 1 % on a side (spec «Глубина спота»):
+ * `1.8 млн $`, `книга до ±0.21 %`; a dash for none.
+ */
+function depthText(depth: Value, reach: Value): string {
+  if (!none(depth)) {
+    return `${bookMoney(depth)} $`;
+  }
+
+  return none(reach) ? '—' : `книга до ${reachText(reach)}`;
 }
 
 /** A tile of the tab (mockup 42): its caption, its value and a quiet line under it. */
@@ -174,7 +195,7 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-3 min-[900px]:grid-cols-5">
         <Tile
           title="Базис, фьючерс − спот"
           label="Базис"
@@ -190,6 +211,23 @@ export function PairSpot({ symbol }: { readonly symbol: string }) {
           label="Отношение оборотов"
           value={ratio}
           note={`${dollarsText(answer.contractTurnover)} $ · ${dollarsText(answer.spotTurnover)} $`}
+        />
+        {/* Change add-pair-order-book (spec «Спред спота», «Глубина спота»): the books of the spot and the contract. */}
+        <Tile
+          title="Спред спота"
+          label="Спред спота"
+          value={spreadText(answer.spotSpread)}
+          note={`фьючерса ${spreadText(answer.contractSpread)}`}
+        />
+        <Tile
+          title="Глубина спота ±1 %"
+          label="Глубина спота"
+          value={depthText(answer.spotDepth, answer.spotReach)}
+          note={
+            none(answer.contractDepth) && !none(answer.contractReach)
+              ? `фьючерса: ${depthText(null, answer.contractReach)}`
+              : `фьючерса ${depthText(answer.contractDepth, null)}`
+          }
         />
         <Tile
           title="OI по монете, Bybit"
