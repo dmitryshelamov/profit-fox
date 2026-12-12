@@ -78,20 +78,21 @@ public static class OrderBookTabs
 
     /// <summary>
     ///     A wall as the tab shows it: its distance from <paramref name="mid" />, null without one, and how long it stood — to
-    ///     its end, or to <paramref name="now" /> while it stands. Nothing remains of an ended wall (scenario «Снятая стена»).
+    ///     its end, or to <paramref name="now" /> while it stands. What remains of an ended wall is what remained of its order below
+    ///     the size of a wall when it ended, as the service tells it, so placed = remaining + filled + cancelled (scenario
+    ///     «Снятая стена», owner's word 2026-12-12).
     /// </summary>
     public static BookWallRow Row(BookWall wall, decimal? mid, DateTimeOffset now)
     {
-        bool open = wall.End is null;
         DateTimeOffset until = wall.EndedAt ?? now;
         return new BookWallRow(
-            wall with { Remaining = open ? wall.Remaining : 0m },
+            wall,
             Status(wall),
             Size(wall),
             mid is { } middle and > 0 ? (wall.Price - middle) / middle : null,
             Math.Max(0L, (long)(until - wall.StartedAt).TotalSeconds),
             wall.Placed * wall.Price,
-            open ? wall.Remaining * wall.Price : 0m,
+            wall.Remaining * wall.Price,
             wall.Filled * wall.Price,
             wall.Cancelled * wall.Price);
     }
