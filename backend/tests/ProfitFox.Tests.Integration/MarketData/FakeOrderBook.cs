@@ -36,6 +36,11 @@ public sealed record FakeBookMinute(
     IReadOnlyDictionary<decimal, (decimal? Bid, decimal? Ask)>? Bands = null);
 
 /// <summary>
+///     A column of the map of the book the fake market-data service keeps (change add-pair-order-book, task 7.1).
+/// </summary>
+public sealed record FakeMapColumn(DateTimeOffset Time, string Interval, int BidFrom, long[] Bids, int AskFrom, long[] Asks, int Samples = 12);
+
+/// <summary>
 ///     The reads of the order book of the fake market-data service, as the real one answers them since its change
 ///     add-order-book (live contract checked on 2026-12-12, change add-pair-order-book, task 1.3): the book now from
 ///     <see cref="FakeMarketData.OrderBooks" /> as it is written there, the history of walls from
@@ -178,6 +183,46 @@ public static class FakeOrderBook
                 })
             }),
             continueFrom = rows.Count > 1000 ? Text(rows[1000].Key) : null
+        });
+    }
+
+    /// <summary>
+    ///     The columns of the map of an interval in <c>[from, to)</c>, at most <see cref="FakeMarketData.MapPerPage" /> and
+    ///     <c>continueFrom</c> the start of the first left out, as the service answers.
+    /// </summary>
+    public static IResult Map(FakeMarketData data, HttpRequest request, string id)
+    {
+        string interval = request.Query["interval"].ToString();
+        Record(data, request, $"order-book/map {id} {interval}");
+        if (data.OrderBookFailure is { } failure)
+        {
+            return Results.Problem("the fake service failed", statusCode: failure);
+        }
+
+        if (interval is not ("5m" or "15m" or "1h" or "4h" or "1d") || Moment(request.Query["from"]) is not { } from || Moment(request.Query["to"]) is not { } to || from >= to)
+        {
+            return Results.Json(new { error = "an interval, from and to are required" }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        List<FakeMapColumn> columns =
+        [
+            .. (data.MapColumns.TryGetValue(id, out List<FakeMapColumn>? kept) ? kept : [])
+                .Where(column => column.Interval == interval && column.Time >= from && column.Time < to)
+                .OrderBy(column => column.Time)
+        ];
+        return Results.Json(new
+        {
+            step = 0.001m,
+            columns = columns.Take(data.MapPerPage).Select(column => new
+            {
+                time = Text(column.Time),
+                samples = column.Samples,
+                bidFrom = column.BidFrom,
+                bids = column.Bids,
+                askFrom = column.AskFrom,
+                asks = column.Asks
+            }),
+            continueFrom = columns.Count > data.MapPerPage ? Text(columns[data.MapPerPage].Time) : null
         });
     }
 

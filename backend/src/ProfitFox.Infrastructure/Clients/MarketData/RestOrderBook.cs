@@ -92,6 +92,12 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
         return steps is null ? await Read(cancellation) : await steps.Run("order-book minutes", Read, cancellation);
     }
 
+    /// <inheritdoc />
+    public Task<BookMap> Map(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        throw new NotImplementedException();
+    }
+
     private async Task<T> Get<T>(string path, Func<JsonElement, T> read, CancellationToken cancellation)
     {
         HttpResponseMessage response;

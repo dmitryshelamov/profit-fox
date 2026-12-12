@@ -153,6 +153,7 @@ public sealed class MarketDataServer : IAsyncDisposable
                         endpoints.MapGet("/api/instruments/{id}/order-book", (HttpRequest request, string id) => FakeOrderBook.Now(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/order-book/walls", (HttpRequest request, string id) => FakeOrderBook.Walls(data, request, id));
                         endpoints.MapGet("/api/instruments/{id}/order-book/minutes", (HttpRequest request, string id) => FakeOrderBook.Minutes(data, request, id));
+                        endpoints.MapGet("/api/instruments/{id}/order-book/map", (HttpRequest request, string id) => FakeOrderBook.Map(data, request, id));
                     });
                 }))
             .StartAsync();

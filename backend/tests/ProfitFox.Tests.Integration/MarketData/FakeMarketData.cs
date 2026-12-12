@@ -67,6 +67,16 @@ public sealed class FakeMarketData
     public Dictionary<string, List<FakeBookMinute>> BookMinutes { get; } = [];
 
     /// <summary>
+    ///     The columns of the map of the book of each instrument (change add-pair-order-book, task 7.1).
+    /// </summary>
+    public Dictionary<string, List<FakeMapColumn>> MapColumns { get; } = [];
+
+    /// <summary>
+    ///     The most columns an answer of the map gives; 200 as the service.
+    /// </summary>
+    public int MapPerPage { get; set; } = 200;
+
+    /// <summary>
     ///     The most walls an answer of the history gives; 1000 as the service.
     /// </summary>
     public int WallsPerPage { get; set; } = 1000;

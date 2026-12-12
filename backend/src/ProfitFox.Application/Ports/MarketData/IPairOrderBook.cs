@@ -36,4 +36,14 @@ public interface IPairOrderBook
     /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer or refused.</exception>
     /// <exception cref="Exceptions.ReadTimedOutException">The read did not end within the limit of <paramref name="steps" />.</exception>
     Task<IReadOnlyList<BookMinute>> Minutes(string instrumentId, TimeSpan? interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null);
+
+    /// <summary>
+    ///     The columns of the map of the book of the instrument of <paramref name="interval" /> in [<paramref name="from" />,
+    ///     <paramref name="to" />), the bounds on its starts in UTC, oldest first; read on from each answer (at most 200
+    ///     columns) until the window is read. The column of a period that goes on is not given. With
+    ///     <paramref name="steps" />, the read runs under the limit of the page.
+    /// </summary>
+    /// <exception cref="Exceptions.HistoryUnavailableException">The service did not answer or refused.</exception>
+    /// <exception cref="Exceptions.ReadTimedOutException">The read did not end within the limit of <paramref name="steps" />.</exception>
+    Task<BookMap> Map(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null);
 }
