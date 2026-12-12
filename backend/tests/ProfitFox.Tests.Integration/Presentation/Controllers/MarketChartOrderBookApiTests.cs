@@ -95,6 +95,40 @@ public sealed class MarketChartOrderBookApiTests
         Assert.That((Moment(asked["from"]!), Moment(asked["to"]!)), Is.EqualTo((Hour.AddHours(-500), Hour)));
     }
 
+    // Owner's decision 2026-12-12 («Да, держать минуту»): the first page of 1d sums the minutes since the start of the
+    // collection of the book, so it is kept a minute — a second request inside it does not read the service, one after does.
+    [Test]
+    public async Task The_first_page_of_1d_is_kept_a_minute()
+    {
+        var time = new FakeTimeProvider(Now);
+        await using var api = new BenchTestApplication(_market, time: time, shares: Shares);
+        await Answer(api, "/api/market/pairs/SOLUSDT/chart/order-book?timeframe=1d");
+
+        time.Advance(TimeSpan.FromSeconds(50));
+        await Answer(api, "/api/market/pairs/SOLUSDT/chart/order-book?timeframe=1d");
+        Assert.That(Queries(), Has.Count.EqualTo(1), "inside the minute the answer kept");
+
+        time.Advance(TimeSpan.FromSeconds(11));
+        await Answer(api, "/api/market/pairs/SOLUSDT/chart/order-book?timeframe=1d");
+        Assert.That(Queries(), Has.Count.EqualTo(2), "after the minute the service read again");
+    }
+
+    // The other timeframes, and the earlier pages of 1d, are kept as the panels of piece 1: 10 seconds.
+    [TestCase("timeframe=1h")]
+    [TestCase("timeframe=4h")]
+    [TestCase("timeframe=1d&before=1795996800000")]
+    public async Task Another_first_page_and_an_earlier_page_of_1d_are_read_again_after_10_seconds(string query)
+    {
+        var time = new FakeTimeProvider(Now);
+        await using var api = new BenchTestApplication(_market, time: time, shares: Shares);
+        await Answer(api, $"/api/market/pairs/SOLUSDT/chart/order-book?{query}");
+
+        time.Advance(TimeSpan.FromSeconds(11));
+        await Answer(api, $"/api/market/pairs/SOLUSDT/chart/order-book?{query}");
+
+        Assert.That(Queries(), Has.Count.EqualTo(2));
+    }
+
     [Test]
     public async Task A_share_has_no_rows_and_an_unknown_pair_is_404_and_a_timeframe_outside_the_five_is_422()
     {
