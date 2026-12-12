@@ -38,6 +38,10 @@
         <!-- The first client of the exchange: the key of an account and its balance (change add-exchange-accounts, design.md,
              decision 4); the latest stable version on the day of the change, not below 7.7.0 that profit-fox-v2 ran on. -->
         <PackageVersion Include="Bybit.Net" Version="7.9.0"/>
+        <!-- Bybit.Net 7.9.0 brings System.Text.Json 11.0.0 through CryptoExchange.Net 13.4.0, and 11.0.0 has the
+             vulnerability GHSA-jhxf-6qff-p2jg (denial of service), fixed in 11.0.1. The reference in Infrastructure lifts it;
+             remove both once Bybit.Net brings 11.0.1 or newer itself. -->
+        <PackageVersion Include="System.Text.Json" Version="11.0.1"/>
         <PackageVersion Include="Dapper" Version="2.1.89"/>
         <PackageVersion Include="FluentMigrator.Runner.Postgres" Version="8.0.1"/>
         <PackageVersion Include="Npgsql" Version="10.0.3"/>

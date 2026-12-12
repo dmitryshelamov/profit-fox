@@ -16,6 +16,8 @@
         </PackageReference>
         <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions"/>
         <PackageReference Include="Npgsql"/>
+        <!-- Lifts the vulnerable 11.0.0 that Bybit.Net brings (Directory.Packages.props). -->
+        <PackageReference Include="System.Text.Json"/>
         <PackageReference Include="Tinkoff.InvestApi"/>
     </ItemGroup>
 
