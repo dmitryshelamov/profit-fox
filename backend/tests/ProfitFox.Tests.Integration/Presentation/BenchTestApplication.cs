@@ -108,6 +108,7 @@ internal sealed class BenchTestApplication(
             }
 
             services.AddSingleton<IRecentHistory>(provider => new RestRecentHistory(market.Http, market.Channel, provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            services.AddSingleton<IPairOrderBook>(new RestOrderBook(market.Http));
             services.AddSingleton<IMarketFeed>(provider => new GrpcMarketFeed(market.Channel, new InstrumentCatalog(market.Http), provider.GetService<TimeProvider>() ?? TimeProvider.System, new MarketFeedSettings { RetryDelay = TimeSpan.FromMilliseconds(50) }));
             bybit?.Use(services);
             if (exchange is not null)

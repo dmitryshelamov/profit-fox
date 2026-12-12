@@ -51,6 +51,28 @@ public sealed class FakeMarketData
     public bool LiquidationsFailure { get; set; }
 
     /// <summary>
+    ///     The book now of each instrument as the service writes it, JSON (change add-pair-order-book, task 1.3); an instrument
+    ///     without one answers with the book that is not collected.
+    /// </summary>
+    public Dictionary<string, string> OrderBooks { get; } = [];
+
+    /// <summary>
+    ///     The history of walls of each instrument (change add-pair-order-book, task 1.3).
+    /// </summary>
+    public Dictionary<string, List<FakeWall>> Walls { get; } = [];
+
+    /// <summary>
+    ///     The most walls an answer of the history gives; 1000 as the service.
+    /// </summary>
+    public int WallsPerPage { get; set; } = 1000;
+
+    /// <summary>
+    ///     The status the reads of the order book answer with instead of the book, null to answer (change add-pair-order-book,
+    ///     task 1.3): 500 as a failure of the service, 502 as Bybit not giving the book of a spot pair.
+    /// </summary>
+    public int? OrderBookFailure { get; set; }
+
+    /// <summary>
     ///     Whether the REST of the funding rate answers 500 (change redesign-pair-page, task 7.2).
     /// </summary>
     public bool FundingRateFailure { get; set; }
