@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 using ProfitFox.Application.Exceptions;
@@ -127,7 +129,28 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
     /// <inheritdoc />
     public string CursorAfter(BookWall wall)
     {
-        throw new NotImplementedException();
+        // The cursor of the service (its WallCursor, read in its code): base64url of the ticks of the start, the side as it
+        // keeps it and the price, joined by «|».
+        string text = string.Join('|', wall.StartedAt.UtcTicks.ToString(CultureInfo.InvariantCulture), wall.Side == BookSide.Bid ? "Bid" : "Ask", wall.Price.ToString(CultureInfo.InvariantCulture));
+        return Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text));
+    }
+
+    /// <inheritdoc />
+    public bool IsCursor(string text)
+    {
+        try
+        {
+            string[] parts = Encoding.UTF8.GetString(Base64Url.DecodeFromChars(text)).Split('|');
+            return parts.Length == 3
+                   && long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long ticks)
+                   && ticks <= DateTimeOffset.MaxValue.UtcTicks
+                   && parts[1] is "Bid" or "Ask"
+                   && decimal.TryParse(parts[2], NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private async Task<T> Get<T>(string path, Func<JsonElement, T> read, CancellationToken cancellation)

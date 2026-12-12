@@ -52,4 +52,9 @@ public interface IPairOrderBook
     ///     latest start first, then the side and the price from the highest (third review, finding L).
     /// </summary>
     string CursorAfter(BookWall wall);
+
+    /// <summary>
+    ///     Whether <paramref name="text" /> is a cursor of the history of walls the service reads.
+    /// </summary>
+    bool IsCursor(string text);
 }

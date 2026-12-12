@@ -79,6 +79,37 @@ public sealed class PairBookReads(IPairOrderBook book, TimeProvider time, Answer
     }
 
     /// <summary>
+    ///     One answer of the history of walls of the window after <paramref name="cursor" />, in the order of the service, kept
+    ///     15 seconds (third review, finding L).
+    /// </summary>
+    /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>
+    public Task<BookWallPage> WallsAfter(string instrumentId, string symbol, DateTimeOffset from, DateTimeOffset to, decimal? minTurnover, string? cursor, CancellationToken cancellation)
+    {
+        return memory.Get(
+            $"order-book-walls-after:{instrumentId}:{from.ToUnixTimeSeconds()}:{to.ToUnixTimeSeconds()}:{minTurnover}:{cursor}",
+            WallsKeep,
+            () => Run(symbol, steps => book.Walls(instrumentId, from, to, minTurnover, null, cursor, CancellationToken.None, steps)),
+            brief: null,
+            cancellation);
+    }
+
+    /// <summary>
+    ///     The cursor of the history after <paramref name="wall" />, as the service reads it.
+    /// </summary>
+    public string CursorAfter(BookWall wall)
+    {
+        return book.CursorAfter(wall);
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="text" /> is a cursor of the history the service reads.
+    /// </summary>
+    public bool IsCursor(string text)
+    {
+        return book.IsCursor(text);
+    }
+
+    /// <summary>
     ///     The <paramref name="count" /> largest of the walls of the instrument that stood in [<paramref name="from" />,
     ///     <paramref name="to" />) at least <paramref name="minSeconds" />, of those <paramref name="eligible" /> takes, by
     ///     <see cref="OrderBookTabs.Size" /> (second review, finding C). The service answers the latest start first, 1000 at a
