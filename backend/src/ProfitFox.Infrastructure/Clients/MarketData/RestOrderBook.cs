@@ -20,6 +20,11 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             has every value null; a spot pair Bybit did not give is <c>502</c>;
 ///         </item>
 ///         <item>
+///             <c>GET api/instruments/{id}/order-book/minutes?from=&amp;to=[&amp;interval=]</c> — the minutes of the book, or
+///             with <c>interval</c> one row an interval, each with <c>time</c>, <c>samples</c>, the means of the spread, the
+///             slippages and the reaches and its <c>bands</c>; at most 1000 rows, read on from <c>continueFrom</c>;
+///         </item>
+///         <item>
 ///             <c>GET api/instruments/{id}/order-book/walls?from=&amp;to=[&amp;minTurnover=][&amp;minSeconds=][&amp;cursor=]</c>
 ///             — the walls that stood in <c>[from, to)</c>, latest start first, at most 1000, <c>next</c> the cursor of the
 ///             rest. A wall has <c>side</c> (<c>bid</c>, <c>ask</c>), <c>price</c>, <c>startedAt</c>, <c>endedAt</c>,
@@ -61,9 +66,30 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<BookMinute>> Minutes(string instrumentId, TimeSpan? interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    public async Task<IReadOnlyList<BookMinute>> Minutes(string instrumentId, TimeSpan? interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
-        throw new NotImplementedException();
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/order-book/minutes";
+        string? name = interval is { } length ? Domain.ValueObjects.MarketData.Timeframes.Name(length) : null;
+
+        async Task<IReadOnlyList<BookMinute>> Read(CancellationToken token)
+        {
+            List<BookMinute> minutes = [];
+            DateTimeOffset start = from;
+            while (true)
+            {
+                string request = $"{path}?from={Stamp(start)}&to={Stamp(to)}{(name is null ? "" : $"&interval={name}")}";
+                (IReadOnlyList<BookMinute> page, DateTimeOffset? next) = await Get(request, MinutesPage, token);
+                minutes.AddRange(page);
+                if (next is not { } continueFrom || continueFrom >= to || continueFrom <= start)
+                {
+                    return minutes;
+                }
+
+                start = continueFrom;
+            }
+        }
+
+        return steps is null ? await Read(cancellation) : await steps.Run("order-book minutes", Read, cancellation);
     }
 
     private async Task<T> Get<T>(string path, Func<JsonElement, T> read, CancellationToken cancellation)
@@ -114,6 +140,23 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
             [.. Items(root, "bands").Select(band => new BookBand(Number(band, "percent") ?? 0m, Number(band, "bid"), Number(band, "ask")))],
             Number(root, "wallThreshold"),
             [.. Items(root, "walls").Select(Wall)]);
+    }
+
+    private static (IReadOnlyList<BookMinute> Minutes, DateTimeOffset? Next) MinutesPage(JsonElement root)
+    {
+        IReadOnlyList<BookMinute> minutes =
+        [
+            .. Items(root, "minutes").Select(minute => new BookMinute(
+                Time(minute, "time") ?? throw new FormatException("A minute of the book has no time."),
+                minute.TryGetProperty("samples", out JsonElement samples) && samples.ValueKind == JsonValueKind.Number ? samples.GetInt32() : 0,
+                Number(minute, "spread"),
+                Number(minute, "buySlippage"),
+                Number(minute, "sellSlippage"),
+                Number(minute, "bidReach"),
+                Number(minute, "askReach"),
+                [.. Items(minute, "bands").Select(band => new BookBand(Number(band, "percent") ?? 0m, Number(band, "bid"), Number(band, "ask")))]))
+        ];
+        return (minutes, Time(root, "continueFrom"));
     }
 
     private static BookWallPage Page(JsonElement root)

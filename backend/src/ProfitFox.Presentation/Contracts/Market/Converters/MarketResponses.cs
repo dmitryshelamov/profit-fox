@@ -324,6 +324,24 @@ public static class MarketResponses
         return new PairBookWallsResponse(symbol, walls.Page, GetPairBookWallsQuery.PageSize, walls.HasMore, [.. walls.Items.Select(row => Of(row)!)], walls.LastDay, walls.LastDayMore);
     }
 
+    public static PairChartOrderBookResponse Of(string symbol, PairChartOrderBookInternal book)
+    {
+        return new PairChartOrderBookResponse(
+            symbol,
+            Timeframes.Name(book.Timeframe),
+            [
+                .. book.Candles.Select(candle => new BookCandleResponse(
+                    candle.Time.ToUnixTimeMilliseconds(),
+                    candle.Samples,
+                    (double?)candle.Spread,
+                    (double?)candle.BuySlippage,
+                    (double?)candle.SellSlippage,
+                    (double?)candle.BidReach,
+                    (double?)candle.AskReach,
+                    [.. candle.Bands.Select(band => new BookDepthResponse((double)band.Percent, (double?)band.Bid, (double?)band.Ask))]))
+            ]);
+    }
+
     public static BookWallResponse? Of(BookWallRow? row)
     {
         if (row is null)

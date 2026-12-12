@@ -628,6 +628,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/chart/order-book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartOrderBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -1450,6 +1466,31 @@ export interface components {
             ask: null | number | string;
             /** Format: double */
             reach: null | number | string;
+        };
+        BookCandleResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: double */
+            spread: null | number | string;
+            /** Format: double */
+            buySlippage: null | number | string;
+            /** Format: double */
+            sellSlippage: null | number | string;
+            /** Format: double */
+            bidReach: null | number | string;
+            /** Format: double */
+            askReach: null | number | string;
+            bands: components["schemas"]["BookDepthResponse"][];
+        };
+        BookDepthResponse: {
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            bid: null | number | string;
+            /** Format: double */
+            ask: null | number | string;
         };
         BookStepResponse: {
             /** Format: int32 */
@@ -2356,6 +2397,11 @@ export interface components {
             timeframe: string;
             loading: boolean;
             points: components["schemas"]["ChartPoint"][];
+        };
+        PairChartOrderBookResponse: {
+            symbol: string;
+            timeframe: string;
+            candles: components["schemas"]["BookCandleResponse"][];
         };
         PairChartResponse: {
             symbol: string;
@@ -5417,6 +5463,66 @@ export interface operations {
                     "text/plain": components["schemas"]["ProblemDetails"];
                     "application/json": components["schemas"]["ProblemDetails"];
                     "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartOrderBook: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartOrderBookResponse"];
+                    "application/json": components["schemas"]["PairChartOrderBookResponse"];
+                    "text/json": components["schemas"]["PairChartOrderBookResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Bad Gateway */

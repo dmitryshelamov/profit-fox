@@ -91,3 +91,34 @@ public sealed record BookWallResponse(
 ///     <see cref="LastDayMore" /> when more did.
 /// </summary>
 public sealed record PairBookWallsResponse(string Symbol, int Page, int PageSize, bool HasMore, IReadOnlyList<BookWallResponse> Items, int LastDay, bool LastDayMore);
+
+/// <summary>
+///     The book of a page of the chart of a pair (change add-pair-order-book, spec pair-indicators «Панели глубины и перевеса
+///     стакана», «Панели спреда и проскальзывания»): a row a candle with minutes of the book, its open in milliseconds; the
+///     first page has the current candle too, from its minutes so far.
+/// </summary>
+public sealed record PairChartOrderBookResponse(string Symbol, string Timeframe, IReadOnlyList<BookCandleResponse> Candles);
+
+/// <summary>
+///     The book of a candle: how many samples its minutes have, and their means of the spread, the slippage of a market buy
+///     and sell of 1000 USDT and the reach of a side the book does not show whole — fractions, null in no sample —, and the
+///     depth of the bids and asks in the bands of 0.25, 0.5, 1, 2 and 5 % in USDT, null past the reach of the side.
+/// </summary>
+public sealed record BookCandleResponse(
+    long Time,
+    int Samples,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Spread,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? BuySlippage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? SellSlippage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? BidReach,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? AskReach,
+    IReadOnlyList<BookDepthResponse> Bands);
+
+/// <summary>
+///     The depth of a band of <see cref="Percent" /> % from the mid: the bids and the asks in USDT, null past the reach of the
+///     side.
+/// </summary>
+public sealed record BookDepthResponse(
+    double Percent,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Bid,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] double? Ask);
