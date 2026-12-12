@@ -138,3 +138,16 @@ public sealed record PairChartWallsResponse(
 ///     stands, and the wall itself.
 /// </summary>
 public sealed record ChartWallResponse(long Time, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] long? Until, BookWallResponse Wall);
+
+/// <summary>
+///     The map of the book of a page of the chart of a pair (change add-pair-order-book, spec pair-indicators «Карта стакана
+///     на графике»): the step of its rows — row <c>n</c> holds the prices from (1 + step) to the power of <c>n</c> —, how
+///     many days the service keeps the columns of the timeframe, and a column a closed candle with columns.
+/// </summary>
+public sealed record PairChartBookMapResponse(string Symbol, string Timeframe, double Step, int KeptDays, IReadOnlyList<MapColumnResponse> Columns);
+
+/// <summary>
+///     A column of the map: the open of its candle in milliseconds and what the levels of each side were worth on average in
+///     each row in whole USDT, the rows up from <see cref="BidFrom" /> and <see cref="AskFrom" />.
+/// </summary>
+public sealed record MapColumnResponse(long Time, int BidFrom, IReadOnlyList<long> Bids, int AskFrom, IReadOnlyList<long> Asks);

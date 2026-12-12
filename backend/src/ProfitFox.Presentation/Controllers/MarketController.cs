@@ -399,6 +399,26 @@ public class MarketController(ISender sender, LiveCandleHub live, ChartPairs pai
     }
 
     /// <summary>
+    ///     The map of the book of the page of the chart with the same <paramref name="before" /> (change add-pair-order-book,
+    ///     spec pair-indicators «Карта стакана на графике»): a column a closed candle, as far back as the service keeps them;
+    ///     the answer is compressed. A share has none.
+    /// </summary>
+    /// <param name="symbol">The pair.</param>
+    /// <param name="timeframe">One of <c>5m</c>, <c>15m</c>, <c>1h</c>, <c>4h</c>, <c>1d</c>.</param>
+    /// <param name="before">Milliseconds since 1970: the page ends there.</param>
+    /// <param name="cancellation">The request was given up.</param>
+    [HttpGet("pairs/{symbol}/chart/book-map", Name = "GetPairChartBookMap")]
+    [ProducesResponseType<PairChartBookMapResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ErrorResponse>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<PairChartBookMapResponse>> ChartBookMap(string symbol, [FromQuery] string? timeframe, [FromQuery] long? before, CancellationToken cancellation)
+    {
+        DateTimeOffset? end = before is { } milliseconds ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+        return await Read<PairChartBookMapResponse>(async () => await sender.Send(new GetPairChartBookMapQuery(symbol, timeframe, end), cancellation) is { } map ? MarketResponses.Of(symbol, map) : null, symbol);
+    }
+
+    /// <summary>
     ///     The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short «Доля лонгов в ответе API»): its
     ///     last point and its change in the ten windows; for a share nothing. Its own request: the page of the pair is read from
     ///     the base and does not wait for the market-data service, and a failure of the service is a failure of its blocks.

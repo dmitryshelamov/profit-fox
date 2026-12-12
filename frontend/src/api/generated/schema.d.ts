@@ -660,6 +660,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/pairs/{symbol}/chart/book-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPairChartBookMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/pairs/{symbol}/long-short": {
         parameters: {
             query?: never;
@@ -2325,6 +2341,16 @@ export interface components {
             /** Format: int64 */
             until: null | number | string;
         };
+        MapColumnResponse: {
+            /** Format: int64 */
+            time: number | string;
+            /** Format: int32 */
+            bidFrom: number | string;
+            bids: (number | string)[];
+            /** Format: int32 */
+            askFrom: number | string;
+            asks: (number | string)[];
+        };
         MarketPageResponse: {
             items: components["schemas"]["MarketPairResponse"][];
             /** Format: int32 */
@@ -2401,6 +2427,15 @@ export interface components {
             /** Format: int32 */
             lastDay: number | string;
             lastDayMore: boolean;
+        };
+        PairChartBookMapResponse: {
+            symbol: string;
+            timeframe: string;
+            /** Format: double */
+            step: number | string;
+            /** Format: int32 */
+            keptDays: number | string;
+            columns: components["schemas"]["MapColumnResponse"][];
         };
         PairChartFundingRateResponse: {
             symbol: string;
@@ -5591,6 +5626,66 @@ export interface operations {
                     "text/plain": components["schemas"]["PairChartWallsResponse"];
                     "application/json": components["schemas"]["PairChartWallsResponse"];
                     "text/json": components["schemas"]["PairChartWallsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetPairChartBookMap: {
+        parameters: {
+            query?: {
+                timeframe?: string;
+                before?: number | string;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["PairChartBookMapResponse"];
+                    "application/json": components["schemas"]["PairChartBookMapResponse"];
+                    "text/json": components["schemas"]["PairChartBookMapResponse"];
                 };
             };
             /** @description Not Found */

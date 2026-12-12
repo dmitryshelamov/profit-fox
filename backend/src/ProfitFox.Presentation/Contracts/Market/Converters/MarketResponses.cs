@@ -351,6 +351,16 @@ public static class MarketResponses
             [.. walls.Walls.Select(wall => new ChartWallResponse(wall.From.ToUnixTimeMilliseconds(), wall.Until?.ToUnixTimeMilliseconds(), Of(wall.Row)!))]);
     }
 
+    public static PairChartBookMapResponse Of(string symbol, PairChartBookMapInternal map)
+    {
+        return new PairChartBookMapResponse(
+            symbol,
+            Timeframes.Name(map.Timeframe),
+            (double)map.Map.Step,
+            (int)map.Kept.TotalDays,
+            [.. map.Map.Columns.Select(column => new MapColumnResponse(column.Time.ToUnixTimeMilliseconds(), column.BidFrom, column.Bids, column.AskFrom, column.Asks))]);
+    }
+
     public static BookWallResponse? Of(BookWallRow? row)
     {
         if (row is null)

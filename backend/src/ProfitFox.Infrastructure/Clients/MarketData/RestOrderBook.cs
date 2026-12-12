@@ -25,6 +25,11 @@ namespace ProfitFox.Infrastructure.Clients.MarketData;
 ///             slippages and the reaches and its <c>bands</c>; at most 1000 rows, read on from <c>continueFrom</c>;
 ///         </item>
 ///         <item>
+///             <c>GET api/instruments/{id}/order-book/map?interval=&amp;from=&amp;to=</c> — the columns of the map of the
+///             interval, each with <c>time</c>, <c>samples</c>, <c>bidFrom</c>, <c>bids</c>, <c>askFrom</c>, <c>asks</c> in
+///             whole USDT by rows of <c>step</c>; at most 200, read on from <c>continueFrom</c>;
+///         </item>
+///         <item>
 ///             <c>GET api/instruments/{id}/order-book/walls?from=&amp;to=[&amp;minTurnover=][&amp;minSeconds=][&amp;cursor=]</c>
 ///             — the walls that stood in <c>[from, to)</c>, latest start first, at most 1000, <c>next</c> the cursor of the
 ///             rest. A wall has <c>side</c> (<c>bid</c>, <c>ask</c>), <c>price</c>, <c>startedAt</c>, <c>endedAt</c>,
@@ -93,9 +98,30 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
     }
 
     /// <inheritdoc />
-    public Task<BookMap> Map(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    public async Task<BookMap> Map(string instrumentId, TimeSpan interval, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
     {
-        throw new NotImplementedException();
+        string path = $"api/instruments/{Uri.EscapeDataString(instrumentId)}/order-book/map?interval={Domain.ValueObjects.MarketData.Timeframes.Name(interval)}";
+
+        async Task<BookMap> Read(CancellationToken token)
+        {
+            List<MapColumn> columns = [];
+            decimal step = 0.001m;
+            DateTimeOffset start = from;
+            while (true)
+            {
+                (decimal pageStep, IReadOnlyList<MapColumn> page, DateTimeOffset? next) = await Get($"{path}&from={Stamp(start)}&to={Stamp(to)}", MapPage, token);
+                step = pageStep;
+                columns.AddRange(page);
+                if (next is not { } continueFrom || continueFrom >= to || continueFrom <= start)
+                {
+                    return new BookMap(step, columns);
+                }
+
+                start = continueFrom;
+            }
+        }
+
+        return steps is null ? await Read(cancellation) : await steps.Run("order-book map", Read, cancellation);
     }
 
     private async Task<T> Get<T>(string path, Func<JsonElement, T> read, CancellationToken cancellation)
@@ -163,6 +189,31 @@ public sealed class RestOrderBook(HttpClient http) : IPairOrderBook
                 [.. Items(minute, "bands").Select(band => new BookBand(Number(band, "percent") ?? 0m, Number(band, "bid"), Number(band, "ask")))]))
         ];
         return (minutes, Time(root, "continueFrom"));
+    }
+
+    private static (decimal Step, IReadOnlyList<MapColumn> Columns, DateTimeOffset? Next) MapPage(JsonElement root)
+    {
+        static IReadOnlyList<long> Values(JsonElement column, string name)
+        {
+            return [.. Items(column, name).Select(value => value.ValueKind == JsonValueKind.Number ? value.GetInt64() : 0L)];
+        }
+
+        static int Whole(JsonElement column, string name)
+        {
+            return column.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : 0;
+        }
+
+        IReadOnlyList<MapColumn> columns =
+        [
+            .. Items(root, "columns").Select(column => new MapColumn(
+                Time(column, "time") ?? throw new FormatException("A column of the map has no time."),
+                Whole(column, "samples"),
+                Whole(column, "bidFrom"),
+                Values(column, "bids"),
+                Whole(column, "askFrom"),
+                Values(column, "asks")))
+        ];
+        return (Number(root, "step") ?? 0.001m, columns, Time(root, "continueFrom"));
     }
 
     private static BookWallPage Page(JsonElement root)
