@@ -104,6 +104,15 @@ export function wallSegments(
   });
 }
 
+/** The x of a time on the candles `times` (seconds). */
+export function placeTime(
+  times: readonly number[],
+  time: number,
+  at: (index: number) => number | null,
+): number | null {
+  throw new Error(`not yet: ${times.length} ${time} ${String(at)}`);
+}
+
 /** The wall of the segment under a point, the nearest of those within a few pixels; none away from them. */
 export function wallAt(segments: readonly WallSegment[], x: number, y: number): ChartWall | null {
   const near = segments.filter(

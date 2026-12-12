@@ -15,7 +15,13 @@ import { baseRoutes } from '@/test/routes';
 
 import { addIndicator, type SetItem } from './indicators/catalog';
 import { WallCard } from './pair/WallCard';
-import { hiddenCancelledKey, wallColor, wallSegments, wallWidth } from './pair/wallSegments';
+import {
+  hiddenCancelledKey,
+  placeTime,
+  wallColor,
+  wallSegments,
+  wallWidth,
+} from './pair/wallSegments';
 
 const hour = 3_600_000;
 
@@ -372,5 +378,89 @@ describe('the card of a wall', () => {
       'стоит 6 мин',
     ].forEach((text) => expect(card).toHaveTextContent(text));
     expect(within(card).getByLabelText('Статус')).toHaveTextContent('стоит');
+  });
+});
+
+// Second review of the main session.
+describe('the review of the walls on the chart', () => {
+  // Finding A: an open wall gone from the first page read again is gone; an ended one stays.
+  it('drops an open wall the first page read again no longer has, and keeps an ended one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fresh = chartWall(wall('bid', 231, 1_000_000, 10), bookNow - hour);
+      const ended = chartWall(
+        endedWall('ask', 249, 1_000_000, 300, 120, 'filled'),
+        bookNow - 5 * hour,
+        bookNow - 3 * hour,
+      );
+      let walls = [fresh, ended, ...firstWalls];
+      putIndicators('walls');
+      routes({
+        'GET /api/market/pairs/SOLUSDT/chart/walls': () =>
+          json({ symbol: 'SOLUSDT', timeframe: '1h', wallThreshold: 812_400, walls }),
+      });
+      renderApp('/market/SOLUSDT?timeframe=1h');
+      await waitFor(() => expect(shownWalls()).toHaveLength(4));
+
+      walls = [...firstWalls];
+      await act(() => vi.advanceTimersByTimeAsync(15_100));
+
+      await waitFor(() => expect(shownWalls().map((item) => item.wall.price)).not.toContain(231));
+      expect(shownWalls().map((item) => item.wall.price)).toContain(249);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Finding B: a wall that started before the first candle stands from the left edge; a time between candles takes the
+  // next candle, one past the last the last.
+  it('places a time before the first candle at the first, between candles at the next, past the last at the last', () => {
+    const times = [1000, 2000, 3000];
+    const at = (index: number) => index * 10;
+
+    expect([500, 1000, 1500, 3000, 9000].map((time) => placeTime(times, time, at))).toEqual([
+      0, 0, 10, 20, 20,
+    ]);
+    expect(placeTime([], 1000, at)).toBeNull();
+  });
+
+  it('draws an open wall started before the loaded candles from the left edge', () => {
+    const times = [bookNow - 2 * hour, bookNow - hour].map((time) => time / 1000);
+    const [segment] = wallSegments(
+      [chartWall(wall('bid', 233, 2_000_000, 2 * 24 * 60), bookNow - 48 * hour)],
+      812_400,
+      {
+        x: (time) => placeTime(times, Number(time), (index) => 100 + index * 10),
+        y: (price) => 1000 - price,
+        right: 900,
+        hideCancelled: false,
+      },
+    );
+
+    expect(segment).toMatchObject({ x1: 100, x2: 900 });
+  });
+
+  // Finding E: no more than 300 segments on the screen, the largest staying; those off the screen do not count.
+  it('draws the 300 largest of the segments on the screen', () => {
+    const walls = Array.from({ length: 350 }, (_, index) =>
+      chartWall(wall('ask', 240 + index / 100, 900_000 + index * 1000, 60), bookNow - hour),
+    );
+    const off = chartWall(
+      wall('ask', 300, 90_000_000, 60),
+      bookNow - 900 * hour,
+      bookNow - 800 * hour,
+    );
+
+    const segments = wallSegments([...walls, off], 812_400, {
+      x: (time) => (Number(time) * 1000 >= bookNow - 10 * hour ? 500 : -100),
+      y: (price) => 1000 - price,
+      right: 900,
+      hideCancelled: false,
+    });
+
+    expect(segments).toHaveLength(300);
+    expect(Math.min(...segments.map((segment) => Number(segment.wall.wall.size)))).toBe(
+      900_000 + 50 * 1000,
+    );
   });
 });
