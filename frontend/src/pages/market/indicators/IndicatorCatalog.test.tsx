@@ -163,7 +163,8 @@ describe('the window of the catalog of indicators', () => {
 // Change redesign-pair-page, task 2.6: spec pair-indicators «Группы каталога».
 describe('the groups of the catalog', () => {
   // Scenario «Группа «Поток заявок»».
-  it('lists «Объём», «Покупки − продажи» and «CVD», then the items of the next pieces, in «Поток заявок»', async () => {
+  // Change add-pair-order-book (MODIFIED): the walls and the four panels of the book after «CVD».
+  it('lists «Объём», «Покупки − продажи», «CVD», the walls and the panels of the book, then the items of the next pieces, in «Поток заявок»', async () => {
     open();
 
     await group(/^Поток заявок/);
@@ -173,6 +174,10 @@ describe('the groups of the catalog', () => {
       'Покупки − продажи',
       'CVD',
       'Стены стакана',
+      'Глубина стакана',
+      'Перевес стакана',
+      'Спред',
+      'Проскальзывание 1000 $',
       'Крупные сделки',
       'Footprint',
       'VPVR',
@@ -198,7 +203,8 @@ describe('the groups of the catalog', () => {
       within(screen.getByRole('navigation', { name: 'Группы каталога' })).getByRole('button', {
         name: /^Поток заявок/,
       }),
-    ).toHaveTextContent('7');
+      // Change add-pair-order-book: the four panels of the book.
+    ).toHaveTextContent('11');
   });
 });
 
