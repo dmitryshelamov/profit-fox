@@ -505,6 +505,9 @@ vi.mock('lightweight-charts', async () => {
         unsubscribeClick: vi.fn(() => {
           drawn.click = null;
         }),
+        // The moves of the cursor (change add-pair-order-book): the card of a wall.
+        subscribeCrosshairMove: vi.fn(),
+        unsubscribeCrosshairMove: vi.fn(),
         timeScale: () => ({
           applyOptions: vi.fn((next: { rightOffset?: number }) => {
             if (next.rightOffset !== undefined) {

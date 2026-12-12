@@ -277,8 +277,7 @@ describe('the indicators of the next pieces', () => {
     const later = registry.filter((entry) => entry.later !== undefined);
 
     expect(later.map((entry) => [entry.name, laterWords[entry.later!]])).toEqual([
-      // Change add-pair-order-book: «Стены стакана» stands with the flow of orders, before the other panels of the book.
-      ['Стены стакана', 'после стакана'],
+      // Change add-pair-order-book, group 6: «Стены стакана» is on the chart, no more an item of a next piece.
       ['Карта стакана', 'после стакана'],
       ['Крупные сделки', 'после сделок'],
       ['Footprint', 'после сделок'],
