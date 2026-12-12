@@ -66,7 +66,7 @@ public sealed class MarketBookWallsApiTests
 
         JsonElement answer = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
 
-        Assert.That((answer.GetProperty("page").GetInt32(), answer.GetProperty("pageSize").GetInt32(), answer.GetProperty("hasMore").GetBoolean()), Is.EqualTo((1, 50, true)));
+        Assert.That((answer.GetProperty("pageSize").GetInt32(), answer.GetProperty("next").ValueKind), Is.EqualTo((50, JsonValueKind.String)));
         JsonElement[] items = [.. answer.GetProperty("items").EnumerateArray()];
         Assert.That(items.Select(item => item.GetProperty("startedAt").GetInt64()), Is.EqualTo(Enumerable.Range(1, 50).Select(minutes => Now.AddMinutes(-minutes).ToUnixTimeMilliseconds())));
         JsonElement first = items[0];
@@ -85,13 +85,47 @@ public sealed class MarketBookWallsApiTests
         _market.Data.Walls["sol"] = [.. Enumerable.Range(1, 120).Select(Ended)];
         await using BenchTestApplication api = Api();
 
-        JsonElement answer = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls?page=2");
+        JsonElement first = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
 
-        Assert.That(answer.GetProperty("page").GetInt32(), Is.EqualTo(2));
+        // Second review, finding J: a page goes on from the cursor of the one before.
+        JsonElement answer = await Answer(api, $"/api/market/pairs/SOLUSDT/order-book/walls?after={Uri.EscapeDataString(first.GetProperty("next").GetString()!)}");
+
         Assert.That(answer.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("startedAt").GetInt64()), Is.EqualTo(Enumerable.Range(51, 50).Select(minutes => Now.AddMinutes(-minutes).ToUnixTimeMilliseconds())));
-        Assert.That(answer.GetProperty("hasMore").GetBoolean(), Is.True);
-        JsonElement last = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls?page=3");
-        Assert.That((last.GetProperty("items").GetArrayLength(), last.GetProperty("hasMore").GetBoolean()), Is.EqualTo((20, false)));
+        Assert.That(answer.GetProperty("next").ValueKind, Is.EqualTo(JsonValueKind.String));
+        JsonElement last = await Answer(api, $"/api/market/pairs/SOLUSDT/order-book/walls?after={Uri.EscapeDataString(answer.GetProperty("next").GetString()!)}");
+        Assert.That((last.GetProperty("items").GetArrayLength(), last.GetProperty("next").ValueKind), Is.EqualTo((20, JsonValueKind.Null)));
+    }
+
+    // Second review, finding J: walls that enter the history while page 1 is on screen do not repeat its rows on page 2.
+    [Test]
+    public async Task Walls_entering_the_history_do_not_repeat_the_rows_of_the_page_before()
+    {
+        var time = new FakeTimeProvider(Now);
+        _market.Data.Walls["sol"] = [.. Enumerable.Range(10, 120).Select(Ended)];
+        await using var api = new BenchTestApplication(_market, time: time, shares: Shares);
+        JsonElement first = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls");
+        long[] shown = [.. first.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("startedAt").GetInt64())];
+        _market.Data.Walls["sol"].AddRange(Enumerable.Range(1, 3).Select(Ended));
+        time.Advance(TimeSpan.FromSeconds(20));
+
+        JsonElement second = await Answer(api, $"/api/market/pairs/SOLUSDT/order-book/walls?after={Uri.EscapeDataString(first.GetProperty("next").GetString()!)}");
+
+        long[] next = [.. second.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("startedAt").GetInt64())];
+        Assert.That(next.Intersect(shown), Is.Empty);
+        Assert.That(next[0], Is.EqualTo(Now.AddMinutes(-60).ToUnixTimeMilliseconds()));
+    }
+
+    // Second review, finding J: a cursor that is not one is refused, and no page number reads the history in a loop.
+    [Test]
+    public async Task A_cursor_that_is_not_one_is_422_and_a_page_number_is_not_read()
+    {
+        _market.Data.Walls["sol"] = [.. Enumerable.Range(1, 10).Select(Ended)];
+        await using BenchTestApplication api = Api();
+
+        Assert.That((await api.Http.GetAsync("/api/market/pairs/SOLUSDT/order-book/walls?after=nonsense")).StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        JsonElement answer = await Answer(api, "/api/market/pairs/SOLUSDT/order-book/walls?page=100000");
+        Assert.That(answer.GetProperty("items").GetArrayLength(), Is.EqualTo(10), "a page number is no part of the request");
+        Assert.That(Queries(), Has.Count.EqualTo(2));
     }
 
     // The number on the switch: the walls of the last 24 hours.
