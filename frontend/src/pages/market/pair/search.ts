@@ -5,13 +5,15 @@ import { pageSearch } from '@/shared/ui/useListSettings';
  * A tab under the chart of the page of a pair (change redesign-pair-page, spec pair-page-layout «Вкладки страницы пары»).
  * «Идеи» is the default and never stands in the address.
  */
-export type PairTab = 'ideas' | 'windows' | 'liquidations' | 'funding' | 'spot';
+export type PairTab = 'ideas' | 'windows' | 'liquidations' | 'book' | 'funding' | 'spot';
 
 /** The tabs of the page of a pair in their order, and whether a share of MOEX has them (design.md, decision 12). */
 export const pairTabs: readonly { value: PairTab; label: string; share: boolean }[] = [
   { value: 'ideas', label: 'Идеи', share: true },
   { value: 'windows', label: 'Окна', share: true },
   { value: 'liquidations', label: 'Ликвидации', share: false },
+  // Change add-pair-order-book: «Стакан» between «Ликвидации» and «Фандинг», as on mockup 37.
+  { value: 'book', label: 'Стакан', share: false },
   { value: 'funding', label: 'Фандинг', share: false },
   { value: 'spot', label: 'Спот и монета', share: false },
 ];

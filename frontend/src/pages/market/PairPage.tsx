@@ -8,6 +8,7 @@ import {
   getPairIndicators,
   getPairLiquidations,
   getPairLongShort,
+  getPairOrderBook,
   type MarketPair,
   type PairIndicators,
   type PairLiquidations as PairLiquidationsAnswer,
@@ -26,6 +27,7 @@ import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
 import { NoData } from './pair/NoData';
+import { bookRefreshMs, PairBook } from './pair/PairBook';
 import { PairColumn } from './pair/PairColumn';
 import { PairFunding } from './pair/PairFunding';
 import { PairHeader } from './pair/PairHeader';
@@ -302,6 +304,19 @@ function PairBody({
     ends: history.earlierEnds,
     enabled: known && !share && indicators.some((item) => item.id === 'funding-rate'),
   });
+  // The book of the pair now (change add-pair-order-book, design.md, decision 5): one read for the tab and the column,
+  // every 5 seconds while «Стакан» is open and every 15 seconds while it is not; the smallest wall chosen holds while the
+  // tab is open. A failure shows nothing of before (spec pair-page-layout «Сбой одного источника»). A share has no book.
+  const [chosenStep, setChosenStep] = useState(1);
+  const bookStep = tab === 'book' ? chosenStep : 1;
+  const bookRead = useQuery({
+    queryKey: ['pair-order-book', symbol, bookStep],
+    queryFn: () => getPairOrderBook(symbol, bookStep),
+    enabled: known && !share,
+    refetchInterval: tab === 'book' ? bookRefreshMs : marketRefreshMs,
+    placeholderData: keepPreviousData,
+  });
+  const book = bookRead.isError ? undefined : bookRead.data;
 
   return (
     <>
@@ -376,7 +391,13 @@ function PairBody({
               ? { count: Number(ideasState.ideas.data.total) }
               : {}),
           }))}
-          onChange={(next) => onSearch({ tab: next === 'ideas' ? undefined : next })}
+          onChange={(next) => {
+            if (next !== 'book') {
+              setChosenStep(1);
+            }
+
+            onSearch({ tab: next === 'ideas' ? undefined : next });
+          }}
         />
         <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
           {tab === 'ideas' ? (
@@ -395,6 +416,8 @@ function PairBody({
             )
           ) : tab === 'liquidations' && !share ? (
             <PairLiquidations liquidations={liquidations} />
+          ) : tab === 'book' && !share ? (
+            <PairBook book={book} failed={bookRead.isError} onStep={setChosenStep} />
           ) : tab === 'funding' && !share ? (
             // Its requests go only while it is open (design.md, decision 11).
             <PairFunding symbol={symbol} />

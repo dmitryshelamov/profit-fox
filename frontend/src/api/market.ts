@@ -18,6 +18,8 @@ export type PairChartFundingRate = Schemas['PairChartFundingRateResponse'];
 export type InterestCandle = Schemas['InterestCandle'];
 export type PairIndicators = Schemas['PairIndicatorsResponse'];
 export type PairSpot = Schemas['PairSpotResponse'];
+export type PairOrderBook = Schemas['PairOrderBookResponse'];
+export type BookWall = Schemas['BookWallResponse'];
 export type KeyLevel = Schemas['KeyLevelResponse'];
 export type ChartCandle = Schemas['ChartCandle'];
 export type ChartPoint = Schemas['ChartPoint'];
@@ -121,6 +123,19 @@ export async function getPairOpenInterest(
 export async function getPairLongShort(symbol: string): Promise<PairLongShort> {
   return pageOf(
     await api.GET('/api/market/pairs/{symbol}/long-short', { params: { path: { symbol } } }),
+  );
+}
+
+/**
+ * The order book of a pair for the tab «Стакан» (change add-pair-order-book, spec pair-order-book «Стакан в ответе API»):
+ * the book now with its four bands, the steps of the smallest wall, the tiles and the open walls not smaller than the step
+ * of `step` — the multiplier of the threshold, 1, 2, 5 or 10. An empty value as null.
+ */
+export async function getPairOrderBook(symbol: string, step: number): Promise<PairOrderBook> {
+  return pageOf(
+    await api.GET('/api/market/pairs/{symbol}/order-book', {
+      params: { path: { symbol }, query: { step } },
+    }),
   );
 }
 
