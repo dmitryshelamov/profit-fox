@@ -8,6 +8,9 @@ import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { putIndicators } from '@/test/indicators';
 import { pair, share } from '@/test/market';
 import { orderBookOf } from '@/test/orderBook';
+
+import type { ChartData } from './chartDrawing';
+import { bookDrawings } from './pair/bookDrawings';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
@@ -275,5 +278,25 @@ describe('the items of the book on a share', () => {
     expect(requests.map((request) => new URL(request.url).pathname)).not.toContain(
       '/api/market/pairs/SBER/chart/order-book',
     );
+  });
+});
+
+// Second review, finding K: «книга видна до …» counts the candles on the screen, not every page read.
+describe('the note of the reach of the book', () => {
+  it('writes the reach when no candle on the screen has the band, an old candle off the screen having it', () => {
+    const times = candlesBefore(fourteen, 100).map((candle) => Number(candle.openTime));
+    const rows = times.map((time, index) =>
+      index === 0
+        ? bookCandle(time)
+        : bookCandle(time, { bidReach: 0.0021, askReach: 0.0023 }, null, null),
+    );
+    const data = {
+      candles: candlesBefore(fourteen, 100),
+      live: null,
+      orderBook: rows,
+      visible: { from: times[50]!, to: times[99]! },
+    } as unknown as ChartData;
+
+    expect(bookDrawings['book-depth']!.caption!(data, { band: 1 })).toBe('книга видна до ±0.21 %');
   });
 });

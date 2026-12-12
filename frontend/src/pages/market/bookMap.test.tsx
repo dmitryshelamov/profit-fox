@@ -284,3 +284,63 @@ describe('the map of the book on the chart of a pair', () => {
     );
   });
 });
+
+// Second review of the main session.
+describe('the review of the map of the book', () => {
+  // Finding F: a column is as wide as a candle, not to the next column — a candle without a column has no map.
+  it('draws a column before a gap one candle wide', () => {
+    const ten = bookNow - 6 * hour;
+    const cells = mapCells([column(ten), column(ten + 4 * hour)], 0.001, {
+      x,
+      y,
+      width: 900,
+      barWidth: 2,
+    });
+
+    expect(new Set(cells.map((cell) => cell.width))).toEqual(new Set([2]));
+    expect(new Set(cells.map((cell) => cell.x))).toEqual(
+      new Set([
+        x((ten / 1000) as UTCTimestamp) - 1,
+        x(((ten + 4 * hour) / 1000) as UTCTimestamp) - 1,
+      ]),
+    );
+  });
+
+  // Finding G: the 95th percentile of the cells on the screen, not of those over or under it.
+  it('counts the 95th percentile of the cells in the prices on the screen only', () => {
+    const near = column(bookNow - hour);
+    const far = column(bookNow - hour, {
+      bidFrom: rowOf(200),
+      bids: Array.from({ length: 50 }, () => 10_000_000),
+      askFrom: rowOf(280),
+      asks: [],
+    });
+    const columns = [
+      { ...near, bids: [...near.bids], bidFrom: near.bidFrom },
+      { ...far, time: bookNow - 2 * hour },
+    ];
+
+    const cells = mapCells(columns, 0.001, { x, y, width: 900, height: y(225) }, 1);
+
+    expect(cells.every((cell) => cell.value === 600_000)).toBe(true);
+    expect(cells.every((cell) => cell.alpha === 1)).toBe(true);
+  });
+
+  // Tightening: «Стена на карте» on the rows joined by two, as the chart draws them.
+  it('draws the wall brightest with the rows joined by two', () => {
+    const ten = bookNow - 4 * hour;
+    const cells = mapCells(
+      [
+        column(ten - hour),
+        column(ten, { asks: [600_000, 2_400_000, 600_000, 600_000, 600_000] }),
+        column(ten + hour),
+      ],
+      0.001,
+      { x, y, width: 900 },
+    );
+
+    const brightest = Math.max(...cells.map((cell) => cell.value));
+    expect(cells.find((cell) => cell.value === brightest)?.alpha).toBe(1);
+    expect(brightest).toBeGreaterThanOrEqual(2_400_000);
+  });
+});

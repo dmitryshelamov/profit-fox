@@ -62,6 +62,10 @@ export function mapCells(
     readonly x: (time: UTCTimestamp) => number | null;
     readonly y: (price: number) => number | null;
     readonly width: number;
+    /** The height of the pane: cells over or under it are not on the screen. */
+    readonly height?: number;
+    /** The room of a candle on the time scale: a column is that wide. */
+    readonly barWidth?: number;
   },
   joined = rowsPerCell,
 ): MapCell[] {

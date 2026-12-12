@@ -127,6 +127,17 @@ describe('the spread and the depth of the spot', () => {
     expect(await tile('Глубина спота ±1 %')).toEqual(['1.8 млн $', 'фьючерса: книга до ±0.21 %']);
   });
 
+  // Tightening of the second review: scenario «У монеты нет спота» of spec «Спред спота» — no tile.
+  it('has no tiles of the spot for a coin without a spot pair', async () => {
+    routes(spotOf({ spotSymbol: null, spotSpread: null, spotDepth: null }));
+    renderApp('/market/SOLUSDT?tab=spot');
+
+    const panel = await screen.findByRole('tabpanel', { name: 'Спот и монета' });
+    await within(panel).findByText('У монеты нет спота на Bybit');
+    expect(within(panel).queryByRole('group', { name: 'Спред спота' })).toBeNull();
+    expect(within(panel).queryByRole('group', { name: 'Глубина спота ±1 %' })).toBeNull();
+  });
+
   it('writes the reach of the spot in place of its depth too', async () => {
     routes(spotOf({ spotDepth: null, spotReach: 0.005 }));
     renderApp('/market/SOLUSDT?tab=spot');
