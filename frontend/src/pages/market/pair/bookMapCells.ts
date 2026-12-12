@@ -80,7 +80,8 @@ export function mapCells(
     return next !== undefined ? next.at - here : before !== undefined ? here - before.at : 2;
   };
   const raw = placed.flatMap(({ column, at }, index) => {
-    const width = Math.max(1, room(index));
+    // A candle wide (second review, finding F): a column before a gap paints no candle without a column.
+    const width = Math.max(1, place.barWidth ?? room(index));
     const left = at - width / 2;
     if (left + width < 0 || left > place.width) {
       return [];
@@ -106,8 +107,17 @@ export function mapCells(
       ...rows(Number(column.askFrom), column.asks),
     ];
   });
-  const top = percentile95(raw.map((cell) => cell.value));
-  return raw.map((cell) => ({ ...cell, alpha: top > 0 ? Math.min(1, cell.value / top) : 0 }));
+  // The cells over or under the pane are not on the screen (second review, finding G): they neither count in the 95th
+  // percentile nor are drawn.
+  const height = place.height;
+  const shown =
+    height === undefined
+      ? raw
+      : raw.filter(
+          (cell) => Math.max(cell.y1, cell.y2) >= 0 && Math.min(cell.y1, cell.y2) <= height,
+        );
+  const top = percentile95(shown.map((cell) => cell.value));
+  return shown.map((cell) => ({ ...cell, alpha: top > 0 ? Math.min(1, cell.value / top) : 0 }));
 }
 
 /** Paints the cells in steps of brightness: one style a step (task 7.5). */
@@ -193,6 +203,8 @@ export class BookMapPrimitive implements ISeriesPrimitive<Time> {
             x: (time) => scale.timeToCoordinate(time),
             y: (price) => attached.series.priceToCoordinate(price),
             width: mediaSize.width,
+            height: mediaSize.height,
+            barWidth: scale.options().barSpacing,
           });
           paintCells(context, cells);
           const first = this.columns[0];

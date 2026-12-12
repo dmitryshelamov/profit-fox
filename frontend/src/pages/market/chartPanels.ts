@@ -512,6 +512,16 @@ function writeLegend(chart: IChartApi, lines: readonly SetItem[]): void {
   }
 }
 
+/**
+ * Writes again the words of the panels that speak of the candles on the screen, after a scroll (second review, finding
+ * K): those with words of their own; the others keep the last value of their series.
+ */
+export function relabelPanels(panels: readonly MadePanel[], data: ChartData): void {
+  panels
+    .filter((panel) => panel.drawing.caption !== undefined && panel.label !== null)
+    .forEach((panel) => writeLabel(panel, [], data));
+}
+
 /** Gives the points to the series of an indicator. */
 function give(panel: MadePanel, data: ChartData): void {
   const points = panel.drawing.points(data, paramsOf(panel.item));

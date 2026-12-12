@@ -59,6 +59,11 @@ export interface ChartData {
   readonly walls: ChartWalls;
   /** The map of the book behind the candles (change add-pair-order-book). */
   readonly bookMap: ChartBookMap;
+  /**
+   * The open times in milliseconds of the first and the last candle on the screen, null before the chart told them (second
+   * review, finding K): the words of a panel that speak of the screen count these candles.
+   */
+  readonly visible?: { readonly from: number; readonly to: number } | null;
   readonly timeframe: string;
 }
 

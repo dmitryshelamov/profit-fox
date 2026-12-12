@@ -8,11 +8,11 @@ import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { putIndicators } from '@/test/indicators';
 import { pair, share } from '@/test/market';
 import { orderBookOf } from '@/test/orderBook';
+import { renderApp } from '@/test/renderApp';
+import { baseRoutes } from '@/test/routes';
 
 import type { ChartData } from './chartDrawing';
 import { bookDrawings } from './pair/bookDrawings';
-import { renderApp } from '@/test/renderApp';
-import { baseRoutes } from '@/test/routes';
 
 const hour = 3_600_000;
 const fourteen = Date.UTC(2026, 10, 22, 14);

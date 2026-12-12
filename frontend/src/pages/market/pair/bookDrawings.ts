@@ -73,9 +73,15 @@ function bandOf(row: BookCandle, percent: number): { bid?: number; ask?: number 
 /** The band of a panel by its parameter: ±1 % by default. */
 const percentOf = (params: Readonly<Record<string, number>>) => params.band ?? 1;
 
-/** The rows of the chart that have a value, the last first. */
+/** The rows of the chart that have a value, the last first; those of the candles on the screen when it is told. */
 const lastRows = (data: ChartData) =>
   rowsOf(data)
+    .filter(
+      (item) =>
+        data.visible === undefined ||
+        data.visible === null ||
+        (item.time >= data.visible.from && item.time <= data.visible.to),
+    )
     .map((item) => item.row)
     .filter((row): row is BookCandle => row !== undefined)
     .reverse();

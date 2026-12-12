@@ -34,6 +34,7 @@ import {
   type MadePanel,
   panelName,
   panelsOf,
+  relabelPanels,
   syncPanels,
 } from './chartPanels';
 import { defaultSet, type SetItem } from './indicators/catalog';
@@ -201,6 +202,8 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
+  // The candles on the screen, by the open times of the first and the last (second review, finding K).
+  const visible = useRef<{ from: number; to: number } | null>(null);
   const data = {
     candles,
     live,
@@ -213,6 +216,7 @@ export function PairChart({
     walls,
     bookMap,
     timeframe,
+    visible: visible.current,
   };
   const latest = useRef({ marks, onEdge, onPick, indicators, data });
   latest.current = { marks, onEdge, onPick, indicators, data };
@@ -275,6 +279,22 @@ export function PairChart({
       }
     };
     const scroll = (range: LogicalRange | null) => {
+      // The candles on the screen (second review, finding K): the words of the panels of the book count them.
+      const candlesNow = latest.current.data.candles;
+      const first = range === null ? undefined : candlesNow[Math.max(0, Math.ceil(range.from))];
+      const last =
+        range === null
+          ? undefined
+          : candlesNow[Math.min(candlesNow.length - 1, Math.floor(range.to))];
+      visible.current =
+        first === undefined || last === undefined
+          ? null
+          : { from: Number(first.openTime), to: Number(last.openTime) };
+      if (drawn.current !== null) {
+        latest.current.data = { ...latest.current.data, visible: visible.current };
+        relabelPanels(drawn.current.panels, latest.current.data);
+      }
+
       if (range !== null && range.from < edgeBars) {
         latest.current.onEdge();
       }
