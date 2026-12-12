@@ -31,15 +31,18 @@ export interface MapCell {
   readonly y1: number;
   readonly y2: number;
   readonly value: number;
-  /** How bright: its value to the 95th percentile of the cells on the screen, at most 1. */
+  /** How bright: its way from the floor to the top of the screen, to the power 1.5, at most 1. */
   readonly alpha: number;
 }
 
 /**
- * How many rows of the service one cell of the map holds (design.md, decision 8; task 7.5): a frame of 300 candles of 200
- * rows took 36 ms on the laptop with a cell a row, so the rows are joined by two, their values summed.
+ * The floor and the top of the brightness (design.md, decision 8; stand of group 8, owner's word 2026-12-13): the cells
+ * at or under the 75th percentile of the screen are the usual liquidity and are not drawn; from there the brightness
+ * grows to the 98th, to the power 1.5, so that only the large orders stand out, as on the heatmap of CoinGlass.
  */
-export const rowsPerCell = 2;
+const floorShare = 0.75;
+const topShare = 0.98;
+const brightnessPower = 1.5;
 
 /** The steps of brightness the map is painted in: one style a step, not one a cell. */
 const brightnessSteps = 16;
@@ -49,21 +52,17 @@ export function rowPrice(row: number, step: number): number {
   return (1 + step) ** row;
 }
 
-/** The 95th percentile of the values, the nearest rank. */
-function percentile95(values: readonly number[]): number {
-  if (values.length === 0) {
-    return 0;
-  }
-
-  const sorted = [...values].sort((left, right) => left - right);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)]!;
+/** The percentile `share` of the sorted values, the nearest rank. */
+function percentile(sorted: Float64Array, share: number): number {
+  return sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1))]!;
 }
 
 /**
- * The cells of the map on the screen (spec pair-indicators «Карта стакана на графике»): a column a candle, as wide as the
- * room to the next one; a cell a row with a value, from the price of its row to that of the next one; its brightness its
- * value to the 95th percentile of the cells on the screen, at most 1 — one huge level does not put out the rest. A
- * column past the screen, and a candle without a column, has no cells.
+ * The cells of the map on the screen to draw (spec pair-indicators «Карта стакана на графике»): a column a candle, as
+ * wide as a candle; a cell a row of the service with a value, from the price of its row to that of the next one. Only
+ * the cells over the 75th percentile of the cells on the screen are drawn, their brightness the way from it to the 98th,
+ * to the power 1.5, at most 1 — one huge level does not put out the rest. With the 98th no higher than the 75th nothing
+ * stands out, and there is no map. A column past the screen, and a candle without a column, has no cells.
  */
 export function mapCells(
   columns: readonly MapColumn[],
@@ -77,7 +76,6 @@ export function mapCells(
     /** The room of a candle on the time scale: a column is that wide. */
     readonly barWidth?: number;
   },
-  joined = rowsPerCell,
 ): MapCell[] {
   const placed = columns.flatMap((column) => {
     const at = place.x((Number(column.time) / 1000) as UTCTimestamp);
@@ -97,28 +95,25 @@ export function mapCells(
       return [];
     }
 
-    // The rows joined by `joined` from a multiple of it, so that the cells of every column stand on the same prices.
-    const rows = (from: number, values: readonly (number | string)[]) => {
-      const sums = new Map<number, number>();
-      values.forEach((value, offset) => {
-        const cell = Math.floor((from + offset) / joined);
-        sums.set(cell, (sums.get(cell) ?? 0) + Number(value));
+    // A cell a row of the service (stand of group 8): the rows are not joined.
+    const rows = (from: number, values: readonly (number | string)[]) =>
+      values.flatMap((value, offset) => {
+        const amount = Number(value);
+        if (amount <= 0) {
+          return [];
+        }
+
+        const y1 = place.y(rowPrice(from + offset, step));
+        const y2 = place.y(rowPrice(from + offset + 1, step));
+        return y1 === null || y2 === null ? [] : [{ x: left, width, y1, y2, value: amount }];
       });
-      return [...sums].flatMap(([cell, amount]) => {
-        const y1 = place.y(rowPrice(cell * joined, step));
-        const y2 = place.y(rowPrice((cell + 1) * joined, step));
-        return amount <= 0 || y1 === null || y2 === null
-          ? []
-          : [{ x: left, width, y1, y2, value: amount }];
-      });
-    };
     return [
       ...rows(Number(column.bidFrom), column.bids),
       ...rows(Number(column.askFrom), column.asks),
     ];
   });
-  // The cells over or under the pane are not on the screen (second review, finding G): they neither count in the 95th
-  // percentile nor are drawn.
+  // The cells over or under the pane are not on the screen (second review, finding G): they neither count in the
+  // percentiles nor are drawn.
   const height = place.height;
   const shown =
     height === undefined
@@ -126,8 +121,27 @@ export function mapCells(
       : raw.filter(
           (cell) => Math.max(cell.y1, cell.y2) >= 0 && Math.min(cell.y1, cell.y2) <= height,
         );
-  const top = percentile95(shown.map((cell) => cell.value));
-  return shown.map((cell) => ({ ...cell, alpha: top > 0 ? Math.min(1, cell.value / top) : 0 }));
+  if (shown.length === 0) {
+    return [];
+  }
+
+  const sorted = Float64Array.from(shown, (cell) => cell.value).sort();
+  const floor = percentile(sorted, floorShare);
+  const top = percentile(sorted, topShare);
+  if (top <= floor) {
+    return [];
+  }
+
+  return shown.flatMap((cell) =>
+    cell.value <= floor
+      ? []
+      : [
+          {
+            ...cell,
+            alpha: Math.min(1, ((cell.value - floor) / (top - floor)) ** brightnessPower),
+          },
+        ],
+  );
 }
 
 /** Paints the cells in steps of brightness: one style a step (task 7.5). */
