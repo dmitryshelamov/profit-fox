@@ -11,8 +11,18 @@ import type { MapColumn } from '@/api/market';
 
 import type { ChartBookMap } from '../chartDrawing';
 
-/** The one color of the map, for the bids and the asks alike (design.md, decision 8): the side is told by the price. */
-const mapColor = [245, 184, 74] as const;
+/**
+ * The one color of the map, for the bids and the asks alike (design.md, decision 8): the side is told by the price. A cold
+ * indigo (stand of group 8, owner's word 2026-12-13): the yellow of the cancelled walls and of the events, the green and
+ * red of the sides, the orange of the accent, the blue of OI and the violet of the third SMA stay apart from it.
+ */
+const mapColor = [124, 108, 246] as const;
+
+/**
+ * How opaque the brightest step is: the indigo is darker than the yellow it replaced, so its brightest cell is laid at
+ * 0.9, not 0.55, to stand out of the background as much (contrast 4.1 against 3.9 to 1).
+ */
+const brightestAlpha = 0.9;
 
 /** A cell of the map of the book on the chart (change add-pair-order-book, design.md, decision 8). */
 export interface MapCell {
@@ -130,7 +140,7 @@ export function paintCells(context: CanvasRenderingContext2D, cells: readonly Ma
       return;
     }
 
-    context.fillStyle = `rgba(${red}, ${green}, ${blue}, ${((index / brightnessSteps) * 0.55).toFixed(3)})`;
+    context.fillStyle = `rgba(${red}, ${green}, ${blue}, ${((index / brightnessSteps) * brightestAlpha).toFixed(3)})`;
     shade.forEach((cell) =>
       context.fillRect(
         cell.x,
