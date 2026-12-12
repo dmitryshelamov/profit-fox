@@ -145,6 +145,15 @@ public static class OrderBookTabs
         return new OrderBookTab(bands, steps, step, minSize, tiles, gap, rows);
     }
 
+    /// <summary>
+    ///     The band of <paramref name="percent" /> % of <paramref name="book" />, with the reach of the book where it does not
+    ///     reach the band; null for a book that is not collected.
+    /// </summary>
+    public static BookBandView? BandOf(OrderBookNow book, decimal percent)
+    {
+        return book.Time is null ? null : Band(book, percent);
+    }
+
     // A band of the tab: its numbers, or the reach of the side that does not reach it — the shorter one when neither does.
     private static BookBandView Band(OrderBookNow book, decimal percent)
     {

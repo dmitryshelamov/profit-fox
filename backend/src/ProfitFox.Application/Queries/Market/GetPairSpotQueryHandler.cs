@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Services.Market;
+using ProfitFox.Domain.Services.MarketData;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.Market;
@@ -34,12 +35,18 @@ internal sealed class GetPairSpotQueryHandler(
     TimeProvider time,
     AnswerMemory memory,
     PageReads? reads = null,
-    ILogger<GetPairSpotQueryHandler>? logger = null) : IRequestHandler<GetPairSpotQuery, PairSpotInternal?>
+    ILogger<GetPairSpotQueryHandler>? logger = null,
+    IPairOrderBook? book = null) : IRequestHandler<GetPairSpotQuery, PairSpotInternal?>
 {
     /// <summary>
     ///     How long the answer of a pair is kept.
     /// </summary>
     public static readonly TimeSpan Keep = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    ///     How long the books of the spot and of the contract are kept (change add-pair-order-book, design.md, decision 6).
+    /// </summary>
+    public static readonly TimeSpan BooksKeep = TimeSpan.FromSeconds(15);
 
     /// <summary>
     ///     How long the catalog read is kept for all pairs.
@@ -109,7 +116,60 @@ internal sealed class GetPairSpotQueryHandler(
             return Empty;
         }
 
-        return await memory.Get($"spot:{pair.Id}", Keep, () => Read(pair, request.Symbol), answer => answer.Loading, cancellationToken);
+        // The books go beside the rest of the answer, in a step of their own and kept 15 seconds (change add-pair-order-book,
+        // design.md, decision 6): their failure or their time gives nulls and never the failure of the answer.
+        Task<SpotBooks> books = book is null
+            ? Task.FromResult(SpotBooks.None)
+            : memory.Get($"spot-books:{pair.Id}", BooksKeep, () => Books(book, pair, request.Symbol), answer => answer.Failed, cancellationToken);
+        PairSpotInternal spot = await memory.Get($"spot:{pair.Id}", Keep, () => Read(pair, request.Symbol), answer => answer.Loading, cancellationToken);
+        return spot with { Books = await books };
+    }
+
+    // The books of the contract and of its spot pair now, at once; each that fails or runs out of its step is null.
+    private async Task<SpotBooks> Books(IPairOrderBook source, Instrument pair, string symbol)
+    {
+        IReadSteps steps = (reads ?? new PageReads(time)).Of(symbol);
+        Instrument? spot = null;
+        bool failed = false;
+        try
+        {
+            spot = (await memory.Get("spot-catalog", CatalogKeep, () => Catalog(steps), null, CancellationToken.None)).Of(symbol)?.Spot;
+        }
+        catch (HistoryUnavailableException)
+        {
+            failed = true;
+        }
+
+        async Task<OrderBookNow?> Now(Instrument instrument)
+        {
+            try
+            {
+                return await steps.Run("spot-books", token => source.Now(instrument.Id, token), CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is ReadTimedOutException or HistoryUnavailableException or OperationCanceledException)
+            {
+                failed = true;
+                return null;
+            }
+        }
+
+        Task<OrderBookNow?> contractBook = Now(pair);
+        Task<OrderBookNow?> spotBook = spot is null ? Task.FromResult<OrderBookNow?>(null) : Now(spot);
+        (decimal? spread, decimal? depth, decimal? reach) contract = Book(await contractBook);
+        (decimal? spread, decimal? depth, decimal? reach) spotSide = Book(await spotBook);
+        return new SpotBooks(spotSide.spread, spotSide.depth, spotSide.reach, contract.spread, contract.depth, contract.reach) { Failed = failed };
+    }
+
+    // The spread, the depth of 1 % and the reach of a book: the depth null and the reach told when the book does not reach
+    // the band on a side.
+    private static (decimal? Spread, decimal? Depth, decimal? Reach) Book(OrderBookNow? now)
+    {
+        if (now is null || OrderBookTabs.BandOf(now, 1m) is not { } band)
+        {
+            return (null, null, null);
+        }
+
+        return (now.Spread, band.Bid is { } bid && band.Ask is { } ask ? bid + ask : null, band.Reach);
     }
 
     private async Task<PairSpotInternal> Read(Instrument pair, string symbol)

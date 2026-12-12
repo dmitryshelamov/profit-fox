@@ -2464,6 +2464,18 @@ export interface components {
             periods: components["schemas"]["SpotPeriodResponse"][];
             interest: components["schemas"]["CoinInterestResponse"][];
             coin: null | string;
+            /** Format: double */
+            spotSpread: null | number | string;
+            /** Format: double */
+            spotDepth: null | number | string;
+            /** Format: double */
+            spotReach: null | number | string;
+            /** Format: double */
+            contractSpread: null | number | string;
+            /** Format: double */
+            contractDepth: null | number | string;
+            /** Format: double */
+            contractReach: null | number | string;
         };
         PairWindowResponse: {
             /** Format: int32 */
