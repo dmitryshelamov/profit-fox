@@ -121,11 +121,17 @@ export function PairPage({
     refetchInterval: marketRefreshMs,
   });
   const indicators = indicatorsRead.isError ? undefined : indicatorsRead.data;
-  // The smallest wall chosen on «Стакан» (change add-pair-order-book, review of groups 1–2): kept here, above the key of
-  // the body, so that it holds while the tab is open and the timeframe of the chart changes; another pair starts again.
+  // The smallest wall chosen on «Стакан» (change add-pair-order-book, reviews of groups 1–2 and 3–7): kept here, above
+  // the key of the body, so that it holds while the tab is open and the timeframe of the chart changes; it goes back to
+  // the first step when another tab is open — by a click or by the address — and on another pair (design.md).
   const [stepOf, setStepOf] = useState({ symbol, step: 1 });
-  const chosenStep = stepOf.symbol === symbol ? stepOf.step : 1;
+  const chosenStep = stepOf.symbol === symbol && shown === 'book' ? stepOf.step : 1;
   const setChosenStep = (step: number) => setStepOf({ symbol, step });
+  useEffect(() => {
+    if (shown !== 'book' || stepOf.symbol !== symbol) {
+      setStepOf((old) => (old.step === 1 && old.symbol === symbol ? old : { symbol, step: 1 }));
+    }
+  }, [shown, symbol, stepOf.symbol]);
   const search = useRef(onSearch);
   search.current = onSearch;
   useEffect(() => {

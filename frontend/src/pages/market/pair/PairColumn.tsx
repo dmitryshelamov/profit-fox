@@ -76,21 +76,26 @@ export function PairColumn({
         ) : undefined}
       </ColumnBlock>
       <ColumnBlock title="Ключевые уровни">
-        {ready && ready.levels.length > 0 && price !== null && price > 0 ? (
-          <PairLevels
-            levels={ready.levels}
-            walls={
-              book && book.time !== null
-                ? levelWalls(
-                    book.walls,
-                    book.wallThreshold === null ? null : Number(book.wallThreshold),
-                    price,
-                  )
-                : []
-            }
-            price={price}
-          />
-        ) : undefined}
+        {(() => {
+          if (price === null || price <= 0) {
+            return undefined;
+          }
+
+          // The walls do not wait for the levels of the candles (spec pair-summary «Обновление стен в ключевых уровнях»,
+          // second review, finding I): they stand while those load or after they failed.
+          const levels = ready?.levels ?? [];
+          const walls =
+            book && book.time !== null
+              ? levelWalls(
+                  book.walls,
+                  book.wallThreshold === null ? null : Number(book.wallThreshold),
+                  price,
+                )
+              : [];
+          return levels.length > 0 || walls.length > 0 ? (
+            <PairLevels levels={levels} walls={walls} price={price} />
+          ) : undefined;
+        })()}
       </ColumnBlock>
       <ColumnBlock title="Индикаторы сейчас">
         {ready && ready.rsi.length > 0 ? <IndicatorsNow indicators={ready} /> : undefined}
