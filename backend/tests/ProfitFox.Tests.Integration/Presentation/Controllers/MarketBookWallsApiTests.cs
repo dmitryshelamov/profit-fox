@@ -74,7 +74,8 @@ public sealed class MarketBookWallsApiTests
         Assert.That(first.GetProperty("placedUsd").GetDouble(), Is.EqualTo(4000d * 240).Within(0.01));
         Assert.That(first.GetProperty("distance").GetDouble(), Is.EqualTo((240 - 238.42) / 238.42).Within(1e-9));
         Assert.That(first.GetProperty("seconds").GetInt64(), Is.EqualTo(30));
-        Assert.That(Queries().Select(query => Moment(query, "from")), Has.Member(Now.AddDays(-90)), "the history is that of 90 days");
+        // The window ends at the next step of 15 seconds (second review, finding D).
+        Assert.That(Queries().Select(query => Moment(query, "from")), Has.Member(Now.AddSeconds(15).AddDays(-90)), "the history is that of 90 days");
     }
 
     // Scenario «Вторая страница истории».
@@ -171,7 +172,8 @@ public sealed class MarketBookWallsApiTests
 
         Assert.That((tiles.GetProperty("placedLastHour").GetInt32(), tiles.GetProperty("cancelledLastHour").GetInt32()), Is.EqualTo((5, 2)));
         string query = Queries().Single();
-        Assert.That(Moment(query, "from"), Is.EqualTo(Now.AddSeconds(-1).AddHours(-1)));
+        // The book of 09:01:59 is in the step of 15 seconds that ends at 09:02:00; the window reaches a step before the hour.
+        Assert.That(Moment(query, "from"), Is.EqualTo(Now.AddHours(-1).AddSeconds(-15)));
         Assert.That(QueryHelpers.ParseQuery(query[query.IndexOf('?')..])["minTurnover"].ToString(), Is.EqualTo("810000"));
     }
 

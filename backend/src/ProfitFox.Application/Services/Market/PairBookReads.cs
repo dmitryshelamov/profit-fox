@@ -22,6 +22,15 @@ public sealed class PairBookReads(IPairOrderBook book, TimeProvider time, Answer
     public static readonly TimeSpan WallsKeep = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    ///     The end of a window of the history read at <paramref name="moment" /> (second review, finding D): the moment rounded
+    ///     up to a step of <see cref="WallsKeep" />, so that the reads of a step have one key and one answer is kept for them.
+    /// </summary>
+    public static DateTimeOffset WindowEnd(DateTimeOffset moment)
+    {
+        return new DateTimeOffset(moment.UtcTicks - (moment.UtcTicks % WallsKeep.Ticks), TimeSpan.Zero) + WallsKeep;
+    }
+
+    /// <summary>
     ///     The book of the instrument now.
     /// </summary>
     /// <exception cref="HistoryUnavailableException">The service did not answer.</exception>

@@ -42,9 +42,10 @@ internal sealed class GetPairBookWallsQueryHandler(ChartPairs pairs, PairBookRea
         decimal? minSize = OrderBookTabs.MinSize(now.WallThreshold, request.Step);
         DateTimeOffset clock = time.GetUtcNow();
         var second = new DateTimeOffset(clock.UtcTicks - (clock.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero);
-        DateTimeOffset to = second + TimeSpan.FromSeconds(1);
-        (IReadOnlyList<BookWall> walls, bool more) = await reads.Walls(pair.Id, request.Symbol, second - Kept, to, minSize, (page * Size) + 1, cancellationToken);
-        (IReadOnlyList<BookWall> day, bool dayMore) = await reads.Walls(pair.Id, request.Symbol, second - Day, to, minSize, DayMost, cancellationToken);
+        // One window for the 15 seconds its read is kept (second review, finding D).
+        DateTimeOffset to = PairBookReads.WindowEnd(clock);
+        (IReadOnlyList<BookWall> walls, bool more) = await reads.Walls(pair.Id, request.Symbol, to - Kept, to, minSize, (page * Size) + 1, cancellationToken);
+        (IReadOnlyList<BookWall> day, bool dayMore) = await reads.Walls(pair.Id, request.Symbol, to - Day, to, minSize, DayMost, cancellationToken);
         IReadOnlyList<BookWallRow> items = [.. walls.Skip((page - 1) * Size).Take(Size).Select(wall => OrderBookTabs.Row(wall, now.Mid, second))];
         return new PairBookWallsInternal(page, items, walls.Count > page * Size || more, day.Count, dayMore);
     }

@@ -37,8 +37,9 @@ internal sealed class GetPairOrderBookQueryHandler(ChartPairs pairs, PairBookRea
         {
             try
             {
-                var second = new DateTimeOffset(time.UtcTicks - (time.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero);
-                (lastHour, _) = await reads.Walls(pair.Id, request.Symbol, second - Hour, second + TimeSpan.FromSeconds(1), minSize, HourMost, cancellationToken);
+                // One window for the 15 seconds its read is kept (second review, finding D), reaching a step before the hour.
+                DateTimeOffset end = PairBookReads.WindowEnd(time);
+                (lastHour, _) = await reads.Walls(pair.Id, request.Symbol, end - Hour - PairBookReads.WallsKeep, end, minSize, HourMost, cancellationToken);
             }
             catch (HistoryUnavailableException)
             {
