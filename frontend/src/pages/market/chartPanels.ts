@@ -18,6 +18,7 @@ import { type ChartData, type Drawing, histogram, line, type Made, seconds } fro
 import { changeText, fundingSumText, liquidationText } from './format';
 import type { SetItem } from './indicators/catalog';
 import { entryOf, paramsOf, titleOf } from './indicators/registry';
+import { bookDrawings } from './pair/bookDrawings';
 import {
   cvdLine,
   deltaBars,
@@ -320,7 +321,7 @@ const dataDrawings: Readonly<Record<string, Drawing>> = {
 };
 
 const drawingOf = (item: SetItem): Drawing | undefined =>
-  dataDrawings[item.id] ?? technicalDrawings[item.id];
+  dataDrawings[item.id] ?? bookDrawings[item.id] ?? technicalDrawings[item.id];
 
 /** The indicators of the set drawn as panels under the candles, in its order. */
 export function panelsOf(set: readonly SetItem[]): SetItem[] {
@@ -372,7 +373,7 @@ function writeLabel(
   const name = panelName(panel.item);
   const value =
     panel.drawing.caption !== undefined
-      ? panel.drawing.caption(data)
+      ? panel.drawing.caption(data, paramsOf(panel.item))
       : last?.value === undefined
         ? undefined
         : panel.drawing.format(last.value);
@@ -488,11 +489,14 @@ const legends = new WeakMap<IChartApi, ITextWatermarkPluginApi<Time>>();
  * candles: the lines without a last value write no title on the scale.
  */
 function writeLegend(chart: IChartApi, lines: readonly SetItem[]): void {
-  const written = lines.map((item) => ({
-    text: titleOf(item),
-    color: chartColors.text,
-    fontSize: 11,
-  }));
+  const written = lines
+    // The pictures of the book have no name in the corner (change add-pair-order-book).
+    .filter((item) => entryOf(item.id)?.picture !== true)
+    .map((item) => ({
+      text: titleOf(item),
+      color: chartColors.text,
+      fontSize: 11,
+    }));
   const legend = legends.get(chart);
   if (legend !== undefined) {
     legend.applyOptions({ lines: written });
@@ -508,13 +512,23 @@ function writeLegend(chart: IChartApi, lines: readonly SetItem[]): void {
   }
 }
 
+/**
+ * Writes again the words of the panels that speak of the candles on the screen, after a scroll (second review, finding
+ * K): those with words of their own; the others keep the last value of their series.
+ */
+export function relabelPanels(panels: readonly MadePanel[], data: ChartData): void {
+  panels
+    .filter((panel) => panel.drawing.caption !== undefined && panel.label !== null)
+    .forEach((panel) => writeLabel(panel, [], data));
+}
+
 /** Gives the points to the series of an indicator. */
 function give(panel: MadePanel, data: ChartData): void {
   const points = panel.drawing.points(data, paramsOf(panel.item));
   panel.made.series.forEach((series, index) =>
     (series as ISeriesApi<SeriesType>).setData(points[index] ?? []),
   );
-  panel.made.give?.(points);
+  panel.made.give?.(points, data);
   writeLabel(panel, points, data);
 }
 
@@ -574,7 +588,7 @@ export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: Cha
           const tail = (points[index] ?? []).slice(-(panel.drawing.liveTail ?? 1));
           tail.forEach((point, at) => series.update(point, at < tail.length - 1));
         });
-        panel.made.give?.(points);
+        panel.made.give?.(points, data);
         writeLabel(panel, points, data);
         return;
       }

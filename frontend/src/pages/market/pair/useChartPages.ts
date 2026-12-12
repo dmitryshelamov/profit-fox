@@ -28,6 +28,8 @@ export function useChartPages<T extends { readonly time: number | string }>({
   ends,
   enabled,
   firstRefreshMs,
+  keyOf,
+  carry,
   read,
 }: {
   /** The name of the panel in the keys of its queries. */
@@ -37,6 +39,16 @@ export function useChartPages<T extends { readonly time: number | string }>({
   readonly ends: readonly number[];
   readonly enabled: boolean;
   readonly firstRefreshMs: number;
+  /**
+   * What tells two items apart, their time when not given: a wall of the book by its side, price and start (change
+   * add-pair-order-book), as several start in one candle.
+   */
+  readonly keyOf?: (item: T) => string | number;
+  /**
+   * Which items a first page read again no longer has are kept, all when not given (second review, finding A): an open
+   * wall gone from the first page is gone, an ended one stays.
+   */
+  readonly carry?: (item: T) => boolean;
   readonly read: (before: number | undefined) => Promise<ChartPanelPage<T>>;
 }) {
   const pages = useQueries({
@@ -65,21 +77,26 @@ export function useChartPages<T extends { readonly time: number | string }>({
       return;
     }
 
-    setFormer((old) => joinByTime([old, before.items]));
+    setFormer((old) =>
+      joinByTime([old, carry === undefined ? before.items : before.items.filter(carry)], keyOf),
+    );
   }, [first]);
   // The pages change together with the times their answers came: the items are joined again only then.
   const stamp = pages.map((page) => page.dataUpdatedAt).join('|');
   const items = useMemo(
     // The earlier pages, the former first pages and the first page: a later one holds the items of its time.
     () =>
-      joinByTime([
-        ...pages
-          .slice(1)
-          .reverse()
-          .map((page) => page.data?.items ?? []),
-        former,
-        first?.items ?? [],
-      ]),
+      joinByTime(
+        [
+          ...pages
+            .slice(1)
+            .reverse()
+            .map((page) => page.data?.items ?? []),
+          former,
+          first?.items ?? [],
+        ],
+        keyOf,
+      ),
     // The pages read through the stamp of their answers.
     [stamp, former],
   );
@@ -96,8 +113,9 @@ export function useChartPages<T extends { readonly time: number | string }>({
 /** The items of the lists by their time, each once, that of a later list kept; oldest first. */
 function joinByTime<T extends { readonly time: number | string }>(
   lists: readonly (readonly T[])[],
+  keyOf: (item: T) => string | number = (item) => Number(item.time),
 ): T[] {
-  const byTime = new Map<number, T>();
-  lists.forEach((list) => list.forEach((item) => byTime.set(Number(item.time), item)));
-  return [...byTime.values()].sort((a, b) => Number(a.time) - Number(b.time));
+  const byKey = new Map<string | number, T>();
+  lists.forEach((list) => list.forEach((item) => byKey.set(keyOf(item), item)));
+  return [...byKey.values()].sort((a, b) => Number(a.time) - Number(b.time));
 }

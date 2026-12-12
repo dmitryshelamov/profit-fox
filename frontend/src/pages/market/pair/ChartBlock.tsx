@@ -1,10 +1,20 @@
-import type { ChartPoint, LiquidationCandle, LiveCandle, PumpEvent } from '@/api/market';
+import type { ReactNode } from 'react';
+
+import type {
+  BookCandle,
+  ChartPoint,
+  LiquidationCandle,
+  LiveCandle,
+  PumpEvent,
+} from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
+import type { ChartBookMap, ChartWalls } from '../chartDrawing';
 import type { SetItem } from '../indicators/catalog';
 import { PairChart } from '../PairChart';
 import type { IdeaLine, IdeaMark } from '../pairSeries';
 import type { ChartHistory } from './useChartHistory';
+import { bookPanelIds } from './useChartOrderBook';
 
 /**
  * The chart of a pair with what it tells about its history (spec market-overview «График пары», «OI и фандинг под
@@ -23,6 +33,11 @@ export function ChartBlock({
   longShort,
   liquidations,
   fundingRate,
+  orderBook,
+  walls,
+  bookMap,
+  above,
+  symbol,
   marks,
   lines,
   idea,
@@ -64,6 +79,22 @@ export function ChartBlock({
     readonly error: string | null;
     readonly retry: () => void;
   };
+  /**
+   * The book of the candles and that its read failed with its «Повторить» (change add-pair-order-book, spec
+   * pair-indicators «Панель стакана без данных»): one read for the four panels of the book.
+   */
+  readonly orderBook: {
+    readonly candles: readonly BookCandle[];
+    readonly error: string | null;
+    readonly retry: () => void;
+  };
+  /** The walls over the candles, with the threshold and the choice of the cancelled ones (change add-pair-order-book). */
+  readonly walls: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap: ChartBookMap;
+  /** What stands over the chart: the row «На графике» (change add-pair-order-book). */
+  readonly above?: ReactNode;
+  readonly symbol: string;
   readonly marks: readonly IdeaMark[];
   readonly lines: readonly IdeaLine[];
   readonly idea: string | null;
@@ -86,6 +117,7 @@ export function ChartBlock({
 
   return (
     <section aria-label="График" className={`flex min-w-0 flex-col gap-3 ${className}`}>
+      {above}
       {first.isError && (
         <p role="alert" className="text-err">
           Стенд не отдал свечи: {first.error.message}
@@ -149,6 +181,18 @@ export function ChartBlock({
                 : longShort.none
                   ? { longs: { text: 'Биржа не сообщает долю лонгов по этой паре' } }
                   : {}),
+              ...(orderBook.error !== null
+                ? Object.fromEntries(
+                    bookPanelIds.map((id) => [
+                      id,
+                      {
+                        text: `Стенд не отдал стакан: ${orderBook.error}`,
+                        label: 'Стакан графика',
+                        retry: orderBook.retry,
+                      },
+                    ]),
+                  )
+                : {}),
               ...(liquidations.error !== null
                 ? {
                     liquidations: {
@@ -161,6 +205,10 @@ export function ChartBlock({
             }}
             longShort={longShort.points}
             liquidations={liquidations.candles}
+            orderBook={orderBook.candles}
+            walls={walls}
+            bookMap={bookMap}
+            symbol={symbol}
             fundingRate={fundingRate.points}
             candles={candles}
             live={live}

@@ -163,7 +163,8 @@ describe('the window of the catalog of indicators', () => {
 // Change redesign-pair-page, task 2.6: spec pair-indicators «Группы каталога».
 describe('the groups of the catalog', () => {
   // Scenario «Группа «Поток заявок»».
-  it('lists «Объём», «Покупки − продажи» and «CVD», then the items of the next pieces, in «Поток заявок»', async () => {
+  // Change add-pair-order-book (MODIFIED): the walls and the four panels of the book after «CVD».
+  it('lists «Объём», «Покупки − продажи», «CVD», the walls and the panels of the book, then the items of the next pieces, in «Поток заявок»', async () => {
     open();
 
     await group(/^Поток заявок/);
@@ -173,6 +174,10 @@ describe('the groups of the catalog', () => {
       'Покупки − продажи',
       'CVD',
       'Стены стакана',
+      'Глубина стакана',
+      'Перевес стакана',
+      'Спред',
+      'Проскальзывание 1000 $',
       'Крупные сделки',
       'Footprint',
       'VPVR',
@@ -198,7 +203,8 @@ describe('the groups of the catalog', () => {
       within(screen.getByRole('navigation', { name: 'Группы каталога' })).getByRole('button', {
         name: /^Поток заявок/,
       }),
-    ).toHaveTextContent('7');
+      // Change add-pair-order-book: the four panels of the book.
+    ).toHaveTextContent('11');
   });
 });
 
@@ -246,7 +252,8 @@ describe('the templates of the catalog', () => {
 
     await template('Поток заявок');
 
-    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+    // Change add-pair-order-book (MODIFIED «Шаблоны»): the map of the book with the panels.
+    expect(sets.at(-1)).toEqual(on('book-map', 'volume', 'delta', 'cvd', 'interest'));
   });
 
   // Scenario «Применить шаблон».
@@ -255,7 +262,8 @@ describe('the templates of the catalog', () => {
 
     await template('Поток заявок');
 
-    expect(sets.at(-1)).toEqual(on('volume', 'delta', 'cvd', 'interest'));
+    // Change add-pair-order-book (MODIFIED «Шаблоны»): the map of the book with the panels.
+    expect(sets.at(-1)).toEqual(on('book-map', 'volume', 'delta', 'cvd', 'interest'));
   });
 
   // Scenario «Шаблон на акции».
@@ -279,6 +287,20 @@ describe('the items of the next pieces in the catalog', () => {
     const name = within(item('Прогнозная ставка фандинга')).getByText('Прогнозная ставка фандинга');
     expect(name).not.toHaveClass('truncate');
     expect(name).toHaveClass('break-words');
+  });
+
+  // Change add-pair-order-book, scenario «Карта стакана» (MODIFIED «Пункты следующих кусков»).
+  it('offers «Карта стакана» with «Добавить», and nothing in the catalog waits for the book', async () => {
+    open();
+
+    await group(/^Тепловые карты/);
+
+    expect(
+      within(item('Карта стакана')).getByRole('button', { name: 'Добавить' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Индикаторы' })).not.toHaveTextContent(
+      'после стакана',
+    );
   });
 
   // Scenario «Карта ликвидаций».

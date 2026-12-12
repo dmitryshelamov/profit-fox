@@ -9,7 +9,15 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 
-import type { ChartCandle, ChartPoint, LiquidationCandle, LiveCandle } from '@/api/market';
+import type {
+  BookCandle,
+  ChartCandle,
+  ChartPoint,
+  ChartWall,
+  LiquidationCandle,
+  LiveCandle,
+  MapColumn,
+} from '@/api/market';
 
 /**
  * A point of the open interest in USDT on a candle: its close as `value`, and with the candles of open interest its open,
@@ -45,6 +53,17 @@ export interface ChartData {
    * redesign-pair-page).
    */
   readonly fundingRate: readonly RatePoint[];
+  /** The book of the candles: a row a candle with minutes of the book (change add-pair-order-book). */
+  readonly orderBook: readonly BookCandle[];
+  /** The walls of the chart, the threshold of the pair and whether the cancelled ones are hidden (change add-pair-order-book). */
+  readonly walls: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap: ChartBookMap;
+  /**
+   * The open times in milliseconds of the first and the last candle on the screen, null before the chart told them (second
+   * review, finding K): the words of a panel that speak of the screen count these candles.
+   */
+  readonly visible?: { readonly from: number; readonly to: number } | null;
   readonly timeframe: string;
 }
 
@@ -66,13 +85,38 @@ export interface SeriesPoint {
 /** The series of an indicator drawn, and what it does with its points besides giving them to its series. */
 export interface Made {
   readonly series: readonly ISeriesApi<SeriesType>[];
-  readonly give?: (points: readonly (readonly SeriesPoint[])[]) => void;
+  readonly give?: (points: readonly (readonly SeriesPoint[])[], data: ChartData) => void;
+  /** What the drawing has under a point of the chart, for a card (change add-pair-order-book): a wall. */
+  readonly hit?: (x: number, y: number) => ChartWall | null;
+}
+
+/** The map of the book behind the candles (change add-pair-order-book, spec pair-indicators «Карта стакана на графике»). */
+export interface ChartBookMap {
+  readonly step: number;
+  readonly keptDays: number;
+  readonly timeframe: string;
+  readonly columns: readonly MapColumn[];
+}
+
+/** The walls drawn over the candles (change add-pair-order-book, spec pair-indicators «Стены стакана на графике»). */
+export interface ChartWalls {
+  readonly threshold: number | null;
+  readonly items: readonly ChartWall[];
+  readonly hideCancelled: boolean;
 }
 
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
   readonly source:
-    'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations' | 'fundingRate';
+    | 'candles'
+    | 'interest'
+    | 'funding'
+    | 'longShort'
+    | 'liquidations'
+    | 'fundingRate'
+    | 'orderBook'
+    | 'walls'
+    | 'bookMap';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.
@@ -105,7 +149,10 @@ export interface Drawing {
    * series: the liquidations write the longs and the shorts of the last candle of the chart. Undefined writes the name
    * alone.
    */
-  readonly caption?: (data: ChartData) => string | undefined;
+  readonly caption?: (
+    data: ChartData,
+    params: Readonly<Record<string, number>>,
+  ) => string | undefined;
   readonly format: (value: number) => string;
 }
 
