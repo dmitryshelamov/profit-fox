@@ -96,6 +96,11 @@ export interface IndicatorEntry {
   readonly share: boolean;
   /** The piece of the release it comes with: until then the catalog shows it off, and it is never added. */
   readonly later?: Later;
+  /**
+   * A picture over the candles, not a line (change add-pair-order-book): the walls and the map of the book are not counted
+   * among the ten lines and have no name in the corner of the candles.
+   */
+  readonly picture?: boolean;
   /** How many times it may stand on the chart, with other parameters; once when not given. */
   readonly repeat?: number;
   /** The parameters changed in the catalog, in the order the name of the indicator writes them. */
@@ -114,7 +119,7 @@ export const registry: readonly IndicatorEntry[] = [
     group: 'flow',
     place: 'chart',
     share: false,
-    later: 'book',
+    picture: true,
   },
   {
     id: 'book-depth',

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type {
   BookCandle,
   ChartPoint,
@@ -7,6 +9,7 @@ import type {
 } from '@/api/market';
 import { Button } from '@/shared/ui/Button';
 
+import type { ChartWalls } from '../chartDrawing';
 import type { SetItem } from '../indicators/catalog';
 import { PairChart } from '../PairChart';
 import type { IdeaLine, IdeaMark } from '../pairSeries';
@@ -31,6 +34,9 @@ export function ChartBlock({
   liquidations,
   fundingRate,
   orderBook,
+  walls,
+  above,
+  symbol,
   marks,
   lines,
   idea,
@@ -81,6 +87,11 @@ export function ChartBlock({
     readonly error: string | null;
     readonly retry: () => void;
   };
+  /** The walls over the candles, with the threshold and the choice of the cancelled ones (change add-pair-order-book). */
+  readonly walls: ChartWalls;
+  /** What stands over the chart: the row «На графике» (change add-pair-order-book). */
+  readonly above?: ReactNode;
+  readonly symbol: string;
   readonly marks: readonly IdeaMark[];
   readonly lines: readonly IdeaLine[];
   readonly idea: string | null;
@@ -103,6 +114,7 @@ export function ChartBlock({
 
   return (
     <section aria-label="График" className={`flex min-w-0 flex-col gap-3 ${className}`}>
+      {above}
       {first.isError && (
         <p role="alert" className="text-err">
           Стенд не отдал свечи: {first.error.message}
@@ -191,6 +203,8 @@ export function ChartBlock({
             longShort={longShort.points}
             liquidations={liquidations.candles}
             orderBook={orderBook.candles}
+            walls={walls}
+            symbol={symbol}
             fundingRate={fundingRate.points}
             candles={candles}
             live={live}

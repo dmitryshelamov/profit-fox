@@ -489,11 +489,14 @@ const legends = new WeakMap<IChartApi, ITextWatermarkPluginApi<Time>>();
  * candles: the lines without a last value write no title on the scale.
  */
 function writeLegend(chart: IChartApi, lines: readonly SetItem[]): void {
-  const written = lines.map((item) => ({
-    text: titleOf(item),
-    color: chartColors.text,
-    fontSize: 11,
-  }));
+  const written = lines
+    // The pictures of the book have no name in the corner (change add-pair-order-book).
+    .filter((item) => entryOf(item.id)?.picture !== true)
+    .map((item) => ({
+      text: titleOf(item),
+      color: chartColors.text,
+      fontSize: 11,
+    }));
   const legend = legends.get(chart);
   if (legend !== undefined) {
     legend.applyOptions({ lines: written });
@@ -515,7 +518,7 @@ function give(panel: MadePanel, data: ChartData): void {
   panel.made.series.forEach((series, index) =>
     (series as ISeriesApi<SeriesType>).setData(points[index] ?? []),
   );
-  panel.made.give?.(points);
+  panel.made.give?.(points, data);
   writeLabel(panel, points, data);
 }
 
@@ -575,7 +578,7 @@ export function liveOnPanels(panels: readonly MadePanel[], live: Live, data: Cha
           const tail = (points[index] ?? []).slice(-(panel.drawing.liveTail ?? 1));
           tail.forEach((point, at) => series.update(point, at < tail.length - 1));
         });
-        panel.made.give?.(points);
+        panel.made.give?.(points, data);
         writeLabel(panel, points, data);
         return;
       }

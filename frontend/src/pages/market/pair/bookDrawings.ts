@@ -1,8 +1,11 @@
+import { LineSeries } from 'lightweight-charts';
+
 import type { BookCandle } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 
 import { type ChartData, type Drawing, line, seconds, type SeriesPoint } from '../chartDrawing';
 import { reachText } from './bookFormat';
+import { WallSegmentsPrimitive } from './wallSegments';
 
 /**
  * The four panels of the order book under the candles (change add-pair-order-book, design.md, decision 10; spec
@@ -109,6 +112,41 @@ const scaleMoney = (value: number) =>
 const percentText = (value: number) => `${Number(value.toPrecision(2))} %`;
 
 export const bookDrawings: Readonly<Record<string, Drawing>> = {
+  // The walls over the candles (spec «Стены стакана на графике», design.md, decision 7): one primitive on a hidden series
+  // on the scale of the candles.
+  walls: {
+    source: 'walls',
+    make: (chart, pane) => {
+      const holder = chart.addSeries(
+        LineSeries,
+        {
+          lineVisible: false,
+          pointMarkersVisible: false,
+          lastValueVisible: false,
+          priceLineVisible: false,
+          crosshairMarkerRadius: 0,
+          // On the scale of the candles: the primitive places the prices of the walls by it.
+          priceScaleId: 'right',
+        },
+        pane,
+      );
+      const walls = new WallSegmentsPrimitive();
+      holder.attachPrimitive(walls);
+      return {
+        series: [holder],
+        give: (_points, data) => walls.setWalls(data.walls),
+        hit: (x, y) => walls.at(x, y),
+      };
+    },
+    // The closes of the candles, not drawn: a series places prices only with points.
+    points: (data) => [
+      data.candles.map((candle) => ({
+        time: seconds(candle.openTime),
+        value: Number(candle.close),
+      })),
+    ],
+    format: String,
+  },
   // The bids green and the asks red of the band, in dollars (scenario «Подпись глубины»).
   'book-depth': {
     source: 'orderBook',

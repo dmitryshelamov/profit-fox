@@ -16,17 +16,20 @@ import {
   pairPumps,
   pairPumpsKey,
 } from '@/api/market';
+import { readStored, writeStored } from '@/preview/stored';
 import { Page } from '@/shared/ui/Page';
 import { Tabs } from '@/shared/ui/Tabs';
 
-import { removeIndicator, shownOn } from './indicators/catalog';
+import { addIndicator, removeIndicator, shownOn } from './indicators/catalog';
 import { applyTemplate } from './indicators/catalog';
 import { Catalog } from './indicators/IndicatorCatalog';
+import { entryOf } from './indicators/registry';
 import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
 import { ChartBlock } from './pair/ChartBlock';
 import { ChartControls } from './pair/ChartControls';
 import { NoData } from './pair/NoData';
+import { OnChartRow } from './pair/OnChartRow';
 import { bookRefreshMs, PairBook } from './pair/PairBook';
 import { PairColumn } from './pair/PairColumn';
 import { PairFunding } from './pair/PairFunding';
@@ -41,6 +44,8 @@ import { useChartHistory } from './pair/useChartHistory';
 import { useChartLiquidations } from './pair/useChartLiquidations';
 import { useChartLongShort } from './pair/useChartLongShort';
 import { bookPanelIds, useChartOrderBook } from './pair/useChartOrderBook';
+import { useChartWalls } from './pair/useChartWalls';
+import { hiddenCancelledKey } from './pair/wallSegments';
 import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
 
@@ -346,6 +351,41 @@ function PairBody({
     refetchInterval: marketRefreshMs,
   });
   const levelsBook = bookStep === 1 ? book : levelsRead.isError ? undefined : levelsRead.data;
+  // The walls and the map of the book on the chart (change add-pair-order-book, spec pair-indicators «Ряд «На
+  // графике»»): an item of the set each, put on and off by the row over the chart and by the buttons of the tab; the
+  // cancelled walls hidden or shown by a choice kept in the browser.
+  const wallsOn = indicators.some((item) => item.id === 'walls');
+  const mapOn = indicators.some((item) => item.id === 'book-map');
+  const mapReady = entryOf('book-map')?.later === undefined;
+  const togglePicture = (id: string) => {
+    const on = set.find((item) => item.id === id);
+    if (on !== undefined) {
+      setSet(removeIndicator(set, on.key));
+      return;
+    }
+
+    const added = addIndicator(set, id);
+    if ('set' in added) {
+      setSet(added.set);
+    }
+  };
+  const [hideCancelled, setHideCancelled] = useState(() => readStored(hiddenCancelledKey, false));
+  const chartWalls = useChartWalls({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && wallsOn,
+  });
+  const threshold = levelsBook?.wallThreshold ?? null;
+  const walls = useMemo(
+    () => ({
+      threshold: threshold === null ? null : Number(threshold),
+      items: chartWalls.walls,
+      hideCancelled,
+    }),
+    // Made again with the candles too: the drawing of the walls places their prices by the candles it is given.
+    [threshold, chartWalls.walls, hideCancelled, candles],
+  );
 
   return (
     <>
@@ -388,6 +428,24 @@ function PairBody({
           liquidations={chartLiquidations}
           fundingRate={chartFundingRate}
           orderBook={chartOrderBook}
+          walls={walls}
+          symbol={symbol}
+          above={
+            !share && (wallsOn || mapOn) ? (
+              <OnChartRow
+                walls={wallsOn}
+                hideCancelled={hideCancelled}
+                map={mapOn}
+                mapReady={mapReady}
+                onWalls={() => togglePicture('walls')}
+                onHideCancelled={() => {
+                  writeStored(hiddenCancelledKey, !hideCancelled);
+                  setHideCancelled(!hideCancelled);
+                }}
+                onMap={() => togglePicture('book-map')}
+              />
+            ) : undefined
+          }
           marks={marks}
           lines={lines}
           idea={idea}
@@ -449,6 +507,13 @@ function PairBody({
             <PairLiquidations liquidations={liquidations} />
           ) : tab === 'book' && !share ? (
             <PairBook
+              pictures={{
+                walls: wallsOn,
+                map: mapOn,
+                mapReady,
+                onWalls: () => togglePicture('walls'),
+                onMap: () => togglePicture('book-map'),
+              }}
               symbol={symbol}
               step={bookStep}
               book={book}

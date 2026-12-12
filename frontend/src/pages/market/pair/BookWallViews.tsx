@@ -14,6 +14,8 @@ import {
   stoodText,
   wallStatusWords,
 } from './bookFormat';
+import { Toggle } from './OnChartRow';
+import type { BookPictures } from './PairBook';
 
 type View = 'open' | 'history';
 
@@ -77,10 +79,13 @@ export function BookWallViews({
   symbol,
   step,
   book,
+  pictures,
 }: {
   readonly symbol: string;
   readonly step: number;
   readonly book: PairOrderBook;
+  /** The buttons «На графике» of the tab (spec pair-order-book «Кнопки «На графике»»). */
+  readonly pictures: BookPictures;
 }) {
   const [view, setView] = useState<View>('open');
   // The page goes back to the first when the step changes.
@@ -107,22 +112,38 @@ export function BookWallViews({
   const ended = answer?.items.some((wall) => wall.endedAt !== null) ?? false;
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-[10px] border border-line bg-panel px-4 py-3.5">
-      <div
-        role="group"
-        aria-label="Вид стен"
-        className="flex w-fit gap-1 rounded-md bg-panel-2 p-1"
-      >
-        {views.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={view === value}
-            className={`rounded px-3 py-1 text-[12px] ${view === value ? 'bg-panel text-text' : 'text-muted hover:text-text'}`}
-            onClick={() => setView(value)}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="group"
+          aria-label="Вид стен"
+          className="flex w-fit gap-1 rounded-md bg-panel-2 p-1"
+        >
+          {views.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={view === value}
+              className={`rounded px-3 py-1 text-[12px] ${view === value ? 'bg-panel text-text' : 'text-muted hover:text-text'}`}
+              onClick={() => setView(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          role="group"
+          aria-label="Стакан на графике"
+          className="flex items-center gap-2 text-[12px]"
+        >
+          <span className="text-muted">На графике</span>
+          <Toggle label="Стены" on={pictures.walls} onClick={pictures.onWalls} />
+          <Toggle
+            label="Карта стакана"
+            on={pictures.map}
+            disabled={!pictures.mapReady}
+            onClick={pictures.onMap}
+          />
+        </div>
       </div>
       {view === 'open' ? (
         <WallList walls={open} />

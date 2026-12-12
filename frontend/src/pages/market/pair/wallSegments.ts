@@ -1,11 +1,25 @@
-import type { UTCTimestamp } from 'lightweight-charts';
+import type {
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  ISeriesPrimitive,
+  SeriesAttachedParameter,
+  Time,
+  UTCTimestamp,
+} from 'lightweight-charts';
 
 import type { BookWall, ChartWall } from '@/api/market';
+import { chartColors } from '@/preview/CandleChart';
 
-/** The key of the choice «Снятые стены» in the browser. */
+import type { ChartWalls } from '../chartDrawing';
+import { bookMoney } from './bookFormat';
+
+/** The key of the choice «Снятые стены» in the browser (spec pair-indicators «Ряд «На графике»»). */
 export const hiddenCancelledKey = 'pair-walls-hidden-cancelled';
 
-/** A segment of a wall on the chart. */
+/** How far from a segment, in pixels, the cursor still finds its wall. */
+const hitRoom = 4;
+
+/** A segment of a wall on the chart, in the pixels of the chart. */
 export interface WallSegment {
   readonly wall: ChartWall;
   readonly x1: number;
@@ -13,17 +27,45 @@ export interface WallSegment {
   readonly y: number;
   readonly width: 2 | 4 | 6;
   readonly color: string;
+  /** The size written at the right edge: an open wall only. */
   readonly label?: string;
 }
 
+/**
+ * The thickness of a wall by its size to the threshold of the pair (spec «Вид отрезка стены»): 2 pixels under two
+ * thresholds, 4 under five, 6 from five.
+ */
 export function wallWidth(size: number, threshold: number): 2 | 4 | 6 {
-  throw new Error(`not yet: ${size} ${threshold}`);
+  if (threshold <= 0) {
+    return 2;
+  }
+
+  const times = size / threshold;
+  return times < 2 ? 2 : times < 5 ? 4 : 6;
 }
 
+/**
+ * The color of a wall (spec «Вид отрезка стены»): an ask red, a bid green, a cancelled one yellow, one gone out of the book
+ * or lost in the color of its side, paler.
+ */
 export function wallColor(wall: BookWall): string {
-  throw new Error(`not yet: ${wall.price}`);
+  const side = wall.side === 'bid' ? chartColors.up : chartColors.down;
+  switch (wall.status) {
+    case 'cancelled':
+      return chartColors.event;
+    case 'outOfView':
+    case 'lost':
+      return `${side}66`;
+    default:
+      return side;
+  }
 }
 
+/**
+ * The segments of the walls (spec «Стены стакана на графике»): on the price of each, from the candle it started in to the
+ * candle it ended in, an open one to the right edge with its size; the cancelled ones left out when they are hidden. A
+ * wall whose candle or price the chart cannot place is not drawn.
+ */
 export function wallSegments(
   walls: readonly ChartWall[],
   threshold: number | null,
@@ -34,5 +76,117 @@ export function wallSegments(
     readonly hideCancelled: boolean;
   },
 ): WallSegment[] {
-  throw new Error(`not yet: ${walls.length} ${threshold} ${place.right}`);
+  return walls.flatMap((item): WallSegment[] => {
+    const wall = item.wall;
+    if (place.hideCancelled && wall.status === 'cancelled') {
+      return [];
+    }
+
+    const x1 = place.x((Number(item.time) / 1000) as UTCTimestamp);
+    const open = item.until === null;
+    const x2 = open ? place.right : place.x((Number(item.until) / 1000) as UTCTimestamp);
+    const y = place.y(Number(wall.price));
+    if (x1 === null || x2 === null || y === null) {
+      return [];
+    }
+
+    return [
+      {
+        wall: item,
+        x1,
+        x2,
+        y,
+        width: wallWidth(Number(wall.size), threshold ?? Number(wall.size)),
+        color: wallColor(wall),
+        ...(open ? { label: bookMoney(wall.size) } : {}),
+      },
+    ];
+  });
+}
+
+/** The wall of the segment under a point, the nearest of those within a few pixels; none away from them. */
+export function wallAt(segments: readonly WallSegment[], x: number, y: number): ChartWall | null {
+  const near = segments.filter(
+    (segment) =>
+      x >= Math.min(segment.x1, segment.x2) - hitRoom &&
+      x <= Math.max(segment.x1, segment.x2) + hitRoom &&
+      Math.abs(segment.y - y) <= segment.width / 2 + hitRoom,
+  );
+  near.sort((left, right) => Math.abs(left.y - y) - Math.abs(right.y - y));
+  return near[0]?.wall ?? null;
+}
+
+/**
+ * The walls of the book over the candles (change add-pair-order-book, design.md, decision 7): one primitive draws every
+ * segment of `wallSegments` on the scale of the candles, with the size of an open wall at the right edge, and finds the
+ * wall under the cursor for its card.
+ */
+export class WallSegmentsPrimitive implements ISeriesPrimitive<Time> {
+  /** The walls given last, the cancelled left out while they are hidden. */
+  walls: readonly ChartWall[] = [];
+  private threshold: number | null = null;
+  private chartOf: SeriesAttachedParameter<Time> | null = null;
+  private drawn: readonly WallSegment[] = [];
+
+  attached(param: SeriesAttachedParameter<Time>): void {
+    this.chartOf = param;
+  }
+
+  detached(): void {
+    this.chartOf = null;
+  }
+
+  /** The walls to draw. */
+  setWalls(walls: ChartWalls): void {
+    this.walls = walls.hideCancelled
+      ? walls.items.filter((item) => item.wall.status !== 'cancelled')
+      : walls.items;
+    this.threshold = walls.threshold;
+    this.chartOf?.requestUpdate();
+  }
+
+  /** The wall under a point of the chart, as last drawn. */
+  at(x: number, y: number): ChartWall | null {
+    return wallAt(this.drawn, x, y);
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return [{ zOrder: () => 'normal', renderer: () => this.renderer() }];
+  }
+
+  private renderer(): IPrimitivePaneRenderer | null {
+    const attached = this.chartOf;
+    if (attached === null) {
+      return null;
+    }
+
+    return {
+      draw: (target) => {
+        target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+          const scale = attached.chart.timeScale();
+          this.drawn = wallSegments(this.walls, this.threshold, {
+            x: (time) => scale.timeToCoordinate(time),
+            y: (price) => attached.series.priceToCoordinate(price),
+            right: mediaSize.width,
+            hideCancelled: false,
+          });
+          context.font = '10px sans-serif';
+          context.textAlign = 'right';
+          context.textBaseline = 'bottom';
+          this.drawn.forEach((segment) => {
+            context.fillStyle = segment.color;
+            context.fillRect(
+              segment.x1,
+              segment.y - segment.width / 2,
+              Math.max(1, segment.x2 - segment.x1),
+              segment.width,
+            );
+            if (segment.label !== undefined) {
+              context.fillText(segment.label, segment.x2 - 4, segment.y - segment.width / 2 - 1);
+            }
+          });
+        });
+      },
+    };
+  }
 }

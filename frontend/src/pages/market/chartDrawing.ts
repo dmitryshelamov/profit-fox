@@ -13,6 +13,7 @@ import type {
   BookCandle,
   ChartCandle,
   ChartPoint,
+  ChartWall,
   LiquidationCandle,
   LiveCandle,
 } from '@/api/market';
@@ -53,6 +54,8 @@ export interface ChartData {
   readonly fundingRate: readonly RatePoint[];
   /** The book of the candles: a row a candle with minutes of the book (change add-pair-order-book). */
   readonly orderBook: readonly BookCandle[];
+  /** The walls of the chart, the threshold of the pair and whether the cancelled ones are hidden (change add-pair-order-book). */
+  readonly walls: ChartWalls;
   readonly timeframe: string;
 }
 
@@ -74,13 +77,29 @@ export interface SeriesPoint {
 /** The series of an indicator drawn, and what it does with its points besides giving them to its series. */
 export interface Made {
   readonly series: readonly ISeriesApi<SeriesType>[];
-  readonly give?: (points: readonly (readonly SeriesPoint[])[]) => void;
+  readonly give?: (points: readonly (readonly SeriesPoint[])[], data: ChartData) => void;
+  /** What the drawing has under a point of the chart, for a card (change add-pair-order-book): a wall. */
+  readonly hit?: (x: number, y: number) => ChartWall | null;
+}
+
+/** The walls drawn over the candles (change add-pair-order-book, spec pair-indicators «Стены стакана на графике»). */
+export interface ChartWalls {
+  readonly threshold: number | null;
+  readonly items: readonly ChartWall[];
+  readonly hideCancelled: boolean;
 }
 
 export interface Drawing {
   /** What its points are counted from: they are given again when it changes. */
   readonly source:
-    'candles' | 'interest' | 'funding' | 'longShort' | 'liquidations' | 'fundingRate' | 'orderBook';
+    | 'candles'
+    | 'interest'
+    | 'funding'
+    | 'longShort'
+    | 'liquidations'
+    | 'fundingRate'
+    | 'orderBook'
+    | 'walls';
   /**
    * How the live candle reaches it: `volume`, the bar of the volume put in place; `last`, the indicator counted again
    * with it and the last point of every series put in place. Without it the indicator waits for the candle to close.

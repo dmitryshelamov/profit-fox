@@ -245,13 +245,24 @@ function WallTable({
  * A book that failed or is not collected is «Стакан сейчас не читается», asked again with the next read; before the
  * threshold of the pair is known only the depth is shown.
  */
+/** The buttons «На графике» of the tab (spec pair-order-book «Кнопки «На графике»»): the items of the set they put on. */
+export interface BookPictures {
+  readonly walls: boolean;
+  readonly map: boolean;
+  readonly mapReady: boolean;
+  readonly onWalls: () => void;
+  readonly onMap: () => void;
+}
+
 export function PairBook({
+  pictures,
   symbol,
   step,
   book,
   failed,
   onStep,
 }: {
+  readonly pictures: BookPictures;
   readonly symbol: string;
   /** The multiplier of the step chosen. */
   readonly step: number;
@@ -286,7 +297,7 @@ export function PairBook({
       ) : (
         <div className="grid grid-cols-1 gap-4 min-[1200px]:grid-cols-[400px_minmax(0,1fr)]">
           <WallTable book={book} step={step} digits={digits} onStep={onStep} />
-          <BookWallViews symbol={symbol} step={step} book={book} />
+          <BookWallViews symbol={symbol} step={step} book={book} pictures={pictures} />
         </div>
       )}
     </div>

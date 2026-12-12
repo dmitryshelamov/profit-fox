@@ -134,7 +134,11 @@ function countOf(
   place: 'chart' | 'panel',
   from: readonly IndicatorEntry[],
 ) {
-  return set.filter((item) => entryOf(item.id, from)?.place === place).length;
+  // The pictures of the book are not lines (spec pair-indicators «Пункты стакана в каталоге»).
+  return set.filter((item) => {
+    const entry = entryOf(item.id, from);
+    return entry?.place === place && entry.picture !== true;
+  }).length;
 }
 
 /**
@@ -165,7 +169,11 @@ export function addIndicator(
     return { refused: 'panels' };
   }
 
-  if (entry.place === 'chart' && countOf(set, 'chart', from) >= lineLimit) {
+  if (
+    entry.place === 'chart' &&
+    entry.picture !== true &&
+    countOf(set, 'chart', from) >= lineLimit
+  ) {
     return { refused: 'lines' };
   }
 
