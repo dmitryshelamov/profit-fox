@@ -401,6 +401,20 @@ describe('the lists after a change of their filter', () => {
         return json(saved[0]);
       },
     });
+    // The read of the first page after the save leaves late, as on a loaded machine: the rows of that page are on
+    // screen from the cache before its request is sent.
+    const fake = globalThis.fetch;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      if (
+        total === 40 &&
+        url.pathname === '/api/ideas/summary' &&
+        url.searchParams.get('page') === '1'
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return fake(request);
+    });
     renderApp('/ideas?tab=journal');
     await userEvent.click(await (await row()).findByRole('button', { name: 'Шорты' }));
     const summary = within(await screen.findByRole('table', { name: 'Сводка журнала' }));
@@ -417,7 +431,11 @@ describe('the lists after a change of their filter', () => {
       }),
     );
 
-    expect(await summary.findByRole('row', { name: 's-0 v1 1h' })).toBeInTheDocument();
+    // The cached first page has 50 rows; the read of it again has the 40 left, so «s-49» gone means the fresh rows.
+    await waitFor(() => {
+      expect(summary.getByRole('row', { name: 's-0 v1 1h' })).toBeInTheDocument();
+      expect(summary.queryByRole('row', { name: 's-49 v1 1h' })).toBeNull();
+    });
     const last = requests
       .map((request) => new URL(request.url))
       .filter((url) => url.pathname === '/api/ideas/summary')
