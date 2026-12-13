@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { UTCTimestamp } from 'lightweight-charts';
 
-import type { ChartCandle, ChartWall } from '@/api/market';
+import type { BookWall, ChartCandle, ChartWall } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
@@ -15,7 +15,7 @@ import { baseRoutes } from '@/test/routes';
 
 import { momentText } from './format';
 import { addIndicator, type SetItem } from './indicators/catalog';
-import { WallCard, wallCardHeight } from './pair/WallCard';
+import { WallCard, wallCardDollars, wallCardHeight } from './pair/WallCard';
 import {
   hiddenCancelledKey,
   placeTime,
@@ -489,6 +489,68 @@ describe('the card of a wall', () => {
     const widths = barWidths();
     expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 6);
     expect(widths).toEqual([75, 0, 25]);
+  });
+
+  // Owner's look at the stand 2026-12-13: «Исполнено 13 тыс $ · 45 %», «Снято 16 тыс $ · 54 %», «Поставлено 30 тыс $» —
+  // the parts did not add up to what was placed, nor the shares to 100 %.
+  const coins = { placed: 1_000_000, remaining: 3211, filled: 452_842, cancelled: 543_947 };
+  const added = (overrides: Partial<BookWall> = {}) =>
+    endedWall('bid', 0.0299, 29_900, 90, 60, 'cancelled', {
+      ...coins,
+      remainingUsd: coins.remaining * 0.0299,
+      filledUsd: coins.filled * 0.0299,
+      cancelledUsd: coins.cancelled * 0.0299,
+      fills: 57,
+      distance: -0.073,
+      ...overrides,
+    });
+
+  // Scenario «Суммы и доли стены сходятся».
+  it('writes the parts so that they add up to what was placed, and the shares to 100 %', () => {
+    render(<WallCard symbol="FIGHTUSDT" wall={added()} digits={4} />);
+
+    expect(shareRows()).toEqual([
+      ['Осталось', '96 $', '0 %'],
+      ['Исполнено · 57 сделок', '13.5 тыс $', '45 %'],
+      ['Снято', '16.3 тыс $', '55 %'],
+    ]);
+    expect(card()).toHaveTextContent('Поставлено29.9 тыс $ · 1 000 000 FIGHT');
+    // The bar stays exact: its parts are not rounded.
+    const [remaining, filled, cancelled] = barWidths();
+    expect(remaining).toBeCloseTo(0.3211, 6);
+    expect(filled).toBeCloseTo(45.2842, 6);
+    expect(cancelled).toBeCloseTo(54.3947, 6);
+  });
+
+  // The domain keeps the parts adding up to what was placed; should they not, the card does not fit the shares to 100 %.
+  it('gives honest shares of what was placed when the parts do not add up to it', () => {
+    render(
+      <WallCard symbol="FIGHTUSDT" wall={added({ remaining: 0, remainingUsd: 0 })} digits={4} />,
+    );
+
+    expect(shareRows().map((row) => row[2])).toEqual(['0 %', '45 %', '54 %']);
+  });
+
+  it('writes the dollars of the card: thousands with one digit, millions with two, less whole', () => {
+    expect(
+      [
+        0, 96.0089, 999, 999.6, 6_499.9, 13_400, 13_449.9, 99_940, 99_960, 100_000, 1_234_000,
+        2_500_000_000,
+      ].map(wallCardDollars),
+    ).toEqual([
+      '0 $',
+      '96 $',
+      '999 $',
+      '1.0 тыс $',
+      '6.5 тыс $',
+      '13.4 тыс $',
+      '13.4 тыс $',
+      '99.9 тыс $',
+      '0.10 млн $',
+      '0.10 млн $',
+      '1.23 млн $',
+      '2.50 млрд $',
+    ]);
   });
 
   // Scenario «Стена дешёвой монеты»: the owner's picture from the production (FIGHTUSDT at 0.031783) had «0.03».
