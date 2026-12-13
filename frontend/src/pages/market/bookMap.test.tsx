@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { UTCTimestamp } from 'lightweight-charts';
+import type { SeriesAttachedParameter, Time, UTCTimestamp } from 'lightweight-charts';
 
 import type { ChartCandle, MapColumn } from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
+import recordedMap from '@/test/bookMap5m.fixture.json';
 import { drawn, resetDrawn } from '@/test/chart';
 import { FakeEventSource } from '@/test/eventSource';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
@@ -13,7 +14,15 @@ import { bookNow, endedWall, orderBookOf, wallsPageOf } from '@/test/orderBook';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
 
-import { type MapCell, mapCells, mapNote, paintCells, rowPrice } from './pair/bookMapCells';
+import {
+  BookMapPrimitive,
+  type MapCell,
+  mapCells,
+  mapNote,
+  paintCells,
+  percentileOf,
+  rowPrice,
+} from './pair/bookMapCells';
 import { wallColor } from './pair/wallSegments';
 
 const hour = 3_600_000;
@@ -428,5 +437,254 @@ describe('the colour of the map', () => {
     expect(styles).toHaveLength(16);
     // The yellow map at its brightest: rgb(245, 184, 74) at 0.55 over the background, 3.9 to 1.
     expect(contrast(styles.at(-1)!)).toBeGreaterThanOrEqual(3.9);
+  });
+});
+
+/**
+ * The cells of the map as `mapCells` gave them before task 7.5 sped it up, kept here word for word to check the new one
+ * against: a cell an object, two coordinates of the price a cell, the percentiles by a full sort.
+ */
+function cellsBefore(
+  columns: readonly MapColumn[],
+  step: number,
+  place: {
+    readonly x: (time: UTCTimestamp) => number | null;
+    readonly y: (price: number) => number | null;
+    readonly width: number;
+    readonly height?: number;
+    readonly barWidth?: number;
+  },
+): MapCell[] {
+  const placed = columns.flatMap((column) => {
+    const at = place.x((Number(column.time) / 1000) as UTCTimestamp);
+    return at === null ? [] : [{ column, at }];
+  });
+  const room = (index: number) => {
+    const next = placed[index + 1];
+    const before = placed[index - 1];
+    const here = placed[index]!.at;
+    return next !== undefined ? next.at - here : before !== undefined ? here - before.at : 2;
+  };
+  const raw = placed.flatMap(({ column, at }, index) => {
+    const width = Math.max(1, place.barWidth ?? room(index));
+    const left = at - width / 2;
+    if (left + width < 0 || left > place.width) {
+      return [];
+    }
+
+    const rows = (from: number, values: readonly (number | string)[]) =>
+      values.flatMap((value, offset) => {
+        const amount = Number(value);
+        if (amount <= 0) {
+          return [];
+        }
+
+        const y1 = place.y(rowPrice(from + offset, step));
+        const y2 = place.y(rowPrice(from + offset + 1, step));
+        return y1 === null || y2 === null ? [] : [{ x: left, width, y1, y2, value: amount }];
+      });
+    return [
+      ...rows(Number(column.bidFrom), column.bids),
+      ...rows(Number(column.askFrom), column.asks),
+    ];
+  });
+  const height = place.height;
+  const shown =
+    height === undefined
+      ? raw
+      : raw.filter(
+          (cell) => Math.max(cell.y1, cell.y2) >= 0 && Math.min(cell.y1, cell.y2) <= height,
+        );
+  if (shown.length === 0) {
+    return [];
+  }
+
+  const sorted = Float64Array.from(shown, (cell) => cell.value).sort();
+  const at = (share: number) =>
+    sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1))]!;
+  const floor = at(0.75);
+  const top = at(0.98);
+  if (top <= floor) {
+    return [];
+  }
+
+  return shown.flatMap((cell) =>
+    cell.value <= floor
+      ? []
+      : [{ ...cell, alpha: Math.min(1, ((cell.value - floor) / (top - floor)) ** 1.5) }],
+  );
+}
+
+// Task 7.5: the frame of the map while the chart scrolls (main session's measure 2026-12-14: ~23 ms of 300 columns).
+describe('the speed of the map of the book', () => {
+  /** 24 columns of SOLUSDT on 5m as the API gave them on the stand, 2026-12-13 17:50–19:45 UTC. */
+  const recorded = recordedMap.columns as readonly MapColumn[];
+  const last = Number(recorded.at(-1)!.time);
+  /**
+   * The chart of 5m: `spacing` pixels a candle, the last column `shift` pixels left of 800; the price 56.5–59 on 394,
+   * around the price of 57.8 then.
+   */
+  const placeOf = (shift: number, spacing = 30, high = 59, low = 56.5) => ({
+    x: (time: UTCTimestamp) => 800 - shift - ((last - Number(time) * 1000) / 300_000) * spacing,
+    y: (price: number) => ((high - price) / (high - low)) * 394,
+    width: 850,
+    height: 394,
+    barWidth: spacing,
+  });
+
+  it('gives the cells of the map before, to the bit, on a recorded answer of the API', () => {
+    const places = [
+      placeOf(0),
+      placeOf(137),
+      placeOf(400, 12),
+      placeOf(-60, 30, 58.5, 57.2),
+      { ...placeOf(0), barWidth: undefined, height: undefined },
+    ];
+
+    places.forEach((place) => {
+      const before = cellsBefore(recorded, recordedMap.step, place);
+      expect(before.length).toBeGreaterThan(100);
+      expect(mapCells(recorded, recordedMap.step, place)).toEqual(before);
+    });
+  });
+
+  it('picks the 75th and the 98th percentiles as the sort did, with equal values and on one to three cells', () => {
+    const sortedAt = (values: readonly number[], share: number) => {
+      const sorted = Float64Array.from(values).sort();
+      return sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1))];
+    };
+    let seed = 7;
+    const random = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+    const samples = [
+      [5],
+      [5, 3],
+      [3, 3],
+      [9, 1, 4],
+      [2, 2, 2],
+      [1, 2, 2, 2, 3, 3, 3, 3],
+      Array.from({ length: 1000 }, () => Math.ceil(random() * 20)),
+      Array.from({ length: 4321 }, () => random() * 1e6),
+    ];
+
+    samples.forEach((values) =>
+      [0.75, 0.98].forEach((share) =>
+        expect(percentileOf(Float64Array.from(values), share)).toBe(sortedAt(values, share)),
+      ),
+    );
+  });
+
+  /** The map drawn on a fake chart: what it paints, and how many prices it asks the coordinates of. */
+  function drawnMap() {
+    let shift = 0;
+    let prices = 0;
+    const primitive = new BookMapPrimitive();
+    primitive.attached({
+      chart: {
+        timeScale: () => ({
+          timeToCoordinate: (time: UTCTimestamp) => placeOf(shift).x(time),
+          options: () => ({ barSpacing: 30 }),
+        }),
+      },
+      series: {
+        priceToCoordinate: (price: number) => {
+          prices += 1;
+          return placeOf(shift).y(price);
+        },
+      },
+      requestUpdate: () => undefined,
+    } as unknown as SeriesAttachedParameter<Time>);
+    const map = (columns: readonly MapColumn[], step = recordedMap.step) => ({
+      timeframe: '5m',
+      step,
+      keptDays: 10,
+      columns,
+    });
+    primitive.setMap(map(recorded), undefined, undefined);
+    const draw = () => {
+      const painted: unknown[] = [];
+      let style = '';
+      const context = {
+        set fillStyle(value: string) {
+          style = value;
+        },
+        fillRect: (...rect: number[]) => painted.push([style, ...rect]),
+        fillText: () => undefined,
+      } as unknown as CanvasRenderingContext2D;
+      prices = 0;
+      primitive
+        .paneViews()[0]!
+        .renderer()!
+        .draw({
+          useMediaCoordinateSpace: (paint: (scope: unknown) => void) =>
+            paint({ context, mediaSize: { width: 850, height: 394 } }),
+        } as never);
+      return { painted, prices };
+    };
+    const paintedBefore = () => {
+      const painted: unknown[] = [];
+      let style = '';
+      const context = {
+        set fillStyle(value: string) {
+          style = value;
+        },
+        fillRect: (...rect: number[]) => painted.push([style, ...rect]),
+      } as unknown as CanvasRenderingContext2D;
+      paintCells(context, cellsBefore(primitive.columns, recordedMap.step, placeOf(shift)));
+      return painted;
+    };
+    return {
+      primitive,
+      draw,
+      paintedBefore,
+      scroll: (by: number) => (shift += by),
+      setMap: (columns: readonly MapColumn[], step?: number) =>
+        primitive.setMap(map(columns, step), undefined, undefined),
+    };
+  }
+
+  it('prepares the columns once while the chart scrolls, and paints what it painted before', () => {
+    const chart = drawnMap();
+    chart.draw();
+    const prepared = chart.primitive.prepared;
+    expect(prepared).toBeDefined();
+
+    [40, 40, -80, 137].forEach((by) => {
+      chart.scroll(by);
+      const { painted } = chart.draw();
+      expect(chart.primitive.prepared).toBe(prepared);
+      expect(painted).toEqual(chart.paintedBefore());
+    });
+  });
+
+  it('prepares the columns again on new columns and on a new step of the rows', () => {
+    const chart = drawnMap();
+    chart.draw();
+    const first = chart.primitive.prepared;
+
+    chart.setMap(recorded.slice(1));
+    chart.draw();
+    const second = chart.primitive.prepared;
+    expect(second).not.toBe(first);
+    expect(chart.draw().painted).toEqual(chart.paintedBefore());
+
+    chart.setMap(recorded.slice(1), 0.002);
+    chart.draw();
+    expect(chart.primitive.prepared).not.toBe(second);
+  });
+
+  it('asks the coordinate of a row once a frame, not twice a cell', () => {
+    const chart = drawnMap();
+    const rows = new Set(
+      recorded.flatMap((column) => [
+        ...column.bids.map((_, offset) => Number(column.bidFrom) + offset),
+        ...column.asks.map((_, offset) => Number(column.askFrom) + offset),
+      ]),
+    );
+    const span = Math.max(...rows) - Math.min(...rows) + 2;
+
+    const { prices } = chart.draw();
+
+    expect(prices).toBeLessThanOrEqual(span);
+    expect(span).toBeLessThan(rows.size * 2);
   });
 });
