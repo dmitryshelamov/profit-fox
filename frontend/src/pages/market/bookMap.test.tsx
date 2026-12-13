@@ -519,8 +519,11 @@ function cellsBefore(
 describe('the speed of the map of the book', () => {
   /** 24 columns of SOLUSDT on 5m as the API gave them on the stand, 2026-12-13 17:50–19:45 UTC. */
   const recorded = recordedMap.columns as readonly MapColumn[];
-  const last = recorded.at(-1)!.time;
-  /** The chart of 5m: `spacing` pixels a candle, the last column `shift` pixels left of 800; the price 56.5–59 on 394, around the price of 57.8 then. */
+  const last = Number(recorded.at(-1)!.time);
+  /**
+   * The chart of 5m: `spacing` pixels a candle, the last column `shift` pixels left of 800; the price 56.5–59 on 394,
+   * around the price of 57.8 then.
+   */
   const placeOf = (shift: number, spacing = 30, high = 59, low = 56.5) => ({
     x: (time: UTCTimestamp) => 800 - shift - ((last - Number(time) * 1000) / 300_000) * spacing,
     y: (price: number) => ((high - price) / (high - low)) * 394,
