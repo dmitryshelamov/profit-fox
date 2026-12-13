@@ -4,8 +4,9 @@ import { coinOf, momentText } from '../format';
 import { ageText, bookMoney, lostHint, sideTone, wallStatusWords } from './bookFormat';
 
 /**
- * The width of the card in pixels: its longest rows — «Исполнено · 123 сделки | 1.23 млрд $ | 100 %» and «Поставлено 1.23
- * млрд $ · 1 234 567 890 PEPE» — on one line with 35 pixels to spare, as the browser lays them out.
+ * The width of the card in pixels, as the browser lays it out: its longest rows — the status «ушла из стакана · простояла
+ * 11 д» with 25 pixels to spare, «Поставлено 99.9 тыс $ · 1 234 567 890 PEPE» with 29 and «Исполнено · 123 сделки | 99.9
+ * тыс $ | 100 %» with 30 — on one line.
  */
 export const wallCardWidth = 336;
 
@@ -15,14 +16,54 @@ export const wallCardWidth = 336;
  */
 export const wallCardHeight = 225;
 
-/** An amount of dollars of the card: `0.80 млн $`, `0 $`. */
-function dollars(value: number | string): string {
-  return Number(value) === 0 ? '0 $' : `${bookMoney(value, 2)} $`;
+/**
+ * An amount of dollars of the card (owner's look at the stand 2026-12-13): less than a thousand whole, `96 $`; up to a
+ * hundred thousand in thousands with one digit, `13.4 тыс $`, so that the three parts add up to what was placed by eye;
+ * more in millions with two digits, `0.10 млн $`, or billions, `2.50 млрд $`. Only the card: `bookMoney` of the tables,
+ * tiles and labels stays.
+ */
+export function wallCardDollars(value: number | string): string {
+  const amount = Math.abs(Number(value));
+  if (Math.round(amount) < 1e3) {
+    return `${Math.round(amount)} $`;
+  }
+
+  const thousands = (amount / 1e3).toFixed(1);
+  if (Number(thousands) < 100) {
+    return `${thousands} тыс $`;
+  }
+
+  return amount < 1e5 ? `${(amount / 1e6).toFixed(2)} млн $` : `${bookMoney(value, 2)} $`;
 }
 
-/** A share of what was placed, whole percents: `0 %`. */
-function shareOf(part: number | string, whole: number | string): string {
-  return Number(whole) > 0 ? `${Math.round((Number(part) / Number(whole)) * 100)} %` : '0 %';
+/**
+ * The shares of the parts of what was placed, whole percents. When the parts add up to what was placed, as the service
+ * keeps them, the shares add up to 100 %: the percents left by rounding down go to the largest remainders. Should they
+ * not, each is its own honest share of what was placed, not fitted. Nothing placed, `0 %` each.
+ */
+export function wallCardShares(
+  parts: readonly (number | string)[],
+  placed: number | string,
+): readonly string[] {
+  const whole = Number(placed);
+  if (!(whole > 0)) {
+    return parts.map(() => '0 %');
+  }
+
+  const exact = parts.map((part) => (Number(part) / whole) * 100);
+  const sum = parts.reduce<number>((total, part) => total + Number(part), 0);
+  if (Math.abs(sum - whole) > whole * 1e-9) {
+    return exact.map((share) => `${Math.round(share)} %`);
+  }
+
+  const shares = exact.map(Math.floor);
+  const left = 100 - shares.reduce((total, share) => total + share, 0);
+  exact
+    .map((share, index) => ({ index, remainder: share - Math.floor(share) }))
+    .sort((one, other) => other.remainder - one.remainder || one.index - other.index)
+    .slice(0, Math.max(0, left))
+    .forEach(({ index }) => (shares[index] = (shares[index] ?? 0) + 1));
+  return shares.map((share) => `${share} %`);
 }
 
 /** Coins with spaces between the thousands: `3 333`. */
@@ -97,10 +138,11 @@ export function WallCard({
   const open = wall.endedAt === null;
   const fills = partFills(wall.side);
   const bar = barParts(wall);
+  const shares = wallCardShares([wall.remaining, wall.filled, wall.cancelled], wall.placed);
   const rows = [
-    ['Осталось', wall.remainingUsd, wall.remaining],
-    [`Исполнено · ${tradesText(Number(wall.fills))}`, wall.filledUsd, wall.filled],
-    ['Снято', wall.cancelledUsd, wall.cancelled],
+    ['Осталось', wall.remainingUsd],
+    [`Исполнено · ${tradesText(Number(wall.fills))}`, wall.filledUsd],
+    ['Снято', wall.cancelledUsd],
   ] as const;
   return (
     <div
@@ -150,17 +192,17 @@ export function WallCard({
         aria-label="Доли стены"
         className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1"
       >
-        {rows.map(([name, usd, part], index) => (
+        {rows.map(([name, usd], index) => (
           <div key={name} role="row" className="contents">
             <span role="cell" className="flex items-center gap-1.5">
               <span aria-hidden className={`size-2 shrink-0 rounded-[2px] ${fills[index]}`} />
               {name}
             </span>
             <span role="cell" className="text-right font-mono">
-              {dollars(usd)}
+              {wallCardDollars(usd)}
             </span>
             <span role="cell" className="text-right font-mono text-muted">
-              {shareOf(part, wall.placed)}
+              {shares[index]}
             </span>
           </div>
         ))}
@@ -168,7 +210,7 @@ export function WallCard({
       <div className="flex flex-col gap-1 border-t border-line pt-2 text-[11px] text-muted">
         <div className="flex justify-between gap-3">
           <span>Поставлено</span>
-          <span className="font-mono text-text">{`${dollars(wall.placedUsd)} · ${coins(wall.placed)} ${coin}`}</span>
+          <span className="font-mono text-text">{`${wallCardDollars(wall.placedUsd)} · ${coins(wall.placed)} ${coin}`}</span>
         </div>
         <div className="flex justify-between gap-3">
           <span>Bybit · бессрочный</span>
