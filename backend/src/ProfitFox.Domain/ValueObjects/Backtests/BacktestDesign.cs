@@ -19,6 +19,12 @@ public sealed record BacktestDesign(DateTimeOffset Start, DateTimeOffset End, Ti
 
     public int Randoms { get; init; } = Backtest.Randoms;
 
+    /// <summary>
+    ///     Where the orders become trades (change add-moex-shares, design.md, decisions 4, 5 and 10): the trading time of the
+    ///     exchange of the run and whether the instrument may be shorted. Bybit, round the clock, unless the run is of shares.
+    /// </summary>
+    public TradeVenue Venue { get; init; } = TradeVenue.Bybit;
+
     public TimeSpan BlockLength => Block == TimeBlock.Day ? TimeSpan.FromDays(1) : TimeSpan.FromDays(7);
 
     /// <summary>
@@ -27,7 +33,14 @@ public sealed record BacktestDesign(DateTimeOffset Start, DateTimeOffset End, Ti
     /// </summary>
     public bool Fits(DateTimeOffset moment, TimeSpan? after)
     {
-        return moment >= Start && moment + (after ?? TimeSpan.Zero) <= End;
+        if (Venue.Calendar.AlwaysOpen)
+        {
+            return moment >= Start && moment + (after ?? TimeSpan.Zero) <= End;
+        }
+
+        // The time of a share ends in its trading time; one through a day without a schedule has no end and is left to the
+        // trade, which is left out on coverage.
+        return moment >= Start && (Venue.End(moment, after ?? TimeSpan.Zero) is not { } end || end <= End);
     }
 
     /// <summary>
@@ -38,7 +51,7 @@ public sealed record BacktestDesign(DateTimeOffset Start, DateTimeOffset End, Ti
     {
         DateTimeOffset start = Blocks.Start(block, Block);
         DateTimeOffset from = start > Start ? start : Start;
-        DateTimeOffset end = start + BlockLength + longest;
+        DateTimeOffset end = Venue.Calendar.AlwaysOpen ? start + BlockLength + longest : Venue.PathEnd(start + BlockLength, longest) ?? End;
         return (from, end < End ? end : End);
     }
 }

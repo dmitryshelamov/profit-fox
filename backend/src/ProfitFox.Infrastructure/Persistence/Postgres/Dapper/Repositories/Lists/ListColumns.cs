@@ -16,6 +16,12 @@ internal static class ListColumns
 {
     public const string OpenIdeasOfPair = "(SELECT count(*) FROM ideas o WHERE o.symbol = m.symbol AND o.state = 'open')";
 
+    /// <summary>
+    ///     The moment of the last event of the pump of the pair after <c>@PumpSince</c>, null without one (change
+    ///     add-pump-events, design.md, decision 9): the column «Памп», sorted and chosen by.
+    /// </summary>
+    public const string PumpOfPair = "(SELECT max(p.moment) FROM pump_events p WHERE p.symbol = m.symbol AND p.moment > @PumpSince)";
+
     public const string StrategyName = "COALESCE(s.name, i.strategy_name)";
 
     // An open idea counts by its result now, a closed one by its outcome.
@@ -50,6 +56,7 @@ internal static class ListColumns
         ["turnover24h"] = "m.turnover_24h",
         ["openInterest"] = "m.open_interest_usdt",
         ["fundingRate"] = "m.funding_rate",
+        ["pump"] = PumpOfPair,
         ["ideas"] = OpenIdeasOfPair
     };
 
@@ -65,7 +72,9 @@ internal static class ListColumns
         ["entry"] = "COALESCE(i.entry_price, i.candle_close)",
         ["stop"] = "i.stop_price",
         ["target"] = "i.target_price",
-        ["left"] = "(CASE WHEN i.state = 'open' THEN i.until END)",
+        // An end not known yet — an idea of a share past the schedule — is the most time left (change add-moex-ideas): for the
+        // shares the order of the ends is that of the trading time left.
+        ["left"] = "(CASE WHEN i.state = 'open' THEN COALESCE(i.until, 'infinity'::timestamptz) END)",
         ["now"] = "i.now_result",
         ["exitTime"] = "i.exit_time",
         ["exitReason"] = "i.exit_reason",
@@ -80,7 +89,8 @@ internal static class ListColumns
         ["ideas"] = "\"Ideas\"",
         ["wins"] = "\"Wins\"",
         ["mean"] = "\"Mean\"",
-        ["sum"] = "\"Sum\""
+        ["sum"] = "\"Sum\"",
+        ["sumRub"] = "\"SumRub\""
     };
 
     // The fields of a filter: those of the market over m, those of an idea over i and s.

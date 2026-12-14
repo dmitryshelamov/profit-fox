@@ -1,8 +1,11 @@
+import type { UTCTimestamp } from 'lightweight-charts';
+
 import type { Idea } from '@/api/ideas';
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type { ChartCandle, ChartPoint, LiveCandle, PumpEvent } from '@/api/market';
 import { lengthOf } from '@/preview/preview';
 import { localClock } from '@/shared/time';
 
+import type { InterestPoint } from './chartDrawing';
 import { changeText, priceWords, rateText } from './format';
 
 /** The words of the reason an idea closed, as its mark on the chart says it. */
@@ -18,6 +21,43 @@ export function candleOf(ms: number, timeframe: string): number {
   return Math.floor(ms / length) * length;
 }
 
+/** A mark of an event of the pump on the chart (change add-pump-events): its id, its candle and its words. */
+export interface PumpMark {
+  readonly id: string;
+  readonly time: number;
+  readonly text: string;
+}
+
+/** The ids of the marks of the pump start with this, so a click on one is told from a click on the mark of an idea. */
+export const pumpMarkPrefix = 'pump-';
+
+/**
+ * The marks of the events of the pump of a pair (change add-pump-events, design.md, decision 12; spec pump-events «Отметка
+ * пампа на графике»): «памп +34 %» on the candle of the timeframe that the minute of the event falls in — the minute
+ * closed at the moment opens a minute before it —, only for the candles on the chart: the closed ones loaded and the live
+ * one, where a fresh event falls until its candle closes (review of add-pump-events, task 9.1).
+ */
+export function pumpMarks(
+  events: readonly PumpEvent[],
+  timeframe: string,
+  candles: readonly ChartCandle[],
+  liveOpenTime: number | null = null,
+): PumpMark[] {
+  const loaded = new Set(candles.map((candle) => Number(candle.openTime)));
+  // The live candle is drawn only after the closed ones (PairChart), so it counts only with them.
+  if (liveOpenTime !== null && candles.length > 0) {
+    loaded.add(liveOpenTime);
+  }
+
+  return events
+    .map((event) => ({
+      id: `${pumpMarkPrefix}${Number(event.moment)}`,
+      time: candleOf(Number(event.moment) - 60_000, timeframe),
+      text: `памп +${Math.round(Number(event.rise) * 100)} %`,
+    }))
+    .filter((mark) => loaded.has(mark.time));
+}
+
 /** A mark of an idea on the chart: its entry or its exit, on the candle of the timeframe the moment falls in. */
 export interface IdeaMark {
   readonly id: string;
@@ -28,24 +68,14 @@ export interface IdeaMark {
 }
 
 /**
- * The marks of the ideas of a pair (spec market-overview «Идеи на графике»): with no idea chosen only an arrow of the
- * entry of each idea, without text; with one chosen only its marks — the entry with its side and strategy on the candle
- * of the moment of the idea, and the exit with its reason and outcome on the candle of the exit. Each on the candle of
- * the shown timeframe its moment falls in, whatever the timeframe of the idea.
+ * The marks of the chosen idea of a pair (spec market-overview «Идеи на графике»): with no idea chosen none — the arrows
+ * of all the ideas hid the candles, an idea is chosen in the table; with one chosen only its marks — the entry with its
+ * side and strategy on the candle of the moment of the idea, and the exit with its reason and outcome on the candle of the
+ * exit. Each on the candle of the shown timeframe its moment falls in, whatever the timeframe of the idea.
  */
-export function ideaMarks(
-  ideas: readonly Idea[],
-  timeframe: string,
-  selected: Idea | null,
-): IdeaMark[] {
+export function ideaMarks(selected: Idea | null, timeframe: string): IdeaMark[] {
   if (selected === null) {
-    return ideas.map((idea) => ({
-      id: idea.id,
-      time: candleOf(Number(idea.moment), timeframe),
-      kind: 'entry',
-      side: idea.side,
-      text: '',
-    }));
+    return [];
   }
 
   const entry: IdeaMark = {
@@ -123,21 +153,34 @@ export function ideaLines(selected: Idea | null, timeframe: string): IdeaLine[] 
   });
 }
 
-/** The height of the chart of a pair in pixels. */
-export const chartHeight = 600;
+/** The height of a panel under the candles in pixels: about 90, as in the mockup (task 19.14). */
+export const panelPixels = 88;
+
+/** The height of the time scale under the panes in pixels. */
+export const timeScalePixels = 28;
 
 /**
- * How the height of the chart goes to its panes (task 19.14): the candles, then the open interest and the funding about 90
- * pixels each, as in the mockup. Stretch factors, not heights: a height set before the chart is laid out is lost.
+ * How the height of the chart goes to its panes (task 19.14): the candles 4.5 panels high, on a share of MOEX (change
+ * add-moex-shares) 5.5, and every panel one. Stretch factors, not heights: a height set before the chart is laid out is
+ * lost.
  */
-export const paneStretch = { candles: 4.5, panel: 1 } as const;
+export const paneStretch = { candles: 4.5, shareCandles: 5.5, panel: 1 } as const;
 
 /** The margins of the scales of the panels: their marks stay inside the panel, off the edges it shares (task 19.14). */
 export const panelMargins = { top: 0.25, bottom: 0.15 } as const;
 
-/** The height in pixels a panel gets of a chart of `height` with a time scale of `timeScale` pixels. */
-export function panelHeight(height = chartHeight, timeScale = 28): number {
-  return ((height - timeScale) * paneStretch.panel) / (paneStretch.candles + 2 * paneStretch.panel);
+/**
+ * The height of the chart with `panels` panels under the candles (spec pair-page-layout «Высота графика растёт с
+ * панелями»): the candles keep their height, and every panel makes the chart a panel higher.
+ */
+export function chartHeightOf(panels: number, share = false): number {
+  const candles = share ? paneStretch.shareCandles : paneStretch.candles;
+  return timeScalePixels + panelPixels * (candles + panels * paneStretch.panel);
+}
+
+/** The height in pixels a panel gets. */
+export function panelHeight(): number {
+  return panelPixels * paneStretch.panel;
 }
 
 /** A price on the scale of the chart, written as the bench writes prices: with a point (task 19.14). */
@@ -160,6 +203,11 @@ export function scaleAmount(value: number): string {
   const [amount, unit] =
     size >= 1e9 ? [value / 1e9, 'млрд'] : size >= 1e6 ? [value / 1e6, 'млн'] : [value / 1e3, 'тыс'];
   return `${Number(amount.toPrecision(3))} ${unit}`;
+}
+
+/** A volume in coins on its scale: three significant digits, in thousands, millions or billions past a thousand. */
+export function scaleVolume(value: number): string {
+  return Math.abs(value) >= 1e3 ? scaleAmount(value) : String(Number(value.toPrecision(3)));
 }
 
 /** A payment of funding on its scale: in percent with four digits — `0.0300 %`, not the share. */
@@ -273,13 +321,39 @@ function joinByTime<T>(earlier: readonly T[], later: readonly T[], time: (item: 
  * market-overview «OI и фандинг под графиком»).
  */
 export function interestInUsdt(
-  points: readonly ChartPoint[],
+  points: readonly InterestPoint[],
   candles: readonly ChartCandle[],
-): ChartPoint[] {
-  const closes = new Map(candles.map((candle) => [Number(candle.openTime), Number(candle.close)]));
+): InterestPoint[] {
+  const prices = new Map(
+    candles.map((candle) => [
+      Number(candle.openTime),
+      { open: Number(candle.open), close: Number(candle.close) },
+    ]),
+  );
   return points.flatMap((point) => {
-    const close = closes.get(Number(point.time));
-    return close === undefined ? [] : [{ time: point.time, value: Number(point.value) * close }];
+    const price = prices.get(Number(point.time));
+    if (price === undefined) {
+      return [];
+    }
+
+    const close = Number(point.value) * price.close;
+    if (point.open == null || point.high == null || point.low == null) {
+      return [{ time: point.time, value: close }];
+    }
+
+    // The candles of open interest (change redesign-pair-page, review of group 7): the coins of the open on the open of the
+    // candle, those of the close on its close; the high and the low, whose moments are not on the page, on the close and
+    // never inside the open and the close.
+    const open = Number(point.open) * price.open;
+    return [
+      {
+        time: point.time,
+        value: close,
+        open,
+        high: Math.max(open, close, Number(point.high) * price.close),
+        low: Math.min(open, close, Number(point.low) * price.close),
+      },
+    ];
   });
 }
 
@@ -311,13 +385,87 @@ export function withLive(candles: readonly ChartCandle[], live: LiveCandle | nul
     low: live.low,
     close: live.close,
     volume: live.volume,
+    // The live candle tells no buy volume: a closed candle it stands on keeps its own.
+    buyVolume: null,
   };
   const last = candles.at(-1);
   if (last !== undefined && Number(last.openTime) === Number(live.openTime)) {
-    return [...candles.slice(0, -1), bar];
+    return [...candles.slice(0, -1), { ...bar, buyVolume: last.buyVolume }];
   }
 
   return last === undefined || Number(live.openTime) > Number(last.openTime)
     ? [...candles, bar]
     : [...candles];
+}
+
+/** A bar of a panel of the chart: its time in seconds, its value and its color. */
+export interface PanelBar {
+  readonly time: UTCTimestamp;
+  readonly value: number;
+  readonly color: string;
+}
+
+/** The colors of the bars of the volume and of the buys less the sells: those of the candles, dimmed. */
+export const barColors = { up: 'rgba(63, 179, 127, 0.5)', down: 'rgba(229, 72, 77, 0.5)' } as const;
+
+/** The volume of a candle as a bar, green when the candle closed up or level, red when it closed down. */
+export function volumeBar(candle: {
+  readonly openTime: number | string;
+  readonly open: number | string;
+  readonly close: number | string;
+  readonly volume: number | string;
+}): PanelBar {
+  return {
+    time: (Number(candle.openTime) / 1000) as UTCTimestamp,
+    value: Number(candle.volume),
+    color: Number(candle.close) >= Number(candle.open) ? barColors.up : barColors.down,
+  };
+}
+
+/**
+ * The buys less the sells of the candles that tell their buy volume: the volume the buyers started less that the sellers
+ * started, green above zero, red below. A candle without its buy volume has no bar.
+ */
+export function deltaBars(
+  candles: readonly {
+    readonly openTime: number | string;
+    readonly volume: number | string;
+    readonly buyVolume?: number | string | null;
+  }[],
+): PanelBar[] {
+  return candles.flatMap((candle) => {
+    if (candle.buyVolume === null || candle.buyVolume === undefined) {
+      return [];
+    }
+
+    const value = 2 * Number(candle.buyVolume) - Number(candle.volume);
+    return [
+      {
+        time: (Number(candle.openTime) / 1000) as UTCTimestamp,
+        value,
+        color: value < 0 ? barColors.down : barColors.up,
+      },
+    ];
+  });
+}
+
+/**
+ * The CVD of the candles (spec pair-indicators «CVD»): the buys less the sells in coins summed from the earliest candle
+ * loaded, a point on every candle. A candle that does not tell its buy volume leaves the sum as it was.
+ */
+export function cvdLine(
+  candles: readonly {
+    readonly openTime: number | string;
+    readonly volume: number | string;
+    readonly buyVolume?: number | string | null;
+  }[],
+): { time: UTCTimestamp; value: number }[] {
+  let sum = 0;
+  return candles.map((candle) => {
+    if (candle.buyVolume !== null && candle.buyVolume !== undefined) {
+      sum += 2 * Number(candle.buyVolume) - Number(candle.volume);
+    }
+
+    return { time: (Number(candle.openTime) / 1000) as UTCTimestamp, value: sum };
+  });
 }

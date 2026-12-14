@@ -119,7 +119,7 @@ public sealed class TradeFollowTests
         await _bench.Worker();
         Trade trade = await _bench.Opened();
         IIdeaRepository ideas = _bench.Api.Services.GetRequiredService<IIdeaRepository>();
-        Idea idea = (await ideas.FindAsync(trade.IdeaId, CancellationToken.None))!;
+        Idea idea = (await ideas.FindAsync(trade.IdeaId!.Value, CancellationToken.None))!;
         idea.State = IdeaState.Closed;
         idea.ExitTime = DateTimeOffset.UtcNow;
         idea.ExitReason = ProfitFox.Domain.ValueObjects.Trades.Enums.ExitReason.Stop;
@@ -148,6 +148,29 @@ public sealed class TradeFollowTests
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Exchange));
         Assert.That(_bench.CallsOf("closed-pnl"), Is.EqualTo(1));
         Assert.That(closed.Result, Is.Not.Null);
+    }
+
+    // 7.6 with a close still waiting to go: the trade closes by the closed result of Bybit and its close order is cancelled. The
+    // change used to throw while it cancelled the orders it went through, and the trade stayed «Закрывается».
+    [Test]
+    public async Task An_empty_position_without_fills_closes_a_closing_trade_and_cancels_its_close()
+    {
+        _bench = await TraderBench.Start();
+        await _bench.Worker(trading: WorkerHost.Trading(control: "00:10:00", backoff: "00:00:30"));
+        Trade trade = await _bench.Opened();
+        _bench.Main.Answer("order-create", Enumerable.Repeat(new ExchangeAnswer(ExchangeAnswerKind.Temporary, "10016", "Server error"), 10).ToArray());
+        await _bench.Sender.Send(new CloseTradeCommand(trade.Id));
+        // After the third refusal the close waits 8 s for its next try: the position goes and the trade closes before it.
+        await Poll.Until("the close was refused three times", async () => (await _bench.Orders(trade.Id)).Single(order => order.Purpose == TradeOrderPurpose.Close).Attempts == 3);
+        _bench.Main.Silent = 1;
+        _bench.Bybit.ByHand(TradeBench.MainKey, "SOLUSDT", TradeSide.Short, 0.4m);
+        _bench.Bybit.HideFills(TradeBench.MainKey, "SOLUSDT", TradeSide.Short);
+
+        Trade closed = await _bench.Until(trade.Id, TradeState.Closed, TimeSpan.FromSeconds(5));
+
+        Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Exchange));
+        TradeBook book = (await _bench.Trades.ChangeAsync(trade.Id, null, _ => false, null, CancellationToken.None))!;
+        Assert.That(book.Orders.Single(order => order.Purpose == TradeOrderPurpose.Close).Status, Is.EqualTo(TradeOrderStatus.Cancelled));
     }
 
     // 7.7, spec trade-risk «Стоп сняли руками» — by the stream, and by the snapshot of REST.
@@ -228,7 +251,7 @@ public sealed class TradeFollowTests
         Trade closed = await _bench.Until(trade.Id, TradeState.Closed);
 
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Time));
-        Assert.That(closed.ClosedAt, Is.GreaterThanOrEqualTo(trade.Until));
+        Assert.That(closed.ClosedAt, Is.GreaterThanOrEqualTo(trade.Until!.Value));
         Assert.That(_bench.Bybit.OrdersOf(TradeBench.MainKey).Last().Request.ReduceOnly, Is.True);
     }
 

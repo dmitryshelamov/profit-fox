@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
+using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Market;
@@ -16,8 +19,10 @@ using ProfitFox.Presentation.Contracts.Ideas;
 using ProfitFox.Presentation.Contracts.Market;
 using ProfitFox.Presentation.Contracts.Signals;
 using ProfitFox.Presentation.Contracts.Strategies;
+using ProfitFox.Tests.Integration.Application.Commands.Trades;
 using ProfitFox.Tests.Integration.MarketData;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Presentation.Controllers;
 
@@ -32,6 +37,7 @@ public sealed class IdeasApiTests
     private static readonly DateTimeOffset Now = new DateTimeOffset(2026, 11, 22, 14, 32, 5, TimeSpan.Zero);
     private MarketDataServer _market = null!;
     private BenchTestApplication _api = null!;
+    private int _accounts;
 
     [SetUp]
     public async Task Start()
@@ -233,6 +239,7 @@ public sealed class IdeasApiTests
         Assert.That((first.Timeframe, first.Loading, first.Candles.Count), Is.EqualTo(("1h", false, 500)));
         Assert.That(DateTimeOffset.FromUnixTimeMilliseconds(first.Candles[^1].OpenTime), Is.EqualTo(new DateTimeOffset(2026, 11, 22, 13, 0, 0, TimeSpan.Zero)), "the candle closed at 14:00 of the current day");
         Assert.That(earlier.Candles[^1].OpenTime, Is.EqualTo(first.Candles[0].OpenTime - (long)TimeSpan.FromHours(1).TotalMilliseconds), "the page before, without a gap or an overlap");
+        Assert.That(first.Candles[^1].BuyVolume, Is.EqualTo(first.Candles[^1].Volume * 0.48).Within(1e-9), "the volume the buyers started, as the history gave it");
         Assert.That(first.Funding.Select(point => point.Time), Is.All.InRange(first.Candles[0].OpenTime, Now.ToUnixTimeMilliseconds()));
         Assert.That(first.Funding, Has.Count.InRange(62, 63), "a payment every 8 hours over 500 hours");
         Assert.That(fifteen.Candles[1].OpenTime - fifteen.Candles[0].OpenTime, Is.EqualTo((long)TimeSpan.FromMinutes(15).TotalMilliseconds));
@@ -405,6 +412,78 @@ public sealed class IdeasApiTests
         Assert.That(count, Is.EqualTo(new FilterCountResponse(1, 3, 1, 1)));
     }
 
+    /// <summary>
+    ///     Change hide-held-pairs-in-ideas, task 1.1: spec strategy-ideas «Скрыть пары в сделке», «Все идеи пары в сделке» and
+    ///     «Без выбора».
+    /// </summary>
+    [Test]
+    public async Task Every_open_idea_of_a_pair_in_a_trade_is_hidden_with_the_choice_and_shown_without_it()
+    {
+        Idea entered = await Add(IdeaGenerator.Generate(symbol: "BTCUSDT", side: EntrySide.Long, moment: IdeaGenerator.Noon));
+        Idea other = await Add(IdeaGenerator.Generate(symbol: "BTCUSDT", timeframe: TimeSpan.FromHours(1), side: EntrySide.Short, moment: IdeaGenerator.Noon.AddHours(-1)));
+        Idea eth = await Add(IdeaGenerator.Generate(symbol: "ETHUSDT", moment: IdeaGenerator.Noon.AddHours(-2)));
+        await TradeBench.Hold(BenchServices.Get<IServiceProvider>(), entered, await Account("Основной"), "open");
+
+        IdeaPageResponse hidden = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=true", Json))!;
+        IdeaPageResponse all = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas", Json))!;
+        IdeaPageResponse shown = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=false", Json))!;
+
+        Assert.That((hidden.Total, hidden.Items.Select(idea => idea.Id)), Is.EqualTo((1, new[] { eth.Id })).Using<(int, IEnumerable<Guid>)>((a, b) => a.Item1 == b.Item1 && a.Item2.SequenceEqual(b.Item2)));
+        Assert.That(all.Items.Select(idea => idea.Id), Is.EqualTo(new[] { entered.Id, other.Id, eth.Id }));
+        Assert.That(shown.Total, Is.EqualTo(3));
+    }
+
+    // Spec strategy-ideas «Сделка на другом аккаунте».
+    [Test]
+    public async Task A_trade_on_another_account_hides_the_pair_too()
+    {
+        await Account("Основной");
+        Idea btc = await Add(IdeaGenerator.Generate(symbol: "BTCUSDT", moment: IdeaGenerator.Noon));
+        Idea eth = await Add(IdeaGenerator.Generate(symbol: "ETHUSDT", moment: IdeaGenerator.Noon.AddHours(-1)));
+        await TradeBench.Hold(BenchServices.Get<IServiceProvider>(), btc, await Account("Суб-счёт идей"), "open");
+
+        IdeaPageResponse hidden = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=true", Json))!;
+
+        Assert.That(hidden.Items.Select(idea => idea.Id), Is.EqualTo(new[] { eth.Id }));
+    }
+
+    // Spec strategy-ideas «Сделка ждёт входа или в ошибке» and «Закрытая сделка»: the states of a trade that hold the pair.
+    [TestCase("pending", true)]
+    [TestCase("open", true)]
+    [TestCase("closing", true)]
+    [TestCase("error", true)]
+    [TestCase("closed", false)]
+    [TestCase("cancelled", false)]
+    public async Task A_pair_is_held_by_a_trade_that_is_not_over(string state, bool hidden)
+    {
+        Idea btc = await Add(IdeaGenerator.Generate(symbol: "BTCUSDT", moment: IdeaGenerator.Noon));
+        Idea eth = await Add(IdeaGenerator.Generate(symbol: "ETHUSDT", moment: IdeaGenerator.Noon.AddHours(-1)));
+        await TradeBench.Hold(BenchServices.Get<IServiceProvider>(), btc, await Account("Основной"), state);
+
+        IdeaPageResponse page = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=true", Json))!;
+
+        Assert.That(page.Items.Select(idea => idea.Id), Is.EqualTo(hidden ? new[] { eth.Id } : new[] { btc.Id, eth.Id }));
+        Assert.That(page.Total, Is.EqualTo(hidden ? 1 : 2));
+    }
+
+    // Change add-manual-trades, task 3.3: spec manual-trades «Идея той же пары» and «Скрыть пары в сделке» — a trade by hand
+    // hides the ideas of its pair with the choice and marks no idea «в сделке».
+    [Test]
+    public async Task A_trade_by_hand_hides_its_pair_and_marks_no_idea_in_a_trade()
+    {
+        Idea sol = await Add(IdeaGenerator.Generate(symbol: "SOLUSDT", moment: IdeaGenerator.Noon));
+        Idea eth = await Add(IdeaGenerator.Generate(symbol: "ETHUSDT", moment: IdeaGenerator.Noon.AddHours(-1)));
+        ExchangeAccount account = await Account("Основной");
+        Trade trade = TradeGenerator.Manual(account.Id, account.Name, symbol: "SOLUSDT", created: DateTimeOffset.UtcNow);
+        Assert.That(await BenchServices.Get<ITradeRepository>().OpenAsync(trade, TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), 100, 100_000m, CancellationToken.None), Is.Null);
+
+        IdeaPageResponse hidden = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas?hideHeld=true", Json))!;
+        IdeaPageResponse all = (await _api.Http.GetFromJsonAsync<IdeaPageResponse>("/api/ideas", Json))!;
+
+        Assert.That(hidden.Items.Select(idea => idea.Id), Is.EqualTo(new[] { eth.Id }));
+        Assert.That(all.Items.Select(idea => (idea.Id, idea.Trade)), Is.EqualTo(new[] { (sol.Id, (IdeaTradeResponse?)null), (eth.Id, (IdeaTradeResponse?)null) }));
+    }
+
     private static MarketPair Pair(string symbol, decimal turnover, decimal? change24h, decimal funding = 0.0001m)
     {
         return new MarketPair(symbol, 100, 0, 0, change24h, turnover, 1000, 100_000, funding, null, Now);
@@ -432,6 +511,13 @@ public sealed class IdeasApiTests
         }
 
         return idea;
+    }
+
+    // An account of the exchange by its name, with a key and a number of its own.
+    private async Task<ExchangeAccount> Account(string name)
+    {
+        _accounts++;
+        return await TradeBench.AddAccount(BenchServices.Get<IServiceProvider>(), name, $"key-{_accounts}", 104857000 + _accounts);
     }
 
     // A signal: the close of the named pair first below 95000.

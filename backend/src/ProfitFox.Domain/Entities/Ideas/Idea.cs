@@ -1,5 +1,6 @@
 using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
 namespace ProfitFox.Domain.Entities.Ideas;
@@ -9,6 +10,11 @@ namespace ProfitFox.Domain.Entities.Ideas;
 ///     strategy at a closed candle of a pair, with its plan — side, size, time, stop and target as fractions — and labels;
 ///     then how far its cycle is counted and, once it closed, its exit and outcome. It keeps the id and the name of its
 ///     strategy, so the journal outlives the strategy. Until the first minute with trades it shows the close of its candle.
+///     <para>
+///         An idea of a share (change add-moex-ideas, design.md, decision 3) carries the exchange <c>tinvest</c> and the
+///         currency «рубли»; its time goes in the trading time of the main session, so the end of it is stored — empty while
+///         the schedule does not reach it — and its outcome is in roubles.
+///     </para>
 /// </summary>
 public sealed class Idea
 {
@@ -23,6 +29,16 @@ public sealed class Idea
     public required TimeSpan Timeframe { get; init; }
 
     public required string Symbol { get; init; }
+
+    /// <summary>
+    ///     The exchange of the instrument: Bybit for a pair, T-Invest for a share (change add-moex-ideas).
+    /// </summary>
+    public Exchange Exchange { get; init; } = Exchange.Bybit;
+
+    /// <summary>
+    ///     The currency of the size and of the outcome: <c>USDT</c> for a pair, <c>RUB</c> for a share.
+    /// </summary>
+    public string Currency => CurrencyOf(Exchange);
 
     public required EntrySide Side { get; init; }
 
@@ -115,11 +131,29 @@ public sealed class Idea
     public double? ResultUsdt { get; set; }
 
     /// <summary>
+    ///     The outcome after costs in roubles of an idea of a share (change add-moex-ideas, design.md, decision 7); null for a
+    ///     pair and until the idea is closed.
+    /// </summary>
+    public double? ResultRub { get; set; }
+
+    /// <summary>
     ///     Why an excluded idea has no outcome: «нет данных» or «пара снята с торгов».
     /// </summary>
     public string? Excluded { get; set; }
 
-    public DateTimeOffset Until => Moment + After;
+    /// <summary>
+    ///     The end of the time of the idea, a moment of the wall clock (change add-moex-ideas, design.md, decision 3): for a
+    ///     pair <c>Moment + After</c>; for a share the moment by which <see cref="After" /> of continuous trading has passed
+    ///     after the moment — null while the schedule does not reach it, and once set it does not change. Until it is known
+    ///     the time is not up.
+    /// </summary>
+    public DateTimeOffset? Until
+    {
+        get => _until ?? (Exchange == Exchange.Bybit ? Moment + After : null);
+        set => _until = value;
+    }
+
+    private DateTimeOffset? _until;
 
     /// <summary>
     ///     The price the idea shows as its entry: that of the entry, or the close of its candle before it.
@@ -135,4 +169,12 @@ public sealed class Idea
     public double? TargetPrice => EntryPrice is { } entry && Target is { } target ? entry * (1 + Direction * target) : null;
 
     private double Direction => Side == EntrySide.Long ? 1 : -1;
+
+    /// <summary>
+    ///     The currency of the ideas of <paramref name="exchange" />: <c>RUB</c> for T-Invest, <c>USDT</c> for Bybit.
+    /// </summary>
+    public static string CurrencyOf(Exchange exchange)
+    {
+        return exchange == Exchange.TInvest ? "RUB" : "USDT";
+    }
 }

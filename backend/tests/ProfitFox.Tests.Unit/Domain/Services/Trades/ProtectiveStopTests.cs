@@ -24,6 +24,21 @@ public sealed class ProtectiveStopTests
         Assert.That(ProtectiveStop.Of(TradeSide.Short, 1.4126m, null, 3m, 0.0001m), Is.EqualTo((1.4549m, StopSource.Limit, 1.4549m)));
     }
 
+    // A long has no price at a loss of 100 % or more: its stop goes to the lowest price above nought.
+    [TestCase(100, 0.01, 0.01)]
+    [TestCase(250, 0.01, 0.01)]
+    [TestCase(100, 0, 0.01)]
+    public void A_long_with_a_limit_of_100_percent_or_more_stops_at_the_lowest_price(decimal limit, decimal tick, decimal stop)
+    {
+        Assert.That(ProtectiveStop.Of(TradeSide.Long, 100m, null, limit, tick), Is.EqualTo((stop, StopSource.Limit, stop)));
+    }
+
+    [Test]
+    public void A_short_with_a_limit_of_150_percent_stops_at_two_and_a_half_times_the_price()
+    {
+        Assert.That(ProtectiveStop.Of(TradeSide.Short, 100m, null, 150m, 0.01m), Is.EqualTo((250m, StopSource.Limit, 250m)));
+    }
+
     // Spec «Стоп идеи дальше предела».
     [Test]
     public void The_stop_of_the_idea_beyond_the_limit_gives_way_to_the_limit()

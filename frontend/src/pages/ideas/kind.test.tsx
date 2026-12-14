@@ -64,7 +64,7 @@ describe('the kind of a pair in «Идеи»', () => {
       within(kindChoice())
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['Вид: все', 'крипта', 'акции']);
+    ).toEqual(['Вид: все', 'крипта', 'акции Bybit', 'акции MOEX']);
     expect(queriesOf(requests, '/api/ideas').at(-1)!.has('kind')).toBe(false);
 
     await userEvent.selectOptions(kindChoice(), 'stock');
@@ -122,5 +122,23 @@ describe('the kind of a pair in «Идеи»', () => {
     expect(kindChoice()).toHaveValue('crypto');
     expect(localStorage.getItem(instrumentKindKey)).toBe('crypto');
     expect(queriesOf(again, '/api/ideas/summary')[0]!.get('kind')).toBe('crypto');
+  });
+
+  // Change add-moex-shares, task 9.1: scenario «Акции MOEX без идей».
+  it('shows empty tables for the shares of MOEX that have no ideas yet', async () => {
+    const requests = routes({
+      'GET /api/ideas': (request) =>
+        new URL(request.url).searchParams.get('kind') === 'moex'
+          ? json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false })
+          : ideaPage([idea()])(request),
+    });
+    renderApp('/ideas');
+    await screen.findByRole('button', { name: 'breakout-long 40' });
+
+    await userEvent.selectOptions(kindChoice(), 'moex');
+
+    await waitFor(() => expect(queriesOf(requests, '/api/ideas').at(-1)!.get('kind')).toBe('moex'));
+    await waitFor(() => expect(screen.queryByRole('row', { name: /BTCUSDT/ })).toBeNull());
+    expect(kindChoice()).toHaveValue('moex');
   });
 });

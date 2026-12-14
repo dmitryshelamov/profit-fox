@@ -35,7 +35,8 @@ public sealed record TradeSettingsResponse(
     decimal? BreakevenTrigger = null,
     IReadOnlyList<ProfitLevelResponse>? ProfitLevels = null,
     decimal? TrailingTrigger = null,
-    decimal? TrailingDistance = null);
+    decimal? TrailingDistance = null,
+    decimal? FeePercent = null);
 
 /// <summary>
 ///     The settings to save; an empty time or number of attempts is its default, an empty switch is off, an empty part of the
@@ -57,7 +58,8 @@ public sealed record TradeSettingsRequest(
     decimal? BreakevenTrigger = null,
     IReadOnlyList<ProfitLevelRequest>? ProfitLevels = null,
     decimal? TrailingTrigger = null,
-    decimal? TrailingDistance = null);
+    decimal? TrailingDistance = null,
+    decimal? FeePercent = null);
 
 /// <summary>
 ///     The emergency stop: when it went off, the loss and the limit — empty while entries are allowed —, the pairs of the trades
@@ -74,7 +76,8 @@ public sealed record PolledAccountResponse(Guid Id, string Name, long Since);
 ///     The state of the risk module (spec trade-risk «Раздел „Риск“», «Риск в „Сделках“»): whether the limits are set and those
 ///     that are not; the loss of the day — positive for a loss — with the sum of the outcomes and results it comes from, its
 ///     limit and the start of its count; the trades that hold their pairs and the sum of their amounts with their limits; the
-///     emergency stop; whether a trading Worker works and which; the number of accounts, those on the stream and those polled.
+///     emergency stop; whether a trading Worker works and which; the number of accounts, those on the stream and those polled;
+///     the number of accounts of Bybit, the only ones an entry takes (change add-tinvest-accounts).
 /// </summary>
 public sealed record RiskStateResponse(
     bool LimitsSet,
@@ -92,4 +95,18 @@ public sealed record RiskStateResponse(
     string? Trader,
     int Accounts,
     int Streamed,
-    IReadOnlyList<PolledAccountResponse> Polled);
+    IReadOnlyList<PolledAccountResponse> Polled,
+    int BybitAccounts = 0,
+    string Exchange = "bybit",
+    string Currency = "USDT",
+    int ExchangeAccounts = 0,
+    bool TradingEnabled = true,
+    bool ShortsEnabled = true,
+    bool? SessionOpen = null,
+    long? Opens = null);
+
+/// <summary>
+///     The rate of the fee the broker names now in percent per side, the rate saved, whether they differ, and why there is
+///     no rate (change take-moex-idea-trades, spec trade-risk «Подсказка ставки комиссии»).
+/// </summary>
+public sealed record FeeProbeResponse(decimal? Percent, decimal? Saved, bool Differs, string? Problem);

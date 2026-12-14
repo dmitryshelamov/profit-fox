@@ -23,6 +23,8 @@ internal static class IdeaDbConverter
             StrategyVersion = row.StrategyVersion,
             Timeframe = Timeframes.TryParse(row.Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{row.Timeframe} is not a timeframe."),
             Symbol = row.Symbol,
+            Exchange = Exchanges.TryParse(row.Exchange, out Domain.ValueObjects.MarketData.Enums.Exchange exchange) ? exchange : throw new InvalidOperationException($"{row.Exchange} is not an exchange."),
+            Until = row.Until,
             Side = row.Side == "long" ? EntrySide.Long : EntrySide.Short,
             Moment = row.Moment,
             Size = row.Size,
@@ -53,6 +55,7 @@ internal static class IdeaDbConverter
             ExitRaw = row.ExitPrice,
             Result = row.Result,
             ResultUsdt = row.ResultUsdt,
+            ResultRub = row.ResultRub,
             Excluded = row.Excluded,
             Score = row.Score
         };
@@ -71,6 +74,8 @@ internal static class IdeaDbConverter
             idea.StrategyVersion,
             Timeframe = Timeframes.Name(idea.Timeframe),
             idea.Symbol,
+            Exchange = Exchanges.Name(idea.Exchange),
+            idea.Currency,
             Side = idea.Side == EntrySide.Long ? "long" : "short",
             idea.Moment,
             idea.Size,
@@ -98,6 +103,7 @@ internal static class IdeaDbConverter
             ExitPrice = idea.ExitRaw,
             idea.Result,
             idea.ResultUsdt,
+            idea.ResultRub,
             idea.Excluded
         };
     }
@@ -129,7 +135,9 @@ internal static class IdeaDbConverter
             ExitPrices = ideas.Select(idea => idea.ExitRaw).ToArray(),
             Results = ideas.Select(idea => idea.Result).ToArray(),
             ResultUsdts = ideas.Select(idea => idea.ResultUsdt).ToArray(),
-            Excludeds = ideas.Select(idea => idea.Excluded).ToArray()
+            Excludeds = ideas.Select(idea => idea.Excluded).ToArray(),
+            Untils = ideas.Select(idea => idea.Until).ToArray(),
+            ResultRubs = ideas.Select(idea => idea.ResultRub).ToArray()
         };
     }
 

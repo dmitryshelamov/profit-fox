@@ -20,6 +20,21 @@ public sealed record BacktestError(string Code, string Reason)
     public const string NoRest = "NoRest";
     public const string MissingValue = "MissingValue";
 
+    /// <summary>
+    ///     The exchange of the request is not one of the bench (change add-moex-shares).
+    /// </summary>
+    public const string UnknownExchange = "UnknownExchange";
+
+    /// <summary>
+    ///     A run of shares while the shares are off.
+    /// </summary>
+    public const string SharesOff = "SharesOff";
+
+    /// <summary>
+    ///     What a run of shares does not compute: the timeframe <c>1d</c> or a strategy for a bot.
+    /// </summary>
+    public const string NotOnShares = "NotOnShares";
+
     public string? Field { get; init; }
 
     public string? Parameter { get; init; }

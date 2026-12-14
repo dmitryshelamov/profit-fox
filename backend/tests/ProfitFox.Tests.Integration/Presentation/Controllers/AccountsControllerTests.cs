@@ -224,7 +224,7 @@ public sealed class AccountsControllerTests
         JsonNode document = JsonNode.Parse(await http.GetStringAsync("/openapi/v1.json"))!;
 
         JsonObject schemas = document["components"]!["schemas"]!.AsObject();
-        Assert.That(Properties(schemas["AccountResponse"]!), Is.EqualTo(new[] { "id", "name", "uid", "apiKey", "marginMode", "createdAt" }));
+        Assert.That(Properties(schemas["AccountResponse"]!), Is.EqualTo(new[] { "id", "name", "exchange", "uid", "apiKey", "brokerAccount", "brokerAccountName", "marginMode", "tariff", "createdAt" }));
         Assert.That(Properties(schemas["AddAccountRequest"]!), Is.EqualTo(new[] { "name", "apiKey", "secret" }));
         string[] withSecret = [.. schemas.Where(schema => Properties(schema.Value!).Any(name => name.Contains("secret", StringComparison.OrdinalIgnoreCase))).Select(schema => schema.Key)];
         Assert.That(withSecret, Is.EqualTo(new[] { "AddAccountRequest" }));

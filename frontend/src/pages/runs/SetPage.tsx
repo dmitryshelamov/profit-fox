@@ -9,7 +9,7 @@ import { ErrorList } from '@/preview/ErrorList';
 import { Button } from '@/shared/ui/Button';
 import { Page, SectionTitle } from '@/shared/ui/Page';
 
-import { grouped, signedPercent, signedUsdt } from './labels';
+import { currencyWords, grouped, signedPercent, signedUsdt } from './labels';
 import { numberColumns } from './numbers';
 import { todayUtc } from './RunFormPage';
 import { RunHead } from './RunPage';
@@ -121,7 +121,7 @@ export function SetResult({ run, number }: { readonly run: Run; readonly number:
       {errors.length > 0 && <ErrorList errors={errors} />}
       {set.isPending && run.state === 'done' && <p className="text-muted">Загрузка…</p>}
       {set.error && <p className="text-err">{set.error.message}</p>}
-      {numbers && <Summary numbers={numbers} idea={idea} />}
+      {numbers && <Summary numbers={numbers} idea={idea} currency={currencyWords(run)} />}
       {set.data && (
         <>
           <SectionTitle title="Пары" count={set.data.pairs.length} />
@@ -151,6 +151,7 @@ export function SetResult({ run, number }: { readonly run: Run; readonly number:
                 ...numberColumns<(typeof set.data.pairs)[number]>((pair) => pair.numbers, {
                   pairs: false,
                   difference: idea,
+                  currency: currencyWords(run),
                 }),
                 {
                   key: 'excluded',
@@ -183,7 +184,9 @@ function excludedOf(numbers: SetNumbers): number {
     Number(excluded.coverage) +
     Number(excluded.funding) +
     Number(excluded.noTrade) +
-    Number(excluded.period)
+    Number(excluded.period) +
+    Number(excluded.session) +
+    Number(excluded.short)
   );
 }
 
@@ -191,7 +194,15 @@ function excludedOf(numbers: SetNumbers): number {
  * The numbers of a set as tiles, and its orders without a trade by their reasons; the difference with a random entry is
  * of a strategy of ideas only.
  */
-function Summary({ numbers, idea }: { readonly numbers: SetNumbers; readonly idea: boolean }) {
+function Summary({
+  numbers,
+  idea,
+  currency,
+}: {
+  readonly numbers: SetNumbers;
+  readonly idea: boolean;
+  readonly currency: string;
+}) {
   const excluded = numbers.excluded;
   return (
     <div className="flex flex-col gap-3">
@@ -199,7 +210,7 @@ function Summary({ numbers, idea }: { readonly numbers: SetNumbers; readonly ide
         <Tile name="Заявок">{grouped(numbers.orders)}</Tile>
         <Tile name="Сделок">{grouped(numbers.trades)}</Tile>
         <Tile name="Средний результат">{signedPercent(numbers.mean)}</Tile>
-        <Tile name="Сумма, USDT">{signedUsdt(numbers.amount)}</Tile>
+        <Tile name={`Сумма, ${currency}`}>{signedUsdt(numbers.amount)}</Tile>
         {idea ? (
           <Tile name="Разница">{signedPercent(numbers.difference?.mean)}</Tile>
         ) : (
@@ -219,7 +230,10 @@ function Summary({ numbers, idea }: { readonly numbers: SetNumbers; readonly ide
       <p aria-label="Без сделки" className="text-xs text-muted">
         Без сделки: план {String(excluded.plan)} · история {String(excluded.coverage)} · фандинг{' '}
         {String(excluded.funding)} · нет сделки {String(excluded.noTrade)} · за концом истории{' '}
-        {String(excluded.period)} · пропущено {String(numbers.skipped)}
+        {String(excluded.period)}
+        {Number(excluded.session) + Number(excluded.short) > 0 &&
+          ` · конец торгов ${String(excluded.session)} · шорт запрещён ${String(excluded.short)}`}{' '}
+        · пропущено {String(numbers.skipped)}
       </p>
     </div>
   );

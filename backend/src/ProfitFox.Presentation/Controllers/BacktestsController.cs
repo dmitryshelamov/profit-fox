@@ -54,7 +54,9 @@ public class BacktestsController(ISender sender) : ControllerBase
             request.End,
             request.Pairs,
             request.TakerFee,
-            request.MakerFee);
+            request.MakerFee,
+            request.Exchange,
+            request.ShortNightFee);
         return await Created(() => sender.Send(new EnqueueBacktestCommand(request.Strategy, request.Version, asked), cancellation));
     }
 

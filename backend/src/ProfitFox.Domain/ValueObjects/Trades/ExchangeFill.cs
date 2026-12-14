@@ -1,3 +1,4 @@
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.ValueObjects.Trades.Enums;
 
 namespace ProfitFox.Domain.ValueObjects.Trades;
@@ -18,4 +19,5 @@ public sealed record ExchangeFill(
     decimal Fee,
     ExchangeFillType Type,
     ExchangeStopType StopType,
-    DateTimeOffset Time) : ExchangeMessage(Symbol);
+    DateTimeOffset Time,
+    FillFeeState FeeState = FillFeeState.Fact) : ExchangeMessage(Symbol);

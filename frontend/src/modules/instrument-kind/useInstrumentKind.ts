@@ -2,13 +2,20 @@ import { useEffect, useState } from 'react';
 
 import type { InstrumentKind } from '@/api/market';
 
-/** The words of the kinds above the tables and on the page of a pair. */
+/**
+ * The words of the kinds above the tables and on the page of a pair. A contract of Bybit on a share is a «акция Bybit»,
+ * a share of the exchange a «акция MOEX» (change add-moex-shares).
+ */
 export const kindWords: Readonly<
   Record<InstrumentKind, { readonly many: string; readonly one: string }>
 > = {
   crypto: { many: 'крипта', one: 'крипта' },
-  stock: { many: 'акции', one: 'акция' },
+  stock: { many: 'акции Bybit', one: 'акция Bybit' },
+  moex: { many: 'акции MOEX', one: 'акция MOEX' },
 };
+
+/** The kinds in the order of the choice. */
+export const instrumentKinds: readonly InstrumentKind[] = ['crypto', 'stock', 'moex'];
 
 /** Where the browser keeps the kind chosen: one key for «Рынок», «Открытые» and «Журнал» (decision 5). */
 export const instrumentKindKey = 'profit-fox.instrument-kind';
@@ -17,7 +24,7 @@ export const instrumentKindKey = 'profit-fox.instrument-kind';
 const chosenEvent = 'profit-fox:instrument-kind';
 
 export function isInstrumentKind(value: unknown): value is InstrumentKind {
-  return value === 'crypto' || value === 'stock';
+  return value === 'crypto' || value === 'stock' || value === 'moex';
 }
 
 function readKind(): InstrumentKind | undefined {
@@ -42,7 +49,7 @@ function writeKind(kind: InstrumentKind | undefined): void {
 }
 
 /**
- * The kind of a pair chosen above the tables of «Рынок» and «Идеи»: every kind (`undefined`), `crypto` or `stock`. One
+ * The kind of a pair chosen above the tables of «Рынок» and «Идеи»: every kind (`undefined`), `crypto`, `stock` or `moex`. One
  * value for the three tables, kept in the browser; a browser that keeps nothing starts with every kind (spec
  * market-overview «Браузер не помнит»). A choice in another tab comes by the event `storage`.
  */

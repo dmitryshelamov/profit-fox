@@ -1,9 +1,12 @@
 import type { InstrumentKind } from '@/api/market';
 import { SelectField } from '@/shared/ui/SelectField';
 
-import { isInstrumentKind, kindWords } from './useInstrumentKind';
+import { instrumentKinds, isInstrumentKind, kindWords } from './useInstrumentKind';
 
-/** The list «Вид: все / крипта / акции» above the tables of «Рынок», «Открытые» and «Журнал» (design.md, decision 5). */
+/**
+ * The list «Вид: все / крипта / акции Bybit / акции MOEX» above the tables of «Рынок», «Открытые» and «Журнал» (design.md,
+ * decision 5; change add-moex-shares). A choice «акции» kept before is the value `stock`, now «акции Bybit».
+ */
 export function KindChoice({
   kind,
   onChange,
@@ -14,14 +17,14 @@ export function KindChoice({
   return (
     <SelectField
       aria-label="Вид"
-      className="w-[120px]"
+      className="w-[150px]"
       value={kind ?? ''}
       onChange={(event) =>
         onChange(isInstrumentKind(event.target.value) ? event.target.value : undefined)
       }
     >
       <option value="">Вид: все</option>
-      {(['crypto', 'stock'] as const).map((value) => (
+      {instrumentKinds.map((value) => (
         <option key={value} value={value}>
           {kindWords[value].many}
         </option>

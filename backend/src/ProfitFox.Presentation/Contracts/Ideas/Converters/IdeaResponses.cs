@@ -15,7 +15,7 @@ namespace ProfitFox.Presentation.Contracts.Ideas.Converters;
 /// </summary>
 public static class IdeaResponses
 {
-    public static IdeaResponse Of(Idea idea, IdeaTradeResponse? trade = null)
+    public static IdeaResponse Of(Idea idea, IdeaTradeResponse? trade = null, IdeaClock? clock = null)
     {
         return new IdeaResponse(
             idea.Id,
@@ -27,7 +27,7 @@ public static class IdeaResponses
             idea.Side == EntrySide.Long ? "long" : "short",
             idea.Labels,
             idea.Moment.ToUnixTimeMilliseconds(),
-            idea.Until.ToUnixTimeMilliseconds(),
+            idea.Until?.ToUnixTimeMilliseconds(),
             (double)idea.Size,
             idea.ShownEntry,
             idea.EntryTime?.ToUnixTimeMilliseconds(),
@@ -57,13 +57,18 @@ public static class IdeaResponses
             idea.ResultUsdt,
             idea.Excluded,
             idea.Score,
-            trade);
+            trade,
+            Exchanges.Name(idea.Exchange),
+            idea.Currency,
+            clock?.Left is { } left && left.TryGetValue(idea.Id, out TimeSpan time) ? (long)time.TotalMilliseconds : null,
+            idea.Exchange == Domain.ValueObjects.MarketData.Enums.Exchange.TInvest && clock?.SharesClosed == true,
+            idea.ResultRub);
     }
 
     public static IdeaPageResponse Of(IdeaListResult result)
     {
         return new IdeaPageResponse(
-            [.. result.Page.Items.Select(idea => Of(idea, result.Trades.TryGetValue(idea.Id, out (Guid TradeId, TradeState State) trade) ? new IdeaTradeResponse(trade.TradeId, TradeNames.Of(trade.State)) : null))],
+            [.. result.Page.Items.Select(idea => Of(idea, result.Trades.TryGetValue(idea.Id, out (Guid TradeId, TradeState State) trade) ? new IdeaTradeResponse(trade.TradeId, TradeNames.Of(trade.State)) : null, result.Clock))],
             result.Page.Total,
             result.Page.Page,
             result.Page.PageSize,
@@ -77,7 +82,7 @@ public static class IdeaResponses
 
     public static IdeaScoresResponse Of(IdeaScoresResult result)
     {
-        return new IdeaScoresResponse([.. result.Rows.Select(row => new IdeaScoreResponse(row.From, row.To, row.Ideas, row.Wins, row.Mean, row.Sum))], result.FilterGone);
+        return new IdeaScoresResponse([.. result.Rows.Select(row => new IdeaScoreResponse(row.From, row.To, row.Ideas, row.Wins, row.Mean, row.Sum, row.SumRub))], result.FilterGone);
     }
 
     public static IdeaStrategyCountsResponse Of(IdeaStrategiesResult result)
@@ -99,11 +104,18 @@ public static class IdeaResponses
             state.Burst,
             state.Failed,
             state.Failure,
-            state.WarmupLeft?.TotalSeconds);
+            state.WarmupLeft?.TotalSeconds,
+            state.Shares is { } shares
+                ? new ScannerSharesResponse(
+                    shares.Open,
+                    shares.NextOpen?.ToUnixTimeMilliseconds(),
+                    shares.Silent,
+                    [.. shares.Warmup.OrderBy(item => Timeframes.TryParse(item.Key, out TimeSpan length) ? length : TimeSpan.MaxValue).Select(item => new ShareWarmupResponse(item.Key, item.Value, shares.WarmupCandles))])
+                : null);
     }
 
     private static IdeaSummaryResponse Of(IdeaSummary row)
     {
-        return new IdeaSummaryResponse(row.StrategyId, row.Strategy, row.Version, row.Timeframe, row.Ideas, row.Wins, row.Mean, row.Sum);
+        return new IdeaSummaryResponse(row.StrategyId, row.Strategy, row.Version, row.Timeframe, row.Ideas, row.Wins, row.Mean, row.Sum, row.SumRub, row.Exchange);
     }
 }

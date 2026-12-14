@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 
 using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Entities.Strategies;
@@ -34,7 +35,7 @@ internal sealed class ScannerRig
 
     public static readonly Instrument[] Pairs = [new Instrument("btc", "BTCUSDT"), new Instrument("eth", "ETHUSDT"), new Instrument("sol", "SOLUSDT")];
 
-    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null)
+    public ScannerRig(Instrument[]? pairs = null, ListLogger? log = null, ScannerSettings? settings = null, TradingCalendar? calendar = null, CandidatePilot? candidates = null)
     {
         Log = log ?? new ListLogger();
         Instruments = pairs ?? Pairs;
@@ -53,7 +54,50 @@ internal sealed class ScannerRig
             Time,
             settings ?? new ScannerSettings(),
             Burst,
-            Log);
+            Log,
+            calendar is null ? null : Calendars = new RigCalendars(calendar),
+            candidates: candidates,
+            pumpEvents: Pumps,
+            pumpSettings: PumpSettings);
+    }
+
+    /// <summary>
+    ///     The trading calendar of the shares the scanner reads, when the rig was given one (change add-moex-shares).
+    /// </summary>
+    public RigCalendars? Calendars { get; }
+
+    /// <summary>
+    ///     The calendar of the shares of a rig: the one given, a failure while <see cref="Failing" />, or, while
+    ///     <see cref="Hold" /> is set, an answer that comes only when the test gives it (fourth round, finding N5).
+    /// </summary>
+    public sealed class RigCalendars(TradingCalendar calendar) : ProfitFox.Application.Ports.MarketData.ITradingCalendarProvider
+    {
+        public bool Failing { get; set; }
+
+        /// <summary>
+        ///     While set, every read answers when this source does: never, if the test never sets it.
+        /// </summary>
+        public TaskCompletionSource<TradingCalendar>? Hold { get; set; }
+
+        public int Reads { get; private set; }
+
+        /// <summary>
+        ///     The calendar the next reads answer: a test reads the schedule again with more days (change add-moex-ideas).
+        /// </summary>
+        public TradingCalendar Current { get; set; } = calendar;
+
+        public ValueTask<TradingCalendar> Get(ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange exchange, CancellationToken cancellation)
+        {
+            Reads++;
+            if (Hold is { } hold)
+            {
+                return new ValueTask<TradingCalendar>(hold.Task);
+            }
+
+            return Failing
+                ? throw new ProfitFox.Application.Exceptions.HistoryUnavailableException("the schedule did not answer")
+                : ValueTask.FromResult(exchange == ProfitFox.Domain.ValueObjects.MarketData.Enums.Exchange.TInvest ? Current : TradingCalendar.Always);
+        }
     }
 
     /// <summary>
@@ -91,6 +135,16 @@ internal sealed class ScannerRig
     public FakeRecentHistory History { get; } = new FakeRecentHistory();
 
     public IdeasSettings Burst { get; } = new IdeasSettings();
+
+    /// <summary>
+    ///     The events of the pump the scanner writes (change add-pump-events).
+    /// </summary>
+    public MemoryPumpEventRepository Pumps { get; } = new MemoryPumpEventRepository();
+
+    /// <summary>
+    ///     The settings of the pump the scanner reads (change add-pump-events): the defaults until a test saves others.
+    /// </summary>
+    public MemoryPumpSettingsRepository PumpSettings { get; } = new MemoryPumpSettingsRepository();
 
     public IdeaScanner Scanner { get; }
 

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 using ProfitFox.Domain.ValueObjects.Backtests;
+using ProfitFox.Domain.ValueObjects.MarketData;
 
 namespace ProfitFox.Domain.Services.Runs;
 
@@ -43,8 +44,25 @@ public sealed class RandomEntries
         DateTimeOffset blockStart = Blocks.Start(block, _design.Block);
         DateTimeOffset start = blockStart > _design.Start ? blockStart : _design.Start;
         DateTimeOffset end = blockStart + _design.BlockLength;
-        long first = (start.UtcTicks + frame - 1) / frame * frame;
         List<DateTimeOffset> candidates = [];
+        TradingCalendar calendar = _design.Venue.Calendar;
+        if (!calendar.AlwaysOpen)
+        {
+            // The closes of the windows of the main session of a share (change add-moex-shares): a candle of the end of
+            // trading gives no entry, as it gives none to the strategy.
+            foreach (TimeRange window in calendar.Windows(start - _design.Timeframe, end, _design.Timeframe))
+            {
+                DateTimeOffset close = window.Until;
+                if (close >= start && close < end && close <= _design.End && !calendar.EndsTrading(close) && !_taken.Contains(close) && _design.Fits(close, _after(close)))
+                {
+                    candidates.Add(close);
+                }
+            }
+
+            return candidates;
+        }
+
+        long first = (start.UtcTicks + frame - 1) / frame * frame;
         for (long ticks = first; ticks < end.UtcTicks && ticks <= _design.End.UtcTicks; ticks += frame)
         {
             var moment = new DateTimeOffset(ticks, TimeSpan.Zero);

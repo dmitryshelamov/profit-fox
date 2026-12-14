@@ -378,6 +378,27 @@ public sealed class BybitTradingClientTests
         }));
     }
 
+    // Change edit-trade-stop-and-plan, task 5.2 (design.md, decision 8): the trailing stop is taken away by the distance 0,
+    // nothing else of the position is sent.
+    [Test]
+    public async Task The_trailing_stop_is_taken_away_by_the_distance_0_and_nothing_else()
+    {
+        _bybit.Json(BybitSamples.Ok("{}"));
+
+        ExchangeAnswer answer = await Client().ClearTrailingAsync(Credentials, "SOLUSDT", CancellationToken.None);
+
+        Assert.That(answer.Kind, Is.EqualTo(ExchangeAnswerKind.Accepted));
+        Assert.That(_bybit.Requests.Single().Uri.AbsolutePath, Is.EqualTo("/v5/position/trading-stop"));
+        Assert.That(Body(), Is.EqualTo(new Dictionary<string, string>
+        {
+            ["category"] = "linear",
+            ["symbol"] = "SOLUSDT",
+            ["positionIdx"] = "0",
+            ["trailingStop"] = "0",
+            ["tpslMode"] = "Full"
+        }));
+    }
+
     // Review of the main session, finding 5: a trailing stop the position has already is «not modified», which is taken.
     [Test]
     public async Task A_trailing_not_modified_is_taken()

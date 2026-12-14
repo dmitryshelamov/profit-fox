@@ -1,16 +1,27 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
+import { bodiesOf, fakeApi, type FakeRoute, json } from '@/test/fakeApi';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
-import { riskSettings, riskState, trade, tradePage } from '@/test/trades';
+import {
+  addPreview,
+  manualTrade,
+  riskSettings,
+  riskState,
+  shareRiskState,
+  shareSettings,
+  shareTrade,
+  trade,
+  tradeAdd,
+  tradePage,
+} from '@/test/trades';
 
 function routes(extra: Record<string, FakeRoute> = {}) {
   return fakeApi({
     ...baseRoutes(),
-    'GET /api/risk/state': () => json(riskState()),
-    'GET /api/risk/settings': () => json(riskSettings()),
+    'GET /api/risk/bybit/state': () => json(riskState()),
+    'GET /api/risk/bybit/settings': () => json(riskSettings()),
     'GET /api/trades': tradePage([trade()], { closed: 37 }),
     ...extra,
   });
@@ -46,7 +57,7 @@ describe('the section «Сделки»', () => {
       '2 ч 12 мин',
       '+1.18 USDT+1.2 %',
       'Открыта',
-      'Закрыть',
+      'ДобавитьЗакрыть',
     ]);
     expect(within(row).getByText('+1.18 USDT').parentElement).toHaveClass('text-ok');
     expect(screen.getByRole('tab', { name: /Открытые/ })).toHaveTextContent('1');
@@ -317,7 +328,7 @@ describe('the section «Сделки»', () => {
 
     expect(
       await screen.findByText(
-        'Реальные сделки по идеям на Bybit. Стоп и цель стоят на бирже, в срок сделку закрывает стенд.',
+        'Реальные сделки по идеям на Bybit и по акциям через Т-Инвест. Стоп и цель стоят у биржи или брокера, в срок сделку закрывает стенд.',
       ),
     ).toBeInTheDocument();
   });
@@ -365,7 +376,7 @@ describe('the risk in «Сделки»', () => {
 
   // Scenario «Пределов нет».
   it('asks to set the limits instead of the strip when they are not set', async () => {
-    routes({ 'GET /api/risk/state': () => json(riskState({ limitsSet: false })) });
+    routes({ 'GET /api/risk/bybit/state': () => json(riskState({ limitsSet: false })) });
     renderApp('/trades');
 
     const note = await screen.findByRole('status');
@@ -377,7 +388,7 @@ describe('the risk in «Сделки»', () => {
   // Scenario «Баннер в „Сделках“».
   it('shows the halt with its moment, loss and limit, leading to «Риск» and with no button to lift it', async () => {
     routes({
-      'GET /api/risk/state': () =>
+      'GET /api/risk/bybit/state': () =>
         json(
           riskState({
             halt: {
@@ -407,7 +418,7 @@ describe('the risk in «Сделки»', () => {
   // Scenario «Аккаунт на опросе».
   it('names the account polled instead of streamed and since when', async () => {
     routes({
-      'GET /api/risk/state': () =>
+      'GET /api/risk/bybit/state': () =>
         json(
           riskState({
             polled: [{ id: 'a1', name: 'Основной', since: Date.UTC(2026, 10, 28, 12, 42) }],
@@ -649,8 +660,24 @@ describe('the protection of the profit in «Сделки»', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const levels = [
-    { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
-    { level: 2, price: 242.15, quantity: 0.2, status: 'sent', refusal: null },
+    {
+      level: 1,
+      price: 239.77,
+      quantity: 0.2,
+      status: 'filled',
+      refusal: null,
+      trigger: null,
+      share: null,
+    },
+    {
+      level: 2,
+      price: 242.15,
+      quantity: 0.2,
+      status: 'sent',
+      refusal: null,
+      trigger: null,
+      share: null,
+    },
   ];
 
   // Scenario «Стоп в ноль».
@@ -661,6 +688,74 @@ describe('the protection of the profit in «Сделки»', () => {
     const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
     expect(cells(row)[6]).toBe('237.67в ноль');
     expect(within(row).getByText('в ноль')).toHaveClass('text-ok');
+  });
+
+  // Change edit-trade-stop-and-plan, task 7.4 (design.md, decision 11): the label comes from the source of the stop.
+  it('shows the stop of the idea in the profit nearer than the breakeven without «в ноль»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          stop: 240,
+          activeStop: 240,
+          stopSource: 'idea',
+          breakeven: false,
+          breakevenTrigger: 1,
+          breakevenPrice: 237.68,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[6]).toBe('240.00');
+    expect(within(row).queryByText(/в ноль|по пределу/)).toBeNull();
+  });
+
+  it('marks the breakeven in force «в ноль» and the stop at the limit «по пределу 3 %»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({ activeStop: 237.68, stop: 231.38, breakeven: true }),
+        trade({
+          id: 'trade-xrp',
+          symbol: 'XRPUSDT',
+          clickPrice: 237.4,
+          stop: 230.28,
+          activeStop: 230.28,
+          stopSource: 'limit',
+          breakeven: false,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const sol = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(sol)[6]).toBe('237.68в ноль');
+    const xrp = screen.getByRole('row', { name: 'XRPUSDT breakout-long 1h' });
+    expect(cells(xrp)[6]).toBe('230.28по пределу 3 %');
+  });
+
+  // Change hand-stop-over-loss-limit, task 5.3; spec idea-trades «Пометка в списке».
+  it('marks the stop set by hand «руками», and the breakeven in force over it «в ноль»', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({ stop: 228, activeStop: 228, stopSource: 'hand', breakeven: false }),
+        trade({
+          id: 'trade-xrp',
+          symbol: 'XRPUSDT',
+          stop: 228,
+          activeStop: 237.68,
+          stopSource: 'hand',
+          breakeven: true,
+        }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const sol = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(sol)[6]).toBe('228.00руками');
+    expect(within(sol).getByText('руками')).toHaveClass('text-warn');
+    const xrp = screen.getByRole('row', { name: 'XRPUSDT breakout-long 1h' });
+    expect(cells(xrp)[6]).toBe('237.68в ноль');
   });
 
   // Scenario «Рубеж исполнен».
@@ -696,6 +791,8 @@ describe('the protection of the profit in «Сделки»', () => {
               quantity: 0,
               status: 'rejected',
               refusal: 'меньше минимума пары 0.1',
+              trigger: null,
+              share: null,
             },
           ],
         }),
@@ -729,13 +826,23 @@ describe('the protection of the profit in «Сделки»', () => {
         trade({
           reason: 'Bybit: reduce-only order has same side with current position',
           levels: [
-            { level: 1, price: 239.77, quantity: 0.2, status: 'filled', refusal: null },
+            {
+              level: 1,
+              price: 239.77,
+              quantity: 0.2,
+              status: 'filled',
+              refusal: null,
+              trigger: null,
+              share: null,
+            },
             {
               level: 2,
               price: 242.15,
               quantity: 0.1,
               status: 'cancelled',
               refusal: 'снят перед закрытием по рынку',
+              trigger: null,
+              share: null,
             },
           ],
         }),
@@ -769,5 +876,673 @@ describe('the protection of the profit in «Сделки»', () => {
 
     const row = await screen.findByRole('row', { name: /SOLUSDT/ });
     expect(within(row).getByText(words)).toBeInTheDocument();
+  });
+});
+
+/** The routes of both exchanges: the state and the set of Bybit and of T-Invest. */
+function bothRoutes(extra: Record<string, FakeRoute> = {}) {
+  return routes({
+    'GET /api/risk/tinvest/state': () => json(shareRiskState()),
+    'GET /api/risk/tinvest/settings': () => json(shareSettings()),
+    ...extra,
+  });
+}
+
+const eveningOpens = () => {
+  const opens = new Date();
+  opens.setDate(opens.getDate() + 1);
+  opens.setHours(10, 0, 0, 0);
+  return opens.getTime();
+};
+
+// Change take-moex-idea-trades, task 10.2: spec trade-risk «Полосы риска по биржам».
+describe('the strips of the risk by exchange in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Две полосы».
+  it('shows a strip of Bybit in USDT and a strip of T-Invest in roubles, each linking to its tab of «Риск»', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage([trade(), shareTrade()], {
+        closed: 3,
+        closedResult: -12.5,
+        closedFees: 8.4,
+        openUnrealised: 1.18,
+        shareClosedResult: 540,
+        shareClosedFees: 18.4,
+        shareOpenUnrealised: 120,
+      }),
+    });
+    renderApp('/trades');
+
+    const bybit = await screen.findByRole('region', { name: 'Состояние риска' });
+    const shares = await screen.findByRole('region', { name: 'Состояние риска Т-Инвест' });
+    expect(bybit).toHaveTextContent('−4.20 из −50.00 USDT');
+    expect(bybit).toHaveTextContent('-12.50 USDT');
+    expect(bybit).toHaveTextContent('+1.18 USDT');
+    expect(shares).toHaveTextContent('−1 200 из −5 000 ₽');
+    expect(shares).toHaveTextContent('9 201 из 100 000 ₽');
+    expect(within(shares).getByTestId('closed-result')).toHaveTextContent(
+      '+540.00 ₽ (комиссия 18.40)',
+    );
+    expect(within(shares).getByTestId('open-unrealised')).toHaveTextContent('+120.00 ₽');
+    expect(within(bybit).getByRole('link', { name: 'Риск Bybit →' })).toHaveAttribute(
+      'href',
+      '/risk',
+    );
+    expect(within(shares).getByRole('link', { name: 'Риск Т-Инвест →' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+  });
+
+  // Scenario «Только Bybit».
+  it('has the one strip as before when the set of T-Invest is not given and there are no trades of shares', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ limitsSet: false, exchangeAccounts: 0, openTrades: 0, accounts: 0 })),
+    });
+    renderApp('/trades');
+
+    await screen.findByRole('region', { name: 'Состояние риска' });
+    expect(screen.queryByRole('region', { name: 'Состояние риска Т-Инвест' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Риск Bybit →' })).toBeNull();
+    expect(screen.queryByText(/Задайте пределы Т-Инвест/)).toBeNull();
+  });
+
+  it('asks to set the limits of T-Invest when there is an account of it and no set', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(shareRiskState({ limitsSet: false, openTrades: 0 })),
+    });
+    renderApp('/trades');
+
+    const note = await screen.findByText(/Задайте пределы Т-Инвест в разделе/);
+    expect(within(note).getByRole('link', { name: 'Риск' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+  });
+
+  // Scenario «Баннер называет биржу».
+  it('names T-Invest in its halt banner with the moment, the loss and the limit in roubles, leading to its tab', async () => {
+    bothRoutes({
+      'GET /api/risk/tinvest/state': () =>
+        json(
+          shareRiskState({
+            halt: {
+              haltedAt: Date.UTC(2026, 10, 28, 12, 42),
+              loss: 5200,
+              limit: 5000,
+              notClosed: [],
+              liftedAt: null,
+            },
+          }),
+        ),
+    });
+    renderApp('/trades');
+
+    const banner = await screen.findByRole('region', { name: 'Баннер стоп-крана' });
+    expect(banner).toHaveTextContent('Стоп-кран Т-Инвест · 28.11 15:42');
+    expect(banner).toHaveTextContent('Убыток за день 5200.00 ₽ при пределе 5000.00');
+    expect(within(banner).getByRole('link', { name: 'Открыть «Риск» →' })).toHaveAttribute(
+      'href',
+      '/risk?exchange=tinvest',
+    );
+    expect(within(banner).queryByRole('button', { name: 'Снять запрет' })).toBeNull();
+  });
+});
+
+// Change take-moex-idea-trades, task 10.2: spec idea-trades «Раздел „Сделки“», «Закрытие вне основной сессии»,
+// «Комиссия брокера после исполнения», «Плата за перенос позиции», «Парная стоп-заявка снимается».
+describe('the trades of shares in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Открытая сделка по акции».
+  it('shows the ticker with the company, the amount in roubles with the lots, the trading time left and «сессия закрыта»', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'trade-gazp',
+            symbol: 'GAZP',
+            company: 'Газпром',
+            side: 'short',
+            amount: 3690,
+            quantity: 30,
+            lot: 10,
+            entryPrice: 123,
+            stop: 126,
+            target: 118,
+            unrealised: -45,
+            tradingLeft: 150 * 60_000,
+          }),
+        ],
+        { sessionOpen: false },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'GAZP breakout-long 1h' });
+    expect(cells(row)).toEqual([
+      'GAZPГазпром',
+      'Акции',
+      'breakout-longv7 · 1h',
+      'шорт',
+      '3 690 ₽ · 3 лота',
+      '123.00',
+      '126.00',
+      '118.00',
+      '2 ч 30 мин торговсессия закрыта',
+      '−45.00 ₽-1.2 %',
+      'Открыта',
+      'Закрыть',
+    ]);
+    expect(within(row).queryByText(/×/)).toBeNull();
+    expect(within(row).queryByText('срок изменён')).toBeNull();
+  });
+
+  it('has no «сессия закрыта» while the main session is open', async () => {
+    bothRoutes({ 'GET /api/trades': tradePage([shareTrade()], { sessionOpen: true }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(cells(row)[8]).toBe('1 ч 30 мин торгов');
+    expect(within(row).queryByText('сессия закрыта')).toBeNull();
+  });
+
+  // Scenario «„Закрыть по рынку“ вечером».
+  it('marks a close that waits for the main session with the time the server gives', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            state: 'closing',
+            waiting: 'ждёт открытия основной сессии, завтра 10:00',
+            waitingUntil: eveningOpens(),
+          }),
+        ],
+        { sessionOpen: false },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(within(row).getByText('Закрывается')).toBeInTheDocument();
+    expect(
+      within(row).getByText('ждёт открытия основной сессии, завтра 10:00'),
+    ).toBeInTheDocument();
+  });
+
+  it('says in the question of a close at night that the order goes after the opening', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage([shareTrade()], { sessionOpen: false, opens: eveningOpens() }),
+      'POST /api/trades/trade-sber/close': () => json(shareTrade({ state: 'closing' })),
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть SBER' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Закрыть SBER по рынку?' });
+    expect(dialog).toHaveTextContent('Лонг на 9 201 ₽ · 3 лота, сейчас +120.00 ₽');
+    expect(dialog).toHaveTextContent(
+      'Основная сессия закрыта: заявка уйдёт после открытия, завтра в 10:00',
+    );
+  });
+
+  // Scenarios «Комиссия пришла позже», «Комиссии ещё нет», «Брокер комиссию не подтвердил», «Шорт через ночь».
+  it('marks the fee still estimated, or not confirmed, and names the carry charge of a closed trade of a share', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'est',
+            state: 'closed',
+            closeReason: 'target',
+            fees: 9.2,
+            feeEstimated: true,
+            result: 120,
+            resultShare: 0.013,
+            ideaResult: 0.03,
+            funding: 0,
+            openedAt: Date.UTC(2026, 10, 28, 8, 30),
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+          shareTrade({
+            id: 'unc',
+            symbol: 'GAZP',
+            state: 'closed',
+            closeReason: 'manual',
+            side: 'short',
+            fees: 4.6,
+            feeUnconfirmed: true,
+            result: -1500,
+            resultShare: -0.016,
+            ideaResult: 0.01,
+            funding: -28,
+            openedAt: Date.UTC(2026, 10, 27, 8, 30),
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+        ],
+        { open: 0, closed: 2 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const estimated = await screen.findByRole('row', { name: /SBER/ });
+    expect(within(estimated).getByText('комиссия уточняется')).toBeInTheDocument();
+    expect(within(estimated).getByText('+120.00 ₽')).toBeInTheDocument();
+    expect(within(estimated).queryByText(/плата за перенос/)).toBeNull();
+    const unconfirmed = screen.getByRole('row', { name: /GAZP/ });
+    expect(within(unconfirmed).getByText('комиссия не подтверждена брокером')).toBeInTheDocument();
+    expect(within(unconfirmed).getByText('плата за перенос 28.00 ₽')).toBeInTheDocument();
+    expect(within(unconfirmed).getByText('−1 500.00 ₽')).toBeInTheDocument();
+  });
+
+  // Scenario «Снять не удаётся».
+  it('tells above the table that a stop order of a closed trade still stands at the broker', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'left',
+            state: 'closed',
+            closeReason: 'target',
+            fees: 9.2,
+            result: 120,
+            resultShare: 0.013,
+            ideaResult: 0.03,
+            stopOrders: [
+              { kind: 'stop', price: 298, quantity: 30, status: 'sent', refusal: null },
+              { kind: 'target', price: 318, quantity: 30, status: 'filled', refusal: null },
+            ],
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(
+      'У закрытой сделки SBER у брокера ещё стоит стоп-заявка; стенд повторяет снятие',
+    );
+  });
+
+  // Scenario «Оставшаяся заявка сработала».
+  it('names above the table a position of the account that no trade opened', async () => {
+    bothRoutes({
+      'GET /api/trades': tradePage(
+        [
+          shareTrade({
+            id: 'left',
+            state: 'closed',
+            closeReason: 'target',
+            stopOrders: [
+              {
+                kind: 'stop',
+                price: 298,
+                quantity: 30,
+                status: 'filled',
+                refusal: 'исполнилась после закрытия сделки: куплено 30 акций',
+              },
+            ],
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(
+      'Позиция SBER на счёте «Акции» открыта не сделкой: исполнилась после закрытия сделки: куплено 30 акций. Вход по SBER этим счётом невозможен.',
+    );
+  });
+
+  it('has no line about stop orders for an open trade that has its stop orders standing', async () => {
+    bothRoutes({ 'GET /api/trades': tradePage([shareTrade()]) });
+    renderApp('/trades');
+
+    await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(screen.queryByRole('list', { name: 'Брокер' })).toBeNull();
+  });
+
+  it('tells above the table a token the broker does not take, leading to the accounts', async () => {
+    const reason = 'Т-Инвест не принимает токен аккаунта «Акции»: замените токен';
+    bothRoutes({
+      'GET /api/trades': tradePage([shareTrade({ state: 'error', reason })]),
+    });
+    renderApp('/trades');
+
+    const lines = await screen.findByRole('list', { name: 'Брокер' });
+    expect(lines).toHaveTextContent(reason);
+    expect(within(lines).getByRole('link', { name: 'Аккаунты →' })).toHaveAttribute(
+      'href',
+      '/accounts',
+    );
+    expect(screen.queryByText(/Ошибка · SBER/)).toBeNull();
+  });
+});
+
+// Change add-manual-trades, task 6.4: spec manual-trades «Ручная сделка в „Сделках“».
+describe('a trade by hand in «Сделки»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario «Открытая ручная сделка».
+  it('shows «вручную · без идеи» in place of the idea and «без срока» in place of the time left', async () => {
+    routes({ 'GET /api/trades': tradePage([manualTrade({ target: 248 })]) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT вручную' });
+    expect(cells(row)).toEqual([
+      'SOLUSDT',
+      'Основной',
+      'вручнуюбез идеи',
+      'лонг',
+      '100 · 3×',
+      '238.42',
+      '231.27по пределу 3 %',
+      '248.00',
+      'без срока',
+      '+1.18 USDT+1.2 %',
+      'Открыта',
+      'ДобавитьЗакрыть',
+    ]);
+  });
+
+  // Scenario «Закрытая ручная сделка».
+  it('shows the exit, «по стопу», the outcome and «—» for the result of the idea', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [
+          manualTrade({
+            state: 'closed',
+            closeReason: 'stop',
+            exitPrice: 227.92,
+            result: -4.2,
+            resultShare: -0.042,
+            closedAt: Date.UTC(2026, 10, 28, 9, 2),
+          }),
+        ],
+        { open: 0, closed: 1 },
+      ),
+    });
+    renderApp('/trades?tab=closed');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT вручную' });
+    expect(within(row).getByText('по стопу')).toBeInTheDocument();
+    expect(cells(row).slice(-3)).toEqual(['-4.20', '-4.2 %', '—']);
+    expect(within(row).getByText('вручную')).toBeInTheDocument();
+  });
+
+  // Scenario «Стоп по пределу», and the sort by the time left keeps working with a trade without an end.
+  it('says «по пределу 3 %» under the stop by the limit, as for a trade by an idea', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        manualTrade({ symbol: 'XRPUSDT', side: 'short', stop: 1.455, clickPrice: 1.4126 }),
+      ]),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'XRPUSDT вручную' });
+    expect(within(row).getByText('по пределу 3 %')).toBeInTheDocument();
+  });
+});
+
+// Change add-to-trade, tasks 6.3 and 6.4 (design.md, decisions 7 and 11): the amount of a trade with its adds and spec
+// idea-trades «Добавка из строки „Сделок“».
+describe('the add from the row of «Сделки»', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const added = trade({ totalAmount: 205, adds: [tradeAdd({ state: 'filled', price: 105000 })] });
+
+  // 6.3: the row shows the amount with the adds.
+  it('shows the amount of a trade with its adds in the row', async () => {
+    routes({ 'GET /api/trades': tradePage([added], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105');
+  });
+
+  // Two adds, one of them cancelled, are «добавка»; two that count are «добавки».
+  it('says «добавки» when more than one add counts in the amount', async () => {
+    const twice = trade({
+      totalAmount: 250,
+      adds: [
+        tradeAdd({ state: 'filled', price: 105000 }),
+        tradeAdd({ at: 2, amount: 45, state: 'pending' }),
+        tradeAdd({ at: 3, amount: 10, state: 'cancelled', reason: 'добавка не ушла вовремя' }),
+      ],
+    });
+    routes({ 'GET /api/trades': tradePage([twice], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('250 · 3×вход 100 + добавки 150');
+  });
+
+  // Scenario «Добавка из строки» and «Кнопка не открывает окно сделки».
+  it('opens the window of the add over the section, not the window of the trade, adds and closes it', async () => {
+    let page = tradePage([trade()], { closed: 37 });
+    const requests = routes({
+      'GET /api/trades': (request) => page(request),
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(addPreview({ amount: 105, amountAfter: 205 })),
+      'POST /api/trades/trade-sol/add': () => {
+        page = tradePage([trade({ totalAmount: 205, adds: [tradeAdd()] })], { closed: 37 });
+        return json(trade({ totalAmount: 205, adds: [tradeAdd()] }));
+      },
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+    expect(screen.queryByRole('dialog', { name: 'Сделка SOLUSDT' })).toBeNull();
+    expect(window.location.search).not.toContain('trade=');
+    expect(dialog).toHaveTextContent(
+      'Лонг на 100 USDT · 3×, сейчас +1.18 USDT. Срок, цель и плечо прежние.',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Не добавлять' })).toBeInTheDocument();
+
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '105');
+    const add = within(dialog).getByRole('button', { name: 'Добавить по рынку' });
+    await waitFor(() => expect(add).toBeEnabled());
+    expect(within(dialog).getByLabelText('Расчёт добавки')).toHaveTextContent(
+      'Сумма сделки100 → 205 USDT',
+    );
+    await userEvent.click(add);
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' })).toBeNull(),
+    );
+    expect(await bodiesOf(requests, 'POST', '/api/trades/trade-sol/add')).toEqual([
+      { amount: 105 },
+    ]);
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    await waitFor(() => expect(cells(row)[4]).toBe('205 · 3×вход 100 + добавка 105'));
+  });
+
+  // Scenario «Проверка не пройдена в окне добавки».
+  it('shows a check not passed in the window of the add and keeps «Добавить по рынку» disabled', async () => {
+    routes({
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(
+          addPreview({
+            amount: 250,
+            amountAfter: 350,
+            passed: false,
+            checks: [
+              {
+                code: 'amount',
+                passed: false,
+                text: 'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+              },
+            ],
+          }),
+        ),
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '250');
+
+    expect(
+      await within(dialog).findByText(
+        'Сделка стала бы 350 USDT при пределе 300; добавить можно до 200 USDT',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Добавить по рынку' })).toBeDisabled();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Не добавлять' }));
+    expect(screen.queryByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' })).toBeNull();
+  });
+
+  it('names the whole position, with the adds, in the question before closing by the market', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [trade({ totalAmount: 205, adds: [tradeAdd({ state: 'filled', price: 105000 })] })],
+        { closed: 37 },
+      ),
+    });
+    renderApp('/trades');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть SOLUSDT' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Закрыть SOLUSDT по рынку?' });
+    expect(dialog).toHaveTextContent('Лонг на 205 USDT, сейчас');
+  });
+
+  it('divides the result now by the amount with the adds, as the window does', async () => {
+    routes({
+      'GET /api/trades': tradePage(
+        [
+          trade({
+            totalAmount: 200,
+            unrealised: 2,
+            adds: [tradeAdd({ amount: 100, state: 'filled', price: 241 })],
+          }),
+        ],
+        { closed: 37 },
+      ),
+    });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(row).toHaveTextContent('+2.00 USDT+1.0 %');
+  });
+
+  it('counts an add sent to the exchange as «добавка» and hides «Добавить» while an add waits', async () => {
+    const sent = trade({
+      totalAmount: 250,
+      adds: [
+        tradeAdd({ state: 'filled', price: 105000 }),
+        tradeAdd({ at: 2, amount: 45, state: 'sent' }),
+      ],
+    });
+    routes({ 'GET /api/trades': tradePage([sent], { closed: 37 }) });
+    renderApp('/trades');
+
+    const row = await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(cells(row)[4]).toBe('250 · 3×вход 100 + добавки 150');
+    expect(within(row).queryByRole('button', { name: 'Добавить SOLUSDT' })).toBeNull();
+    expect(within(row).getByRole('button', { name: 'Закрыть SOLUSDT' })).toBeInTheDocument();
+  });
+
+  it('closes the window of the add with «×», says «без срока» of a trade by hand and outlines the amount not passed', async () => {
+    routes({
+      'GET /api/trades': tradePage([manualTrade({ symbol: 'XRPUSDT', side: 'short' })]),
+      'POST /api/trades/trade-manual/add/preview': () =>
+        json(
+          addPreview({
+            passed: false,
+            checks: [{ code: 'amount', passed: false, text: 'Сделка стала бы больше предела' }],
+          }),
+        ),
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить XRPUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к XRPUSDT по рынку' });
+
+    expect(dialog).toHaveTextContent('вручную · без идеи, без срока');
+    expect(dialog).not.toHaveTextContent('Срок, цель и плечо прежние');
+
+    const field = within(dialog).getByLabelText('Сумма добавки');
+    await userEvent.type(field, '250');
+    await within(dialog).findByText('Сделка стала бы больше предела');
+    expect(field).toBeInvalid();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Закрыть окно' }));
+    expect(screen.queryByRole('dialog', { name: 'Добавить к XRPUSDT по рынку' })).toBeNull();
+  });
+
+  it('reads the count again after a refusal of the add, so the checks match it', async () => {
+    let refused = false;
+    routes({
+      'POST /api/trades/trade-sol/add/preview': () =>
+        json(
+          refused
+            ? addPreview({
+                passed: false,
+                checks: [{ code: 'open', passed: false, text: 'Ждёт другая добавка' }],
+              })
+            : addPreview(),
+        ),
+      'POST /api/trades/trade-sol/add': () => {
+        refused = true;
+        return json(
+          {
+            reasons: ['Ждёт другая добавка'],
+            checks: [{ code: 'open', passed: false, text: 'Ждёт другая добавка' }],
+          },
+          409,
+        );
+      },
+    });
+    renderApp('/trades');
+    await userEvent.click(await screen.findByRole('button', { name: 'Добавить SOLUSDT' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Добавить к SOLUSDT по рынку' });
+    await userEvent.type(within(dialog).getByLabelText('Сумма добавки'), '105');
+    const add = within(dialog).getByRole('button', { name: 'Добавить по рынку' });
+    await waitFor(() => expect(add).toBeEnabled());
+
+    await userEvent.click(add);
+
+    const failed = await within(dialog).findByRole('list', { name: 'Проверки добавки' });
+    await waitFor(() =>
+      expect(within(failed).getByText('Ждёт другая добавка').closest('li')).toHaveAttribute(
+        'data-passed',
+        'false',
+      ),
+    );
+    expect(within(dialog).queryByText('Сделка открыта, ждущей добавки нет')).toBeNull();
+    expect(add).toBeDisabled();
+  });
+
+  // Scenario «Сделка ждёт входа»; a trade on a share has no add yet, a trade by hand has it.
+  it('gives «Добавить» to an open trade of Bybit by an idea or by hand only', async () => {
+    routes({
+      'GET /api/trades': tradePage([
+        trade({
+          id: 't-pending',
+          symbol: 'ARBUSDT',
+          state: 'pending',
+          entryPrice: null,
+          unrealised: null,
+        }),
+        manualTrade({ symbol: 'XRPUSDT' }),
+        shareTrade(),
+      ]),
+    });
+    renderApp('/trades');
+
+    expect(await screen.findByRole('button', { name: 'Добавить XRPUSDT' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Добавить ARBUSDT' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить SBER' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Закрыть SBER' })).toBeInTheDocument();
   });
 });

@@ -33,7 +33,7 @@ public sealed partial class TraderWorkerTests
         await _bench.Until(trade.Id, TradeState.Open);
         DateTimeOffset end = await MoveEnd(trade.Id, TimeSpan.FromSeconds(8));
 
-        await Task.Delay(idea.Until - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(1.5));
+        await Task.Delay(idea.Until!.Value - DateTimeOffset.UtcNow + TimeSpan.FromSeconds(1.5));
 
         Trade alive = await _bench.Read(trade.Id);
         Assert.That((alive.State, alive.Until, alive.IdeaUntil), Is.EqualTo((TradeState.Open, end, idea.Until)));
@@ -57,7 +57,7 @@ public sealed partial class TraderWorkerTests
 
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Time));
         Assert.That(closed.ClosedAt, Is.GreaterThanOrEqualTo(end));
-        Assert.That(closed.ClosedAt, Is.LessThan(idea.Until));
+        Assert.That(closed.ClosedAt, Is.LessThan(idea.Until!.Value));
         Idea journal = (await _bench.Api.Services.GetRequiredService<IIdeaRepository>().FindAsync(idea.Id, CancellationToken.None))!;
         Assert.That((journal.State, journal.Until), Is.EqualTo((IdeaState.Open, idea.Until)));
     }
@@ -77,17 +77,17 @@ public sealed partial class TraderWorkerTests
             return true;
         }, ["e1"], CancellationToken.None);
         // The pass reads the trade at the end of its idea: by what it read, the trade is due.
-        DateTimeOffset pass = idea.Until;
+        DateTimeOffset pass = idea.Until!.Value;
         Trade read = (await _bench.Trades.HoldingAsync(CancellationToken.None)).Single().Trade;
         Assert.That(read.Until <= pass, Is.True);
 
-        Trade moved = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until.AddHours(2)));
+        Trade moved = await _bench.Sender.Send(new MoveTradeEndCommand(trade.Id, idea.Until!.Value.AddHours(2)));
         TradeBook after = (await _bench.Trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddTimeClose(book, pass), null, CancellationToken.None))!;
 
         Assert.That(moved.Until, Is.GreaterThan(pass));
         Assert.That(after.Trade.State, Is.EqualTo(TradeState.Open));
         Assert.That(after.Orders.Where(order => order.Purpose == TradeOrderPurpose.Close), Is.Empty);
-        TradeBook due = (await _bench.Trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddTimeClose(book, moved.Until), null, CancellationToken.None))!;
+        TradeBook due = (await _bench.Trades.ChangeAsync(trade.Id, null, book => TradeEventHandler.AddTimeClose(book, moved.Until!.Value), null, CancellationToken.None))!;
         Assert.That(due.Trade.State, Is.EqualTo(TradeState.Closing), "at its moved end the same check writes the close");
         Assert.That(due.Orders.Single(order => order.Purpose == TradeOrderPurpose.Close).Reason, Is.EqualTo(TradeCloseReason.Time));
     }

@@ -63,5 +63,11 @@ public enum GraphErrorCode
     /// <summary>
     ///     A node <c>pair-candle</c> names a pair that is not among the listed pairs (change add-ideas-and-market).
     /// </summary>
-    UnknownPair
+    UnknownPair,
+
+    /// <summary>
+    ///     A node a share has no data for — the funding rate or the open interest — in a graph computed on shares (change
+    ///     add-moex-shares, spec strategy-backtest «Граф, который на акциях не считается»).
+    /// </summary>
+    NotOnShares
 }

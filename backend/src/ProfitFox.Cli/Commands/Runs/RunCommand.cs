@@ -65,7 +65,7 @@ internal sealed class RunCommand(BenchClient client, TextWriter output, TextWrit
         }
 
         await output.WriteLineAsync($"done: {backtest.Settings.Start}..{backtest.Settings.End}, {backtest.PairsDone} pairs");
-        await output.WriteLineAsync("set  timeframe  values  trades  mean  sum USDT  wins  difference  t");
+        await output.WriteLineAsync($"set  timeframe  values  trades  mean  sum {backtest.Settings.Currency ?? "USDT"}  wins  difference  t");
         foreach (BacktestSetDto set in backtest.Sets ?? [])
         {
             SetNumbersDto? numbers = set.Numbers;

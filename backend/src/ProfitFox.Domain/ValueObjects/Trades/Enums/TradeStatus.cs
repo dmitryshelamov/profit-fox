@@ -26,5 +26,16 @@ public enum TradeStatus
     ///     The entry order gave no trade plan: its time, stop or target is missing or not allowed (spec strategy-position
     ///     «Недопустимая заявка»).
     /// </summary>
-    Plan
+    Plan,
+
+    /// <summary>
+    ///     The entry order of a share came on a candle of the end of trading (change add-moex-shares, spec trade-plan-outcome
+    ///     «Заявка на свече конца торгов»): after it the market takes no entry that day.
+    /// </summary>
+    Session,
+
+    /// <summary>
+    ///     A short of a share without the flag «шорт разрешён» (spec trade-plan-outcome «Шорт по акции»).
+    /// </summary>
+    Short
 }

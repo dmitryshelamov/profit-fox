@@ -3,68 +3,90 @@ import {
   ColorType,
   createChart,
   createSeriesMarkers,
-  HistogramSeries,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   LineSeries,
-  LineStyle,
   type LogicalRange,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import type { ChartCandle, ChartPoint, LiveCandle } from '@/api/market';
+import type {
+  BookCandle,
+  BookWall,
+  ChartCandle,
+  ChartPoint,
+  LiquidationCandle,
+  LiveCandle,
+  PumpEvent,
+} from '@/api/market';
 import { chartColors } from '@/preview/CandleChart';
 import { crosshairTime, timeTick } from '@/preview/chartFormat';
+import { Button } from '@/shared/ui/Button';
 
-import { LineLabels } from './lineLabels';
+import type { ChartBookMap, ChartWalls, InterestPoint, RatePoint } from './chartDrawing';
+import { chartMarkers, drawLines, type MadeLine, redrawLines } from './chartIdeas';
 import {
-  chartHeight,
+  givePanels,
+  liveOnPanels,
+  type MadePanel,
+  panelName,
+  panelsOf,
+  relabelPanels,
+  syncPanels,
+} from './chartPanels';
+import { defaultSet, type SetItem } from './indicators/catalog';
+import { bookDigits } from './pair/bookFormat';
+import { WallCard, wallCardHeight, wallCardWidth } from './pair/WallCard';
+import {
+  chartHeightOf,
   type IdeaLine,
   type IdeaMark,
-  type LineLabel,
-  lineLabels,
   minMoveOf,
-  panelMargins,
+  panelPixels,
   paneStretch,
+  pumpMarkPrefix,
+  pumpMarks,
   rightRoom,
-  scaleAmount,
   scalePrice,
-  scaleRate,
 } from './pairSeries';
 
-/** A rate of funding at or above this share, by its size, is lit in the panel (spec «OI и фандинг под графиком»). */
-export const highPayment = 0.0003;
-
-/** The colors of the lines of an open idea: the entry, the stop and the target. */
-const lineColors: Record<IdeaLine['kind'], string> = {
-  entry: chartColors.text,
-  stop: chartColors.down,
-  target: chartColors.up,
-};
-
-/** The color of the open interest: the token `run` of the theme. */
-const interestColor = '#7AA7FF';
+export { highPayment } from './chartPanels';
 
 /** How close to the left edge, in bars, the chart asks for the page before. */
 export const edgeBars = 10;
 
+/** No events of the pump: one array, so the marks are not drawn again on every render. */
+const noPumps: readonly PumpEvent[] = [];
+
+/** What a panel tells in its place: a failure with «Повторить», or why it has nothing to draw. */
+export interface PanelNote {
+  readonly text: string;
+  /** The name of the alert of a failure. */
+  readonly label?: string;
+  readonly retry?: () => void;
+}
+
+const noNotes: Readonly<Record<string, PanelNote>> = {};
+const noPoints: readonly ChartPoint[] = [];
+const noLiquidations: readonly LiquidationCandle[] = [];
+const noBook: readonly BookCandle[] = [];
+const noWalls: ChartWalls = { threshold: null, items: [], hideCancelled: false };
+const noMap: ChartBookMap = { step: 0.001, keptDays: 0, timeframe: '', columns: [] };
+
+/** The set by default: one array, so the panels are not laid out again on every render. */
+const defaultIndicators: readonly SetItem[] = defaultSet();
+
 interface Drawn {
   readonly chart: IChartApi;
   readonly candles: ISeriesApi<'Candlestick'>;
-  readonly interest: ISeriesApi<'Line'>;
-  readonly funding: ISeriesApi<'Histogram'>;
+  /** The panels under the candles, by the set of indicators in its order (change redesign-pair-page). */
+  panels: MadePanel[];
   /** The empty points of the time scale after the last candle up to the term of the open ideas (task 20.2). */
   readonly slots: ISeriesApi<'Line'>;
   readonly markers: ISeriesMarkersPluginApi<Time>;
-}
-
-/** A line of an open idea on the chart: its series and the labels written at its end. */
-interface MadeLine {
-  readonly series: ISeriesApi<'Line'>;
-  labels: LineLabels;
 }
 
 /**
@@ -108,10 +130,23 @@ function distanceOf(chart: IChartApi, laid: Laid): { distance: number; bars: num
 /**
  * The chart of a pair (spec market-overview «График пары», «Живая свеча», «Идеи на графике», «OI и фандинг под
  * графиком»): the candles with the live one updated in place, the marks of the ideas, the lines of the chosen open idea,
- * and under the candles the panes of the open interest in USDT and of the payments of funding on the same time scale.
- * Scrolled to its left edge it asks for the page before by `onEdge` and keeps the part in view when the page comes.
+ * and under the candles the panels of the set of indicators on the same time scale (change redesign-pair-page), each
+ * with its name and last value and a button that takes it off. Scrolled to its left edge it asks for the page before by
+ * `onEdge` and keeps the part in view when the page comes. A share of MOEX (change add-moex-shares) is given only the
+ * indicators it has; its candles stand one after another without room for the nights and the weekends.
  */
 export function PairChart({
+  share = false,
+  indicators = defaultIndicators,
+  onRemove,
+  panelNotes = noNotes,
+  longShort = noPoints,
+  liquidations = noLiquidations,
+  fundingRate = noPoints,
+  orderBook = noBook,
+  walls = noWalls,
+  bookMap = noMap,
+  symbol = '',
   candles,
   live,
   interest,
@@ -119,18 +154,46 @@ export function PairChart({
   marks,
   selected,
   lines,
+  pumps = noPumps,
   onEdge,
   onPick,
   timeframe,
 }: {
+  /** Whether it is the chart of a share of MOEX: its candles are higher. */
+  readonly share?: boolean;
+  /** The indicators on the chart in their order: those with a panel of their data are drawn under the candles. */
+  readonly indicators?: readonly SetItem[];
+  /** Takes the indicator of the key off the set: the button in the corner of its panel. */
+  readonly onRemove?: (key: string) => void;
+  /**
+   * What a panel of data tells in its place, by the id of its indicator: a read that failed, with «Повторить» and the name
+   * of its alert (spec pair-indicators «Панель без данных»), or why it has nothing to draw.
+   */
+  readonly panelNotes?: Readonly<Record<string, PanelNote>>;
+  /** The share of longs of the accounts of the candles, fractions (change redesign-pair-page). */
+  readonly longShort?: readonly ChartPoint[];
+  /** The liquidations of longs and shorts of the candles in USDT (change redesign-pair-page). */
+  readonly liquidations?: readonly LiquidationCandle[];
+  /** The predicted funding rate of the candles, fractions (change redesign-pair-page). */
+  readonly fundingRate?: readonly RatePoint[];
+  /** The book of the candles, a row a candle with minutes (change add-pair-order-book). */
+  readonly orderBook?: readonly BookCandle[];
+  /** The walls over the candles and their choices (change add-pair-order-book). */
+  readonly walls?: ChartWalls;
+  /** The map of the book behind the candles (change add-pair-order-book). */
+  readonly bookMap?: ChartBookMap;
+  /** The pair, written on the card of a wall. */
+  readonly symbol?: string;
   readonly candles: readonly ChartCandle[];
   readonly live: LiveCandle | null;
-  readonly interest: readonly ChartPoint[];
+  readonly interest: readonly InterestPoint[];
   readonly funding: readonly ChartPoint[];
   readonly marks: readonly IdeaMark[];
   readonly selected: string | null;
   /** The lines of the open ideas: entry, stop and target from the candle of the entry to that of the term. */
   readonly lines: readonly IdeaLine[];
+  /** The events of the pump of the pair (change add-pump-events): marked over their candles while no idea is chosen. */
+  readonly pumps?: readonly PumpEvent[];
   readonly onEdge: () => void;
   readonly onPick: (id: string) => void;
   /** The timeframe of the candles: the room to the right of the last one is counted in its bars. */
@@ -138,8 +201,24 @@ export function PairChart({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
-  const latest = useRef({ marks, onEdge, onPick });
-  latest.current = { marks, onEdge, onPick };
+  // The candles on the screen, by the open times of the first and the last (second review, finding K).
+  const visible = useRef<{ from: number; to: number } | null>(null);
+  const data = {
+    candles,
+    live,
+    interest,
+    funding,
+    longShort,
+    liquidations,
+    fundingRate,
+    orderBook,
+    walls,
+    bookMap,
+    timeframe,
+    visible: visible.current,
+  };
+  const latest = useRef({ marks, onEdge, onPick, indicators, data });
+  latest.current = { marks, onEdge, onPick, indicators, data };
   const shown = useRef<{ first: number | null; count: number }>({ first: null, count: 0 });
   // The room to the right of the last candle the time scale of the chart was last given (task 20.1).
   const offset = useRef<{ chart: IChartApi; value: number } | null>(null);
@@ -175,36 +254,22 @@ export function PairChart({
       wickDownColor: chartColors.down,
       priceFormat: { type: 'custom', formatter: scalePrice, minMove: minMoveOf(undefined) },
     });
-    const interestSeries = chart.addSeries(
-      LineSeries,
-      {
-        color: interestColor,
-        lineWidth: 2,
-        priceFormat: { type: 'custom', formatter: scaleAmount },
-      },
-      1,
-    );
-    const fundingSeries = chart.addSeries(
-      HistogramSeries,
-      { priceFormat: { type: 'custom', formatter: scaleRate, minMove: 0.000001 } },
-      2,
-    );
-    // The panels about 90 pixels each, as in the mockup, their marks off the edges they share (task 19.14).
-    chart
-      .panes()
-      .forEach((pane, index) =>
-        pane.setStretchFactor(index === 0 ? paneStretch.candles : paneStretch.panel),
-      );
     // Nothing to draw: only the empty points of the time scale the lines of the open ideas end on (task 20.2).
     const slotsSeries = chart.addSeries(LineSeries, {
       visible: false,
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    interestSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
-    fundingSeries.priceScale().applyOptions({ scaleMargins: panelMargins });
 
-    const click = (param: { time?: Time }) => {
+    const click = (param: { time?: Time; hoveredObjectId?: unknown }) => {
+      // A mark of the pump chooses nothing (change add-pump-events, design.md, decision 12).
+      if (
+        typeof param.hoveredObjectId === 'string' &&
+        param.hoveredObjectId.startsWith(pumpMarkPrefix)
+      ) {
+        return;
+      }
+
       const mark = latest.current.marks.find(
         (candidate) => candidate.time / 1000 === Number(param.time),
       );
@@ -213,17 +278,37 @@ export function PairChart({
       }
     };
     const scroll = (range: LogicalRange | null) => {
+      // The candles on the screen (reviews 2 and 3, findings K and M): the words of the panels of the book count them. The
+      // times come from the time scale, the live candle among them, not from the indices of the closed candles.
+      const times = range === null ? null : chart.timeScale().getVisibleRange();
+      visible.current =
+        times === null ? null : { from: Number(times.from) * 1000, to: Number(times.to) * 1000 };
+      if (drawn.current !== null) {
+        latest.current.data = { ...latest.current.data, visible: visible.current };
+        relabelPanels(drawn.current.panels, latest.current.data);
+      }
+
       if (range !== null && range.from < edgeBars) {
         latest.current.onEdge();
       }
     };
+    const move = (param: { point?: { x: number; y: number } }) => {
+      const point = param.point;
+      const found =
+        point === undefined
+          ? null
+          : (drawn.current?.panels
+              .map((panel) => panel.made.hit?.(point.x, point.y) ?? null)
+              .find((wall) => wall !== null) ?? null);
+      setHovered(found === null || point === undefined ? null : { wall: found.wall, ...point });
+    };
     chart.subscribeClick(click);
+    chart.subscribeCrosshairMove(move);
     chart.timeScale().subscribeVisibleLogicalRangeChange(scroll);
     drawn.current = {
       chart,
       candles: series,
-      interest: interestSeries,
-      funding: fundingSeries,
+      panels: syncPanels(chart, [], latest.current.indicators, share),
       slots: slotsSeries,
       markers: createSeriesMarkers(series, []),
     };
@@ -231,10 +316,25 @@ export function PairChart({
     return () => {
       drawn.current = null;
       chart.unsubscribeClick(click);
+      chart.unsubscribeCrosshairMove(move);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(scroll);
       chart.remove();
     };
+    // A share and a pair are other charts: the page makes the chart again when one becomes the other.
   }, []);
+
+  // The indicators follow the set (change redesign-pair-page): put on, taken off, laid in its order, made again with
+  // other parameters, the chart staying.
+  const setKey = JSON.stringify(indicators);
+  useEffect(() => {
+    const current = drawn.current;
+    if (current === null) {
+      return;
+    }
+
+    current.panels = syncPanels(current.chart, current.panels, latest.current.indicators, share);
+    givePanels(current.panels, latest.current.data);
+  }, [setKey, share]);
 
   // Before this render gives the chart anything (task 23.1): a range in view moved since the library last showed one is
   // the user's, who scrolled or zoomed, and the right edge is meant to stand where they left it. A range the library moved
@@ -290,6 +390,7 @@ export function PairChart({
         close: Number(candle.close),
       })),
     );
+    givePanels(current.panels, latest.current.data);
     if (added > 0 && range !== null) {
       current.chart
         .timeScale()
@@ -309,56 +410,37 @@ export function PairChart({
         low: Number(live.low),
         close: Number(live.close),
       });
+      liveOnPanels(drawn.current.panels, live, latest.current.data);
     }
   }, [live, candles.length]);
 
   useEffect(() => {
-    drawn.current?.interest.setData(
-      interest.map((point) => ({ time: seconds(point.time), value: Number(point.value) })),
-    );
-  }, [interest]);
+    if (drawn.current !== null) {
+      givePanels(drawn.current.panels, latest.current.data);
+    }
+  }, [interest, funding, longShort, liquidations, fundingRate, orderBook, walls, bookMap]);
+  // The card of the wall under the cursor (spec pair-indicators «Карточка стены»).
+  const [hovered, setHovered] = useState<{
+    readonly wall: BookWall;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
 
+  // The open time of the live candle, not the candle itself: its marks are set again when it steps to a new candle, not on
+  // every tick of its price.
+  const liveOpenTime = live === null ? null : Number(live.openTime);
   useEffect(() => {
-    drawn.current?.funding.setData(
-      funding.map((point) => {
-        const rate = Number(point.value);
-        return {
-          time: seconds(point.time),
-          value: rate,
-          color:
-            Math.abs(rate) >= highPayment
-              ? chartColors.selected
-              : rate < 0
-                ? chartColors.down
-                : chartColors.up,
-        };
-      }),
-    );
-  }, [funding]);
-
-  useEffect(() => {
+    // The marks of the pump stand with those of the ideas while no idea is chosen (change add-pump-events): over their
+    // candle — the live one too, for a fresh event —, square, in the color of an event; with an idea chosen only its marks
+    // are drawn.
     drawn.current?.markers.setMarkers(
-      [...marks]
-        .sort((a, b) => a.time - b.time)
-        .map((mark) => ({
-          time: seconds(mark.time),
-          position: mark.side === 'short' ? ('aboveBar' as const) : ('belowBar' as const),
-          shape:
-            mark.kind === 'exit'
-              ? ('circle' as const)
-              : mark.side === 'short'
-                ? ('arrowDown' as const)
-                : ('arrowUp' as const),
-          color:
-            mark.id === selected
-              ? chartColors.selected
-              : mark.kind === 'exit'
-                ? chartColors.exit
-                : chartColors[mark.side === 'short' ? 'short' : 'long'],
-          text: mark.text,
-        })),
+      chartMarkers(
+        marks,
+        selected,
+        selected === null ? pumpMarks(pumps, timeframe, candles, liveOpenTime) : [],
+      ),
     );
-  }, [marks, selected, candles]);
+  }, [marks, selected, candles, pumps, timeframe, liveOpenTime]);
 
   // The lines of the open ideas (task 18.26): the entry, the stop and the target, each a line from the candle of the entry
   // to the candle of the term, no further than a third of the bars in view, with their labels to the right of their ends
@@ -498,69 +580,71 @@ export function PairChart({
     }
   });
 
+  const onChart = panelsOf(indicators);
+  const height = chartHeightOf(onChart.length, share);
+  const candlesStretch = share ? paneStretch.shareCandles : paneStretch.candles;
   return (
-    <div ref={container} className="w-full" style={{ height: chartHeight }} data-testid="chart" />
+    <div className="relative w-full" style={{ height }}>
+      <div ref={container} className="w-full" style={{ height }} data-testid="chart" />
+      {hovered !== null && (
+        <div
+          className="absolute z-20"
+          // Left of the cursor near the right edge and above the bottom edge: the chart cuts what stands past it.
+          style={{
+            left:
+              hovered.x + 12 + wallCardWidth > (container.current?.clientWidth ?? Infinity)
+                ? Math.max(0, hovered.x - 12 - wallCardWidth)
+                : hovered.x + 12,
+            top: Math.max(0, Math.min(hovered.y - 40, height - wallCardHeight)),
+          }}
+        >
+          {/* The price to the digits of the prices of the walls, as the table of the tab «Стакан» writes them. */}
+          <WallCard
+            symbol={symbol}
+            wall={hovered.wall}
+            digits={bookDigits(walls.items.map((item) => item.wall.price))}
+          />
+        </div>
+      )}
+      {onChart.map((item, index) => (
+        <div
+          key={item.key}
+          role="group"
+          aria-label={`Панель «${panelName(item)}»`}
+          className="pointer-events-none absolute right-24 left-2 z-10 flex items-start justify-end gap-3 pt-1"
+          style={{ top: panelPixels * (candlesStretch + index), height: panelPixels }}
+        >
+          {panelNotes[item.id] !== undefined &&
+            (() => {
+              const note = panelNotes[item.id]!;
+              return note.retry === undefined ? (
+                <p className="mt-4 mr-auto text-[12px] text-muted">{note.text}</p>
+              ) : (
+                <p
+                  role="alert"
+                  aria-label={note.label}
+                  className="pointer-events-auto mt-4 mr-auto flex items-center gap-2 text-[12px] text-err"
+                >
+                  {note.text}
+                  <Button variant="ghost" size="sm" onClick={note.retry}>
+                    Повторить
+                  </Button>
+                </p>
+              );
+            })()}
+          {onRemove !== undefined && (
+            <button
+              type="button"
+              aria-label={`Убрать панель «${panelName(item)}»`}
+              title="Убрать панель"
+              className="pointer-events-auto rounded px-1 text-[13px] leading-none text-muted hover:text-text"
+              onClick={() => onRemove(item.key)}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
   );
-}
-
-/** The points of a line: from the candle of the entry to the slot of its end, one point when they are the same. */
-function pointsOf(line: IdeaLine): { time: UTCTimestamp; value: number }[] {
-  const points = [{ time: seconds(line.from), value: line.price }];
-  if (line.to > line.from) {
-    points.push({ time: seconds(line.to), value: line.price });
-  }
-
-  return points;
-}
-
-/** The labels a line writes at its end, of the labels of all the lines: its own, and the term at the end of the entry. */
-function labelsOf(line: IdeaLine, labels: readonly LineLabel[]): LineLabels {
-  return new LineLabels(
-    line.title,
-    labels.filter(
-      (label) =>
-        label.id === line.id &&
-        (label.kind === line.kind || (label.kind === 'term' && line.kind === 'entry')),
-    ),
-    line.kind === 'entry' ? chartColors.text : lineColors[line.kind],
-    labels,
-  );
-}
-
-/**
- * The lines of the open ideas on the chart, each with the labels at its end: their places are laid out over the labels of
- * all the lines, so those of close levels move apart (task 20.2). The chart removed takes its lines with it (task 19.1).
- */
-function drawLines(chart: IChartApi, lines: readonly IdeaLine[]): MadeLine[] {
-  const labels = lineLabels(lines);
-  return lines.map((line) => {
-    const series = chart.addSeries(LineSeries, {
-      color: lineColors[line.kind],
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      lastValueVisible: false,
-      priceLineVisible: false,
-      crosshairMarkerVisible: false,
-    });
-    series.setData(pointsOf(line));
-    const written = labelsOf(line, labels);
-    series.attachPrimitive(written);
-    return { series, labels: written };
-  });
-}
-
-/**
- * The same lines given their new points and labels (task 21.1): `made` and `lines` are of the same ideas and kinds in
- * the same order. The series stay on the chart; only their data and the labels at their ends change.
- */
-function redrawLines(made: readonly MadeLine[], lines: readonly IdeaLine[]): void {
-  const labels = lineLabels(lines);
-  made.forEach((drawnLine, index) => {
-    const line = lines[index]!;
-    drawnLine.series.setData(pointsOf(line));
-    const written = labelsOf(line, labels);
-    drawnLine.series.detachPrimitive(drawnLine.labels);
-    drawnLine.series.attachPrimitive(written);
-    drawnLine.labels = written;
-  });
 }

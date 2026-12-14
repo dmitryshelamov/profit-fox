@@ -15,4 +15,4 @@ public sealed record GetPairOpenInterestQuery(string Symbol, string? Timeframe, 
 /// <summary>
 ///     The open interest of the page, or that the service is still loading it; null for a pair outside the set.
 /// </summary>
-public sealed record PairOpenInterestInternal(TimeSpan Timeframe, bool Loading, IReadOnlyList<OpenInterestPoint> OpenInterest);
+public sealed record PairOpenInterestInternal(TimeSpan Timeframe, bool Loading, IReadOnlyList<OpenInterestCandle> OpenInterest);

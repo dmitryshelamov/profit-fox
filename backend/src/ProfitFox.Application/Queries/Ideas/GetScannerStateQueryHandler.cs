@@ -33,6 +33,6 @@ internal sealed class GetScannerStateQueryHandler(IScannerLeaseRepository lease,
             settings.Burst,
             live ? state.Failed : 0,
             live ? state.Failure : null,
-            live ? state.WarmupLeft : null);
+            live ? state.WarmupLeft : null) { Shares = live ? state.Shares : null };
     }
 }

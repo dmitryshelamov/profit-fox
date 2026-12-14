@@ -255,6 +255,11 @@ public sealed class GetPairChartQueryHandlerTests
 
         public (DateTimeOffset From, DateTimeOffset To)? FundingWindow { get; private set; }
 
+        public Task<RecentRead<HistoryCandle>> ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+        {
+            return Candles(instrumentId, interval, before, limit, cancellation);
+        }
+
         public async Task<RecentRead<HistoryCandle>> Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
         {
             CandlesAsked.TrySetResult();
@@ -331,7 +336,19 @@ public sealed class GetPairChartQueryHandlerTests
             return new RecentRead<OpenInterestPoint>(Loading: false, []);
         }
 
-        public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+        // Change redesign-pair-page, task 7.3: the page of the open interest reads it as candles, the same way.
+        public async Task<RecentRead<OpenInterestCandle>> OpenInterestCandles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            RecentRead<OpenInterestPoint> read = await OpenInterest(instrumentId, interval, before, limit, cancellation, steps);
+            return read.Loading ? RecentRead<OpenInterestCandle>.StillLoading : new RecentRead<OpenInterestCandle>(Loading: false, []);
+        }
+
+        public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+        {
+            throw new NotSupportedException("The chart of candles reads no long/short ratio.");
+        }
+
+        public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
         {
             throw new NotSupportedException("The chart reads the points of open interest by OpenInterest.");
         }

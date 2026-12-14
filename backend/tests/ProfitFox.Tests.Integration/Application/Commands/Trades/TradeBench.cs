@@ -1,15 +1,22 @@
+using Dapper;
+
 using MediatR;
 
 using Microsoft.Extensions.DependencyInjection;
 
+using Npgsql;
+
 using ProfitFox.Application.Ports.Security;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Tests.Integration.Exchange;
 using ProfitFox.Tests.Shared.Generators.Domain.Entities.Ideas;
+using ProfitFox.Tests.Shared.Generators.Domain.Entities.Trades;
 
 namespace ProfitFox.Tests.Integration.Application.Commands.Trades;
 
@@ -74,6 +81,20 @@ internal sealed class TradeBench : IAsyncDisposable
         var account = new ExchangeAccount(Guid.NewGuid(), name, uid, apiKey, now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond)), "ISOLATED_MARGIN");
         await services.GetRequiredService<IExchangeAccountRepository>().AddAsync(account, services.GetRequiredService<ISecretProtector>().Protect(account.Id, $"secret-of-{apiKey}"), CancellationToken.None);
         return account;
+    }
+
+    /// <summary>
+    ///     A trade by <paramref name="idea" /> on <paramref name="account" />, left by the trader in <paramref name="state" />,
+    ///     a state of <c>trades</c> as a word (change hide-held-pairs-in-ideas).
+    /// </summary>
+    public static async Task<Trade> Hold(IServiceProvider services, Idea idea, ExchangeAccount account, string state)
+    {
+        Trade trade = TradeGenerator.Of(idea, account.Id, account.Name);
+        EntryRefusal? refusal = await services.GetRequiredService<ITradeRepository>().OpenAsync(trade, TradeGenerator.Order(trade, 1, TradeOrderPurpose.Entry), 100, 100_000m, CancellationToken.None);
+        Assert.That(refusal, Is.Null, refusal?.Check.Text);
+        await using NpgsqlConnection connection = await BenchDatabase.DataSource.OpenConnectionAsync();
+        await connection.ExecuteAsync("UPDATE trades SET state = @State WHERE id = @Id", new { State = state, trade.Id });
+        return trade;
     }
 
     /// <summary>

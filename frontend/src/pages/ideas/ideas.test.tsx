@@ -1,12 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
 import { timeLeft } from '@/pages/ideas/ScannerBanner';
 import { fakeApi, type FakeRoute, json } from '@/test/fakeApi';
-import { idea, ideaPage, scannerState } from '@/test/ideas';
+import { idea, ideaPage, scannerState, shareIdea } from '@/test/ideas';
 import { pair } from '@/test/market';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes } from '@/test/routes';
+import { shareRiskState } from '@/test/trades';
 
 const enabled = {
   name: 'breakout-long',
@@ -249,6 +251,88 @@ describe('the section «Идеи»', () => {
         query.get('withStop'),
       ]).toEqual(['open', 'moment', 'desc', 'short', 'true']);
     });
+  });
+});
+
+// Change hide-held-pairs-in-ideas, task 2.2: spec strategy-ideas «Галочка „Скрыть пары в сделке“».
+describe('the choice «Скрыть пары в сделке»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const queriesOf = (requests: readonly Request[], path: string) =>
+    requests
+      .map((request) => new URL(request.url))
+      .filter((url) => url.pathname === path)
+      .map((url) => url.searchParams);
+
+  // Scenario «Галочка во вкладке «Открытые»».
+  it('asks the open ideas and their numbers by strategy without the pairs in a trade from the first page', async () => {
+    const requests = routes({
+      'GET /api/ideas/strategies': () => json({ total: 1, strategies: [], filterGone: false }),
+    });
+    renderApp('/ideas?page=3');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    const check = screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' });
+    expect(check).not.toBeChecked();
+    expect(queriesOf(requests, '/api/ideas').every((query) => !query.has('hideHeld'))).toBe(true);
+
+    await userEvent.click(check);
+
+    await waitFor(() => {
+      const query = queriesOf(requests, '/api/ideas').at(-1)!;
+      expect([query.get('hideHeld'), query.get('page')]).toEqual(['true', '1']);
+    });
+    expect(queriesOf(requests, '/api/ideas/strategies').at(-1)!.get('hideHeld')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' }));
+
+    await waitFor(() =>
+      expect(queriesOf(requests, '/api/ideas').at(-1)!.has('hideHeld')).toBe(false),
+    );
+    expect(queriesOf(requests, '/api/ideas/strategies').at(-1)!.has('hideHeld')).toBe(false);
+  });
+
+  // Scenario «Галочка помнится».
+  it('keeps the choice in the browser and opens with the pairs in a trade hidden', async () => {
+    routes();
+    const first = renderApp('/ideas');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' }));
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked(),
+    );
+    first.unmount();
+
+    const again = routes();
+    renderApp('/ideas');
+    await screen.findByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+
+    expect(screen.getByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeChecked();
+    expect(queriesOf(again, '/api/ideas')[0]!.get('hideHeld')).toBe('true');
+    expect(storedIdeaChoices({ hideHeld: true })).toEqual({ hideHeld: true });
+    expect(storedIdeaChoices({ hideHeld: 'yes' })).toEqual({});
+  });
+
+  // Scenario «Журнал и страница пары».
+  it('is not in the journal nor over the ideas of a pair', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ closed: 1 })),
+      'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT')),
+      'GET /api/market/pairs/SOLUSDT/chart': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, candles: [], funding: [] }),
+      'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
+        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, openInterest: [] }),
+      'GET /api/market/pairs/SOLUSDT/ideas': () =>
+        json({ items: [], total: 0, page: 1, pageSize: 50, filterGone: false }),
+    });
+    const journal = renderApp('/ideas?tab=journal');
+    await screen.findByRole('table', { name: 'Сводка журнала' });
+    expect(screen.queryByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeNull();
+    journal.unmount();
+
+    renderApp('/market/SOLUSDT');
+    await screen.findByRole('combobox', { name: 'Стратегия' });
+    expect(screen.queryByRole('checkbox', { name: 'Скрыть пары в сделке' })).toBeNull();
   });
 });
 
@@ -678,7 +762,14 @@ describe('the row of strategies in «Идеи»', () => {
       'GET /api/ideas/strategies': () => counts(three),
       'GET /api/market/pairs/SOLUSDT': () => json(pair('SOLUSDT')),
       'GET /api/market/pairs/SOLUSDT/chart': () =>
-        json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, candles: [], funding: [] }),
+        json({
+          symbol: 'SOLUSDT',
+          timeframe: '1h',
+          loading: false,
+          candles: [],
+          funding: [],
+          historyEnd: true,
+        }),
       'GET /api/market/pairs/SOLUSDT/chart/open-interest': () =>
         json({ symbol: 'SOLUSDT', timeframe: '1h', loading: false, openInterest: [] }),
       'GET /api/market/pairs/SOLUSDT/ideas': () =>
@@ -686,9 +777,221 @@ describe('the row of strategies in «Идеи»', () => {
     });
     renderApp('/market/SOLUSDT');
 
-    const strategy = await screen.findByRole('combobox', { name: 'Стратегия' });
-    expect(within(strategy).getByRole('option', { name: 'Стратегия: все' })).toBeInTheDocument();
+    // The list is drawn again once the ideas of the pair came: it is looked up each time (change redesign-pair-page, defect
+    // 11 of the stand — the tabs wait for the pair, so the ideas come after the list is first drawn).
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('combobox', { name: 'Стратегия' })).getByRole('option', {
+          name: 'Стратегия: все',
+        }),
+      ).toBeInTheDocument(),
+    );
     expect(screen.queryByRole('group', { name: 'Стратегии' })).toBeNull();
     expect(queriesOf(requests, '/api/ideas/strategies')).toHaveLength(0);
+  });
+});
+
+// Change add-moex-ideas, task 7.2: spec strategy-ideas «Идеи акций в разделе «Идеи»».
+describe('the ideas of shares in «Идеи»', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tuesdayNoon = Date.UTC(2026, 10, 24, 9);
+
+  // Scenario «Открытая идея ночью».
+  it('shows prices in roubles, the trading time left with the end of the term and «торги закрыты»', async () => {
+    routes({
+      'GET /api/ideas': ideaPage([shareIdea({ until: tuesdayNoon, tradingClosed: true })]),
+    });
+    renderApp('/ideas');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    const texts = cells(row);
+    expect(texts.slice(7, 10)).toEqual(['301.50 ₽', '295.47 ₽', '313.56 ₽']);
+    expect(texts[10]).toContain('2 ч торгов · до вт 12:00');
+    expect(within(row).getByText('торги закрыты')).toBeInTheDocument();
+  });
+
+  // Scenario «Конец срока неизвестен».
+  it('shows only the trading time left when the end of the term is not known', async () => {
+    routes({ 'GET /api/ideas': ideaPage([shareIdea({ until: null, left: 90 * 60_000 })]) });
+    renderApp('/ideas');
+
+    const row = await screen.findByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(cells(row)[10]).toBe('1 ч 30 мин торгов');
+    expect(within(row).queryByText('торги закрыты')).toBeNull();
+  });
+
+  // Change take-moex-idea-trades, task 7.4: the guard «вход по акциям ещё не сделан» is gone; spec idea-trades «Кнопка „Войти“
+  // у идеи акции», scenario «Торговля выключена на сервере».
+  it('asks the risk of T-Invest for «Войти» of a share idea instead of refusing it outright', async () => {
+    routes({
+      'GET /api/ideas': ideaPage([shareIdea()]),
+      'GET /api/risk/tinvest/state': () => json(shareRiskState({ sessionOpen: true })),
+    });
+    renderApp('/ideas');
+
+    const enter = await screen.findByRole('button', { name: 'Войти SBER' });
+    await waitFor(() => expect(enter).toBeEnabled());
+    expect(enter).not.toHaveAttribute('title');
+  });
+
+  // Scenario «Журнал в рублях».
+  it('puts the sum of a closed idea of a share with the sign of the currency and the sum of the summary in roubles', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ closed: 2 })),
+      'GET /api/ideas': ideaPage([
+        shareIdea({
+          state: 'closed',
+          exitTime: Date.UTC(2026, 10, 24, 9),
+          exitReason: 'target',
+          result: 0.03,
+          resultRub: 120,
+        }),
+        idea({
+          id: 'b',
+          state: 'closed',
+          exitTime: Date.UTC(2026, 10, 24, 8),
+          exitReason: 'stop',
+          result: -0.02,
+        }),
+      ]),
+      'GET /api/ideas/summary': () =>
+        json({
+          items: [
+            {
+              strategyId: 'strategy-breakout',
+              strategy: 'breakout-long',
+              version: 7,
+              timeframe: '1h',
+              ideas: 1,
+              wins: 0,
+              mean: -0.02,
+              sum: -4.2,
+              exchange: 'bybit',
+            },
+            {
+              strategyId: 'strategy-breakout',
+              strategy: 'breakout-long',
+              version: 7,
+              timeframe: '1h',
+              ideas: 1,
+              wins: 1,
+              mean: 0.03,
+              sum: null,
+              sumRub: 120,
+              exchange: 'tinvest',
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 50,
+          filterGone: false,
+        }),
+    });
+    renderApp('/ideas?tab=journal');
+
+    const closed = within(await screen.findByRole('table', { name: 'Закрытые идеи' }));
+    const rouble = closed.getByRole('row', { name: 'SBER breakout-long 1h' });
+    expect(within(rouble).getByText('+120 ₽')).toHaveClass('text-ok');
+    const pair = closed.getByRole('row', { name: 'SOLUSDT breakout-long 1h' });
+    expect(pair).not.toHaveTextContent('₽');
+    const summary = within(screen.getByRole('table', { name: 'Сводка журнала' }));
+    expect(cells(summary.getByRole('row', { name: 'breakout-long v7 1h' })).at(-1)).toBe('-4.20');
+    expect(cells(summary.getByRole('row', { name: 'breakout-long v7 1h MOEX' })).at(-1)).toBe(
+      '+120 ₽',
+    );
+  });
+});
+
+// Change add-moex-ideas, task 7.3: spec strategy-ideas «Состояние сканера по акциям», «Неполный прогрев акций».
+describe('the state of the scanner with shares', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const shares = (overrides: Record<string, unknown> = {}) => ({
+    open: true,
+    nextOpen: null,
+    silent: false,
+    warmup: [],
+    ...overrides,
+  });
+
+  // Scenario «Прогрев с акциями».
+  it('counts the warm-up in instruments', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(scannerState({ warmed: 600, pairs: 1081, shares: shares() })),
+    });
+    renderApp('/ideas');
+
+    expect(await screen.findByRole('status', { name: 'Живые данные' })).toHaveTextContent(
+      'идёт прогрев: 600 из 1 081 инструмента',
+    );
+  });
+
+  // Scenario «Ночь».
+  it('says the trading is closed until the next open from the API, with no warning', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(
+          scannerState({
+            shares: shares({ open: false, nextOpen: Date.UTC(2026, 10, 22, 6) }),
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    const line = await screen.findByRole('status', { name: 'Акции' });
+    expect(line).toHaveTextContent('акции: торги закрыты до 09:00');
+    expect(line).not.toHaveClass('text-warn');
+    expect(screen.getByRole('status', { name: 'Живые данные' })).toHaveTextContent(
+      'идеи считаются без перерыва с 22.11 12:15',
+    );
+  });
+
+  // Scenario «Лента акций молчит днём».
+  it('warns that ideas on shares do not appear when the feed of shares is silent, not about pairs', async () => {
+    routes({
+      'GET /api/ideas/state': () => json(scannerState({ shares: shares({ silent: true }) })),
+    });
+    renderApp('/ideas');
+
+    expect(await screen.findByRole('status', { name: 'Акции' })).toHaveTextContent(
+      'идеи по акциям не появляются',
+    );
+    expect(screen.getByRole('status', { name: 'Живые данные' })).not.toHaveTextContent(
+      'не появляются',
+    );
+  });
+
+  // Scenarios «Год истории на 4h» and «Хватает».
+  it('says which timeframe of shares has a short warm-up, and nothing when it is complete', async () => {
+    routes({
+      'GET /api/ideas/state': () =>
+        json(
+          scannerState({
+            shares: shares({
+              warmup: [
+                { timeframe: '1h', received: 500, needed: 500 },
+                { timeframe: '4h', received: 750, needed: 1200 },
+              ],
+            }),
+          }),
+        ),
+    });
+    renderApp('/ideas');
+
+    const line = await screen.findByRole('status', { name: 'Акции' });
+    expect(line).toHaveTextContent('750 из 1200');
+    expect(line).toHaveTextContent('4h');
+    expect(line).toHaveTextContent('узлы с окном глубже 750 свечей на акциях пока молчат');
+    expect(line).not.toHaveTextContent('500');
+  });
+
+  it('shows no line of shares while no strategy is on for them', async () => {
+    routes();
+    renderApp('/ideas');
+
+    await screen.findByRole('status', { name: 'Живые данные' });
+    expect(screen.queryByRole('status', { name: 'Акции' })).toBeNull();
   });
 });

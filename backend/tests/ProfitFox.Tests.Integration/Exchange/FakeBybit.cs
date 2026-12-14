@@ -69,6 +69,16 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
     public bool MarketUnavailable { get; set; }
 
     /// <summary>
+    ///     The rules of the pairs do not answer: the exchange refuses for its limit of requests.
+    /// </summary>
+    public bool RulesUnavailable { get; set; }
+
+    /// <summary>
+    ///     The pairs whose rules the exchange does not give, though it trades and prices them.
+    /// </summary>
+    public HashSet<string> RulesHidden { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
     ///     The calls so far, in their order.
     /// </summary>
     public IReadOnlyList<(string Call, string ApiKey, string? Symbol)> CallsNow()
@@ -104,11 +114,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
     // ------------------------------------------------------------------ the market
 
-    public FakeBybit Pair(string symbol, decimal price, decimal step = 0.1m, decimal minQuantity = 0.1m, decimal minNotional = 5m, decimal tick = 0.01m, decimal maxLeverage = 50m, bool trading = true)
+    public FakeBybit Pair(string symbol, decimal price, decimal step = 0.1m, decimal minQuantity = 0.1m, decimal minNotional = 5m, decimal tick = 0.01m, decimal maxLeverage = 50m, bool trading = true, TimeSpan? funding = null)
     {
         lock (_gate)
         {
-            _pairs[symbol] = new PairState(new PairRules(symbol, step, minQuantity, minNotional, tick, maxLeverage, trading), price);
+            _pairs[symbol] = new PairState(new PairRules(symbol, step, minQuantity, minNotional, tick, maxLeverage, trading, funding), price);
         }
 
         return this;
@@ -399,7 +409,12 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         lock (_gate)
         {
             Record("instruments-info", "", symbol);
-            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) ? pair.Rules : null);
+            if (RulesUnavailable)
+            {
+                throw new ExchangeUnavailableException("Bybit is unavailable: too many requests");
+            }
+
+            return Task.FromResult(_pairs.TryGetValue(symbol, out PairState? pair) && !RulesHidden.Contains(symbol) ? pair.Rules : null);
         }
     }
 
@@ -556,12 +571,20 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
 
             account.Positions.TryGetValue(order.Symbol, out Position? held);
             decimal quantity = order.ReduceOnly ? Math.Min(order.Quantity, held?.Side != order.Side ? held?.Size ?? 0m : 0m) : order.Quantity;
-            bool part = order.ReduceOnly && account.PartialClose is { } share && quantity > 0;
+            decimal? share = order.ReduceOnly ? account.PartialClose : account.PartialOpen;
+            bool part = share is not null && quantity > 0;
             if (part)
             {
-                // The book fills a part of the close and the rest is cancelled.
-                quantity = rules.QuantityStep > 0 ? decimal.Floor(quantity * account.PartialClose!.Value / rules.QuantityStep) * rules.QuantityStep : quantity * account.PartialClose!.Value;
-                account.PartialClose = null;
+                // The book fills a part of the order and the rest is cancelled.
+                quantity = rules.QuantityStep > 0 ? decimal.Floor(quantity * share!.Value / rules.QuantityStep) * rules.QuantityStep : quantity * share!.Value;
+                if (order.ReduceOnly)
+                {
+                    account.PartialClose = null;
+                }
+                else
+                {
+                    account.PartialOpen = null;
+                }
             }
 
             bool told = part && account.PartialReportsFilled;
@@ -690,6 +713,34 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
             position.TrailingActive = activePrice;
             position.TrailingBest = null;
             Trail(position, _pairs[symbol].Price);
+            return Task.FromResult(ExchangeAnswer.Accepted);
+        }
+    }
+
+    // As Bybit: the distance 0 takes the trailing stop away, the stop and the target of the position stay (fact 6).
+    public Task<ExchangeAnswer> ClearTrailingAsync(ExchangeCredentials credentials, string symbol, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            Record("trailing-clear", credentials.ApiKey, symbol);
+            if (Write(credentials) is not { } account)
+            {
+                return Task.FromResult(NoAnswer);
+            }
+
+            if (account.Next("trailing-clear") is { } scripted)
+            {
+                return Task.FromResult(scripted);
+            }
+
+            if (!account.Positions.TryGetValue(symbol, out Position? position) || position.Size == 0)
+            {
+                return Task.FromResult(new ExchangeAnswer(ExchangeAnswerKind.Refused, "10001", "can not set tp/sl/ts for zero position"));
+            }
+
+            position.Trailing = null;
+            position.TrailingActive = null;
+            position.TrailingBest = null;
             return Task.FromResult(ExchangeAnswer.Accepted);
         }
     }
@@ -998,6 +1049,11 @@ public sealed class FakeBybit : IExchangeMarket, IExchangeTrading, IExchangeStre
         ///     The share of the next close the book fills; the rest of it is cancelled.
         /// </summary>
         public decimal? PartialClose { get; set; }
+
+        /// <summary>
+        ///     The share of the next order that opens or adds the book fills; the rest of it is cancelled.
+        /// </summary>
+        public decimal? PartialOpen { get; set; }
 
         /// <summary>
         ///     The order of a close filled in part is told as filled.

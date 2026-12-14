@@ -17,7 +17,7 @@ function pairRoutes(symbol: string, kind: 'crypto' | 'stock'): Record<string, Fa
   return {
     [`GET /api/market/pairs/${symbol}`]: () => json(pair(symbol, { kind })),
     [`GET /api/market/pairs/${symbol}/chart`]: () =>
-      json({ symbol, timeframe: '1h', loading: false, candles: [], funding: [] }),
+      json({ symbol, timeframe: '1h', loading: false, candles: [], funding: [], historyEnd: true }),
     [`GET /api/market/pairs/${symbol}/chart/open-interest`]: () =>
       json({ symbol, timeframe: '1h', loading: false, openInterest: [] }),
     [`GET /api/market/pairs/${symbol}/ideas`]: () =>

@@ -21,6 +21,12 @@ public sealed record TradeOutcome(
     double? Net,
     double? R)
 {
+    /// <summary>
+    ///     The fee of the nights of a short of a share (change add-moex-shares), already in <see cref="Net" />; null when the
+    ///     trade pays none.
+    /// </summary>
+    public double? Carry { get; init; }
+
     public static TradeOutcome Excluded(TradeStatus status)
     {
         return new TradeOutcome(status, ExitReason.None, Ambiguous: false, null, null, null, null, null, null, null, null, null, null);

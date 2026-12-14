@@ -5,21 +5,24 @@ using Npgsql;
 using ProfitFox.Domain.Entities.Accounts;
 using ProfitFox.Domain.Repositories;
 using ProfitFox.Domain.ValueObjects.Accounts;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Accounts;
 
 /// <summary>
-///     The accounts of the exchange in <c>exchange_accounts</c> (change add-exchange-accounts, design.md, decision 3). A taken
-///     name or UID is told by the unique index it breaks; the encrypted secret is read only by <see cref="SecretAsync" />.
+///     The accounts of the exchanges in <c>exchange_accounts</c> (change add-exchange-accounts, design.md, decision 3; change
+///     add-tinvest-accounts, design.md, decision 1). A taken name, UID or account at the broker is told by the unique index it
+///     breaks; the encrypted secret — the secret of Bybit or the token of T-Invest — is read only by <see cref="SecretAsync" />.
 /// </summary>
 internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IExchangeAccountRepository
 {
     private const string UniqueViolation = "23505";
     private const string NameIndex = "exchange_accounts_name_ux";
     private const string UidIndex = "exchange_accounts_uid_ux";
+    private const string BrokerAccountIndex = "exchange_accounts_broker_account_ux";
 
-    private const string Columns = """id AS "Id", name AS "Name", uid AS "Uid", api_key AS "ApiKey", created_at AS "CreatedAt", margin_mode AS "MarginMode", feed AS "Feed", feed_changed_at AS "FeedChangedAt", fills_cursor_at AS "FillsCursorAt" """;
+    private const string Columns = """id AS "Id", name AS "Name", uid AS "Uid", api_key AS "ApiKey", created_at AS "CreatedAt", margin_mode AS "MarginMode", feed AS "Feed", feed_changed_at AS "FeedChangedAt", fills_cursor_at AS "FillsCursorAt", exchange AS "ExchangeName", broker_account AS "BrokerAccount", broker_account_name AS "BrokerAccountName", tariff AS "Tariff" """;
 
     public async Task<IReadOnlyList<ExchangeAccount>> AllAsync(CancellationToken cancellationToken)
     {
@@ -41,10 +44,26 @@ internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IEx
         {
             await connection.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at, margin_mode)
-                VALUES (@Id, @Name, @ApiKey, @Nonce, @Ciphertext, @Tag, @Uid, @CreatedAt, @MarginMode)
+                INSERT INTO exchange_accounts (id, name, api_key, secret_nonce, secret_ciphertext, secret_tag, uid, created_at, margin_mode,
+                                               exchange, broker_account, broker_account_name, tariff)
+                VALUES (@Id, @Name, @ApiKey, @Nonce, @Ciphertext, @Tag, @Uid, @CreatedAt, @MarginMode, @Exchange, @BrokerAccount, @BrokerAccountName, @Tariff)
                 """,
-                new { account.Id, account.Name, account.ApiKey, secret.Nonce, secret.Ciphertext, secret.Tag, account.Uid, account.CreatedAt, account.MarginMode },
+                new
+                {
+                    account.Id,
+                    account.Name,
+                    account.ApiKey,
+                    secret.Nonce,
+                    secret.Ciphertext,
+                    secret.Tag,
+                    account.Uid,
+                    account.CreatedAt,
+                    account.MarginMode,
+                    Exchange = ExchangeText(account.Exchange),
+                    account.BrokerAccount,
+                    account.BrokerAccountName,
+                    account.Tariff
+                },
                 cancellationToken: cancellationToken));
             return true;
         }
@@ -72,6 +91,12 @@ internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IEx
     {
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         return await connection.ExecuteAsync(new CommandDefinition("UPDATE exchange_accounts SET margin_mode = @MarginMode WHERE id = @Id", new { Id = id, MarginMode = marginMode }, cancellationToken: cancellationToken)) == 1;
+    }
+
+    public async Task<bool> SetTariffAsync(Guid id, string? tariff, CancellationToken cancellationToken)
+    {
+        await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteAsync(new CommandDefinition("UPDATE exchange_accounts SET tariff = @Tariff WHERE id = @Id", new { Id = id, Tariff = tariff }, cancellationToken: cancellationToken)) == 1;
     }
 
     public async Task SetFeedAsync(Guid id, string? feed, DateTimeOffset at, string worker, CancellationToken cancellationToken)
@@ -136,7 +161,18 @@ internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IEx
 
     private static bool Taken(PostgresException exception)
     {
-        return exception.SqlState == UniqueViolation && exception.ConstraintName is NameIndex or UidIndex;
+        return exception.SqlState == UniqueViolation && exception.ConstraintName is NameIndex or UidIndex or BrokerAccountIndex;
+    }
+
+    // The exchange as the column keeps it.
+    private static string ExchangeText(Exchange exchange)
+    {
+        return exchange switch
+        {
+            Exchange.Bybit => "bybit",
+            Exchange.TInvest => "tinvest",
+            _ => throw new ArgumentOutOfRangeException(nameof(exchange), exchange, "An exchange the table does not keep.")
+        };
     }
 
     private sealed class Row
@@ -145,9 +181,9 @@ internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IEx
 
         public string Name { get; init; } = "";
 
-        public long Uid { get; init; }
+        public long? Uid { get; init; }
 
-        public string ApiKey { get; init; } = "";
+        public string? ApiKey { get; init; }
 
         public DateTimeOffset CreatedAt { get; init; }
 
@@ -159,9 +195,23 @@ internal sealed class ExchangeAccountRepository(NpgsqlDataSource database) : IEx
 
         public DateTimeOffset? FillsCursorAt { get; init; }
 
+        public string ExchangeName { get; init; } = "bybit";
+
+        public string? BrokerAccount { get; init; }
+
+        public string? BrokerAccountName { get; init; }
+
+        public string? Tariff { get; init; }
+
         public ExchangeAccount ToDomain()
         {
-            return new ExchangeAccount(Id, Name, Uid, ApiKey, CreatedAt, MarginMode, Feed, FeedChangedAt, FillsCursorAt);
+            Exchange exchange = ExchangeName switch
+            {
+                "bybit" => Exchange.Bybit,
+                "tinvest" => Exchange.TInvest,
+                _ => throw new InvalidOperationException($"The account {Id} is of an exchange the bench does not know: {ExchangeName}.")
+            };
+            return new ExchangeAccount(Id, Name, Uid, ApiKey, CreatedAt, MarginMode, Feed, FeedChangedAt, FillsCursorAt, exchange, BrokerAccount, BrokerAccountName, Tariff);
         }
     }
 

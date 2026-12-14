@@ -12,4 +12,9 @@ public sealed class ListedPairs : IInstrumentCatalog
     {
         return Task.FromResult<IReadOnlyList<Instrument>>([new Instrument("btc", "BTCUSDT"), new Instrument("eth", "ETHUSDT"), new Instrument("sol", "SOLUSDT")]);
     }
+
+    public Task<IReadOnlyList<Instrument>> Shares(IReadOnlyCollection<string> pairs, CancellationToken cancellation)
+    {
+        return Task.FromResult<IReadOnlyList<Instrument>>([]);
+    }
 }

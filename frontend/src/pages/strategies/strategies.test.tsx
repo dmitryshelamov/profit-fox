@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { strategyDraftKey } from '@/modules/graph-editor/drafts/drafts';
 import { card, checked, findNode, saveButton, selectNode } from '@/test/editor';
 import { bodiesOf, fakeApi, json } from '@/test/fakeApi';
+import { scannerState } from '@/test/ideas';
 import { renderApp } from '@/test/renderApp';
 import { baseRoutes, savedFundingHigh } from '@/test/routes';
 import { backtest } from '@/test/runs';
@@ -1205,5 +1206,164 @@ describe('the ideas of a strategy in the list', () => {
     const window = within(await screen.findByRole('dialog', { name: 'Идеи funding-short' }));
     expect(await window.findByRole('alert', { name: 'Отказ' })).toHaveTextContent('пары DOGEUSDT');
     expect(screen.getAllByRole('alert')).toEqual([window.getByRole('alert', { name: 'Отказ' })]);
+  });
+});
+
+// Change add-moex-ideas, task 7.1: spec strategy-ideas «Идеи по акциям в списке стратегий» and «Неполный прогрев акций».
+describe('the ideas of a strategy on shares in the list', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  interface Kept {
+    enabled: boolean;
+    timeframes: string[];
+    exchange?: string;
+  }
+
+  const breakout = (ideas: Kept, shareIdeas?: Kept) => ({
+    ...listItem('breakout-long', 7),
+    kind: 'idea',
+    ideas: { exchange: 'bybit', ...ideas },
+    ...(shareIdeas ? { shareIdeas: { exchange: 'tinvest', ...shareIdeas } } : {}),
+  });
+  const sharesOn = (enabled = true) => ({
+    'GET /api/instruments/shares': () =>
+      json({ enabled, fee: 0.0005, shortNightFee: 0.0007, shares: [] }),
+  });
+
+  // Scenario «Включение по акциям из списка».
+  it('turns the ideas on shares on in their own block and shows «MOEX 1h» beside the badges of Bybit', async () => {
+    let bybit: Kept = { enabled: true, timeframes: ['4h'] };
+    let moex: Kept = { enabled: false, timeframes: [] };
+    const requests = routes({
+      ...sharesOn(),
+      'GET /api/strategies': () => json([breakout(bybit, moex)]),
+      'PUT /api/strategies/breakout-long/ideas': async (request) => {
+        const body = (await request.json()) as Kept;
+        if (body.exchange === 'tinvest') {
+          moex = { ...body, exchange: 'tinvest' };
+          return json(moex);
+        }
+
+        bybit = body;
+        return json(bybit);
+      },
+    });
+    renderApp('/strategies');
+    const row = within(await screen.findByRole('row', { name: 'Стратегия breakout-long' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Таймфреймы идей breakout-long' }));
+    const window = within(screen.getByRole('dialog', { name: 'Идеи breakout-long' }));
+    const shares = within(window.getByRole('group', { name: 'Акции MOEX' }));
+    expect(shares.queryByRole('button', { name: '1d' })).toBeNull();
+    expect(
+      within(window.getByRole('group', { name: 'Bybit' })).getByRole('button', { name: '1d' }),
+    ).toBeInTheDocument();
+    await userEvent.click(shares.getByRole('button', { name: '1h' }));
+    await userEvent.click(shares.getByRole('switch', { name: 'Идеи по акциям включены' }));
+    await waitFor(() =>
+      expect(shares.getByRole('switch', { name: 'Идеи по акциям включены' })).toBeChecked(),
+    );
+    await userEvent.click(window.getByRole('button', { name: 'Закрыть' }));
+
+    expect(await row.findByText('MOEX 1h')).toBeInTheDocument();
+    expect(row.getByText('4h')).toBeInTheDocument();
+    expect(await bodiesOf(requests, 'PUT', '/api/strategies/breakout-long/ideas')).toEqual([
+      { enabled: false, timeframes: ['1h'], exchange: 'tinvest' },
+      { enabled: true, timeframes: ['1h'], exchange: 'tinvest' },
+    ]);
+  });
+
+  // Scenario «Стратегия с фандингом».
+  it('keeps the window open with the error of the node when the server refuses shares, and Bybit unchanged', async () => {
+    routes({
+      ...sharesOn(),
+      'GET /api/strategies': () =>
+        json([
+          {
+            ...breakout(
+              { enabled: true, timeframes: ['1h'] },
+              { enabled: false, timeframes: ['1h'] },
+            ),
+            name: 'funding-short',
+          },
+        ]),
+      'PUT /api/strategies/funding-short/ideas': () =>
+        json(
+          {
+            errors: [
+              {
+                code: 'NotOnShares',
+                reason: 'узел «ставка фандинга» есть только у бессрочных пар',
+                node: 'funding',
+              },
+            ],
+          },
+          422,
+        ),
+    });
+    renderApp('/strategies');
+    const row = within(await screen.findByRole('row', { name: 'Стратегия funding-short' }));
+    await userEvent.click(row.getByRole('button', { name: 'Таймфреймы идей funding-short' }));
+    const window = within(screen.getByRole('dialog', { name: 'Идеи funding-short' }));
+
+    await userEvent.click(window.getByRole('switch', { name: 'Идеи по акциям включены' }));
+
+    expect(await window.findByRole('alert', { name: 'Отказ' })).toHaveTextContent(
+      'ставка фандинга',
+    );
+    expect(window.getByRole('switch', { name: 'Идеи по акциям включены' })).not.toBeChecked();
+    expect(window.getByRole('switch', { name: 'Идеи Bybit включены' })).toBeChecked();
+    expect(screen.getByRole('dialog', { name: 'Идеи funding-short' })).toBeInTheDocument();
+  });
+
+  // Scenario «Акции выключены».
+  it('has no block of shares while the shares are off', async () => {
+    routes({
+      ...sharesOn(false),
+      'GET /api/strategies': () => json([breakout({ enabled: true, timeframes: ['1h'] })]),
+    });
+    renderApp('/strategies');
+    const row = within(await screen.findByRole('row', { name: 'Стратегия breakout-long' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Таймфреймы идей breakout-long' }));
+
+    const window = within(screen.getByRole('dialog', { name: 'Идеи breakout-long' }));
+    expect(window.queryByText('Акции MOEX')).toBeNull();
+    expect(window.queryByRole('group', { name: 'Bybit' })).toBeNull();
+    expect(window.getByRole('switch', { name: 'Идеи включены' })).toBeChecked();
+  });
+
+  // Scenario «Включение не отклонено»: the warm-up of shares is short on 4h.
+  it('warns in the window of an incomplete warm-up of shares on a timeframe it has on', async () => {
+    routes({
+      ...sharesOn(),
+      'GET /api/strategies': () =>
+        json([
+          breakout({ enabled: false, timeframes: [] }, { enabled: true, timeframes: ['1h', '4h'] }),
+        ]),
+      'GET /api/ideas/state': () =>
+        json(
+          scannerState({
+            shares: {
+              open: true,
+              nextOpen: null,
+              silent: false,
+              warmup: [
+                { timeframe: '1h', received: 1200, needed: 1200 },
+                { timeframe: '4h', received: 750, needed: 1200 },
+              ],
+            },
+          }),
+        ),
+    });
+    renderApp('/strategies');
+    const row = within(await screen.findByRole('row', { name: 'Стратегия breakout-long' }));
+
+    await userEvent.click(row.getByRole('button', { name: 'Таймфреймы идей breakout-long' }));
+
+    const warning = await screen.findByRole('status', { name: 'Прогрев акций' });
+    expect(warning).toHaveTextContent('4h: 750 из 1200');
+    expect(warning).toHaveTextContent('узлы с окном глубже 750 свечей на акциях пока молчат');
+    expect(warning).not.toHaveTextContent('1h');
   });
 });

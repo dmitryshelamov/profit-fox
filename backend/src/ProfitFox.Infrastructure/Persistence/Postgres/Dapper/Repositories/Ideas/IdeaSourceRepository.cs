@@ -23,8 +23,13 @@ internal sealed class IdeaSourceRepository(NpgsqlDataSource database) : IIdeaSou
         StrategyRow[] strategies = [.. await grid.ReadAsync<StrategyRow>()];
         LabelRow[] labels = [.. await grid.ReadAsync<LabelRow>()];
         return new IdeaSources(
-            [.. strategies.Select(row => new StrategySource(row.StrategyId, row.Name, row.Version, [.. row.Timeframes.Select(Length)]))],
+            [.. strategies.Select(row => new StrategySource(row.StrategyId, row.Name, row.Version, [.. row.Timeframes.Select(Length)], ExchangeOf(row.Exchange)))],
             [.. labels.Select(row => new LabelSource(row.SignalId, row.Name, row.Version, row.Text, Length(row.Timeframe)))]);
+    }
+
+    private static Domain.ValueObjects.MarketData.Enums.Exchange ExchangeOf(string name)
+    {
+        return Exchanges.TryParse(name, out Domain.ValueObjects.MarketData.Enums.Exchange exchange) ? exchange : throw new InvalidOperationException($"{name} is not an exchange.");
     }
 
     private static TimeSpan Length(string name)
@@ -41,6 +46,8 @@ internal sealed class IdeaSourceRepository(NpgsqlDataSource database) : IIdeaSou
         public int Version { get; init; }
 
         public string[] Timeframes { get; init; } = [];
+
+        public string Exchange { get; init; } = "bybit";
     }
 
     private sealed class LabelRow

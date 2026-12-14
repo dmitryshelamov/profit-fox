@@ -35,7 +35,7 @@ describe('the kind of a pair in «Рынок»', () => {
     expect(last(requests).has('kind')).toBe(false);
     expect(
       Array.from((kindChoice() as HTMLSelectElement).options).map((option) => option.text),
-    ).toEqual(['Вид: все', 'крипта', 'акции']);
+    ).toEqual(['Вид: все', 'крипта', 'акции Bybit', 'акции MOEX']);
 
     await userEvent.selectOptions(kindChoice(), 'crypto');
 
@@ -93,5 +93,29 @@ describe('the kind of a pair in «Рынок»', () => {
     expect(last(requests).has('kind')).toBe(false);
     await userEvent.selectOptions(kindChoice(), 'stock');
     await waitFor(() => expect(last(requests).get('kind')).toBe('stock'));
+  });
+
+  // Change add-moex-shares, task 9.1: scenario «Прежний выбор «акции»».
+  it('reads the kind «акции» kept before as «акции Bybit»', async () => {
+    localStorage.setItem(instrumentKindKey, 'stock');
+    const requests = routes();
+    renderApp('/market');
+    await screen.findByRole('row', { name: 'P831USDT' });
+
+    expect(kindChoice()).toHaveValue('stock');
+    expect((kindChoice() as HTMLSelectElement).selectedOptions[0]!.text).toBe('акции Bybit');
+    expect(last(requests).get('kind')).toBe('stock');
+  });
+
+  // Change add-moex-shares, task 9.1: the shares of MOEX are a kind of their own.
+  it('chooses the shares of MOEX', async () => {
+    const requests = routes();
+    renderApp('/market');
+    await screen.findByRole('row', { name: 'P831USDT' });
+
+    await userEvent.selectOptions(kindChoice(), 'moex');
+
+    await waitFor(() => expect(last(requests).get('kind')).toBe('moex'));
+    expect(localStorage.getItem(instrumentKindKey)).toBe('moex');
   });
 });

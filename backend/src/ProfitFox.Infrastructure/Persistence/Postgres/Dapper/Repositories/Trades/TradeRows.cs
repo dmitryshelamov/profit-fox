@@ -1,4 +1,6 @@
 using ProfitFox.Domain.Entities.Trades;
+using ProfitFox.Domain.Entities.Trades.Enums;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.Services.Trades;
 using ProfitFox.Domain.ValueObjects.MarketData;
 
@@ -8,7 +10,11 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trad
 ///     The rows of <c>trades</c>, <c>trade_orders</c> and <c>trade_fills</c> and their columns: states, sides, reasons and
 ///     kinds as words, the timeframe by its name; the plan of the protection of the profit as in
 ///     <see cref="ProfitPlanColumns" />. Every change writes the end of the trade back, since the owner may move it (change
-///     add-trade-window, design.md, decision 2).
+///     add-trade-window, design.md, decision 2), and its stop with its source, the limit it was counted by and its mark to be
+///     sent, since a new limit of the loss counts the stop anew (change apply-loss-limit-to-open-trades, design.md, decision 2).
+///     A trade by hand keeps the fields of its idea and maybe its end empty (change add-manual-trades, design.md, decision 1).
+///     The base of the limit and the sum of the adds are written back too, and an add keeps its sum and price at the click
+///     (change add-to-trade, design.md, Migration Plan).
 /// </summary>
 internal static class TradeRows
 {
@@ -27,55 +33,81 @@ internal static class TradeRows
         t.created_at AS "CreatedAt", t.opened_at AS "OpenedAt", t.closed_at AS "ClosedAt",
         t.breakeven_trigger AS "BreakevenTrigger", t.profit_levels::text AS "ProfitLevels", t.trailing_trigger AS "TrailingTrigger",
         t.trailing_distance AS "TrailingDistance", t.breakeven_stop AS "BreakevenStop", t.breakeven_at AS "BreakevenAt",
-        t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal"
+        t.trailing_state AS "TrailingState", t.trailing_refusal AS "TrailingRefusal",
+        t.idea_stop AS "IdeaStop", t.loss_limit AS "LossLimit", t.stop_moved AS "StopMoved", t.stop_refusal AS "StopRefusal",
+        t.exchange AS "Exchange", t.instrument_uid AS "InstrumentUid", t.lot AS "Lot", t.currency AS "Currency", t.fee_rate AS "FeeRate",
+        t.idea_after_seconds AS "IdeaAfterSeconds", t.trading_after AS "TradingAfter", t.limit_base AS "LimitBase", t.added_amount AS "AddedAmount"
         """;
 
     public const string OrderColumns =
         """
         trade_id AS "TradeId", number AS "Number", purpose AS "Purpose", reason AS "Reason", quantity AS "Quantity", status AS "Status",
         attempts AS "Attempts", next_attempt_at AS "NextAttemptAt", exchange_order_id AS "ExchangeOrderId", refusal AS "Refusal", created_at AS "CreatedAt",
-        price AS "Price", level AS "Level"
+        price AS "Price", level AS "Level", cancel_requested AS "CancelRequested", request_id AS "RequestId", sent_at AS "SentAt", ended_at AS "EndedAt",
+        amount AS "Amount", click_price AS "ClickPrice", add_settled AS "AddSettled", filled AS "Filled"
         """;
 
     public const string FillColumns =
         """
         exec_id AS "ExecId", trade_id AS "TradeId", side AS "Side", price AS "Price", quantity AS "Quantity", fee AS "Fee", kind AS "Kind",
-        reason AS "Reason", time AS "Time"
+        reason AS "Reason", time AS "Time", fee_state AS "FeeState"
         """;
 
     public const string InsertTrade =
         """
         INSERT INTO trades (id, idea_id, symbol, side, strategy_id, strategy_name, strategy_version, timeframe, idea_moment, idea_until, until, idea_entry,
                             account_id, account_name, amount, leverage, click_price, quantity, stop, stop_source, target, state, reason,
-                            entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance)
+                            entry_wait_seconds, stop_attempts, created_at, breakeven_trigger, profit_levels, trailing_trigger, trailing_distance,
+                            idea_stop, loss_limit, stop_moved, exchange, instrument_uid, lot, currency, fee_rate, idea_after_seconds, trading_after, limit_base, added_amount)
         VALUES (@Id, @IdeaId, @Symbol, @Side, @StrategyId, @Strategy, @Version, @Timeframe, @IdeaMoment, @IdeaUntil, @Until, @IdeaEntry,
                 @AccountId, @AccountName, @Amount, @Leverage, @ClickPrice, @Quantity, @Stop, @StopSource, @Target, @State, @Reason,
-                @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance)
+                @EntryWaitSeconds, @StopAttempts, @CreatedAt, @BreakevenTrigger, @ProfitLevels::jsonb, @TrailingTrigger, @TrailingDistance,
+                @IdeaStop, @LossLimit, @StopMoved, @Exchange, @InstrumentUid, @Lot, @Currency, @FeeRate, @IdeaAfterSeconds, @TradingAfter, @LimitBase, @AddedAmount)
         """;
 
     public const string UpdateTrade =
         """
-        UPDATE trades SET until = @Until, state = @State, reason = @Reason, close_reason = @CloseReason, entered = @Entered, held = @Held, entry_price = @EntryPrice,
+        UPDATE trades SET until = @Until, amount = @Amount, quantity = @Quantity, state = @State, reason = @Reason, close_reason = @CloseReason,
+                          entered = @Entered, held = @Held, entry_price = @EntryPrice,
                           exit_price = @ExitPrice, fees = @Fees, funding = @Funding, result = @Result, stop_failures = @StopFailures,
                           unrealised = @Unrealised, marked_at = @MarkedAt, flat_since = @FlatSince, opened_at = @OpenedAt, closed_at = @ClosedAt,
-                          breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal
+                          breakeven_stop = @BreakevenStop, breakeven_at = @BreakevenAt, trailing_state = @TrailingState, trailing_refusal = @TrailingRefusal,
+                          stop = @Stop, stop_source = @StopSource, loss_limit = @LossLimit, stop_moved = @StopMoved,
+                          idea_stop = @IdeaStop, stop_refusal = @StopRefusal, profit_levels = @ProfitLevels::jsonb,
+                          trailing_trigger = @TrailingTrigger, trailing_distance = @TrailingDistance, trading_after = @TradingAfter,
+                          limit_base = @LimitBase, added_amount = @AddedAmount
         WHERE id = @Id
         """;
 
+    // When the exchange took the order and when it ended are written by the database in the write that changes its state, and
+    // the first ones are never written over (change add-trade-events, design.md, decision 1).
     public const string UpsertOrder =
         """
-        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level)
-        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level)
+        INSERT INTO trade_orders (trade_id, number, purpose, reason, quantity, status, attempts, next_attempt_at, exchange_order_id, refusal, created_at, price, level,
+                                  cancel_requested, request_id, sent_at, ended_at, amount, click_price, add_settled, filled)
+        VALUES (@TradeId, @Number, @Purpose, @Reason, @Quantity, @Status, @Attempts, @NextAttemptAt, @ExchangeOrderId, @Refusal, @CreatedAt, @Price, @Level,
+                @CancelRequested, @RequestId, CASE WHEN @Status = 'sent' THEN now() END, CASE WHEN @Status IN ('filled', 'rejected', 'cancelled') THEN now() END,
+                @Amount, @ClickPrice, @AddSettled, @Filled)
         ON CONFLICT (trade_id, number) DO UPDATE SET reason = EXCLUDED.reason, quantity = EXCLUDED.quantity, status = EXCLUDED.status,
-            attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal
+            attempts = EXCLUDED.attempts, next_attempt_at = EXCLUDED.next_attempt_at, exchange_order_id = EXCLUDED.exchange_order_id, refusal = EXCLUDED.refusal,
+            level = EXCLUDED.level, cancel_requested = EXCLUDED.cancel_requested, price = EXCLUDED.price,
+            request_id = EXCLUDED.request_id, add_settled = EXCLUDED.add_settled, filled = EXCLUDED.filled,
+            sent_at = coalesce(trade_orders.sent_at, CASE WHEN EXCLUDED.status = 'sent' THEN now() END),
+            ended_at = coalesce(trade_orders.ended_at, CASE WHEN EXCLUDED.status IN ('filled', 'rejected', 'cancelled') THEN now() END)
         """;
 
     public const string InsertFill =
         """
-        INSERT INTO trade_fills (exec_id, trade_id, side, price, quantity, fee, kind, reason, time)
-        VALUES (@ExecId, @TradeId, @Side, @Price, @Quantity, @Fee, @Kind, @Reason, @Time)
+        INSERT INTO trade_fills (exec_id, trade_id, side, price, quantity, fee, kind, reason, time, fee_state)
+        VALUES (@ExecId, @TradeId, @Side, @Price, @Quantity, @Fee, @Kind, @Reason, @Time, @FeeState)
         ON CONFLICT (exec_id) DO NOTHING
         """;
+
+    /// <summary>
+    ///     The fee of a fill the broker told after it (change take-moex-idea-trades, design.md, decision 8): the fill keeps
+    ///     its row, its fee and its mark change.
+    /// </summary>
+    public const string UpdateFillFee = "UPDATE trade_fills SET fee = @Fee, fee_state = @FeeState WHERE exec_id = @ExecId";
 
     public static object Insert(Trade trade)
     {
@@ -88,7 +120,7 @@ internal static class TradeRows
             trade.StrategyId,
             trade.Strategy,
             trade.Version,
-            Timeframe = Timeframes.Name(trade.Timeframe),
+            Timeframe = trade.Timeframe is { } timeframe ? Timeframes.Name(timeframe) : null,
             trade.IdeaMoment,
             trade.IdeaUntil,
             trade.Until,
@@ -110,7 +142,19 @@ internal static class TradeRows
             trade.Plan.BreakevenTrigger,
             ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
             trade.Plan.TrailingTrigger,
-            trade.Plan.TrailingDistance
+            trade.Plan.TrailingDistance,
+            trade.IdeaStop,
+            trade.LossLimit,
+            trade.StopMoved,
+            Exchange = Exchanges.Name(trade.Exchange),
+            trade.InstrumentUid,
+            trade.Lot,
+            trade.Currency,
+            trade.FeeRate,
+            IdeaAfterSeconds = trade.IdeaAfter is { } after ? (long?)after.TotalSeconds : null,
+            trade.TradingAfter,
+            trade.LimitBase,
+            trade.AddedAmount
         };
     }
 
@@ -120,6 +164,8 @@ internal static class TradeRows
         {
             trade.Id,
             trade.Until,
+            trade.Amount,
+            trade.Quantity,
             State = TradeNames.Of(trade.State),
             trade.Reason,
             CloseReason = trade.CloseReason is { } reason ? TradeNames.Of(reason) : null,
@@ -139,7 +185,19 @@ internal static class TradeRows
             trade.BreakevenStop,
             trade.BreakevenAt,
             TrailingState = TradeNames.Of(trade.Trailing),
-            trade.TrailingRefusal
+            trade.TrailingRefusal,
+            trade.Stop,
+            StopSource = TradeNames.Of(trade.StopSource),
+            trade.LossLimit,
+            trade.StopMoved,
+            trade.IdeaStop,
+            trade.StopRefusal,
+            ProfitLevels = ProfitPlanColumns.Levels(trade.Plan),
+            trade.Plan.TrailingTrigger,
+            trade.Plan.TrailingDistance,
+            trade.TradingAfter,
+            trade.LimitBase,
+            trade.AddedAmount
         };
     }
 
@@ -159,7 +217,13 @@ internal static class TradeRows
             order.Refusal,
             order.CreatedAt,
             order.Price,
-            order.Level
+            order.Level,
+            order.CancelRequested,
+            order.RequestId,
+            order.Amount,
+            order.ClickPrice,
+            order.AddSettled,
+            order.Filled
         };
     }
 
@@ -175,7 +239,28 @@ internal static class TradeRows
             fill.Fee,
             Kind = TradeNames.Of(fill.Kind),
             Reason = fill.Reason is { } reason ? TradeNames.Of(reason) : null,
-            fill.Time
+            fill.Time,
+            FeeState = FeeName(fill.FeeState)
+        };
+    }
+
+    public static string? FeeName(FillFeeState state)
+    {
+        return state switch
+        {
+            FillFeeState.Estimated => "estimated",
+            FillFeeState.Unconfirmed => "unconfirmed",
+            _ => null
+        };
+    }
+
+    public static FillFeeState FeeState(string? name)
+    {
+        return name switch
+        {
+            "estimated" => FillFeeState.Estimated,
+            "unconfirmed" => FillFeeState.Unconfirmed,
+            _ => FillFeeState.Fact
         };
     }
 
@@ -183,27 +268,28 @@ internal static class TradeRows
     {
         public Guid Id { get; init; }
 
-        public Guid IdeaId { get; init; }
+        // The fields of the idea and the end are null for a trade by hand (change add-manual-trades, design.md, decision 1).
+        public Guid? IdeaId { get; init; }
 
         public string Symbol { get; init; } = "";
 
         public string Side { get; init; } = "";
 
-        public Guid StrategyId { get; init; }
+        public Guid? StrategyId { get; init; }
 
-        public string Strategy { get; init; } = "";
+        public string? Strategy { get; init; }
 
-        public int Version { get; init; }
+        public int? Version { get; init; }
 
-        public string Timeframe { get; init; } = "";
+        public string? Timeframe { get; init; }
 
-        public DateTimeOffset IdeaMoment { get; init; }
+        public DateTimeOffset? IdeaMoment { get; init; }
 
-        public DateTimeOffset IdeaUntil { get; init; }
+        public DateTimeOffset? IdeaUntil { get; init; }
 
-        public DateTimeOffset Until { get; init; }
+        public DateTimeOffset? Until { get; init; }
 
-        public decimal IdeaEntry { get; init; }
+        public decimal? IdeaEntry { get; init; }
 
         public Guid? AccountId { get; init; }
 
@@ -263,6 +349,12 @@ internal static class TradeRows
 
         public double? IdeaResult { get; init; }
 
+        public string? Company { get; init; }
+
+        public bool FeeEstimated { get; init; }
+
+        public bool FeeUnconfirmed { get; init; }
+
         public decimal? BreakevenTrigger { get; init; }
 
         public string? ProfitLevels { get; init; }
@@ -279,6 +371,32 @@ internal static class TradeRows
 
         public string? TrailingRefusal { get; init; }
 
+        public decimal? IdeaStop { get; init; }
+
+        public decimal? LossLimit { get; init; }
+
+        public bool StopMoved { get; init; }
+
+        public string? StopRefusal { get; init; }
+
+        public string Exchange { get; init; } = "bybit";
+
+        public string? InstrumentUid { get; init; }
+
+        public decimal Lot { get; init; } = 1m;
+
+        public string Currency { get; init; } = Trade.Usdt;
+
+        public decimal? FeeRate { get; init; }
+
+        public long? IdeaAfterSeconds { get; init; }
+
+        public TimeSpan? TradingAfter { get; init; }
+
+        public decimal LimitBase { get; init; }
+
+        public decimal AddedAmount { get; init; }
+
         public Trade ToDomain()
         {
             var trade = new Trade
@@ -290,7 +408,7 @@ internal static class TradeRows
                 StrategyId = StrategyId,
                 Strategy = Strategy,
                 Version = Version,
-                Timeframe = Timeframes.TryParse(Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{Timeframe} is not a timeframe."),
+                Timeframe = Timeframe is null ? null : Timeframes.TryParse(Timeframe, out TimeSpan timeframe) ? timeframe : throw new InvalidOperationException($"{Timeframe} is not a timeframe."),
                 IdeaMoment = IdeaMoment,
                 IdeaUntil = IdeaUntil,
                 Until = Until,
@@ -315,7 +433,20 @@ internal static class TradeRows
                 BreakevenStop = BreakevenStop,
                 BreakevenAt = BreakevenAt,
                 Trailing = TradeNames.Trailing(TrailingState),
-                TrailingRefusal = TrailingRefusal
+                TrailingRefusal = TrailingRefusal,
+                IdeaStop = IdeaStop,
+                LossLimit = LossLimit,
+                StopMoved = StopMoved,
+                StopRefusal = StopRefusal,
+                Exchange = Exchanges.TryParse(Exchange, out Exchange exchange) ? exchange : throw new InvalidOperationException($"{Exchange} is not an exchange."),
+                InstrumentUid = InstrumentUid,
+                Lot = Lot,
+                Currency = Currency,
+                FeeRate = FeeRate,
+                IdeaAfter = IdeaAfterSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
+                TradingAfter = TradingAfter,
+                LimitBase = LimitBase,
+                AddedAmount = AddedAmount
             };
             var numbers = new TradeResult(Entered, Held, EntryPrice, ExitPrice, Fees, Funding, Result ?? 0m, false, null);
             return trade.Restore(TradeNames.State(State), Reason, TradeNames.Reason(CloseReason), numbers, Result, OpenedAt, ClosedAt);
@@ -350,9 +481,25 @@ internal static class TradeRows
 
         public int? Level { get; init; }
 
+        public bool CancelRequested { get; init; }
+
+        public Guid? RequestId { get; init; }
+
+        public DateTimeOffset? SentAt { get; init; }
+
+        public DateTimeOffset? EndedAt { get; init; }
+
+        public decimal? Amount { get; init; }
+
+        public decimal? ClickPrice { get; init; }
+
+        public bool AddSettled { get; init; } = true;
+
+        public decimal? Filled { get; init; }
+
         public TradeOrder ToDomain()
         {
-            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level);
+            return new TradeOrder(TradeId, Number, TradeNames.Purpose(Purpose), TradeNames.Reason(Reason), Quantity, TradeNames.Status(Status), Attempts, NextAttemptAt, ExchangeOrderId, Refusal, CreatedAt, Price, Level, CancelRequested, RequestId, SentAt, EndedAt, Amount, ClickPrice, AddSettled, Filled);
         }
     }
 
@@ -376,9 +523,11 @@ internal static class TradeRows
 
         public DateTimeOffset Time { get; init; }
 
+        public string? FeeState { get; init; }
+
         public TradeFill ToDomain()
         {
-            return new TradeFill(ExecId, TradeId, TradeNames.Side(Side), Price, Quantity, Fee, TradeNames.Kind(Kind), TradeNames.Reason(Reason), Time);
+            return new TradeFill(ExecId, TradeId, TradeNames.Side(Side), Price, Quantity, Fee, TradeNames.Kind(Kind), TradeNames.Reason(Reason), Time, TradeRows.FeeState(FeeState));
         }
     }
 }

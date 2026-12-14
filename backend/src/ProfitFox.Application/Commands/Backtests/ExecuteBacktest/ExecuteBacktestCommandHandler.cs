@@ -15,6 +15,7 @@ using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.Services.MarketData;
 using ProfitFox.Domain.ValueObjects.Backtests;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Runs;
 
 namespace ProfitFox.Application.Commands.Backtests.ExecuteBacktest;
@@ -36,7 +37,8 @@ internal sealed class ExecuteBacktestCommandHandler(
     HistoryRepeats repeats,
     IHistoryCacheCounters cache,
     TimeProvider time,
-    ILogger<ExecuteBacktestCommandHandler> logger) : IRequestHandler<ExecuteBacktestCommand, ExecuteBacktestResult>
+    ILogger<ExecuteBacktestCommandHandler> logger,
+    ITradingCalendarProvider? calendars = null) : IRequestHandler<ExecuteBacktestCommand, ExecuteBacktestResult>
 {
     /// <exception cref="OperationCanceledException">The backtest was cancelled or the Worker is shut down; nothing is written.</exception>
     /// <exception cref="LeaseLostException">The Worker lost the lease; nothing is written.</exception>
@@ -64,16 +66,29 @@ internal sealed class ExecuteBacktestCommandHandler(
         using var hash = new HistoryHash();
         var history = new MarketHistory(timed, settings.End, hash, time);
         IReadOnlyList<BacktestPlan> plans = BacktestPlans.Of(backtest.Graph, backtest.Kind, settings, [.. backtest.Sets.Select(set => set.Set)]);
-        IReadOnlyList<Instrument> listed = await instruments.LinearUsdtPerpetuals(cancellationToken);
+        // A run of shares (change add-moex-shares, design.md, decision 10) goes over the set of shares in the trading time of
+        // the calendar taken once at its start, whose days in the bounds of its history are in its hash.
+        bool ofShares = settings.Exchange == Exchange.TInvest;
+        IReadOnlyList<Instrument> listed = ofShares ? await instruments.Shares(cancellationToken) : await instruments.LinearUsdtPerpetuals(cancellationToken);
+        TradingCalendar calendar = ofShares
+            ? await (calendars ?? throw new InvalidOperationException("A run of shares needs the trading calendar.")).Get(Exchange.TInvest, cancellationToken)
+            : TradingCalendar.Always;
+        if (ofShares)
+        {
+            history.AddCalendar(calendar, settings.Start, settings.End);
+        }
+
         Instrument[] pairs = [.. Pairs(listed, settings.Pairs)];
-        IReadOnlyDictionary<TimeSpan, IReadOnlyDictionary<string, IReadOnlyList<HistoryCandle>>>? named = await PairBacktestRun.NamedAsync(history, StrategyGraph.NamedPairs(backtest.Graph), listed, plans, cancellationToken);
+        IReadOnlyDictionary<TimeSpan, IReadOnlyDictionary<string, IReadOnlyList<HistoryCandle>>>? named = await PairBacktestRun.NamedAsync(history, StrategyGraph.NamedPairs(backtest.Graph), listed, plans, cancellationToken, ofShares ? calendar : null);
         SetNumbers[] totals = [.. plans.Select(_ => SetNumbers.Zero)];
         List<(string Pair, SetNumbers Numbers)>[] byPair = [.. plans.Select(_ => new List<(string, SetNumbers)>())];
         request.Progress?.Begin(pairs.Length);
         foreach (Instrument pair in pairs)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IReadOnlyList<PairSetResult> results = await PairBacktestRun.RunAsync(history, pair, backtest.Kind, plans, cancellationToken, named);
+            IReadOnlyList<PairSetResult> results = ofShares
+                ? await PairBacktestRun.RunShareAsync(history, calendar, pair, backtest.Kind, plans, cancellationToken, named)
+                : await PairBacktestRun.RunAsync(history, pair, backtest.Kind, plans, cancellationToken, named);
             for (int index = 0; index < results.Count; index++)
             {
                 totals[index] += results[index].Numbers;

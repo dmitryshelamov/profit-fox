@@ -1,13 +1,15 @@
 using ProfitFox.Domain.ValueObjects.Graph;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Application.Services.Ideas;
 
 /// <summary>
-///     An enabled strategy on one of its timeframes, as the scanner runs it: its latest version, checked and expanded.
+///     An enabled strategy on one of its timeframes, as the scanner runs it: its latest version, checked and expanded, on the
+///     exchange of its inclusion (change add-moex-ideas).
 /// </summary>
-public sealed record StrategyRunSpec(Guid Id, string Name, int Version, TimeSpan Timeframe, TradingStrategy Strategy)
+public sealed record StrategyRunSpec(Guid Id, string Name, int Version, TimeSpan Timeframe, TradingStrategy Strategy, Exchange Exchange = Exchange.Bybit)
 {
-    public string Key => $"s:{Id}:{Version}:{Timeframe.Ticks}";
+    public string Key => Exchange == Exchange.Bybit ? $"s:{Id}:{Version}:{Timeframe.Ticks}" : $"s:{Id}:{Version}:{Timeframe.Ticks}:tinvest";
 }
 
 /// <summary>

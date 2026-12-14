@@ -113,6 +113,9 @@ public sealed class TraderLeaseAndHaltTests
 
         Trade cancelled = (await _trades.FindAsync(waiting.Id, CancellationToken.None))!;
         Assert.That((cancelled.State, cancelled.Reason), Is.EqualTo((TradeState.Cancelled, "стоп-кран")));
+        // Change add-trade-events, task 2.3 (design.md, decision 1): the entry the stop cancelled ends at the moment of the stop.
+        TradeOrder entry = (await _trades.ChangeAsync(waiting.Id, null, _ => false, null, CancellationToken.None))!.Orders.Single();
+        Assert.That((entry.Status, entry.SentAt, entry.EndedAt), Is.EqualTo((TradeOrderStatus.Cancelled, (DateTimeOffset?)null, (DateTimeOffset?)at)));
         Assert.That((await _trades.FindAsync(sent.Id, CancellationToken.None))!.State, Is.EqualTo(TradeState.Pending));
         Assert.That((await _trades.FindAsync(error.Id, CancellationToken.None))!.State, Is.EqualTo(TradeState.Error));
         Assert.That(await _halt.HaltAsync("w-1", 60m, 50m, at.AddMinutes(1), CancellationToken.None), Is.False, "it goes off once");

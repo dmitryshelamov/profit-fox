@@ -1,6 +1,7 @@
 import { idea } from '@/test/ideas';
 
 import {
+  cvdLine,
   type IdeaLine,
   ideaLines,
   ideaMarks,
@@ -142,32 +143,16 @@ describe('the ideas a chart of a pair draws', () => {
     result: 0.0041,
   });
   const longOpen = idea({ id: 'long-1', until: Date.UTC(2026, 10, 22, 17) });
-  const forty = Array.from({ length: 40 }, (_, index) =>
-    index < 3
-      ? idea({ id: `open-${index}`, moment: thirteen - index * hour })
-      : idea({
-          id: `closed-${index}`,
-          side: index % 2 === 0 ? 'short' : 'long',
-          state: 'closed',
-          moment: thirteen - index * hour,
-          exitTime: thirteen - index * hour + 30 * 60_000,
-          exitReason: 'stop',
-          result: -0.02,
-        }),
-  );
 
   // Scenario «Без выбора».
-  it('draws only an arrow of the entry of every idea, without text, exits and lines, when none is chosen', () => {
-    const marks = ideaMarks(forty, '1h', null);
-    expect(marks).toHaveLength(40);
-    expect(marks.every((mark) => mark.kind === 'entry' && mark.text === '')).toBe(true);
-    expect(marks.map((mark) => mark.side)).toEqual(forty.map((item) => item.side));
+  it('draws no marks and no lines when no idea is chosen', () => {
+    expect(ideaMarks(null, '1h')).toEqual([]);
     expect(ideaLines(null, '1h')).toEqual([]);
   });
 
   // Scenarios «Только выбранная» and «Закрытая идея».
   it('draws only the entry and the exit of the chosen closed idea, with their text, and no lines', () => {
-    expect(ideaMarks([...forty, shortClosed], '1h', shortClosed)).toEqual([
+    expect(ideaMarks(shortClosed, '1h')).toEqual([
       {
         id: 'short-1',
         time: Date.UTC(2026, 10, 21, 8),
@@ -188,7 +173,7 @@ describe('the ideas a chart of a pair draws', () => {
 
   // Scenario «Открытая идея».
   it('draws the entry of the chosen open idea and its lines of the entry, the stop and the target to its term', () => {
-    expect(ideaMarks([...forty, longOpen], '1h', longOpen)).toEqual([
+    expect(ideaMarks(longOpen, '1h')).toEqual([
       {
         id: 'long-1',
         time: thirteen,
@@ -214,7 +199,7 @@ describe('the ideas a chart of a pair draws', () => {
   });
 
   // Scenario «Идея другого таймфрейма».
-  it('puts the marks of an idea of 15m on the candle of 1h its moments fall in, chosen or not', () => {
+  it('puts the marks of an idea of 15m on the candle of 1h its moments fall in', () => {
     const squeeze = idea({
       id: 'squeeze',
       timeframe: '15m',
@@ -224,12 +209,32 @@ describe('the ideas a chart of a pair draws', () => {
       exitReason: 'target',
       result: 0.01,
     });
-    expect(ideaMarks([squeeze], '1h', null).map((mark) => mark.time)).toEqual([
-      Date.UTC(2026, 10, 22, 14),
-    ]);
-    expect(ideaMarks([squeeze], '1h', squeeze).map((mark) => mark.time)).toEqual([
+    expect(ideaMarks(squeeze, '1h').map((mark) => mark.time)).toEqual([
       Date.UTC(2026, 10, 22, 14),
       Date.UTC(2026, 10, 22, 15),
     ]);
+  });
+});
+
+// Change redesign-pair-page, task 2.5: spec pair-indicators «CVD».
+describe('the CVD of the candles of a pair', () => {
+  const candle = (index: number, delta: number | null) => ({
+    openTime: thirteen + index * hour,
+    volume: 1_000,
+    buyVolume: delta === null ? null : (1_000 + delta) / 2,
+  });
+
+  it('sums the buys less the sells from the earliest candle loaded', () => {
+    expect(cvdLine([candle(0, 120), candle(1, -50), candle(2, 30)])).toEqual([
+      { time: thirteen / 1000, value: 120 },
+      { time: (thirteen + hour) / 1000, value: 70 },
+      { time: (thirteen + 2 * hour) / 1000, value: 100 },
+    ]);
+  });
+
+  it('keeps the sum on a candle whose buys are unknown', () => {
+    expect(
+      cvdLine([candle(0, 120), candle(1, null), candle(2, 30)]).map((point) => point.value),
+    ).toEqual([120, 120, 150]);
   });
 });

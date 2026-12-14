@@ -71,9 +71,9 @@ internal sealed class TraderBench : IAsyncDisposable
     /// <summary>
     ///     Starts a trading Worker and waits until one holds the lease of the trader.
     /// </summary>
-    public async Task<WorkerHost> Worker(string name = "trader-1", IReadOnlyDictionary<string, string?>? trading = null, bool wait = true)
+    public async Task<WorkerHost> Worker(string name = "trader-1", IReadOnlyDictionary<string, string?>? trading = null, bool wait = true, Action<IServiceCollection>? overrides = null)
     {
-        WorkerHost worker = await WorkerHost.Start(Server, name, runs: false, bybit: Bybit, trading: trading, log: Log);
+        WorkerHost worker = await WorkerHost.Start(Server, name, runs: false, bybit: Bybit, trading: trading, log: Log, overrides: overrides);
         _workers.Add(worker);
         if (wait)
         {

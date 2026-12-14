@@ -32,7 +32,7 @@ const textChoices = [
   'exitReason',
   'state',
 ] as const;
-const flagChoices = ['positive', 'withStop'] as const;
+const flagChoices = ['positive', 'withStop', 'hideHeld'] as const;
 
 /**
  * The choices above a table of ideas as the browser kept them: every known choice of the right type is taken, anything
@@ -83,10 +83,9 @@ export function useLabelChoices(): string[] {
 /**
  * The choices above a table of ideas: part of the symbol, timeframe, side, the kind of the pair (not for the ideas of a
  * pair: change add-instrument-kind-filter), label and «Балл от» (not for the ideas of a pair: change add-idea-score); the
- * open ideas add «только в плюсе»
- * and «только со стопом», the journal the reason of the exit and the period; the ideas of a pair have no search and add
- * the strategy and the state. «Открытые» and «Журнал» choose the strategy by the row of strategies (change
- * add-setup-strategies).
+ * open ideas add «только в плюсе», «только со стопом» and «скрыть пары в сделке» (change hide-held-pairs-in-ideas), the
+ * journal the reason of the exit and the period; the ideas of a pair have no search and add the strategy and the state.
+ * «Открытые» and «Журнал» choose the strategy by the row of strategies (change add-setup-strategies).
  */
 export function IdeaChoiceRow({
   kind,
@@ -185,6 +184,11 @@ export function IdeaChoiceRow({
             label="Только со стопом"
             checked={choices.withStop === true}
             onChange={(withStop) => set({ withStop })}
+          />
+          <Check
+            label="Скрыть пары в сделке"
+            checked={choices.hideHeld === true}
+            onChange={(hideHeld) => set({ hideHeld })}
           />
         </>
       )}

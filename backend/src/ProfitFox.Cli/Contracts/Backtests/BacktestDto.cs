@@ -22,9 +22,10 @@ internal sealed record BacktestDto(
 internal sealed record BacktestStrategyDto(string Name, int Version, string Kind);
 
 /// <summary>
-///     The history of a backtest and its timeframes.
+///     The history of a backtest, its timeframes and the currency of its amounts (change add-moex-shares): USDT for Bybit,
+///     RUB for shares; USDT when a bench before it does not tell one.
 /// </summary>
-internal sealed record BacktestSettingsDto(string Start, string End, IReadOnlyList<string> Timeframes);
+internal sealed record BacktestSettingsDto(string Start, string End, IReadOnlyList<string> Timeframes, string? Currency = null);
 
 /// <summary>
 ///     A set of a backtest with its numbers once it is done.

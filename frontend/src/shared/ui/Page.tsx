@@ -1,9 +1,20 @@
 import type { ReactNode } from 'react';
 
-/** The body of a page under the header: a column 1100 px wide in the middle. */
-export function Page({ children }: { readonly children: ReactNode }) {
+/**
+ * The body of a page under the header: a column 1100 px wide in the middle; a `wide` one 1240 px, for the chart and the
+ * column beside it of the page of a pair (change redesign-pair-page, mockup 34).
+ */
+export function Page({
+  children,
+  wide = false,
+}: {
+  readonly children: ReactNode;
+  readonly wide?: boolean;
+}) {
   return (
-    <main className="mx-auto flex w-full max-w-[1148px] flex-col gap-10 px-6 pt-8 pb-16">
+    <main
+      className={`mx-auto flex w-full ${wide ? 'max-w-[1288px]' : 'max-w-[1148px]'} flex-col gap-10 px-6 pt-8 pb-16`}
+    >
       {children}
     </main>
   );

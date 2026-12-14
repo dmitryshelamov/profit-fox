@@ -1,5 +1,6 @@
 using ProfitFox.Application.Exceptions;
 using ProfitFox.Application.Ports.MarketData;
+using ProfitFox.Application.Services.MarketData;
 using ProfitFox.Domain.Services.MarketData;
 using ProfitFox.Domain.ValueObjects.Execution;
 using ProfitFox.Domain.ValueObjects.MarketData;
@@ -61,6 +62,42 @@ public sealed class MarketHistory
     {
         HistoryRead<HistoryCandle> read = await Candles(instrumentId, interval, from, to, cancellation);
         return (read.Coverage, [.. read.Items.Where(candle => candle.HasTrades).Select(candle => candle.ToClosedCandle(interval))]);
+    }
+
+    /// <summary>
+    ///     The candles of a share of <paramref name="timeframe" /> in the windows of <paramref name="calendar" /> that lie
+    ///     whole in [<paramref name="from" />, <paramref name="to" />) (change add-moex-shares, spec market-history «Свечи акции
+    ///     в истории»): assembled by <see cref="ShareCandles" /> from the candles of the service, which are what is read and
+    ///     hashed. A share has no funding and no open interest: nothing else is read for it.
+    /// </summary>
+    public Task<HistoryRead<HistoryCandle>> CandlesOfShare(
+        string instrumentId,
+        TradingCalendar calendar,
+        TimeSpan timeframe,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken cancellation)
+    {
+        return ShareCandles.Read(calendar, timeframe, from, to, (interval, start, end, token) => Candles(instrumentId, interval, start, end, token), cancellation);
+    }
+
+    /// <summary>
+    ///     The minutes of a share opened in [<paramref name="from" />, <paramref name="to" />), read as those of a pair and
+    ///     kept only in the main session of the days the calendar knows (spec market-history «История акции без фандинга и
+    ///     OI»); the coverage is that of the read within those days.
+    /// </summary>
+    public async Task<HistoryRead<HistoryCandle>> MinutesOfShare(string instrumentId, TradingCalendar calendar, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
+    {
+        return ShareCandles.Minutes(calendar, await Candles(instrumentId, TimeSpan.FromMinutes(1), from, to, cancellation));
+    }
+
+    /// <summary>
+    ///     Adds the days of the calendar of a run of shares in [<paramref name="from" />, <paramref name="to" />) to its hash
+    ///     (spec market-history «Расписание в хэше прочитанного»).
+    /// </summary>
+    public void AddCalendar(TradingCalendar calendar, DateTimeOffset from, DateTimeOffset to)
+    {
+        _hash.Add(calendar, from, to);
     }
 
     /// <summary>

@@ -103,7 +103,8 @@ public sealed class ReviewFixesTests
 
         await _bench.Api.Services.GetRequiredService<ITradeHaltRepository>().HaltAsync("trader-1", 52.10m, 50m, DateTimeOffset.UtcNow, CancellationToken.None);
 
-        Trade closed = await _bench.Until(trade.Id, TradeState.Closed);
+        // The three «Server error» answers go to the close, which tries again after 2, 4 and 8 s: 14 s before it goes.
+        Trade closed = await _bench.Until(trade.Id, TradeState.Closed, TimeSpan.FromSeconds(30));
         Assert.That(closed.CloseReason, Is.EqualTo(TradeCloseReason.Halt));
         Assert.That(_bench.Bybit.PositionOf(TradeBench.MainKey, "SOLUSDT"), Is.Null, "no position is left unled");
     }
@@ -223,6 +224,24 @@ public sealed class ReviewFixesTests
         Assert.That((await _bench.Until(trade.Id, TradeState.Closed)).CloseReason, Is.EqualTo(TradeCloseReason.Halt));
     }
 
+    // 12.9 with a mark seen before the prices went: the mark kept from before does not count the loss at its old price. It
+    // used to: the loss stayed at 0.16 USDT and the stop did not go off.
+    [Test]
+    public async Task Without_prices_a_mark_seen_before_does_not_keep_the_stop_from_going_off()
+    {
+        _bench = await TraderBench.Start(maxDayLoss: 1m);
+        await _bench.Worker(trading: WorkerHost.Trading(control: "00:00:00.3"));
+        Trade trade = await _bench.Opened();
+        _bench.Bybit.Price("SOLUSDT", 237m);
+        await Poll.Until("the mark of 237 is counted", async () => (await _bench.Read(trade.Id)).Unrealised == -0.16m);
+        _bench.Bybit.MarketUnavailable = true;
+        _bench.Bybit.PricesLost(true);
+
+        _bench.Bybit.Price("SOLUSDT", 233m);
+
+        Assert.That((await _bench.Until(trade.Id, TradeState.Closed)).CloseReason, Is.EqualTo(TradeCloseReason.Halt));
+    }
+
     // 12.11 (finding 11): the fills of the stream do not move the cursor; only a read of REST does.
     [Test]
     public async Task The_fills_of_the_stream_do_not_move_the_cursor()
@@ -271,10 +290,10 @@ public sealed class ReviewFixesTests
         Assert.That(_bench.CallsOf("order-create"), Is.Zero);
     }
 
-    // 12.15 (N1): at 10× with a limit of 4.9 % a move of 0.2 % its way is within the drift and past half the way to the
-    // liquidation from the price now.
+    // 12.15 (N1), reversed: the limit of the loss has no upper bound, so at 10× with a limit of 4.9 % a move of 0.2 % its
+    // way — within the drift, past half the way to the liquidation from the price now — still enters.
     [Test]
-    public async Task An_entry_whose_stop_is_no_longer_nearer_than_half_the_way_to_the_liquidation_is_given_up()
+    public async Task An_entry_whose_stop_is_past_half_the_way_to_the_liquidation_still_goes()
     {
         _bench = await TraderBench.Start();
         await _bench.Api.Services.GetRequiredService<ITradeSettingsRepository>().SaveAsync(
@@ -286,7 +305,7 @@ public sealed class ReviewFixesTests
 
         await _bench.Worker();
 
-        Assert.That((await _bench.Until(trade.Id, TradeState.Cancelled)).Reason, Does.Contain("половины пути до ликвидации"));
+        Assert.That(_bench.CallsOf("order-create"), Is.EqualTo(1));
     }
 
     // 12.17 (N3): the last close is filled, and the position is still there with what the trade holds — the rest is closed.

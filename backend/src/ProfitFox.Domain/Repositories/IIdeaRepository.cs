@@ -1,4 +1,5 @@
 using ProfitFox.Domain.Entities.Ideas;
+using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Lists;
 
 namespace ProfitFox.Domain.Repositories;
@@ -14,8 +15,13 @@ public interface IIdeaRepository
     ///     so an idea is written once. That a strategy has one open idea on a pair and timeframe is the rule of the scanner
     ///     (spec strategy-ideas «Одна открытая идея»): an idea whose exit is at the close of a candle does not stop the order
     ///     of that candle.
+    ///     <para>
+    ///         With <paramref name="intake" /> (change add-idea-candidate-shadow, design.md, decision 2) the first insert also
+    ///         writes one event of the pilot in the same transaction, with the score the insert wrote — only while the stored
+    ///         profile of its version has its fingerprint; a repeated insert writes none.
+    ///     </para>
     /// </summary>
-    Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken);
+    Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken, CandidateIntake? intake = null);
 
     /// <summary>
     ///     Writes what changed in the idea: its entry, its result now, how far it is counted, and its state with the exit and

@@ -127,12 +127,18 @@ public sealed class WindowMemoryTests
         Assert.That(NodeGraphs.Numbers(wired, candles), Is.EqualTo(NodeGraphs.Numbers(written, candles)), "a length from a node gives the same numbers");
     }
 
-    // What a run of the graph stepped over the candles keeps, on average over many runs.
+    // What a run of the graph stepped over the candles keeps, on average over many runs: the least of three measures, since
+    // what other threads of the test process allocate meanwhile (the background work an earlier test left) only adds to one.
     private static long Kept(string json, ClosedCandle[] candles)
+    {
+        return Enumerable.Range(0, 3).Min(_ => KeptOnce(json, candles));
+    }
+
+    private static long KeptOnce(string json, ClosedCandle[] candles)
     {
         const int Runs = 200;
         var runs = new GraphRun[Runs];
-        GC.Collect();
+        Settle();
         long before = GC.GetTotalMemory(forceFullCollection: true);
         for (int index = 0; index < Runs; index++)
         {
@@ -143,9 +149,19 @@ public sealed class WindowMemoryTests
             }
         }
 
+        Settle();
         long after = GC.GetTotalMemory(forceFullCollection: true);
         GC.KeepAlive(runs);
         return (after - before) / Runs;
+    }
+
+    // A blocking compacting collection of every generation after the finalizers ran: the heap the earlier tests left does
+    // not count in either measure.
+    private static void Settle()
+    {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
     }
 
     // The graph of Lengthed with its length of 20 coming from a node: the larger of 20 and 1, which may change.

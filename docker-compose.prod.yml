@@ -50,6 +50,22 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       MarketData__HistoryCache__Path: /var/cache/profit-fox/history
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
+      # The thresholds of «⚡ всплеск» of the ideas of shares (change add-moex-ideas), as the Workers have them.
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
+      Trading__TInvest__Shorts: "false"
     volumes:
       - history-cache:/var/cache/profit-fox/history
     ports:
@@ -82,9 +98,40 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       Worker__Name: firebat-01-1
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
+      # The ideas of shares (change add-moex-ideas, README «Идеи по акциям»): how long the feed of shares may be silent after
+      # the close of a candle of shares before it counts as closed, and the thresholds of «⚡ всплеск» of the shares.
+      Scanner__ShareCloseWait: "00:02:00"
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
+      Trading__TInvest__Shorts: "false"
+      # The pilot of candidates (change use-live-book-in-candidate-pilot, README «Кандидаты»): the virtual shadow selection on
+      # every linear USDT pair of Bybit and every combination, at most 100 virtual attempts a UTC day; public data only, no
+      # orders. On since 2026-12-02 on the owner's word. The Workers of firebat-02 keep it off and give the lease way.
+      Candidates__Enabled: "true"
+      Candidates__Version: "pilot-2026-12-02"
+      Candidates__Symbols__0: "*"
+      Candidates__Combos__0__StrategyId: "*"
+      Candidates__Combos__0__StrategyVersion: "*"
+      Candidates__Combos__0__Timeframe: "*"
+      Candidates__Combos__0__Side: "*"
+      Candidates__MaxAttemptsPerUtcDay: "100"
+      # Every open position keeps its subscription: 50 were taken by the positions of the first 20 minutes (2026-12-02).
+      Candidates__MaxSubscriptions: "120"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
   worker-2:
@@ -100,9 +147,40 @@ services:
       MarketData__GrpcUrl: http://192.168.8.213:5237
       MarketData__RestUrl: http://192.168.8.213:5236/
       Worker__Name: firebat-01-2
+      # The shares of MOEX through T-Invest (change add-moex-shares, README «Акции MOEX»): off by default, the bench works as
+      # before; on, with the same value on the API and every Worker, once the market-data service gives the trading schedule.
+      MarketData__TInvest__Enabled: ${PROFIT_FOX_TINVEST_ENABLED:-false}
+      Costs__TInvest__Fee: "0.0005"
+      Costs__TInvest__Slippage: "0.0005"
+      Costs__TInvest__ShortNightFee: "0.0007"
       Worker__TakeRuns: "false"
       Scanner__WarmupCandles: "1200"
+      # The ideas of shares (change add-moex-ideas, README «Идеи по акциям»): how long the feed of shares may be silent after
+      # the close of a candle of shares before it counts as closed, and the thresholds of «⚡ всплеск» of the shares.
+      Scanner__ShareCloseWait: "00:02:00"
+      Ideas__TInvest__Burst__5m: "20"
+      Ideas__TInvest__Burst__15m: "8"
+      Ideas__TInvest__Burst__1h: "4"
+      Ideas__TInvest__Burst__4h: "3"
       Trading__Enabled: "true"
+      # The trades on the shares through T-Invest (change take-moex-idea-trades, design.md, decision 17): both off; the owner
+      # turns the trades on, and later the shorts, here on the API and the trading Workers, not from the site. On since
+      # 2026-12-01 on the owner's word; the shorts stay off.
+      Trading__TInvest__Enabled: "true"
+      Trading__TInvest__Shorts: "false"
+      # The pilot of candidates (change use-live-book-in-candidate-pilot, README «Кандидаты»): the virtual shadow selection on
+      # every linear USDT pair of Bybit and every combination, at most 100 virtual attempts a UTC day; public data only, no
+      # orders. On since 2026-12-02 on the owner's word. The Workers of firebat-02 keep it off and give the lease way.
+      Candidates__Enabled: "true"
+      Candidates__Version: "pilot-2026-12-02"
+      Candidates__Symbols__0: "*"
+      Candidates__Combos__0__StrategyId: "*"
+      Candidates__Combos__0__StrategyVersion: "*"
+      Candidates__Combos__0__Timeframe: "*"
+      Candidates__Combos__0__Side: "*"
+      Candidates__MaxAttemptsPerUtcDay: "100"
+      # Every open position keeps its subscription: 50 were taken by the positions of the first 20 minutes (2026-12-02).
+      Candidates__MaxSubscriptions: "120"
       ExchangeAccounts__MasterKey: ${PROFIT_FOX_MASTER_KEY:?}
 
 volumes:

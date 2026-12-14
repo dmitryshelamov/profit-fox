@@ -25,6 +25,13 @@ internal static class BybitRegistrar
         services.AddHttpClient<IExchangeTrading, BybitTradingClient>((http, provider) =>
             new BybitTradingClient(http, settings, provider.GetService<ILogger<BybitTradingClient>>()));
         services.AddSingleton<IExchangeStream>(provider => new BybitAccountStream(settings, provider.GetService<ILogger<BybitAccountStream>>()));
-        services.AddSingleton<IExchangePriceStream>(provider => new BybitPriceStream(settings, provider.GetService<ILogger<BybitPriceStream>>()));
+        // The public socket of the process: the prices of the trades and the live book and trades of the pairs of the pilot of
+        // candidates (change use-live-book-in-candidate-pilot), no key.
+        services.AddSingleton(_ => new BybitPublicSocket(settings));
+        services.AddSingleton<IExchangePriceStream>(provider => new BybitPriceStream(provider.GetRequiredService<BybitPublicSocket>(), provider.GetService<ILogger<BybitPriceStream>>()));
+        services.AddSingleton<ILivePairFeed>(provider => new BybitLivePairFeed(
+            provider.GetRequiredService<BybitPublicSocket>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<ILogger<BybitLivePairFeed>>()));
     }
 }

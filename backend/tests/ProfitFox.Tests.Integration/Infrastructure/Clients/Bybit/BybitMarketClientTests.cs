@@ -50,7 +50,7 @@ public sealed class BybitMarketClientTests
 
         PairRules? rules = await Client().RulesAsync("SOLUSDT", CancellationToken.None);
 
-        Assert.That(rules, Is.EqualTo(new PairRules("SOLUSDT", 0.1m, 0.1m, 5m, 0.01m, 50m, true)));
+        Assert.That(rules, Is.EqualTo(new PairRules("SOLUSDT", 0.1m, 0.1m, 5m, 0.01m, 50m, true, TimeSpan.FromHours(8))), "fundingInterval 480 minutes");
         Assert.That(_bybit.Requests.Single().Uri.AbsolutePath, Is.EqualTo("/v5/market/instruments-info"));
     }
 

@@ -5,7 +5,7 @@ namespace ProfitFox.Domain.ValueObjects.Trades;
 ///     «Сроки и попытки»): the account and the amount the entry dialog opens with, the leverage, the limits of the amount of
 ///     a trade, of the number of open trades and of the amount in all of them, the limit of the loss of a trade in percent
 ///     and that of the loss of a day in USDT; and the three numbers of time and attempts, which have defaults. A limit not
-///     set is null: until the six limits of <see cref="Services.Trades.TradeSettingsRules.Missing" /> are set, no trade is
+///     set is null: until the six limits of <see cref="Services.Trades.TradeSettingsRules.Missing(TradeSettings)" /> are set, no trade is
 ///     entered; the switch and the plan of the protection of the profit are not among them. <see cref="SavedAt" /> is null until the settings were first saved.
 /// </summary>
 public sealed record TradeSettings
@@ -74,4 +74,10 @@ public sealed record TradeSettings
     public ProfitPlan Profit { get; init; } = ProfitPlan.None;
 
     public DateTimeOffset? SavedAt { get; init; }
+
+    /// <summary>
+    ///     The fee of the broker in percent of the value of an order per side, that the set of T-Invest estimates the fees of
+    ///     the shares by until the broker tells them (change take-moex-idea-trades, design.md, decision 8); null on Bybit.
+    /// </summary>
+    public decimal? FeePercent { get; init; }
 }

@@ -1,10 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using ProfitFox.Domain.Entities.Backtests;
 using ProfitFox.Domain.Services.Graph;
 using ProfitFox.Domain.ValueObjects.Backtests;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+using ProfitFox.Domain.ValueObjects.Trades;
 using ProfitFox.Domain.ValueObjects.Strategies;
 using ProfitFox.Domain.ValueObjects.Strategies.Enums;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Backtests.Contracts;
@@ -33,7 +36,12 @@ internal static class BacktestDbConverter
             Date(settings.End),
             settings.Pairs,
             settings.TakerFee,
-            settings.MakerFee);
+            settings.MakerFee)
+        {
+            Exchange = settings.Exchange == Exchange.TInvest ? Exchanges.Name(settings.Exchange) : null,
+            ShortNightFee = settings.Exchange == Exchange.TInvest ? settings.ShortNightFee : null,
+            Slippage = settings.Exchange == Exchange.TInvest ? settings.Slippage : null
+        };
         return JsonSerializer.Serialize(stored, Json);
     }
 
@@ -51,7 +59,11 @@ internal static class BacktestDbConverter
             numbers.Mean,
             numbers.Amount,
             numbers.WinShare,
-            new ExclusionsJson(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period),
+            new ExclusionsJson(numbers.Excluded.Plan, numbers.Excluded.Coverage, numbers.Excluded.Funding, numbers.Excluded.NoTrade, numbers.Excluded.Period)
+            {
+                Session = numbers.Excluded.Session,
+                Short = numbers.Excluded.Short
+            },
             numbers.Skipped,
             numbers.OpenCycles,
             numbers.OpenAmount,
@@ -69,7 +81,11 @@ internal static class BacktestDbConverter
             stored.Mean,
             stored.Amount,
             stored.WinShare,
-            new Exclusions(stored.Excluded.Plan, stored.Excluded.Coverage, stored.Excluded.Funding, stored.Excluded.NoTrade, stored.Excluded.Period),
+            new Exclusions(stored.Excluded.Plan, stored.Excluded.Coverage, stored.Excluded.Funding, stored.Excluded.NoTrade, stored.Excluded.Period)
+            {
+                Session = stored.Excluded.Session,
+                Short = stored.Excluded.Short
+            },
             stored.Skipped,
             stored.OpenCycles,
             stored.OpenAmount,
@@ -137,7 +153,12 @@ internal static class BacktestDbConverter
             ReadDate(stored.End),
             stored.Pairs,
             stored.TakerFee,
-            stored.MakerFee);
+            stored.MakerFee)
+        {
+            Exchange = Exchanges.TryParse(stored.Exchange, out Exchange exchange) ? exchange : Exchange.Bybit,
+            ShortNightFee = stored.ShortNightFee ?? 0,
+            Slippage = stored.Slippage ?? TradeCosts.Default.Slippage
+        };
     }
 
     private static string Date(DateTimeOffset moment)
@@ -157,7 +178,19 @@ internal static class BacktestDbConverter
         string End,
         IReadOnlyList<string>? Pairs,
         double TakerFee,
-        double MakerFee);
+        double MakerFee)
+    {
+        // The exchange of a run of shares and its costs (change add-moex-shares): not written for a run of pairs, whose
+        // settings stay as they were; a run saved before is of Bybit.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Exchange { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? ShortNightFee { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? Slippage { get; init; }
+    }
 
     private sealed record ParameterJson(string Name, IReadOnlyList<string> Values);
 
@@ -176,7 +209,16 @@ internal static class BacktestDbConverter
         double OpenAmount,
         DifferenceJson? Difference);
 
-    private sealed record ExclusionsJson(int Plan, int Coverage, int Funding, int NoTrade, int Period);
+    // The refusals of a share (change add-moex-shares) are not written for a run without them, so the JSON of a run of pairs is
+    // the one it was; a run saved before reads none.
+    private sealed record ExclusionsJson(int Plan, int Coverage, int Funding, int NoTrade, int Period)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Session { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int Short { get; init; }
+    }
 
     private sealed record DifferenceJson(double Mean, int Weeks, double? T);
 }

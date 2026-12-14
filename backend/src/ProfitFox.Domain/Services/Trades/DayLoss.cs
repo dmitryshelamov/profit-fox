@@ -1,3 +1,6 @@
+using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
+
 namespace ProfitFox.Domain.Services.Trades;
 
 /// <summary>
@@ -17,6 +20,32 @@ public sealed record DayLoss(DateTimeOffset From, decimal Sum)
     {
         var day = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
         return liftedAt is { } lifted && lifted > day ? lifted : day;
+    }
+
+    /// <summary>
+    ///     The start of the day of an exchange (change take-moex-idea-trades, design.md, decision 9): the day of UTC on Bybit,
+    ///     the day of Moscow — the trading day of the exchange — for the shares; a later lift of the ban starts it.
+    /// </summary>
+    public static DateTimeOffset Start(DateTimeOffset now, DateTimeOffset? liftedAt, Exchange exchange)
+    {
+        if (exchange == Exchange.Bybit)
+        {
+            return Start(now, liftedAt);
+        }
+
+        DateTimeOffset moscow = now.ToOffset(TradingCalendar.Moscow);
+        DateTimeOffset day = new DateTimeOffset(moscow.Date, TradingCalendar.Moscow).ToUniversalTime();
+        return liftedAt is { } lifted && lifted > day ? lifted : day;
+    }
+
+    /// <summary>
+    ///     The loss of the day of an exchange by its own day.
+    /// </summary>
+    public static DayLoss Count(IEnumerable<(DateTimeOffset ClosedAt, decimal Result)> closed, IEnumerable<decimal> open, DateTimeOffset now, DateTimeOffset? liftedAt, Exchange exchange)
+    {
+        DateTimeOffset from = Start(now, liftedAt, exchange);
+        decimal sum = closed.Where(trade => trade.ClosedAt >= from).Sum(trade => trade.Result) + open.Sum();
+        return new DayLoss(from, sum);
     }
 
     /// <param name="closed">The trades closed with an outcome: when and with what.</param>

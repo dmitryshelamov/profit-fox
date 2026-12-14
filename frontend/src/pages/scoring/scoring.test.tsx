@@ -353,6 +353,29 @@ describe('the outcomes by score on «Скоринг»', () => {
     expect(screen.getByText('52 идей')).toBeInTheDocument();
   });
 
+  // Change add-moex-ideas, task 7.3: spec idea-score «Две валюты в одном балле».
+  it('shows both sums of a group of scores, each with its currency, and one when only one exists', async () => {
+    routes({
+      'GET /api/ideas/scores': () =>
+        json({
+          rows: [
+            { from: 2, to: 2.5, ideas: 2, wins: 0.5, mean: 0.002, sum: 6, sumRub: -40 },
+            { from: 0.5, to: 1, ideas: 3, wins: 0.5, mean: 0.002, sum: null, sumRub: 120 },
+            { from: -1, to: -0.5, ideas: 4, wins: 0.5, mean: 0.002, sum: 1.5 },
+          ],
+          filterGone: false,
+        }),
+    });
+    renderApp('/scoring');
+
+    const table = within(await screen.findByRole('table', { name: 'Итоги по баллу' }));
+    const sumOf = (name: string) =>
+      within(table.getByRole('row', { name })).getAllByRole('cell').at(-1)?.textContent;
+    expect(sumOf('Балл от +2 до +2.5')).toBe('+6.00 USDT-40 ₽');
+    expect(sumOf('Балл от +0.5 до +1')).toBe('+120 ₽');
+    expect(sumOf('Балл от -1 до -0.5')).toBe('+1.50');
+  });
+
   // Scenario «Малая выборка».
   it('marks a group of scores with fewer than 30 ideas as a small sample', async () => {
     routes({

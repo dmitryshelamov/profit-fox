@@ -6,6 +6,7 @@ using ProfitFox.Application.Ports.Security;
 using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Application.Commands.Trades.ResolveTrade;
@@ -23,6 +24,7 @@ internal sealed class ResolveTradeCommandHandler(
     ITradeRepository trades,
     IExchangeAccountRepository accounts,
     IExchangeTrading trading,
+    IShareBroker broker,
     ISecretProtector protector,
     TimeProvider time) : IRequestHandler<ResolveTradeCommand, Trade>
 {
@@ -39,12 +41,13 @@ internal sealed class ResolveTradeCommandHandler(
         }
 
         string? skipped = null;
-        if (trade.AccountId is { } accountId && await accounts.FindAsync(accountId, cancellationToken) is { } account
+        // A trade of an account of another exchange has no position on Bybit to ask about (change add-tinvest-accounts).
+        if (trade.AccountId is { } accountId && await accounts.FindAsync(accountId, cancellationToken) is { Exchange: Exchange.Bybit } account
                                              && await accounts.SecretAsync(accountId, cancellationToken) is { } secret)
         {
             try
             {
-                var credentials = new ExchangeCredentials(account.ApiKey, protector.Reveal(account.Id, secret));
+                var credentials = new ExchangeCredentials(account.BybitKey, protector.Reveal(account.Id, secret));
                 IReadOnlyList<ExchangePosition> positions = await trading.PositionsAsync(credentials, trade.Symbol, cancellationToken);
                 if (positions.Any(position => position.Size > 0))
                 {
@@ -58,6 +61,30 @@ internal sealed class ResolveTradeCommandHandler(
             catch (SecretUnreadableException exception)
             {
                 skipped = request.Unchecked ? "секрет аккаунта не читается" : throw new TradeUncheckedException("Позицию не проверить: секрет аккаунта не читается. Если позиция на Bybit закрыта, подтвердите это.", exception);
+            }
+        }
+
+        // A trade on a share is resolved as one of Bybit (change take-moex-idea-trades, spec idea-trades «Ошибка сделки по
+        // акции»): not while the shares of the trade are on the account at the broker.
+        if (trade.OnShare && trade.AccountId is { } shareAccount && await accounts.FindAsync(shareAccount, cancellationToken) is { Exchange: Exchange.TInvest, BrokerAccount: { } number } holder
+                                                                 && await accounts.SecretAsync(shareAccount, cancellationToken) is { } token)
+        {
+            try
+            {
+                var credentials = ExchangeCredentials.TInvest(protector.Reveal(holder.Id, token), number);
+                IReadOnlyList<ExchangePosition> positions = await broker.PositionsAsync(credentials, cancellationToken);
+                if (positions.Any(position => position.Symbol == trade.InstrumentUid && position.Size > 0))
+                {
+                    throw new TradeConflictException("Сначала закройте позицию у брокера.");
+                }
+            }
+            catch (ExchangeKeyRejectedException exception)
+            {
+                skipped = request.Unchecked ? "Т-Инвест не принимает токен аккаунта" : throw new TradeUncheckedException($"Позицию не проверить: Т-Инвест не принимает токен аккаунта ({exception.Message}). Если позиция у брокера закрыта, подтвердите это.", exception);
+            }
+            catch (SecretUnreadableException exception)
+            {
+                skipped = request.Unchecked ? "токен аккаунта не читается" : throw new TradeUncheckedException("Позицию не проверить: токен аккаунта не читается. Если позиция у брокера закрыта, подтвердите это.", exception);
             }
         }
 

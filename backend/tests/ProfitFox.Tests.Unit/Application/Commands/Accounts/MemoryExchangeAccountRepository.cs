@@ -5,8 +5,8 @@ using ProfitFox.Domain.ValueObjects.Accounts;
 namespace ProfitFox.Tests.Unit.Application.Commands.Accounts;
 
 /// <summary>
-///     The accounts in memory, with the unique name without regard to case and the unique UID of the table, and the encrypted
-///     secret of each.
+///     The accounts in memory, with the unique name without regard to case, the unique UID and the unique account at the broker
+///     of the table, and the encrypted secret of each.
 /// </summary>
 public sealed class MemoryExchangeAccountRepository : IExchangeAccountRepository
 {
@@ -26,7 +26,9 @@ public sealed class MemoryExchangeAccountRepository : IExchangeAccountRepository
 
     public Task<bool> AddAsync(ExchangeAccount account, ProtectedSecret secret, CancellationToken cancellationToken)
     {
-        if (_rows.Any(row => Same(row.Account.Name, account.Name) || row.Account.Uid == account.Uid))
+        if (_rows.Any(row => Same(row.Account.Name, account.Name)
+                             || (account.Uid is not null && row.Account.Uid == account.Uid)
+                             || (account.BrokerAccount is not null && row.Account.BrokerAccount == account.BrokerAccount)))
         {
             return Task.FromResult(false);
         }
@@ -63,6 +65,19 @@ public sealed class MemoryExchangeAccountRepository : IExchangeAccountRepository
 
         Writes++;
         _rows[index] = (_rows[index].Account with { MarginMode = marginMode }, _rows[index].Secret);
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> SetTariffAsync(Guid id, string? tariff, CancellationToken cancellationToken)
+    {
+        int index = _rows.FindIndex(row => row.Account.Id == id);
+        if (index < 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        Writes++;
+        _rows[index] = (_rows[index].Account with { Tariff = tariff }, _rows[index].Secret);
         return Task.FromResult(true);
     }
 

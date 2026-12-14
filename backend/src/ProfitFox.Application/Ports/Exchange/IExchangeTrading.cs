@@ -71,4 +71,10 @@ public interface IExchangeTrading
     ///     the stop and the target of the position stay as they are.
     /// </summary>
     Task<ExchangeAnswer> SetTrailingAsync(ExchangeCredentials credentials, string symbol, decimal distance, decimal activePrice, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     Takes the trailing stop of the position of the pair away (change edit-trade-stop-and-plan, design.md, decision 8):
+    ///     the distance 0; the stop and the target of the position stay.
+    /// </summary>
+    Task<ExchangeAnswer> ClearTrailingAsync(ExchangeCredentials credentials, string symbol, CancellationToken cancellationToken);
 }

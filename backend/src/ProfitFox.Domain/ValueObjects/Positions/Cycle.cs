@@ -33,21 +33,29 @@ public sealed record Cycle(TradeStatus Status, TradePlan? Plan, DateTimeOffset? 
     ///     of an order. The cycle is counted by <see cref="CycleRun" /> (change add-position-node, design.md, decision 5);
     ///     without <paramref name="withOutcome" /> it is walked only to its end: its result is not computed.
     /// </summary>
-    public static Cycle Open(MinutePath path, StrategyStep step, EntrySide side, TradeCosts costs, bool withOutcome = true)
+    public static Cycle Open(MinutePath path, StrategyStep step, EntrySide side, TradeCosts costs, bool withOutcome = true, TradeVenue? venue = null)
     {
         if (EntryPlan.Of(step, side) is not { } plan)
         {
             return new Cycle(TradeStatus.Plan, Plan: null, ExitTime: null, withOutcome ? CycleOutcome.Excluded(TradeStatus.Plan, side) : null);
         }
 
+        // Change add-moex-shares, design.md, decision 5: an order of a share on a candle of the end of trading, or a short
+        // the share does not allow, becomes no trade.
+        TradeVenue where = venue ?? TradeVenue.Bybit;
+        if (where.Refusal(step.Moment, side) is { } refusal)
+        {
+            return new Cycle(refusal, plan, ExitTime: null, withOutcome ? CycleOutcome.Excluded(refusal, side) : null);
+        }
+
         if (withOutcome)
         {
             // A step that gives a plan has a size above zero.
-            CycleOutcome result = CycleRun.Simulate(path, step.Moment, plan, costs, (double)step.Size!.Value, step.Node);
+            CycleOutcome result = CycleRun.Simulate(path, step.Moment, plan, costs, (double)step.Size!.Value, step.Node, where.Calendar);
             return new Cycle(result.Status, plan, result.Status == TradeStatus.Ok ? result.Fills[^1].Moment : null, result);
         }
 
-        TradeExit exit = CycleRun.Exit(path, step.Moment, plan, costs);
+        TradeExit exit = CycleRun.Exit(path, step.Moment, plan, costs, where.Calendar);
         return new Cycle(exit.Status, plan, exit.Time, Result: null);
     }
 }

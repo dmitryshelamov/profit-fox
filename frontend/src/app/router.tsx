@@ -156,8 +156,13 @@ const setRoute = createRoute({
 const ideasRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/ideas',
-  validateSearch: (search: Record<string, unknown>): { tab?: 'journal'; page?: number } => ({
-    ...(search.tab === 'journal' ? { tab: 'journal' as const } : {}),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    tab?: 'journal' | 'candidates';
+    page?: number;
+  } => ({
+    ...(search.tab === 'journal' || search.tab === 'candidates' ? { tab: search.tab } : {}),
     ...pageSearch(search),
   }),
   component: function IdeasRoute() {
@@ -170,7 +175,7 @@ const ideasRoute = createRoute({
         onPlace={(next, number) =>
           void navigate({
             search: {
-              ...(next === 'journal' ? { tab: 'journal' as const } : {}),
+              ...(next === 'journal' || next === 'candidates' ? { tab: next } : {}),
               ...(number > 1 ? { page: number } : {}),
             },
           })
@@ -180,17 +185,33 @@ const ideasRoute = createRoute({
   },
 });
 
-/** «Рынок»: the page of the list stands in the address (spec bench-ui «Страницы списка»). */
+/**
+ * «Рынок»: the page of the list stands in the address (spec bench-ui «Страницы списка»), and so does the tab — «Пары»
+ * without a parameter, `?tab=settings` for «Настройки» (change add-pump-events, design.md, decision 11).
+ */
 const marketRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/market',
-  validateSearch: pageSearch,
+  validateSearch: (search: Record<string, unknown>): { tab?: 'settings'; page?: number } => ({
+    ...(search.tab === 'settings' ? { tab: 'settings' as const } : {}),
+    ...pageSearch(search),
+  }),
   component: function MarketRoute() {
-    const { page } = marketRoute.useSearch();
+    const { tab, page } = marketRoute.useSearch();
     const navigate = marketRoute.useNavigate();
     return (
       <MarketPage
+        tab={tab ?? 'pairs'}
         page={page ?? 1}
+        // A visit to «Настройки» keeps the page of the table (review of add-pump-events, task 9.3).
+        onTab={(next) =>
+          void navigate({
+            search: {
+              ...(next === 'settings' ? { tab: next } : {}),
+              ...(page !== undefined && page > 1 ? { page } : {}),
+            },
+          })
+        }
         onPage={(next) => void navigate({ search: next > 1 ? { page: next } : {} })}
       />
     );
@@ -212,7 +233,13 @@ const pairRoute = createRoute({
         timeframe={search.timeframe ?? '1h'}
         idea={search.idea}
         page={search.page}
-        onSearch={(change) => void navigate({ search: (old) => clean({ ...old, ...change }) })}
+        tab={search.tab}
+        onSearch={(change, options) =>
+          void navigate({
+            search: (old) => clean({ ...old, ...change }),
+            replace: options?.replace ?? false,
+          })
+        }
       />
     );
   },
@@ -276,11 +303,27 @@ const tradesRoute = createRoute({
   },
 });
 
-/** «Риск», under the header: the state of the risk module and all its parameters. */
+/**
+ * «Риск», under the header: the state of the risk module and all its parameters, a tab for each exchange; `?exchange=tinvest`
+ * opens the tab of T-Invest (change take-moex-idea-trades, design.md, decision 12).
+ */
 const riskRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/risk',
-  component: RiskPage,
+  validateSearch: (search: Record<string, unknown>): { exchange?: 'tinvest' } =>
+    search.exchange === 'tinvest' ? { exchange: 'tinvest' as const } : {},
+  component: function RiskRoute() {
+    const { exchange } = riskRoute.useSearch();
+    const navigate = riskRoute.useNavigate();
+    return (
+      <RiskPage
+        exchange={exchange ?? 'bybit'}
+        onExchange={(next) =>
+          void navigate({ search: next === 'tinvest' ? { exchange: 'tinvest' as const } : {} })
+        }
+      />
+    );
+  },
 });
 
 const routeTree = rootRoute.addChildren([

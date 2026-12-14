@@ -3,10 +3,12 @@ using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Entities.Ideas.Enums;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Candidates;
 using ProfitFox.Domain.ValueObjects.Ideas;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Market;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 
 namespace ProfitFox.Tests.Unit.Application.Services.Ideas;
 
@@ -25,7 +27,12 @@ public sealed class MemoryIdeaRepository : IIdeaRepository
     /// </summary>
     public int FailingAdds { get; set; }
 
-    public Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken)
+    /// <summary>
+    ///     The events of the pilot of candidates written with the first insert of their ideas (change add-idea-candidate-shadow).
+    /// </summary>
+    public List<(Idea Idea, CandidateIntake Intake)> Intakes { get; } = [];
+
+    public Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken, CandidateIntake? intake = null)
     {
         if (FailingAdds > 0)
         {
@@ -39,6 +46,11 @@ public sealed class MemoryIdeaRepository : IIdeaRepository
         }
 
         Ideas.Add(idea);
+        if (intake is not null)
+        {
+            Intakes.Add((idea, intake));
+        }
+
         return Task.FromResult(true);
     }
 
@@ -132,7 +144,7 @@ public sealed class MemoryMarketPairRepository : IMarketPairRepository
         throw new NotSupportedException("The list of the market is that of the database.");
     }
 
-    public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken)
+    public Task<MarketPairRow?> FindAsync(string symbol, CancellationToken cancellationToken, DateTimeOffset? pumpSince = null)
     {
         return Task.FromResult(Pairs.FirstOrDefault(pair => pair.Symbol == symbol) is { } pair ? new MarketPairRow(pair, []) : null);
     }
@@ -144,20 +156,74 @@ public sealed class MemoryMarketPairRepository : IMarketPairRepository
 }
 
 /// <summary>
+///     The events of the pump in memory (change add-pump-events, task 3.1): a pair and moment once; a write fails while
+///     <see cref="Failing" />.
+/// </summary>
+public sealed class MemoryPumpEventRepository : IPumpEventRepository
+{
+    public List<PumpEvent> Events { get; } = [];
+
+    public bool Failing { get; set; }
+
+    public Task AddAsync(IReadOnlyCollection<PumpEvent> events, CancellationToken cancellationToken)
+    {
+        if (Failing)
+        {
+            throw new InvalidOperationException("the database is down");
+        }
+
+        Events.AddRange(events.Where(pump => !Events.Any(held => held.Symbol == pump.Symbol && held.Moment == pump.Moment)));
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<PumpEvent>> LatestAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PumpEvent>>([.. Events.GroupBy(pump => pump.Symbol).Select(pair => pair.MaxBy(pump => pump.Moment)!)]);
+    }
+
+    public Task<IReadOnlyList<PumpEvent>> ListAsync(string symbol, int limit, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyList<PumpEvent>>([.. Events.Where(pump => pump.Symbol == symbol).OrderByDescending(pump => pump.Moment).Take(limit)]);
+    }
+}
+
+/// <summary>
+///     The settings of the pump in memory (change add-pump-events, task 3.1): <see cref="Current" /> is what the database
+///     holds; a read fails while <see cref="Failing" />.
+/// </summary>
+public sealed class MemoryPumpSettingsRepository : IPumpSettingsRepository
+{
+    public PumpSettings Current { get; set; } = PumpSettings.Default;
+
+    public bool Failing { get; set; }
+
+    public Task<PumpSettings> GetAsync(CancellationToken cancellationToken)
+    {
+        return Failing ? throw new InvalidOperationException("the database is down") : Task.FromResult(Current);
+    }
+
+    public Task SaveAsync(PumpSettings settings, CancellationToken cancellationToken)
+    {
+        Current = settings;
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>
 ///     Whether strategies give ideas, in memory.
 /// </summary>
 public sealed class MemoryStrategyIdeasRepository : IStrategyIdeasRepository
 {
-    private readonly Dictionary<Guid, StrategyIdeas> _ideas = [];
+    private readonly Dictionary<(Guid, Exchange), StrategyIdeas> _ideas = [];
 
-    public Task<StrategyIdeas?> FindAsync(Guid strategyId, CancellationToken cancellationToken)
+    public Task<StrategyIdeas?> FindAsync(Guid strategyId, CancellationToken cancellationToken, Exchange exchange = Exchange.Bybit)
     {
-        return Task.FromResult(_ideas.GetValueOrDefault(strategyId));
+        return Task.FromResult(_ideas.GetValueOrDefault((strategyId, exchange)));
     }
 
     public Task SetAsync(StrategyIdeas ideas, CancellationToken cancellationToken)
     {
-        _ideas[ideas.StrategyId] = ideas;
+        _ideas[(ideas.StrategyId, ideas.Exchange)] = ideas;
         return Task.CompletedTask;
     }
 
@@ -168,7 +234,10 @@ public sealed class MemoryStrategyIdeasRepository : IStrategyIdeasRepository
 
     public void Remove(Guid strategyId)
     {
-        _ideas.Remove(strategyId);
+        foreach ((Guid, Exchange) key in _ideas.Keys.Where(key => key.Item1 == strategyId).ToList())
+        {
+            _ideas.Remove(key);
+        }
     }
 }
 
@@ -242,11 +311,68 @@ public sealed class FakeRecentHistory : IRecentHistory
 
     public List<string> Asked { get; } = [];
 
+    /// <summary>
+    ///     While set, a read of the candles of a share waits for it (third round of add-moex-shares, finding N5): a test sees
+    ///     how many reads go at once.
+    /// </summary>
+    public TaskCompletionSource? ShareHold { get; set; }
+
+    private int _shareReads;
+
+    /// <summary>
+    ///     The reads of the candles of shares by id and interval (change add-moex-ideas).
+    /// </summary>
+    public List<(string Id, TimeSpan Interval)> ShareAsked { get; } = [];
+
+    /// <summary>
+    ///     How many candles at the start of the history of a share the service tells missing, by id (change add-moex-ideas): a
+    ///     quiet share has windows without trades that are covered and missing nothing.
+    /// </summary>
+    public Dictionary<string, int> ShareMissing { get; } = [];
+
+    /// <summary>
+    ///     How many reads of the candles of shares go now.
+    /// </summary>
+    public int ShareReads => Volatile.Read(ref _shareReads);
+
+    // A read of a share is told apart in «Asked» and takes the candles closed by the moment by their own close time.
+    async Task<RecentRead<HistoryCandle>> IRecentHistory.ShareCandles(string instrumentId, TradingCalendar calendar, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        Interlocked.Increment(ref _shareReads);
+        try
+        {
+            if (ShareHold is { } hold)
+            {
+                await hold.Task.WaitAsync(cancellation);
+            }
+
+            lock (ShareAsked)
+            {
+                ShareAsked.Add((instrumentId, interval));
+            }
+
+            RecentRead<HistoryCandle> read = await Read($"share-candles {instrumentId}", instrumentId, interval, before, limit);
+
+            // Every window of a share of the fake has a candle unless the test says how many are missing: what the limit lacks
+            // is then history the fake does not reach.
+            return read.Loading ? read : read with { Missing = ShareMissing.TryGetValue(instrumentId, out int missing) ? missing : Math.Max(0, limit - read.Items.Count) };
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _shareReads);
+        }
+    }
+
     Task<RecentRead<HistoryCandle>> IRecentHistory.Candles(string instrumentId, TimeSpan interval, DateTimeOffset before, int limit, CancellationToken cancellation)
+    {
+        return Read($"candles {instrumentId}", instrumentId, interval, before, limit);
+    }
+
+    private Task<RecentRead<HistoryCandle>> Read(string asked, string instrumentId, TimeSpan interval, DateTimeOffset before, int limit)
     {
         lock (Asked)
         {
-            Asked.Add($"candles {instrumentId}");
+            Asked.Add(asked);
         }
 
         if (Loading.Contains(instrumentId))
@@ -272,11 +398,21 @@ public sealed class FakeRecentHistory : IRecentHistory
         }
 
         IReadOnlyList<HistoryCandle> candles = Candles.TryGetValue(instrumentId, out Func<TimeSpan, DateTimeOffset, IReadOnlyList<HistoryCandle>>? of) ? of(interval, before) : [];
-        return Task.FromResult(new RecentRead<HistoryCandle>(false, [.. candles.Where(candle => candle.OpenTime + interval <= before).TakeLast(limit)]));
+        return Task.FromResult(new RecentRead<HistoryCandle>(false, [.. candles.Where(candle => (candle.CloseTime ?? candle.OpenTime + interval) <= before).TakeLast(limit)]));
     }
+
+    /// <summary>
+    ///     The ids whose payments were asked for, in order (change add-moex-ideas: a share has none to ask for).
+    /// </summary>
+    public List<string> FundingAsked { get; } = [];
 
     public Task<RecentRead<HistoryPayment>> Funding(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation)
     {
+        lock (FundingAsked)
+        {
+            FundingAsked.Add(instrumentId);
+        }
+
         IReadOnlyList<HistoryPayment> payments = Payments.TryGetValue(instrumentId, out List<HistoryPayment>? found) ? found : [];
         return Task.FromResult(new RecentRead<HistoryPayment>(false, [.. payments.Where(payment => payment.Time >= from && payment.Time < to)]));
     }
@@ -287,7 +423,12 @@ public sealed class FakeRecentHistory : IRecentHistory
     }
 
     // The last point of each interval of the window with its own time, as the service gives them (change add-idea-score).
-    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation)
+    public Task<RecentRead<LongShortPoint>> LongShortPoints(string instrumentId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellation, IReadSteps? steps = null)
+    {
+        throw new NotSupportedException("The ideas read no long/short ratio.");
+    }
+
+    public Task<RecentRead<OpenInterestPoint>> OpenInterestPoints(string instrumentId, TimeSpan interval, DateTimeOffset before, int count, CancellationToken cancellation, IReadSteps? steps = null)
     {
         lock (Asked)
         {
@@ -330,10 +471,10 @@ public sealed class MemoryIdeaSourceRepository(
 {
     public async Task<IdeaSources> SourcesAsync(CancellationToken cancellationToken)
     {
-        var on = (await enabled.AllAsync(cancellationToken)).Where(item => item.Enabled && item.Timeframes.Count > 0).ToDictionary(item => item.StrategyId);
+        StrategyIdeas[] on = [.. (await enabled.AllAsync(cancellationToken)).Where(item => item.Enabled && item.Timeframes.Count > 0)];
         var marked = (await labels.AllAsync(cancellationToken)).Where(label => label.Enabled).ToDictionary(label => label.SignalId);
         return new IdeaSources(
-            [.. strategies.Documents.Where(strategy => on.ContainsKey(strategy.Id)).Select(strategy => new StrategySource(strategy.Id, strategy.Name, strategy.Version, on[strategy.Id].Timeframes))],
+            [.. strategies.Documents.SelectMany(strategy => on.Where(item => item.StrategyId == strategy.Id).Select(item => new StrategySource(strategy.Id, strategy.Name, strategy.Version, item.Timeframes, item.Exchange)))],
             [.. signals.Documents.Where(signal => marked.ContainsKey(signal.Id)).Select(signal => new LabelSource(signal.Id, signal.Name, signal.Version, marked[signal.Id].Text, marked[signal.Id].Timeframe))]);
     }
 }

@@ -34,10 +34,13 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="label">The text of a label.</param>
     /// <param name="positive">Only open ideas in the plus now.</param>
     /// <param name="withStop">Only open ideas with a stop.</param>
+    /// <param name="hideHeld">
+    ///     No open idea of a pair in a trade — waiting for its entry, open, closing or in an error — on any account.
+    /// </param>
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet(Name = "ListIdeas")]
@@ -56,6 +59,7 @@ public class IdeasController(ISender sender) : ControllerBase
         [FromQuery] string? label,
         [FromQuery] bool? positive,
         [FromQuery] bool? withStop,
+        [FromQuery] bool? hideHeld,
         [FromQuery] string? exitReason,
         [FromQuery] int? period,
         [FromQuery] Guid? filter,
@@ -63,7 +67,7 @@ public class IdeasController(ISender sender) : ControllerBase
         [FromQuery] string? minScore,
         CancellationToken cancellation)
     {
-        GetIdeasQuery query = Query(state, sort, direction, page, pageSize, search, strategy, timeframe, side, label, positive, withStop, exitReason, period, filter, kind, minScore);
+        GetIdeasQuery query = Query(state, sort, direction, page, pageSize, search, strategy, timeframe, side, label, positive, withStop, exitReason, period, filter, kind, minScore) with { HideHeld = hideHeld == true };
         return await Answer(async () => IdeaResponses.Of(await sender.Send(query, cancellation)));
     }
 
@@ -109,7 +113,7 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("scores", Name = "ScoreIdeas")]
@@ -145,10 +149,13 @@ public class IdeasController(ISender sender) : ControllerBase
     /// <param name="label">The text of a label.</param>
     /// <param name="positive">Only open ideas in the plus now.</param>
     /// <param name="withStop">Only open ideas with a stop.</param>
+    /// <param name="hideHeld">
+    ///     No open idea of a pair in a trade — waiting for its entry, open, closing or in an error — on any account.
+    /// </param>
     /// <param name="exitReason">Closed ideas closed by <c>stop</c>, <c>target</c> or <c>time</c>.</param>
     /// <param name="period">Closed ideas with the exit in the last days.</param>
     /// <param name="filter">A saved filter of «Идеи».</param>
-    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c> or <c>stock</c>; every kind when not given.</param>
+    /// <param name="kind">The kind of the pair of the idea: <c>crypto</c>, <c>stock</c> or <c>moex</c>; every kind when not given.</param>
     /// <param name="minScore">Only ideas with a score of at least this number, with at most two digits after the point.</param>
     /// <param name="cancellation">The request was given up.</param>
     [HttpGet("strategies", Name = "CountIdeasByStrategy")]
@@ -163,6 +170,7 @@ public class IdeasController(ISender sender) : ControllerBase
         [FromQuery] string? label,
         [FromQuery] bool? positive,
         [FromQuery] bool? withStop,
+        [FromQuery] bool? hideHeld,
         [FromQuery] string? exitReason,
         [FromQuery] int? period,
         [FromQuery] Guid? filter,
@@ -171,7 +179,7 @@ public class IdeasController(ISender sender) : ControllerBase
         CancellationToken cancellation)
     {
         _ = strategy;
-        var query = new GetIdeaStrategiesQuery(state, search, timeframe, side, label, positive == true, withStop == true, exitReason, period, filter, kind, minScore);
+        var query = new GetIdeaStrategiesQuery(state, search, timeframe, side, label, positive == true, withStop == true, exitReason, period, filter, kind, minScore, hideHeld == true);
         return await Answer(async () => IdeaResponses.Of(await sender.Send(query, cancellation)));
     }
 

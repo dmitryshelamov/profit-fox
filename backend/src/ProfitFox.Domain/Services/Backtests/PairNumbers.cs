@@ -33,7 +33,11 @@ public static class PairNumbers
                 rows.Count(row => row.Status == TradeStatus.Coverage),
                 rows.Count(row => row.Status == TradeStatus.Funding),
                 rows.Count(row => row.Status == TradeStatus.NoTrade),
-                pastEnd),
+                pastEnd)
+            {
+                Session = rows.Count(row => row.Status == TradeStatus.Session),
+                Short = rows.Count(row => row.Status == TradeStatus.Short)
+            },
             Skipped = skipped,
             Differences = [.. rows.Where(row => row.Usable).Select(row => new WeekDifference(row.Block, row.Event!.Y - row.RandomMean!.Y))]
         };

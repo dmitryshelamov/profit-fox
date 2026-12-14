@@ -1,104 +1,145 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { type IdeaChoices, listPairIdeas } from '@/api/ideas';
+import { listPairIdeas } from '@/api/ideas';
 import {
-  type ChartCandle,
-  type ChartPoint,
   getMarketPair,
-  getPairChart,
-  getPairOpenInterest,
+  getPairIndicators,
+  getPairLiquidations,
+  getPairLongShort,
+  getPairOrderBook,
+  type MarketPair,
+  type PairIndicators,
+  type PairLiquidations as PairLiquidationsAnswer,
+  type PairLongShort,
+  pairPumps,
+  pairPumpsKey,
 } from '@/api/market';
-import { isInstrumentKind, kindWords } from '@/modules/instrument-kind/useInstrumentKind';
-import { IdeaChoiceRow, storedIdeaChoices } from '@/pages/ideas/IdeaChoices';
-import { pairColumns } from '@/pages/ideas/ideaColumns';
-import { lengthOf, timeframes } from '@/preview/preview';
-import { Badge } from '@/shared/ui/Badge';
-import { Button } from '@/shared/ui/Button';
-import { Page, SectionTitle } from '@/shared/ui/Page';
-import { PagedTable } from '@/shared/ui/PagedTable';
-import { Pager } from '@/shared/ui/Pager';
-import { Segmented } from '@/shared/ui/Segmented';
-import { pageSearch, useListSettings } from '@/shared/ui/useListSettings';
-import { useNow } from '@/shared/ui/useNow';
-import { useStoredState } from '@/shared/ui/useStoredState';
+import { readStored, writeStored } from '@/preview/stored';
+import { Page } from '@/shared/ui/Page';
+import { Tabs } from '@/shared/ui/Tabs';
 
-import { amountText, changeText, clockText, priceWords, rateText, signTone } from './format';
+import { addIndicator, removeIndicator, shownOn } from './indicators/catalog';
+import { applyTemplate } from './indicators/catalog';
+import { Catalog } from './indicators/IndicatorCatalog';
+import { entryOf } from './indicators/registry';
+import { useIndicatorSet } from './indicators/useIndicatorSet';
 import { marketRefreshMs } from './MarketPage';
-import { PairChart } from './PairChart';
-import {
-  fundingOnCandles,
-  ideaLines,
-  ideaMarks,
-  interestInUsdt,
-  joinPages,
-  joinPoints,
-  withLive,
-} from './pairSeries';
+import { ChartBlock } from './pair/ChartBlock';
+import { ChartControls } from './pair/ChartControls';
+import { NoData } from './pair/NoData';
+import { OnChartRow } from './pair/OnChartRow';
+import { bookRefreshMs, PairBook } from './pair/PairBook';
+import { PairColumn } from './pair/PairColumn';
+import { PairFunding } from './pair/PairFunding';
+import { PairHeader } from './pair/PairHeader';
+import { PairIdeas, usePairIdeas } from './pair/PairIdeas';
+import { PairLiquidations } from './pair/PairLiquidations';
+import { PairSpot } from './pair/PairSpot';
+import { PairWindows } from './pair/PairWindows';
+import { type PairSearch, type PairTab, pairTabs } from './pair/search';
+import { keptDaysOf, useChartBookMap } from './pair/useChartBookMap';
+import { useChartFundingRate } from './pair/useChartFundingRate';
+import { useChartHistory } from './pair/useChartHistory';
+import { useChartLiquidations } from './pair/useChartLiquidations';
+import { useChartLongShort } from './pair/useChartLongShort';
+import { bookPanelIds, useChartOrderBook } from './pair/useChartOrderBook';
+import { useChartWalls } from './pair/useChartWalls';
+import { hiddenCancelledKey } from './pair/wallSegments';
+import { fundingOnCandles, ideaLines, ideaMarks } from './pairSeries';
 import { useLiveCandle } from './useLiveCandle';
 
-/** The address of the page of a pair: the timeframe of the chart, the chosen idea and the page of its ideas. */
-export interface PairSearch {
-  readonly timeframe?: string;
-  readonly idea?: string;
-  readonly page?: number;
-}
+export { untilPayment } from './pair/PairHeader';
+export { clean, type PairSearch, pairSearch } from './pair/search';
 
-export function pairSearch(search: Record<string, unknown>): PairSearch {
-  return {
-    ...(typeof search.timeframe === 'string' &&
-    (timeframes as readonly string[]).includes(search.timeframe)
-      ? { timeframe: search.timeframe }
-      : {}),
-    ...(typeof search.idea === 'string' && search.idea !== '' ? { idea: search.idea } : {}),
-    ...pageSearch(search),
-  };
-}
-
-/** The address without the parts that are not set, so the first page and no idea leave nothing behind. */
-export function clean(search: PairSearch): PairSearch {
-  return Object.fromEntries(
-    Object.entries(search).filter(
-      ([key, value]) => value !== undefined && !(key === 'page' && value === 1),
-    ),
-  );
-}
-
-/** The time to the next payment as «01:27:55»; a dash when it is not known. */
-export function untilPayment(next: number | null | undefined, now: number): string {
-  if (next === null || next === undefined) {
-    return '—';
-  }
-
-  const left = Math.max(0, Math.floor((next - now) / 1000));
-  const parts = [Math.floor(left / 3600), Math.floor((left % 3600) / 60), left % 60];
-  return parts.map((part) => String(part).padStart(2, '0')).join(':');
-}
+/** How the page changes its address: a new entry of the history, or in place of the one shown. */
+export type OnPairSearch = (change: PairSearch, options?: { readonly replace?: boolean }) => void;
 
 /**
  * The page of a pair (spec market-overview «Страница пары», «График пары», «Живая свеча», «Идеи на графике», «OI и
- * фандинг под графиком», «Идеи пары»): the numbers of the pair, the chart of the timeframe of the address with the live
- * candle, the marks and lines of its ideas, and the table of its ideas. A pair outside the set has no page.
+ * фандинг под графиком», «Идеи пары»; spec pair-page-layout): the numbers of the pair, the chart of the timeframe of the
+ * address with the live candle, the marks and lines of its ideas, and the tabs under it with the table of its ideas and
+ * its windows. A pair outside the set has no page.
  */
 export function PairPage({
   symbol,
   timeframe,
   idea,
   page,
+  tab,
   onSearch,
 }: {
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea?: string;
   readonly page?: number;
-  readonly onSearch: (change: PairSearch) => void;
+  readonly tab?: PairSearch['tab'];
+  readonly onSearch: OnPairSearch;
 }) {
   const pair = useQuery({
     queryKey: ['market-pair', symbol],
     queryFn: () => getMarketPair(symbol),
     refetchInterval: marketRefreshMs,
   });
+  const known = pair.data !== undefined || pair.isError;
+  const share = pair.data?.exchange === 'tinvest';
+  // A share of MOEX has «Идеи» and «Окна» only (design.md, decision 12).
+  const tabs = pairTabs.filter((item) => !share || item.share);
+  // The chosen idea and the tab are apart (spec «Вкладка в адресе»): an address with an idea and no tab opens «Идеи», one
+  // with a tab opens that tab, the idea staying chosen on the chart.
+  const shown: PairTab =
+    tab !== undefined && tabs.some((item) => item.value === tab) ? tab : 'ideas';
+  // The long/short ratio of the pair (change redesign-pair-page, spec pair-long-short): its tile, the row of its windows,
+  // its row of the summary and the note of its panel; renewed with the header. A share has none and asks nothing.
+  const longShort = useQuery({
+    queryKey: ['pair-long-short', symbol],
+    queryFn: () => getPairLongShort(symbol),
+    enabled: pair.data !== undefined && pair.data !== null && !share,
+    refetchInterval: marketRefreshMs,
+  });
+  // A read that failed shows nothing of before (spec pair-page-layout «Сбой одного источника»): TanStack keeps the data of
+  // the last answer, and the tile, the row of the windows and the row of the summary would hold them.
+  const ratio = longShort.isError ? undefined : longShort.data;
+  // The liquidations of the pair (change redesign-pair-page, spec pair-liquidations): its tile, the rows of its windows, its
+  // row of the summary and its tab; renewed with the header, a failure asked again at the next renewal and showing nothing
+  // of before (spec pair-page-layout «Сбой одного источника»). A share has none and asks nothing.
+  const liquidationsRead = useQuery({
+    queryKey: ['pair-liquidations', symbol],
+    queryFn: () => getPairLiquidations(symbol),
+    enabled: pair.data !== undefined && pair.data !== null && !share,
+    refetchInterval: marketRefreshMs,
+  });
+  const liquidations = liquidationsRead.isError ? undefined : liquidationsRead.data;
+  // The key levels, «Индикаторы сейчас» and the place of the open interest (change redesign-pair-page, spec pair-summary):
+  // counted on the server at least every 5 minutes, asked with the header so that a failure is asked again at the next
+  // renewal; a failure shows nothing of before, as the ratio.
+  const indicatorsRead = useQuery({
+    queryKey: ['pair-indicators', symbol],
+    queryFn: () => getPairIndicators(symbol),
+    enabled: pair.data !== undefined && pair.data !== null,
+    refetchInterval: marketRefreshMs,
+  });
+  const indicators = indicatorsRead.isError ? undefined : indicatorsRead.data;
+  // The smallest wall chosen on «Стакан» (change add-pair-order-book, reviews of groups 1–2 and 3–7): kept here, above
+  // the key of the body, so that it holds while the tab is open and the timeframe of the chart changes; it goes back to
+  // the first step when another tab is open — by a click or by the address — and on another pair (design.md).
+  const [stepOf, setStepOf] = useState({ symbol, step: 1 });
+  const chosenStep = stepOf.symbol === symbol && shown === 'book' ? stepOf.step : 1;
+  const setChosenStep = (step: number) => setStepOf({ symbol, step });
+  useEffect(() => {
+    if (shown !== 'book' || stepOf.symbol !== symbol) {
+      setStepOf((old) => (old.step === 1 && old.symbol === symbol ? old : { symbol, step: 1 }));
+    }
+  }, [shown, symbol, stepOf.symbol]);
+  const search = useRef(onSearch);
+  search.current = onSearch;
+  useEffect(() => {
+    if (known && tab !== undefined && shown !== tab) {
+      // A tab the page does not have — that of a pair on a share — leaves the address.
+      search.current({ tab: undefined }, { replace: true });
+    }
+  }, [tab, known, shown]);
 
   if (pair.data === null) {
     return (
@@ -114,11 +155,48 @@ export function PairPage({
     );
   }
 
+  // Until the API says what the symbol is — a pair, a share, none — the page shows that it loads, without the tabs and the
+  // layout of a pair (defect 11 of the stand): a share has other tabs and no columns of a pair.
+  if (pair.data === undefined && !pair.isError) {
+    return (
+      <Page wide>
+        <div className="flex flex-col gap-1">
+          <Link to="/market" className="text-[12px] text-muted hover:text-text">
+            ← Рынок
+          </Link>
+          <h1 className="font-mono text-[22px] font-bold">{symbol}</h1>
+          <p role="status" aria-label="Пара загружается" className="text-muted">
+            Загружается…
+          </p>
+        </div>
+      </Page>
+    );
+  }
+
+  // A share of MOEX (change add-moex-shares): known only once its page answered, so the chart waits for it.
   return (
-    <Page>
-      <PairHeader symbol={symbol} pair={pair.data} problem={pair.error?.message ?? null} />
-      <ChartSection
-        key={`${symbol}:${timeframe}`}
+    <Page wide>
+      <PairHeader
+        symbol={symbol}
+        pair={pair.data}
+        problem={pair.error?.message ?? null}
+        longShort={ratio}
+        liquidations={liquidations}
+        interestPlace={indicators?.interestPlace}
+      />
+      <PairBody
+        key={`${symbol}:${timeframe}:${share ? 'share' : 'pair'}`}
+        known={known}
+        share={share}
+        pair={pair.data ?? undefined}
+        longShort={ratio}
+        liquidations={liquidations}
+        indicatorsNow={indicators}
+        tabs={tabs}
+        tab={shown}
+        tradingOpen={pair.data?.trading?.open !== false}
+        chosenStep={chosenStep}
+        onChosenStep={setChosenStep}
         symbol={symbol}
         timeframe={timeframe}
         idea={idea ?? null}
@@ -129,346 +207,62 @@ export function PairPage({
   );
 }
 
-function PairHeader({
-  symbol,
-  pair,
-  problem,
-}: {
-  readonly symbol: string;
-  readonly pair: Awaited<ReturnType<typeof getMarketPair>> | undefined;
-  readonly problem: string | null;
-}) {
-  const now = useNow();
-  const figure = (title: string, value: string, tone = 'text-text', extra?: string) => (
-    <div className="flex flex-col gap-1">
-      <span className="text-[11px] font-semibold text-muted uppercase">{title}</span>
-      <span className={`font-mono text-[16px] ${tone}`} aria-label={title}>
-        {value}
-        {extra !== undefined && <span className="ml-2 text-[12px]">{extra}</span>}
-      </span>
-    </div>
-  );
-
-  return (
-    <header className="flex flex-wrap items-end justify-between gap-6">
-      <div className="flex flex-col gap-1">
-        <Link to="/market" className="text-[12px] text-muted hover:text-text">
-          ← Рынок
-        </Link>
-        <span className="flex items-center gap-3">
-          <h1 className="font-mono text-[22px] font-bold">{symbol}</h1>
-          {pair && isInstrumentKind(pair.kind) && (
-            // The kind of the pair, a quiet word as the captions of the figures (change add-instrument-kind-filter).
-            <span aria-label="Вид пары" className="text-[12px] text-muted">
-              {kindWords[pair.kind].one}
-            </span>
-          )}
-          <Badge tone="muted">бессрочный · Bybit</Badge>
-        </span>
-      </div>
-      {problem !== null && (
-        <p role="alert" className="text-err">
-          {problem}
-        </p>
-      )}
-      {pair && (
-        <div className="flex flex-wrap items-end gap-10">
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] font-semibold text-muted uppercase">Цена</span>
-            <span className="font-mono text-[16px]" aria-label="Цена">
-              {priceWords(pair.price)}
-              <span className={`ml-2 text-[12px] ${signTone(pair.change24h)}`}>
-                {changeText(pair.change24h)} за 24 ч
-              </span>
-            </span>
-          </div>
-          {figure('Оборот 24 ч', amountText(pair.turnover24h))}
-          {figure('OI', amountText(pair.openInterestUsdt))}
-          {figure('Фандинг', rateText(pair.fundingRate), 'text-warn')}
-          {figure(
-            'До выплаты',
-            untilPayment(pair.nextFunding == null ? null : Number(pair.nextFunding), now),
-          )}
-        </div>
-      )}
-    </header>
-  );
-}
-
 /** The most ideas the chart draws: the newest of its window. */
 const chartIdeasMost = 200;
 
-/** How often the page asks again while the service loads the history of the pair (task 18.20). */
-const historyRetryMs = 5_000;
-
-function ChartSection({
+/**
+ * The chart of the pair with its row of controls, and the table of its ideas: one part, since the chosen idea is drawn
+ * from the ideas of the window of the chart or from the rows of the table.
+ */
+function PairBody({
+  known,
+  share,
+  pair,
+  longShort,
+  liquidations,
+  indicatorsNow,
+  tabs,
+  tab,
+  tradingOpen,
+  chosenStep,
+  onChosenStep: setChosenStep,
   symbol,
   timeframe,
   idea,
   page,
   onSearch,
 }: {
+  /**
+   * Whether the page of the instrument answered: the chart and its open interest wait for it, since a share of MOEX (change
+   * add-moex-shares) has no open interest, no funding and «торги закрыты» out of its session.
+   */
+  readonly known: boolean;
+  readonly share: boolean;
+  readonly pair: MarketPair | undefined;
+  /** The long/short ratio of the pair, until it answers undefined (change redesign-pair-page). */
+  readonly longShort: PairLongShort | undefined;
+  /** The liquidations of the pair, until they answer and after a failure undefined (change redesign-pair-page). */
+  readonly liquidations: PairLiquidationsAnswer | undefined;
+  /** The key levels and the indicators now of the pair, until they answer undefined (change redesign-pair-page). */
+  readonly indicatorsNow: PairIndicators | undefined;
+  /** The tabs of the page and the one open. */
+  readonly tabs: readonly { value: PairTab; label: string }[];
+  readonly tab: PairTab;
+  readonly tradingOpen: boolean;
+  /** The multiplier of the smallest wall chosen on «Стакан», and how it changes (change add-pair-order-book). */
+  readonly chosenStep: number;
+  readonly onChosenStep: (step: number) => void;
   readonly symbol: string;
   readonly timeframe: string;
   readonly idea: string | null;
   readonly page: number | undefined;
-  readonly onSearch: (change: PairSearch) => void;
+  readonly onSearch: OnPairSearch;
 }) {
-  // While the service loads the history of the pair, the page asks again every 5 seconds (task 18.20).
-  const first = useQuery({
-    queryKey: ['pair-chart', symbol, timeframe],
-    queryFn: () => getPairChart(symbol, timeframe),
-    refetchInterval: (query) => (query.state.data?.loading === true ? historyRetryMs : false),
-  });
-  // The open interest of the first page comes by its own request (task 19.7): the candles and the payments are drawn
-  // without it, and its error leaves the chart as it is.
-  const firstInterest = useQuery({
-    queryKey: ['pair-chart-interest', symbol, timeframe],
-    queryFn: () => getPairOpenInterest(symbol, timeframe),
-    refetchInterval: (query) => (query.state.data?.loading === true ? historyRetryMs : false),
-  });
-  const [earlyInterestError, setEarlyInterestError] = useState<string | null>(null);
-  const [earlier, setEarlier] = useState<{
-    candles: ChartCandle[];
-    interest: ChartPoint[];
-    funding: ChartPoint[];
-    done: boolean;
-  }>({
-    candles: [],
-    interest: [],
-    funding: [],
-    done: false,
-  });
-  const loading = useRef(false);
-  // A failed early page is shown and asked again by its button only; one that is still loading is asked again later.
-  const [earlyError, setEarlyError] = useState<string | null>(null);
-  const [earlyLoading, setEarlyLoading] = useState(false);
-  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The ends of the earlier pages whose open interest failed, and the timers of those that answered «loading» (task 20.6).
-  const failedInterest = useRef(new Set<number>());
-  const interestRetries = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  // The timer of the repeat goes with the page, and an answer that comes after the page went sets none (task 19.12).
-  const gone = useRef(false);
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      if (retry.current !== null) {
-        clearTimeout(retry.current);
-        retry.current = null;
-      }
-
-      interestRetries.current.forEach(clearTimeout);
-      interestRetries.current.clear();
-    };
-  }, []);
-  // A first page read again — after a break of the stream — moved right: what the former first page had and the new one
-  // does not stays with the earlier pages, so no hole opens between them (task 19.11).
-  const formerFirst = useRef(first.data);
-  useEffect(() => {
-    const former = formerFirst.current;
-    formerFirst.current = first.data;
-    if (former === undefined || former === first.data || former.loading) {
-      return;
-    }
-
-    setEarlier((old) => ({
-      ...old,
-      candles: joinPages(old.candles, former.candles),
-      funding: joinPoints(old.funding, former.funding),
-    }));
-  }, [first.data]);
-  const formerInterest = useRef(firstInterest.data);
-  useEffect(() => {
-    const former = formerInterest.current;
-    formerInterest.current = firstInterest.data;
-    if (former === undefined || former === firstInterest.data || former.loading) {
-      return;
-    }
-
-    setEarlier((old) => ({ ...old, interest: joinPoints(old.interest, former.openInterest) }));
-  }, [firstInterest.data]);
   const live = useLiveCandle(symbol, timeframe);
-  const base = first.data?.candles;
-  const candles = useMemo(() => {
-    const joined = joinPages(earlier.candles, base ?? []);
-    return live.closed.reduce((all, candle) => withLive(all, candle), joined);
-  }, [earlier.candles, base, live.closed]);
-  // A closed candle missed while the stream was broken is in the history read again: after the stream came back, and when
-  // the live candle steps over a candle (task 18.24).
-  const refetchCandles = first.refetch;
-  const refetchInterest = firstInterest.refetch;
-  const refetchHistory = useCallback(() => {
-    void refetchCandles();
-    void refetchInterest();
-  }, [refetchCandles, refetchInterest]);
-  useEffect(() => {
-    if (live.reconnects > 0) {
-      refetchHistory();
-    }
-  }, [live.reconnects, refetchHistory]);
-  const newest = useRef<number | null>(null);
-  const liveOpen = live.candle === null ? null : Number(live.candle.openTime);
-  const lastOfHistory = base?.at(-1)?.openTime;
-  useEffect(() => {
-    if (liveOpen === null) {
-      return;
-    }
-
-    const known = Math.max(
-      newest.current ?? Number.NEGATIVE_INFINITY,
-      Number(lastOfHistory ?? Number.NEGATIVE_INFINITY),
-    );
-    if (Number.isFinite(known) && liveOpen > known + lengthOf(timeframe)) {
-      refetchHistory();
-    }
-
-    newest.current = Math.max(newest.current ?? liveOpen, liveOpen);
-  }, [liveOpen, lastOfHistory, timeframe, refetchHistory]);
-  const interest = useMemo(
-    () =>
-      interestInUsdt(joinPoints(earlier.interest, firstInterest.data?.openInterest ?? []), candles),
-    [earlier.interest, firstInterest.data?.openInterest, candles],
-  );
-  const funding = useMemo(
-    () => joinPoints(earlier.funding, first.data?.funding ?? []),
-    [earlier.funding, first.data?.funding],
-  );
-
-  // The open interest of an earlier page, asked with the same end once its candles came; a failure is told, not the chart's.
-  // One that answers «loading» is asked again by the timer of the candles (task 19.12); one that failed is asked again by
-  // «Повторить» with the first page (task 20.6).
-  const loadEarlierInterest = (before: number) => {
-    void getPairOpenInterest(symbol, timeframe, before)
-      .then((answer) => {
-        if (gone.current) {
-          return;
-        }
-
-        if (answer.loading) {
-          interestRetries.current.set(
-            before,
-            setTimeout(() => {
-              interestRetries.current.delete(before);
-              loadEarlierInterestRef.current(before);
-            }, historyRetryMs),
-          );
-          return;
-        }
-
-        failedInterest.current.delete(before);
-        setEarlier((old) => ({ ...old, interest: joinPoints(answer.openInterest, old.interest) }));
-      })
-      .catch((error: unknown) => {
-        if (gone.current) {
-          return;
-        }
-
-        failedInterest.current.add(before);
-        setEarlyInterestError(error instanceof Error ? error.message : String(error));
-      });
-  };
-  const loadEarlierInterestRef = useRef(loadEarlierInterest);
-  loadEarlierInterestRef.current = loadEarlierInterest;
-  const retryInterest = () => {
-    setEarlyInterestError(null);
-    void refetchInterest();
-    const failed = [...failedInterest.current];
-    failedInterest.current.clear();
-    failed.forEach((before) => loadEarlierInterest(before));
-  };
-
-  const loadEarlier = (asked = false) => {
-    const oldest = candles[0];
-    // While an early page waits for its repeat, a scroll asks nothing (task 19.12): the timer asks it.
-    if (
-      loading.current ||
-      earlier.done ||
-      ((earlyError !== null || retry.current !== null) && !asked) ||
-      oldest === undefined ||
-      (first.data?.candles.length ?? 0) < 500
-    ) {
-      return;
-    }
-
-    loading.current = true;
-    setEarlyError(null);
-    void getPairChart(symbol, timeframe, Number(oldest.openTime))
-      .then((chart) => {
-        if (chart.loading) {
-          // Still loading: not the end of the history; asked again in 5 seconds, by one timer.
-          setEarlyLoading(true);
-          if (gone.current) {
-            return;
-          }
-
-          if (retry.current !== null) {
-            clearTimeout(retry.current);
-          }
-
-          retry.current = setTimeout(() => {
-            retry.current = null;
-            loadEarlierRef.current(true);
-          }, historyRetryMs);
-          return;
-        }
-
-        setEarlyLoading(false);
-        setEarlier((old) => ({
-          candles: joinPages(chart.candles, old.candles),
-          interest: old.interest,
-          funding: joinPoints(chart.funding, old.funding),
-          done: chart.candles.length < 500,
-        }));
-        loadEarlierInterest(Number(oldest.openTime));
-      })
-      .catch((error: unknown) => {
-        setEarlyLoading(false);
-        setEarlyError(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        loading.current = false;
-      });
-  };
-  const loadEarlierRef = useRef(loadEarlier);
-  loadEarlierRef.current = loadEarlier;
-
-  const list = useListSettings('pair-ideas', { field: 'moment', descending: true });
-  // One set of choices for the ideas of every pair, kept in the browser.
-  const [choices, setChoices] = useStoredState<IdeaChoices>(
-    'profit-fox.choices.pair-ideas',
-    {},
-    storedIdeaChoices,
-  );
-  // Led to an idea without a page in the address, the table asks the page that idea is on (task 18.22).
-  const around = page === undefined && idea !== null ? idea : undefined;
-  const ideas = useQuery({
-    queryKey: ['pair-ideas', symbol, list.sort, page ?? 1, list.pageSize, choices, around],
-    queryFn: () =>
-      listPairIdeas(
-        symbol,
-        { sort: list.sort, page: page ?? 1, pageSize: list.pageSize },
-        choices,
-        around !== undefined ? { idea: around } : {},
-      ),
-    placeholderData: keepPreviousData,
-    refetchInterval: marketRefreshMs,
-  });
-  const shownPage = page ?? Number(ideas.data?.page ?? 1);
-  // Only the answer to the request with the idea tells its page (task 19.10): the page shown before it, kept on the screen
-  // while that request goes, is not that of the idea.
-  const placeholder = ideas.isPlaceholderData;
-  useEffect(() => {
-    if (
-      around !== undefined &&
-      !placeholder &&
-      ideas.data !== undefined &&
-      Number(ideas.data.page) > 1
-    ) {
-      onSearch({ page: Number(ideas.data.page) });
-    }
-  }, [around, placeholder, ideas.data, onSearch]);
-  const rows = ideas.data?.items ?? [];
+  const history = useChartHistory({ symbol, timeframe, known, share, live });
+  const { candles, funding } = history;
+  const ideasState = usePairIdeas({ symbol, idea, page, onSearch });
+  const rows = ideasState.ideas.data?.items ?? [];
   // The chart asks the ideas of its own window, without the choices of the table (task 18.22).
   const from = candles[0] === undefined ? undefined : Number(candles[0].openTime);
   const chartIdeas = useQuery({
@@ -496,154 +290,271 @@ function ChartSection({
           null),
     [idea, drawnIdeas, rows],
   );
-  const marks = useMemo(
-    () => ideaMarks(drawnIdeas, timeframe, chosen),
-    [drawnIdeas, timeframe, chosen],
-  );
+  const marks = useMemo(() => ideaMarks(chosen, timeframe), [chosen, timeframe]);
   const lines = useMemo(() => ideaLines(chosen, timeframe), [chosen, timeframe]);
-  const nothing =
-    ideas.data !== undefined &&
-    Number(ideas.data.total) === 0 &&
-    Object.values(choices).every((value) => !value);
+  // The events of the pump of the pair (change add-pump-events, design.md, decision 12): the chart marks those of its
+  // candles while no idea is chosen; a failed read leaves the chart without them.
+  const pumps = useQuery({
+    queryKey: pairPumpsKey(symbol),
+    queryFn: () => pairPumps(symbol),
+    refetchInterval: marketRefreshMs,
+  });
   const fundingBars = useMemo(() => fundingOnCandles(funding, timeframe), [funding, timeframe]);
-  const lastInterest = interest.at(-1);
-  const lastPayment = funding.at(-1);
+  // A share out of its main session has no live candle (change add-moex-shares, spec «Живая свеча акции»): the page tells
+  // that the trading is closed, not that the update stopped; the last candle of the session stands closed.
+  const closed = share && (!tradingOpen || (live.candle?.closed ?? false));
+  // The set of indicators, one for every pair (spec pair-indicators «Набор помнится в браузере»): a share draws and counts
+  // only those it has («Каталог акции»).
+  const [set, setSet] = useIndicatorSet();
+  const indicators = useMemo(() => shownOn(set, share), [set, share]);
+  const [catalog, setCatalog] = useState(false);
+  // The ratio of the candles of the chart, read only while its panel is on (change redesign-pair-page).
+  const chartLongShort = useChartLongShort({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'longs'),
+  });
+  // The liquidations of the candles of the chart, read only while their panel is on (change redesign-pair-page).
+  const chartLiquidations = useChartLiquidations({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'liquidations'),
+  });
+  // The predicted funding rate of the candles of the chart, read only while its panel is on (change redesign-pair-page).
+  const chartFundingRate = useChartFundingRate({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => item.id === 'funding-rate'),
+  });
+  // The book of the candles of the chart, read only while one of its four panels is on (change add-pair-order-book).
+  const chartOrderBook = useChartOrderBook({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && indicators.some((item) => bookPanelIds.includes(item.id)),
+  });
+  // The book of the pair now (change add-pair-order-book, design.md, decision 5): one read for the tab and the column,
+  // every 5 seconds while «Стакан» is open and every 15 seconds while it is not; the smallest wall chosen holds while the
+  // tab is open. A failure shows nothing of before (spec pair-page-layout «Сбой одного источника»). A share has no book.
+  const bookStep = tab === 'book' ? chosenStep : 1;
+  const bookRead = useQuery({
+    queryKey: ['pair-order-book', symbol, bookStep],
+    queryFn: () => getPairOrderBook(symbol, bookStep),
+    enabled: known && !share,
+    refetchInterval: tab === 'book' ? bookRefreshMs : marketRefreshMs,
+    placeholderData: keepPreviousData,
+  });
+  const book = bookRead.isError ? undefined : bookRead.data;
+  // The walls of «Ключевые уровни» are those of the threshold (spec pair-summary «Стены в ключевых уровнях»): the read of
+  // the tab serves them at the first step; while the tab shows a larger one, the first step is read on its own with the
+  // header.
+  const levelsRead = useQuery({
+    queryKey: ['pair-order-book', symbol, 1],
+    queryFn: () => getPairOrderBook(symbol, 1),
+    enabled: known && !share && bookStep !== 1,
+    refetchInterval: marketRefreshMs,
+  });
+  const levelsBook = bookStep === 1 ? book : levelsRead.isError ? undefined : levelsRead.data;
+  // The walls and the map of the book on the chart (change add-pair-order-book, spec pair-indicators «Ряд «На
+  // графике»»): an item of the set each, put on and off by the row over the chart and by the buttons of the tab; the
+  // cancelled walls hidden or shown by a choice kept in the browser.
+  const wallsOn = indicators.some((item) => item.id === 'walls');
+  const mapOn = indicators.some((item) => item.id === 'book-map');
+  const mapReady = entryOf('book-map')?.later === undefined;
+  const togglePicture = (id: string) => {
+    const on = set.find((item) => item.id === id);
+    if (on !== undefined) {
+      setSet(removeIndicator(set, on.key));
+      return;
+    }
+
+    const added = addIndicator(set, id);
+    if ('set' in added) {
+      setSet(added.set);
+    }
+  };
+  const [hideCancelled, setHideCancelled] = useState(() => readStored(hiddenCancelledKey, false));
+  const chartWalls = useChartWalls({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && wallsOn,
+  });
+  const chartBookMap = useChartBookMap({
+    symbol,
+    timeframe,
+    ends: history.earlierEnds,
+    enabled: known && !share && mapOn,
+  });
+  const bookMap = useMemo(
+    () => ({
+      step: 0.001,
+      keptDays: keptDaysOf(timeframe),
+      timeframe,
+      columns: chartBookMap.columns,
+    }),
+    // Made again with the candles too: the map says how long it is kept by the candles it is given.
+    [timeframe, chartBookMap.columns, candles],
+  );
+  const threshold = levelsBook?.wallThreshold ?? null;
+  const walls = useMemo(
+    () => ({
+      threshold: threshold === null ? null : Number(threshold),
+      items: chartWalls.walls,
+      hideCancelled,
+    }),
+    // Made again with the candles too: the drawing of the walls places their prices by the candles it is given.
+    [threshold, chartWalls.walls, hideCancelled, candles],
+  );
 
   return (
     <>
-      <section aria-label="График" className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <span
-            role="status"
-            aria-label="Живая свеча"
-            className="flex items-center gap-2 text-[12px] text-muted"
-          >
-            <span
-              aria-hidden="true"
-              className={`size-1.5 rounded-full ${live.state === 'live' ? 'bg-ok' : live.state === 'stopped' ? 'bg-err' : 'bg-faint'}`}
-            />
-            {live.state === 'live' && live.candle
-              ? `Живая свеча · ${clockText(live.candle.updatedAt)}`
-              : live.state === 'stopped'
-                ? 'Обновление остановилось · подключаемся снова'
-                : 'Подключаемся к живой свече…'}
-          </span>
-          <Segmented
-            label="Таймфрейм"
-            mono
-            value={timeframe}
-            options={timeframes.map((item) => ({ value: item, label: item }))}
-            onChange={(next) => onSearch({ timeframe: next, page: 1 })}
-          />
-        </div>
-        {first.isError && (
-          <p role="alert" className="text-err">
-            Стенд не отдал свечи: {first.error.message}
-          </p>
-        )}
-        {(first.data?.loading === true || earlyLoading) && (
-          <p className="text-muted">Сервис данных догружает историю пары…</p>
-        )}
-        {earlyError !== null && (
-          <p role="alert" aria-label="Ранние свечи" className="flex items-center gap-3 text-err">
-            Стенд не отдал ранние свечи: {earlyError}
-            <Button variant="ghost" size="sm" onClick={() => loadEarlier(true)}>
-              Повторить
-            </Button>
-          </p>
-        )}
-        <div className="overflow-hidden rounded-[10px] border border-line">
-          <PairChart
-            candles={candles}
-            live={live.candle}
-            interest={interest}
-            funding={fundingBars}
-            marks={marks}
-            selected={idea}
-            lines={lines}
-            timeframe={timeframe}
-            onEdge={() => loadEarlier()}
-            // The mark of the chosen idea clicked again takes the choice off (task 2.3).
-            onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-8 font-mono text-[12px] text-muted">
-          <span aria-label="OI под графиком">
-            OI {lastInterest ? amountText(lastInterest.value) : '—'}
-          </span>
-          <span aria-label="Фандинг под графиком">
-            Фандинг {lastPayment ? rateText(lastPayment.value) : '—'}
-          </span>
-          {(firstInterest.isError || earlyInterestError !== null) && (
-            <span role="alert" aria-label="OI графика" className="flex items-center gap-2 text-err">
-              Стенд не отдал OI: {firstInterest.error?.message ?? earlyInterestError}
-              <Button variant="ghost" size="sm" onClick={retryInterest}>
-                Повторить
-              </Button>
-            </span>
-          )}
-        </div>
-      </section>
-      <section aria-label="Идеи пары" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <SectionTitle
-            title="Идеи пары"
-            count={ideas.data ? Number(ideas.data.total) : undefined}
-          />
-          {!nothing && (
-            <IdeaChoiceRow
-              kind="pair"
-              choices={choices}
-              onChange={(next) => {
-                setChoices(next);
-                onSearch({ page: 1 });
+      {/* The chart with the column right of it, its row of controls over it (spec pair-page-layout «Части страницы пары»);
+          on a screen narrower than 1200 pixels the column stands under the chart («Узкий экран»). */}
+      <div className="grid grid-cols-1 gap-x-4 gap-y-3 min-[1200px]:grid-cols-[minmax(0,1fr)_300px]">
+        <ChartControls
+          className="min-[1200px]:col-start-1 min-[1200px]:row-start-1"
+          symbol={symbol}
+          timeframe={timeframe}
+          known={known}
+          share={share}
+          closed={closed}
+          live={live}
+          // The pictures of the book are toggled in the row «На графике», not counted (change add-pair-order-book).
+          count={indicators.filter((item) => entryOf(item.id)?.picture !== true).length}
+          onIndicators={() => setCatalog(true)}
+          onTemplate={(id) => setSet(applyTemplate(id))}
+          onTimeframe={(next) => onSearch({ timeframe: next, page: 1 })}
+        />
+        <ChartBlock
+          className="min-[1200px]:col-start-1 min-[1200px]:row-start-2"
+          history={history}
+          known={known}
+          share={share}
+          live={live.candle}
+          funding={fundingBars}
+          indicators={indicators}
+          onRemove={(key) => setSet(removeIndicator(set, key))}
+          longShort={{
+            ...chartLongShort,
+            // The exchange tells no ratio of the pair (spec pair-long-short «Пара без доли лонгов»): no last point in the
+            // last day, and no point in the pages of the chart either — a feed silent for a day still has its history.
+            none:
+              longShort !== undefined &&
+              !longShort.loading &&
+              (longShort.last ?? null) === null &&
+              chartLongShort.read &&
+              chartLongShort.points.length === 0,
+          }}
+          liquidations={chartLiquidations}
+          fundingRate={chartFundingRate}
+          orderBook={chartOrderBook}
+          walls={walls}
+          bookMap={bookMap}
+          symbol={symbol}
+          above={
+            !share && (wallsOn || mapOn) ? (
+              <OnChartRow
+                walls={wallsOn}
+                hideCancelled={hideCancelled}
+                map={mapOn}
+                mapReady={mapReady}
+                onWalls={() => togglePicture('walls')}
+                onHideCancelled={() => {
+                  writeStored(hiddenCancelledKey, !hideCancelled);
+                  setHideCancelled(!hideCancelled);
+                }}
+                onMap={() => togglePicture('book-map')}
+              />
+            ) : undefined
+          }
+          marks={marks}
+          lines={lines}
+          idea={idea}
+          pumps={pumps.data}
+          timeframe={timeframe}
+          // Only the chosen idea has marks: a click on one takes the choice off (task 2.3).
+          onPick={(id) => onSearch({ idea: id === idea ? undefined : id, page: undefined })}
+        />
+        <PairColumn
+          pair={pair}
+          longShort={longShort}
+          liquidations={liquidations}
+          indicators={indicatorsNow}
+          book={share ? undefined : levelsBook}
+          className="mt-1 min-[1200px]:col-start-2 min-[1200px]:row-start-2 min-[1200px]:mt-0"
+        />
+      </div>
+      {catalog && (
+        <Catalog set={set} share={share} onChange={setSet} onClose={() => setCatalog(false)} />
+      )}
+      {/* The tabs under the chart (spec pair-page-layout «Вкладки страницы пары»): a tab changes the address only, so the
+          chart stays as it is. Until the page of the instrument answers they are those of a pair. */}
+      <section className="flex flex-col gap-4">
+        <Tabs
+          label="Вкладки пары"
+          className="border-b border-line"
+          value={tab}
+          tabs={tabs.map((item) => ({
+            value: item.value,
+            label: item.label,
+            ...(item.value === 'ideas' && ideasState.ideas.data
+              ? { count: Number(ideasState.ideas.data.total) }
+              : {}),
+          }))}
+          onChange={(next) => {
+            if (next !== 'book') {
+              setChosenStep(1);
+            }
+
+            onSearch({ tab: next === 'ideas' ? undefined : next });
+          }}
+        />
+        <div role="tabpanel" aria-label={tabs.find((item) => item.value === tab)?.label}>
+          {tab === 'ideas' ? (
+            <PairIdeas state={ideasState} idea={idea} page={page} onSearch={onSearch} />
+          ) : tab === 'windows' ? (
+            pair ? (
+              <PairWindows
+                symbol={symbol}
+                pair={pair}
+                longShort={longShort}
+                liquidations={liquidations}
+              />
+            ) : (
+              // The page of the pair failed: the tab says it has no data and is asked again with the page.
+              known && <NoData />
+            )
+          ) : tab === 'liquidations' && !share ? (
+            <PairLiquidations liquidations={liquidations} />
+          ) : tab === 'book' && !share ? (
+            <PairBook
+              pictures={{
+                walls: wallsOn,
+                map: mapOn,
+                mapReady,
+                onWalls: () => togglePicture('walls'),
+                onMap: () => togglePicture('book-map'),
               }}
+              symbol={symbol}
+              step={bookStep}
+              book={book}
+              failed={bookRead.isError}
+              onStep={setChosenStep}
             />
+          ) : tab === 'funding' && !share ? (
+            // Its requests go only while it is open (design.md, decision 11).
+            <PairFunding symbol={symbol} />
+          ) : tab === 'spot' && !share ? (
+            // Its request goes only while it is open (design.md, decision 11).
+            <PairSpot symbol={symbol} />
+          ) : (
+            <NoData />
           )}
         </div>
-        {ideas.isError && (
-          <p role="alert" className="text-err">
-            {ideas.error.message}
-          </p>
-        )}
-        {nothing ? (
-          <p className="rounded-[10px] border border-dashed border-line bg-panel px-6 py-10 text-center text-muted">
-            Идей по этой паре ещё не было.
-          </p>
-        ) : (
-          ideas.data && (
-            <>
-              <PagedTable
-                label="Идеи пары"
-                columns={pairColumns}
-                dense
-                rows={rows}
-                sort={list.sort}
-                selected={idea}
-                rowKey={(item) => item.id}
-                rowLabel={(item) =>
-                  `${item.strategy} ${item.timeframe} ${item.state === 'open' ? 'открыта' : 'закрыта'} ${item.id}`
-                }
-                onSort={(sort) => {
-                  list.setSort(sort);
-                  onSearch({ page: 1 });
-                }}
-                // The chosen row clicked again takes the choice off (task 2.3).
-                onOpen={(item) => onSearch({ idea: item.id === idea ? undefined : item.id })}
-              />
-              <Pager
-                total={Number(ideas.data.total)}
-                page={shownPage}
-                pageSize={list.pageSize}
-                onPage={(next) => onSearch({ page: next })}
-                onPageSize={(size) => {
-                  list.setPageSize(size);
-                  onSearch({ page: 1 });
-                }}
-              />
-            </>
-          )
-        )}
       </section>
     </>
   );

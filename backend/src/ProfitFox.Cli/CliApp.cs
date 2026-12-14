@@ -142,10 +142,11 @@ public static class CliApp
         });
         var from = new Option<string?>("--from") { Description = "The start of history, a date UTC such as 2025-01-01", HelpName = "date" };
         var until = new Option<string?>("--until") { Description = "The end of history, not included; by default the start of today UTC", HelpName = "date" };
-        var pairs = new Option<string?>("--pairs") { Description = "The pairs by commas; by default every listed pair", HelpName = "A,B" };
+        var pairs = new Option<string?>("--pairs") { Description = "The pairs by commas, or the tickers of shares; by default every listed pair or share", HelpName = "A,B" };
+        var exchange = new Option<string?>("--exchange") { Description = "The exchange of the run: bybit, or tinvest for the shares of MOEX; by default bybit", HelpName = "bybit|tinvest" };
         var wait = new Option<bool>("--wait") { Description = "Follow the backtest to its end and print the table of its sets" };
 
-        var command = new Command("run", "Queues a backtest of a strategy.") { strategy, version, timeframe, parameter, from, until, pairs, wait };
+        var command = new Command("run", "Queues a backtest of a strategy.") { strategy, version, timeframe, parameter, from, until, pairs, exchange, wait };
         command.SetAction((result, token) =>
         {
             Dictionary<string, string[]> values = [];
@@ -162,7 +163,8 @@ public static class CliApp
                 List(result.GetValue(timeframe)),
                 result.GetValue(from),
                 result.GetValue(until),
-                List(result.GetValue(pairs)));
+                List(result.GetValue(pairs)),
+                result.GetValue(exchange));
             return execute(request, result.GetValue(wait), token);
         });
         return command;

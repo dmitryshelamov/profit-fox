@@ -4,6 +4,7 @@ using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Infrastructure;
 using ProfitFox.Infrastructure.Persistence.Postgres.FluentMigrator;
 using ProfitFox.Presentation.HealthChecks;
+using ProfitFox.Presentation.Logging;
 
 namespace ProfitFox.Presentation;
 
@@ -23,8 +24,13 @@ public class Program
         // The accounts of the exchange (change add-exchange-accounts): without the master key the API does not start.
         builder.Services.RequireMasterKey();
 
+        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one, or with a root file
+        // that is there and does not read, the API does not start.
+        builder.Services.RequireTInvestEndpoint(builder.Environment.IsDevelopment(), unreadableRootStopsStart: true);
+
         // The thresholds of «⚡ всплеск» the list of signals shows (change add-ideas-and-market): those the Worker takes.
         builder.Services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());
+        builder.Services.AddSingleton<MarketDataJournal>();
 
         builder.Services.AddRouting(options => options.LowercaseUrls = true);
         builder.Services
@@ -34,6 +40,10 @@ public class Program
                 options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
                 options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             });
+
+        // The map of the book of a page of the chart is compressed (change add-pair-order-book, design.md, decision 8): up to
+        // 500 columns of a few hundred rows.
+        builder.Services.AddResponseCompression(options => options.EnableForHttps = true);
 
         // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         builder.Services.AddOpenApi();
@@ -61,6 +71,9 @@ public class Program
             app.UseRouting();
         }
 
+        app.UseWhen(
+            context => context.Request.Path.Value?.EndsWith("/chart/book-map", StringComparison.Ordinal) == true,
+            branch => branch.UseResponseCompression());
         app.MapControllers();
         app.MapHealthChecks("/health");
         if (hasFrontend)

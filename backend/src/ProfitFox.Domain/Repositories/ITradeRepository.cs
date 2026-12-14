@@ -2,6 +2,7 @@ using ProfitFox.Domain.Entities.Trades;
 using ProfitFox.Domain.Entities.Trades.Enums;
 using ProfitFox.Domain.Exceptions;
 using ProfitFox.Domain.ValueObjects.Lists;
+using ProfitFox.Domain.ValueObjects.MarketData.Enums;
 using ProfitFox.Domain.ValueObjects.Trades;
 
 namespace ProfitFox.Domain.Repositories;
@@ -25,7 +26,15 @@ public interface ITradeRepository
     ///     The counters of an entry: the trades that hold their pairs, the sum of their amounts, and whether one holds the pair
     ///     on the account.
     /// </summary>
-    Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Guid? accountId, string symbol, CancellationToken cancellationToken);
+    /// <summary>
+    ///     Writes an add to the position of a trade (change add-to-trade, design.md, decision 2): under the lock of the entry the
+    ///     emergency stop and the limit of the amount in all trades of <paramref name="maxTotalAmount" /> are checked anew for
+    ///     <paramref name="amount" />, then under the lock of the trade <paramref name="add" /> either refuses or puts the add in
+    ///     the book, which is written whole. Null book when there is no such trade.
+    /// </summary>
+    Task<(TradeBook? Book, EntryRefusal? Refusal)> AddAsync(Guid id, decimal amount, decimal maxTotalAmount, Func<TradeBook, EntryRefusal?> add, CancellationToken cancellationToken);
+
+    Task<(int Open, decimal Amount, bool PairTaken)> CountersAsync(Exchange exchange, Guid? accountId, string symbol, CancellationToken cancellationToken);
 
     Task<Trade?> FindAsync(Guid id, CancellationToken cancellationToken);
 
@@ -35,12 +44,24 @@ public interface ITradeRepository
     Task<IReadOnlyList<TradeBook>> HoldingAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    ///     The trades of one exchange that hold their instrument, with their orders (change take-moex-idea-trades, design.md,
+    ///     decision 15): each exchange is led by its own loop.
+    /// </summary>
+    Task<IReadOnlyList<TradeBook>> HoldingAsync(Exchange exchange, CancellationToken cancellationToken);
+
+    /// <summary>
     ///     Every trade that is no longer led — ended, or in «Ошибка» — and still has orders of levels written or sent (change
     ///     add-profit-protection, design.md, decision 7; review of the main session, finding 8), with those orders only.
     /// </summary>
-    Task<IReadOnlyList<TradeBook>> UnsettledAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<TradeBook>> UnsettledAsync(Exchange exchange, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<TradeFill>> FillsAsync(Guid tradeId, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     The trade of <paramref name="id" /> with its orders by their numbers and its fills, read without its lock for the
+    ///     feed of its window (change add-trade-events, design.md, decision 3); null when there is no trade.
+    /// </summary>
+    Task<TradeBook?> BookAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Changes the trade of <paramref name="id" /> in one transaction: reads it under its lock with its orders and fills,
@@ -79,15 +100,33 @@ public interface ITradeRepository
     ///     outcomes — net of fees, with funding — and the sum of their fees; over the ones that hold their pairs the sum of
     ///     their results now, as the trading Worker wrote them last.
     /// </summary>
-    Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(CancellationToken cancellationToken);
+    Task<(int Open, int Closed, decimal Result, decimal Fees, decimal Unrealised)> CountsAsync(Exchange exchange, CancellationToken cancellationToken);
 
     /// <summary>
     ///     The outcomes of the trades closed from <paramref name="from" />, and the results now of the trades that hold their pairs.
     /// </summary>
-    Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(DateTimeOffset from, CancellationToken cancellationToken);
+    Task<(IReadOnlyList<(DateTimeOffset ClosedAt, decimal Result)> Closed, IReadOnlyList<decimal> Open)> DayAsync(Exchange exchange, DateTimeOffset from, CancellationToken cancellationToken);
 
     /// <summary>
     ///     Whether a trade of the account holds its pair.
     /// </summary>
+    /// <summary>
+    ///     Writes a charge of the broker for the carry of a short once (change take-moex-idea-trades, design.md, decision 8);
+    ///     false when it was written before by its id or by the account, the moment and the sum.
+    /// </summary>
+    Task<bool> CarryOnceAsync(string operationId, Guid accountId, decimal amount, DateTimeOffset chargedAt, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     The trades of an exchange with a fill whose fee is still an estimate, with their orders and fills, whatever their
+    ///     state (change take-moex-idea-trades, design.md, decision 8): the fee of the broker may come after the close.
+    /// </summary>
+    Task<IReadOnlyList<TradeBook>> EstimatedAsync(Exchange exchange, CancellationToken cancellationToken);
+
+    /// <summary>
+    ///     The numbers of the stop orders at the broker the rows of every trade of the account on the share hold, whatever
+    ///     their state (change take-moex-idea-trades, third round of the review, finding A).
+    /// </summary>
+    Task<IReadOnlySet<string>> StopOrderIdsAsync(Guid accountId, string instrumentUid, CancellationToken cancellationToken);
+
     Task<bool> HoldsAnyAsync(Guid accountId, CancellationToken cancellationToken);
 }

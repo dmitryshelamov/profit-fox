@@ -4,14 +4,18 @@ using Npgsql;
 
 using ProfitFox.Domain.Entities.Ideas;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Candidates;
+using ProfitFox.Domain.ValueObjects.Graph.Enums;
 using ProfitFox.Domain.ValueObjects.Lists;
 using ProfitFox.Domain.ValueObjects.Lists.Enums;
 using ProfitFox.Domain.ValueObjects.MarketData;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Candidates.Queries;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Lists;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Contracts;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Converters;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas.Queries;
 using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Scoring.Queries;
+using ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Trades;
 
 namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Ideas;
 
@@ -21,7 +25,7 @@ namespace ProfitFox.Infrastructure.Persistence.Postgres.Dapper.Repositories.Idea
 /// </summary>
 internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepository
 {
-    public async Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken)
+    public async Task<bool> AddAsync(Idea idea, CancellationToken cancellationToken, CandidateIntake? intake = null)
     {
         // The score is written from the weights under the shared lock of the weights (design.md, decision 2): a change of a
         // weight that began first ends before the insert reads them, and one that begins later counts this idea again. The lock
@@ -29,9 +33,34 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken);
         await connection.ExecuteAsync(new CommandDefinition(IdeaScoreQueries.ShareWeights, transaction: transaction, cancellationToken: cancellationToken));
-        bool added = await connection.ExecuteAsync(new CommandDefinition(IdeaRepositoryQueries.Insert, IdeaDbConverter.Parameters(idea), transaction, cancellationToken: cancellationToken)) == 1;
+        decimal? score = await connection.ExecuteScalarAsync<decimal?>(new CommandDefinition(IdeaRepositoryQueries.Insert, IdeaDbConverter.Parameters(idea), transaction, cancellationToken: cancellationToken));
+        if (score is { } written && intake is not null)
+        {
+            // The event of the pilot with the score the insert wrote under the same lock (change add-idea-candidate-shadow,
+            // design.md, decision 2), only while the stored profile of its version has its fingerprint.
+            await connection.ExecuteAsync(new CommandDefinition(
+                CandidateRepositoryQueries.InsertEvent,
+                new
+                {
+                    IdeaId = idea.Id,
+                    intake.ProfileVersion,
+                    intake.Fingerprint,
+                    idea.Symbol,
+                    Side = idea.Side == EntrySide.Long ? "long" : "short",
+                    idea.StrategyId,
+                    idea.StrategyVersion,
+                    Timeframe = Timeframes.Name(idea.Timeframe),
+                    idea.Moment,
+                    intake.AvailableAt,
+                    Score = written,
+                    intake.Priority
+                },
+                transaction,
+                cancellationToken: cancellationToken));
+        }
+
         await transaction.CommitAsync(cancellationToken);
-        return added;
+        return score is not null;
     }
 
     public async Task SaveAsync(Idea idea, CancellationToken cancellationToken)
@@ -102,7 +131,15 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
 
     // A row of the summary is one of a strategy, its version and a timeframe: the order ends with all three, so pages with
     // equal values of the sort neither repeat nor lose a row (task 18.16).
-    private const string SummaryTieBreak = "\"Strategy\", \"Version\", \"Timeframe\", \"StrategyId\"";
+    private const string SummaryTieBreak = "\"Strategy\", \"Version\", \"Timeframe\", \"StrategyId\", \"Exchange\"";
+
+    // The sums of a group without mixing the currencies (change add-moex-ideas, design.md, decision 7): the sum in USDT of its
+    // ideas of pairs and the sum in roubles of its ideas of shares, each empty when the group has no such idea.
+    private const string Sums =
+        """
+        CASE WHEN bool_or(i.exchange = 'bybit') THEN COALESCE(sum(i.result_usdt), 0) END::float8 AS "Sum",
+        CASE WHEN bool_or(i.exchange = 'tinvest') THEN COALESCE(sum(i.result_rub), 0) END::float8 AS "SumRub"
+        """;
 
     public async Task<ListPage<IdeaSummary>> SummaryAsync(IdeaListQuery query, CancellationToken cancellationToken)
     {
@@ -114,9 +151,9 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
             $"""
              SELECT i.strategy_id AS "StrategyId", max({ListColumns.StrategyName}) AS "Strategy", i.strategy_version AS "Version", i.timeframe AS "Timeframe",
                     count(*)::int AS "Ideas", avg(CASE WHEN i.result > 0 THEN 1.0 ELSE 0.0 END)::float8 AS "Wins", avg(i.result)::float8 AS "Mean",
-                    COALESCE(sum(i.result_usdt), 0)::float8 AS "Sum"
+                    {Sums}, i.exchange AS "Exchange"
              {Joined} WHERE {where}
-             GROUP BY i.strategy_id, i.strategy_version, i.timeframe
+             GROUP BY i.strategy_id, i.strategy_version, i.timeframe, i.exchange
              """;
         await using NpgsqlConnection connection = await database.OpenConnectionAsync(cancellationToken);
         int total = await connection.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT count(*) FROM ({groups}) g", parameters, cancellationToken: cancellationToken));
@@ -144,8 +181,10 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
             $"""
              SELECT g.band AS "From", g.band + 0.5 AS "To", count(*)::int AS "Ideas",
                     avg(CASE WHEN g.result > 0 THEN 1.0 ELSE 0.0 END)::float8 AS "Wins",
-                    avg(g.result)::float8 AS "Mean", COALESCE(sum(g.result_usdt), 0)::float8 AS "Sum"
-             FROM (SELECT (floor(i.score * 2) / 2)::numeric(7,1) AS band, i.result, i.result_usdt {Joined} WHERE {where}) g
+                    avg(g.result)::float8 AS "Mean",
+                    CASE WHEN bool_or(g.exchange = 'bybit') THEN COALESCE(sum(g.result_usdt), 0) END::float8 AS "Sum",
+                    CASE WHEN bool_or(g.exchange = 'tinvest') THEN COALESCE(sum(g.result_rub), 0) END::float8 AS "SumRub"
+             FROM (SELECT (floor(i.score * 2) / 2)::numeric(7,1) AS band, i.result, i.result_usdt, i.result_rub, i.exchange {Joined} WHERE {where}) g
              GROUP BY g.band
              ORDER BY g.band DESC
              """;
@@ -201,6 +240,13 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
             parts.Add("i.stop IS NOT NULL");
         }
 
+        // No open idea of a pair a trade of any account holds, in the states that refuse a second entry (change
+        // hide-held-pairs-in-ideas, design.md, decisions 1–3).
+        if (query.HideHeld && query.Kind == IdeaListKind.Open)
+        {
+            parts.Add($"NOT EXISTS (SELECT 1 FROM trades t WHERE t.symbol = i.symbol AND t.state IN {TradeRows.Holding})");
+        }
+
         // The ideas that touch the window of the chart: born by its end and not gone before its start (task 18.22).
         if (query.To is { } to)
         {
@@ -211,7 +257,8 @@ internal sealed class IdeaRepository(NpgsqlDataSource database) : IIdeaRepositor
         if (query.From is { } from)
         {
             parameters.Add("From", from);
-            parts.Add("COALESCE(i.exit_time, i.until) >= @From");
+            // An idea of a share whose end the schedule does not reach yet goes on past every window (change add-moex-ideas).
+            parts.Add("COALESCE(i.exit_time, i.until, 'infinity'::timestamptz) >= @From");
         }
 
         if (query.PeriodDays is { } days)

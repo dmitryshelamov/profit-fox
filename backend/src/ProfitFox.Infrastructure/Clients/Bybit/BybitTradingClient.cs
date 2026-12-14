@@ -192,4 +192,19 @@ internal sealed class BybitTradingClient(HttpClient http, BybitSettings settings
                 ct: cancellationToken));
         return answer.Code == NotModifiedCode ? answer with { Kind = ExchangeAnswerKind.Unchanged } : answer;
     }
+
+    public async Task<ExchangeAnswer> ClearTrailingAsync(ExchangeCredentials credentials, string symbol, CancellationToken cancellationToken)
+    {
+        using BybitRestClient client = _calls.Client(credentials);
+        ExchangeAnswer answer = _calls.Write(
+            "trading-stop",
+            await client.V5Api.Trading.SetTradingStopAsync(
+                Category.Linear,
+                symbol,
+                PositionIdx.OneWayMode,
+                trailingStop: 0m,
+                stopLossTakeProfitMode: StopLossTakeProfitMode.Full,
+                ct: cancellationToken));
+        return answer.Code == NotModifiedCode ? answer with { Kind = ExchangeAnswerKind.Unchanged } : answer;
+    }
 }

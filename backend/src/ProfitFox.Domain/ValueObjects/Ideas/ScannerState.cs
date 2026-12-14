@@ -14,4 +14,10 @@ public sealed record ScannerState(
     int Pairs,
     int Failed = 0,
     string? Failure = null,
-    TimeSpan? WarmupLeft = null);
+    TimeSpan? WarmupLeft = null)
+{
+    /// <summary>
+    ///     The shares while a strategy is enabled on them (change add-moex-ideas); null otherwise.
+    /// </summary>
+    public ShareScannerState? Shares { get; init; }
+}

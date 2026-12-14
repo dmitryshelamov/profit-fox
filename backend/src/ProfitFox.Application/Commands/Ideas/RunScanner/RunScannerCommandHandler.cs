@@ -7,9 +7,11 @@ using Microsoft.Extensions.Logging;
 
 using ProfitFox.Application.Ports.MarketData;
 using ProfitFox.Application.Ports.MarketData.Feed;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Market;
 using ProfitFox.Domain.Repositories;
+using ProfitFox.Domain.ValueObjects.Ideas;
 
 namespace ProfitFox.Application.Commands.Ideas.RunScanner;
 
@@ -28,15 +30,32 @@ internal sealed class RunScannerCommandHandler(
     TimeProvider time,
     ScannerSettings settings,
     IdeasSettings ideasSettings,
-    ILogger<RunScannerCommandHandler> logger) : IRequestHandler<RunScannerCommand, bool>
+    ILogger<RunScannerCommandHandler> logger,
+    ITradingCalendarProvider? calendars = null,
+    ProfitFox.Domain.ValueObjects.Trades.ShareCosts? shareCosts = null,
+    CandidatePilot? candidates = null,
+    ICandidateRepository? candidateStore = null,
+    IPumpEventRepository? pumpEvents = null,
+    IPumpSettingsRepository? pumpSettings = null) : IRequestHandler<RunScannerCommand, bool>
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromSeconds(5);
 
     public async Task<bool> Handle(RunScannerCommand request, CancellationToken cancellationToken)
     {
-        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger);
+        // The pilot of candidates keeps its profile by its version before the scanner writes an event of it (change
+        // add-idea-candidate-shadow, design.md, decision 1); a version kept with another content leaves it off.
+        if (candidates is not null && candidateStore is not null)
+        {
+            await candidates.RegisterAsync(candidateStore, logger, cancellationToken);
+        }
+
+        var scanner = new IdeaScanner(new MarketBook(time, settings.CloseDelay), history, ideas, market, library, time, settings, ideasSettings, logger, calendars, shareCosts, candidates, pumpEvents, pumpSettings);
         await scanner.StartAsync(cancellationToken);
         logger.LogInformation("The scanner of ideas starts on {Worker} from {Since}.", request.Worker, scanner.CatchUpFrom?.ToString("O", CultureInfo.InvariantCulture) ?? "the whole day the feed holds");
+        if (pumpEvents is not null)
+        {
+            logger.LogInformation("The detector of the pump starts with {Settings}.", PumpDetector.Describe(scanner.PumpSettings));
+        }
         // A bounded queue (task 18.12): while the scanner is slow the feed is not read on, so the catch-up of a day does not
         // pile up in memory; nothing is dropped.
         var queue = Channel.CreateBounded<MarketEvent>(new BoundedChannelOptions(Math.Max(1, settings.QueueCapacity))
@@ -72,7 +91,7 @@ internal sealed class RunScannerCommandHandler(
                     {
                         (int warmed, int pairs, TimeSpan? left) = scanner.WarmupProgress();
                         (int failed, string? failure) = scanner.Failures;
-                        await lease.ReportAsync(request.Worker, scanner.LiveSince, warmed, pairs, cancellationToken, failed, failure, left);
+                        await lease.ReportAsync(request.Worker, scanner.LiveSince, warmed, pairs, cancellationToken, failed, failure, left, Shares(scanner));
                         reported = time.GetUtcNow();
                     }
                 }
@@ -105,6 +124,22 @@ internal sealed class RunScannerCommandHandler(
         }
 
         return true;
+    }
+
+    // The shares in the state of the scanner while a strategy is enabled on them (change add-moex-ideas, design.md, decision 8).
+    private ShareScannerState? Shares(IdeaScanner scanner)
+    {
+        if (scanner.ShareTrading(time.GetUtcNow()) is not { } trading)
+        {
+            return null;
+        }
+
+        return new ShareScannerState(
+            trading.Open,
+            trading.NextOpen,
+            trading.Silent,
+            scanner.ShareWarmup.ToDictionary(item => Domain.ValueObjects.MarketData.Timeframes.Name(item.Key), item => item.Value, StringComparer.Ordinal),
+            settings.WarmupCandles);
     }
 
     private async Task Pump(DateTimeOffset? since, ChannelWriter<MarketEvent> queue, CancellationToken cancellationToken)

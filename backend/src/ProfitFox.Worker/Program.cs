@@ -1,4 +1,5 @@
 using ProfitFox.Application.Commands.Runs.RunNext;
+using ProfitFox.Application.Services.Candidates;
 using ProfitFox.Application.Services.Ideas;
 using ProfitFox.Application.Services.Trades;
 using ProfitFox.Infrastructure;
@@ -30,6 +31,10 @@ public static class Program
         IServiceCollection services = builder.Services;
 
         services.AddInfrastructure(builder.Configuration);
+        // The broker T-Invest (change add-tinvest-accounts): with an address other than the official one no Worker starts. A
+        // root file that does not read does not stop it: the Worker calls no T-Invest yet and leads the trades of Bybit, so it
+        // starts with one error and T-Invest unavailable. The change with the trades in roubles looks at this again.
+        services.RequireTInvestEndpoint(builder.Environment.IsDevelopment(), unreadableRootStopsStart: false);
         services.AddSingleton(builder.Configuration.GetSection("Worker").Get<WorkerSettings>() ?? new WorkerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Scanner").Get<ScannerSettings>() ?? new ScannerSettings());
         services.AddSingleton(builder.Configuration.GetSection("Ideas").Get<IdeasSettings>() ?? new IdeasSettings());
@@ -41,6 +46,17 @@ public static class Program
         }
 
         services.AddSingleton(trading);
+
+        // The pilot of candidates (change add-idea-candidate-shadow, design.md, decision 1): off by default with no pairs; an
+        // enabled profile is checked whole, and a wrong one does not let the Worker start.
+        CandidateSettings candidates = builder.Configuration.GetSection("Candidates").Get<CandidateSettings>() ?? new CandidateSettings();
+        if (candidates.Problems() is { Count: > 0 } wrong)
+        {
+            throw new InvalidOperationException(string.Join(" ", wrong));
+        }
+
+        services.AddSingleton(candidates);
+        services.AddSingleton<CandidatePilot>();
         if (trading.Enabled)
         {
             // Only the trading Worker decrypts the secrets of the accounts (change take-idea-trades, design.md, decision 2).
@@ -50,5 +66,6 @@ public static class Program
         services.AddHostedService<RunBackgroundService>();
         services.AddHostedService<IdeaScanBackgroundService>();
         services.AddHostedService<TradeBackgroundService>();
+        services.AddHostedService<CandidateBackgroundService>();
     }
 }
